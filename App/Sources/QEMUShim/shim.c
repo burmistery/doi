@@ -168,8 +168,11 @@ doi_qemu *doi_qemu_start(const char *kernel,
     // Формат задаём явно: сырой образ без заголовка QEMU иначе угадывает.
     snprintf(root_drive, sizeof(root_drive),
              "file=%s,if=virtio,format=raw,cache=writeback", disk);
+    // Диск данных не входит во внутренние снапшоты: скачанные образы и
+    // контейнеры должны пережить откат к снапшоту, иначе запуск из снапшота
+    // отматывал бы пользователю только что загруженные образы.
     snprintf(data_drive, sizeof(data_drive),
-             "file=%s,if=virtio,format=raw,cache=writeback", data_disk);
+             "file=%s,if=virtio,format=raw,cache=writeback,snapshot=off", data_disk);
 
     const char *args[] = {
         "qemu-system-aarch64",

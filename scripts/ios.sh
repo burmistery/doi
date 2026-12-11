@@ -10,6 +10,8 @@
 #   ./scripts/ios.sh logs            поток логов приложения
 #   ./scripts/ios.sh crashes         крэш-репорты приложения
 #   ./scripts/ios.sh devices         какие устройства видны
+#   ./scripts/ios.sh pid             работает ли приложение и с каким pid
+#   ./scripts/ios.sh shot            снимок экрана телефона
 #   ./scripts/ios.sh uninstall       снять приложение
 #   ./scripts/ios.sh watch           deploy на каждое изменение исходников
 #
@@ -61,6 +63,45 @@ bundle_id() {
     local id
     id="$(awk '/^bundleID:/{print $2; exit}' "$APP/xtool.yml" 2>/dev/null)"
     printf '%s' "${id:-$BUNDLE_FALLBACK}"
+}
+
+# xtool ставит приложение с префиксом команды: XTL-<TEAM>.dev.doi.app.
+# Поэтому «bundle id для устройства» — не то, что написано в xtool.yml.
+installed_bundle_id() {
+    local base
+    base="$(bundle_id)"
+    "$PMD3" apps list 2>/dev/null | python3 -c '
+import json, sys
+base = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    raise SystemExit
+apps = data if isinstance(data, list) else list(data.values())
+for app in apps:
+    ident = app.get("CFBundleIdentifier") if isinstance(app, dict) else None
+    if not ident and isinstance(app, dict):
+        ident = app.get("BundleIdentifier")
+    if ident and (ident == base or ident.endswith("." + base)):
+        print(ident)
+        break
+' "$base"
+}
+
+running_pid() {
+    local id
+    id="$(installed_bundle_id)"
+    [ -n "$id" ] || return 1
+    "$PMD3" developer dvt process-id-for-bundle-id "$id" 2>/dev/null | tail -1
+}
+
+# iOS 27 и xtool 1.24: launch через debugserver падает с
+# DebugserverClient.Error.unknown, приложение не стартует. DVT-запуск работает.
+launch_via_dvt() {
+    local id
+    id="$(installed_bundle_id)"
+    [ -n "$id" ] || { echo "приложение не установлено" >&2; return 1; }
+    "$PMD3" developer dvt launch "$id" 2>&1 | grep -v 'INFO Trying again' | tail -1 || true
 }
 
 udid_flags() {
@@ -134,6 +175,17 @@ cmd_doctor() {
         printf '  ✓ swift: %s\n' "$(swift --version 2>/dev/null | head -1)"
     else
         printf '  ✗ swift не в PATH\n'; ok=1
+    fi
+
+    local lldb_bin
+    lldb_bin="$(command -v lldb 2>/dev/null || true)"
+    if [ -z "$lldb_bin" ] && [ -x "$HOME/.local/swift/usr/bin/lldb" ]; then
+        lldb_bin="$HOME/.local/swift/usr/bin/lldb"
+    fi
+    if [ -n "$lldb_bin" ] && "$lldb_bin" --version >/dev/null 2>&1; then
+        printf '  ✓ lldb: %s (точки останова через debugserver)\n' "$("$lldb_bin" --version 2>&1 | head -1)"
+    else
+        printf '  ! lldb не работает (нет libedit.so.2 / libpython3.12): sudo dnf install lldb\n'
     fi
 
     if usbmuxd_alive; then
@@ -231,7 +283,19 @@ cmd_deploy() {
     info "сборка, установка и запуск ($CONFIG, ${flags[*]})"
     cd "$APP"
     run "$XTOOL" dev run -c "$CONFIG" "${flags[@]}" "$@"
-    info "запущено: $(bundle_id)"
+    local pid
+    pid="$(running_pid || true)"
+    if [ -z "$pid" ] || [ "$pid" = "0" ]; then
+        info "xtool установил, но не запустил (debugserver на iOS 27 отвечает ошибкой) — запускаю через DVT"
+        launch_via_dvt || die "не удалось запустить приложение"
+        sleep 2
+        pid="$(running_pid || true)"
+    fi
+    if [ -n "$pid" ] && [ "$pid" != "0" ]; then
+        info "запущено: $(installed_bundle_id) (pid $pid)"
+    else
+        die "приложение установлено, но не запустилось — посмотри ./scripts/ios.sh crashes"
+    fi
 }
 
 cmd_install() {
@@ -248,9 +312,31 @@ cmd_install() {
 cmd_launch() {
     require_tool
     usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    # xtool launch на iOS 27 падает на debugserver, поэтому DVT — основной путь.
+    launch_via_dvt && return 0
     local flags=()
     while IFS= read -r f; do flags+=("$f"); done < <(udid_flags)
-    run "$XTOOL" launch "${flags[@]}" "$(bundle_id)" "$@"
+    run "$XTOOL" launch "${flags[@]}" "$(installed_bundle_id)" "$@"
+}
+
+cmd_pid() {
+    local pid
+    pid="$(running_pid || echo 0)"
+    printf '%s (pid %s)\n' "$(installed_bundle_id)" "${pid:-0}"
+}
+
+cmd_shot() {
+    [ -x "$PMD3" ] || die "pymobiledevice3 не найден: $PMD3"
+    local out="${1:-$ROOT/dist/shots/$(date +%H%M%S).png}"
+    mkdir -p "$(dirname "$out")"
+    local msg
+    msg="$("$PMD3" developer dvt screenshot "$out" 2>&1 | grep -v 'INFO Trying again' | tail -1 || true)"
+    if [ -f "$out" ]; then
+        printf 'снимок: %s\n' "$out"
+    else
+        printf 'снимок не получился: %s\n' "$msg" >&2
+        return 1
+    fi
 }
 
 cmd_uninstall() {
@@ -258,7 +344,13 @@ cmd_uninstall() {
     usbmuxd_alive || { hint_usbmuxd; exit 1; }
     local flags=()
     while IFS= read -r f; do flags+=("$f"); done < <(udid_flags)
-    run "$XTOOL" uninstall "${flags[@]}" "$(bundle_id)"
+    local id
+    id="$(installed_bundle_id)"
+    if [ -n "$id" ]; then
+        "$PMD3" apps uninstall "$id" 2>&1 | grep -v 'INFO Trying again' | tail -1
+    else
+        run "$XTOOL" uninstall "${flags[@]}" "$(bundle_id)"
+    fi
 }
 
 cmd_devices() {
@@ -329,6 +421,8 @@ main() {
         devices)   cmd_devices "$@" ;;
         logs)      cmd_logs "$@" ;;
         crashes)   cmd_crashes "$@" ;;
+        pid)       cmd_pid "$@" ;;
+        shot|screenshot) cmd_shot "$@" ;;
         watch)     cmd_watch "$@" ;;
         ''|-h|--help|help) usage ;;
         *) die "неизвестная команда: $cmd (см. --help)" ;;
