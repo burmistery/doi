@@ -1,0 +1,58 @@
+name: DoI
+options:
+  bundleIdPrefix: dev.doi
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+packages:
+  DoICore:
+    path: .
+
+targets:
+  DoI:
+    type: application
+    platform: iOS
+    sources:
+      - Sources/DoIApp
+    dependencies:
+      - package: DoICore
+        product: DoICore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.doi.app
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        # QEMU ships as an xcframework produced by scripts/fetch-frameworks.sh.
+        # The framework is optional until that step has been run on a Mac.
+        OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+    info:
+      path: Sources/DoIApp/Info.plist
+      properties:
+        CFBundleDisplayName: DoI
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiredDeviceCapabilities:
+          - arm64
+        NSLocalNetworkUsageDescription: >-
+          Приложение публикует порты запущенных сервисов в локальной сети,
+          чтобы к ним можно было подключиться с других устройств.
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: Sources/DoIApp/DoI.entitlements
+      properties:
+        com.apple.developer.kernel.increased-memory-limit: true
+
+schemes:
+  DoI:
+    build:
+      targets:
+        DoI: all
+    run:
+      config: Debug

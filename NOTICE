@@ -1,0 +1,42 @@
+DoI
+Copyright (C) 2026 DoI contributors
+
+This program is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation; version 2 of the License.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program; if not, see <https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt>.
+
+---
+
+Third-party components
+======================
+
+QEMU — GPL-2.0. The emulator at the core of the guest environment.
+https://www.qemu.org
+
+UTM — Apache-2.0, with QEMU components under GPL-2.0 and statically linked
+LGPL components. The app uses UTM's iOS port of QEMU as the emulation engine.
+https://github.com/utmapp/UTM
+
+libslirp — BSD-3-Clause. User-mode networking used by QEMU.
+https://gitlab.freedesktop.org/slirp/libslirp
+
+Yams — MIT. YAML parser used for compose and catalog files.
+https://github.com/jpsim/Yams
+
+SwiftTerm — MIT. Terminal emulator used by the container shell.
+https://github.com/migueldeicaza/SwiftTerm
+
+Alpine Linux — various free licences, including GPL-2.0 for busybox and apk-tools.
+The guest image is built from Alpine packages; the build script is in guest/build.sh
+and the package set is pinned there.
+https://alpinelinux.org
+
+Docker Engine and containerd — Apache-2.0, run inside the guest image.
+https://www.docker.com

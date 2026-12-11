@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 DoI contributors
+
+import XCTest
+@testable import DoICore
+
+private struct FakeTransport: DockerTransport {
+    var responses: [DockerRequest: DockerResponse]
+    var recorded: [DockerRequest] = []
+
+    func send(_ request: DockerRequest) async throws -> DockerResponse {
+        guard let response = responses[request] else {
+            return DockerResponse(status: 404, body: Data("not found".utf8))
+        }
+        return response
+    }
+}
+
+final class DockerClientTests: XCTestCase {
+    func testContainerListDecoding() async throws {
+        let json = """
+        [{"Id":"abc123","Names":["/web"],"Image":"nginx:alpine","State":"running","Status":"Up 5 minutes","Labels":{"doi.project":"shop"}}]
+        """
+        let request = DockerRequest(method: "GET", path: "/containers/json", query: ["all": "1"])
+        let transport = FakeTransport(
+            responses: [request: DockerResponse(status: 200, body: Data(json.utf8))]
+        )
+        let client = DockerClient(transport: transport)
+        let containers = try await client.listContainers()
+        XCTAssertEqual(containers.count, 1)
+        XCTAssertEqual(containers.first?.displayName, "web")
+        XCTAssertEqual(containers.first?.state, .running)
+        XCTAssertEqual(containers.first?.labels["doi.project"], "shop")
+    }
+
+    func testStatsDecodingComputesCPUPercent() throws {
+        let json = """
+        {
+          "id": "abc",
+          "memory_stats": {"usage": 52428800, "limit": 268435456},
+          "cpu_stats": {"cpu_usage": {"total_usage": 200000000}, "system_cpu_usage": 2000000000},
+          "precpu_stats": {"cpu_usage": {"total_usage": 100000000}, "system_cpu_usage": 1000000000}
+        }
+        """
+        let stats = try JSONDecoder().decode(ContainerStats.self, from: Data(json.utf8))
+        XCTAssertEqual(stats.containerID, "abc")
+        XCTAssertEqual(stats.memoryUsageBytes, 52_428_800)
+        XCTAssertEqual(stats.memoryLimitBytes, 268_435_456)
+        XCTAssertEqual(stats.cpuPercent, 10, accuracy: 0.001)
+    }
+
+    func testLogsDemultiplexing() {
+        var data = Data()
+        for text in ["hello\n", "world\n"] {
+            let payload = Data(text.utf8)
+            data.append(contentsOf: [1, 0, 0, 0])
+            let size = UInt32(payload.count)
+            data.append(contentsOf: [
+                UInt8((size >> 24) & 0xff), UInt8((size >> 16) & 0xff),
+                UInt8((size >> 8) & 0xff), UInt8(size & 0xff)
+            ])
+            data.append(payload)
+        }
+        XCTAssertEqual(DockerClient.demultiplexLogs(data), "hello\nworld\n")
+    }
+
+    func testCreateRequestEncodesHostConfig() throws {
+        let request = CreateContainerRequest(
+            image: "nginx:alpine",
+            environment: ["A=1"],
+            hostConfig: .init(
+                memoryBytes: 64_000_000,
+                portBindings: ["80/tcp": [.init(hostPort: "8082")]],
+                restartPolicy: .init(name: "unless-stopped")
+            ),
+            labels: ["doi.project": "shop"]
+        )
+        let data = try JSONEncoder().encode(request)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["Image"] as? String, "nginx:alpine")
+        XCTAssertEqual(json["Env"] as? [String], ["A=1"])
+        let host = try XCTUnwrap(json["HostConfig"] as? [String: Any])
+        XCTAssertEqual(host["Memory"] as? Int64, 64_000_000)
+        let bindings = try XCTUnwrap(host["PortBindings"] as? [String: Any])
+        XCTAssertNotNil(bindings["80/tcp"])
+        let policy = try XCTUnwrap(host["RestartPolicy"] as? [String: Any])
+        XCTAssertEqual(policy["Name"] as? String, "unless-stopped")
+    }
+
+    func testPingFailureSurfacesStatus() async {
+        let transport = FakeTransport(responses: [:])
+        let client = DockerClient(transport: transport)
+        do {
+            try await client.ping()
+            XCTFail("ожидалась ошибка")
+        } catch let error as DockerClientError {
+            guard case .unexpectedStatus(let code, _) = error else {
+                return XCTFail("неожиданная ошибка \(error)")
+            }
+            XCTAssertEqual(code, 404)
+        } catch {
+            XCTFail("неожиданная ошибка \(error)")
+        }
+    }
+}
+
+final class CatalogTests: XCTestCase {
+    func testBundledCatalogIsValid() throws {
+        let catalog = try Catalog.bundled()
+        XCTAssertEqual(catalog.services.count, 5)
+        XCTAssertEqual(Set(catalog.services.map(\.id)), ["whoami", "nginx", "redis", "filebrowser", "gitea"])
+        for service in catalog.services {
+            XCTAssertTrue(service.architectures.contains("linux/arm64"), service.id)
+            XCTAssertGreaterThan(service.memoryLimitMB, 0)
+        }
+    }
+
+    func testCatalogRejectsMissingARM64() {
+        let yaml = """
+        services:
+          - id: amd
+            title: AMD only
+            summary: ""
+            image: amd64/only:latest
+            category: web
+            ports: ["8080:80"]
+            memory_limit_mb: 32
+            architectures: ["linux/amd64"]
+        """
+        XCTAssertThrowsError(try Catalog.load(yaml: yaml)) { error in
+            XCTAssertEqual(error as? CatalogError, .noARM64("amd"))
+        }
+    }
+
+    func testCatalogRejectsDuplicateHostPort() {
+        let yaml = """
+        services:
+          - id: a
+            title: A
+            summary: ""
+            image: nginx:alpine
+            category: web
+            ports: ["8080:80"]
+            memory_limit_mb: 32
+          - id: b
+            title: B
+            summary: ""
+            image: nginx:alpine
+            category: web
+            ports: ["8080:81"]
+            memory_limit_mb: 32
+        """
+        XCTAssertThrowsError(try Catalog.load(yaml: yaml)) { error in
+            XCTAssertEqual(error as? CatalogError, .duplicateHostPort("b", 8080))
+        }
+    }
+
+    func testFittingRespectsBudget() throws {
+        let catalog = try Catalog.bundled()
+        let small = catalog.fitting(in: SectionBudget(guestMemoryMB: 512))
+        XCTAssertEqual(Set(small.map(\.id)), ["whoami", "nginx", "redis", "filebrowser"])
+        let roomy = catalog.fitting(in: SectionBudget(guestMemoryMB: 1024))
+        XCTAssertEqual(roomy.count, 5)
+    }
+}
+
+final class PortMappingTests: XCTestCase {
+    func testForms() throws {
+        XCTAssertEqual(try PortMapping.parse("80"), PortMapping(hostPort: 80, containerPort: 80))
+        XCTAssertEqual(try PortMapping.parse("8080:80"), PortMapping(hostPort: 8080, containerPort: 80))
+        XCTAssertEqual(
+            try PortMapping.parse("127.0.0.1:8080:80/udp"),
+            PortMapping(hostIP: "127.0.0.1", hostPort: 8080, containerPort: 80, proto: .udp)
+        )
+    }
+
+    func testRejectsRangesAndGarbage() {
+        XCTAssertThrowsError(try PortMapping.parse("8000-8010:80"))
+        XCTAssertThrowsError(try PortMapping.parse("http:80"))
+        XCTAssertThrowsError(try PortMapping.parse("8080:80/sctp"))
+        XCTAssertThrowsError(try PortMapping.parse("0"))
+    }
+
+    func testDescriptionRoundTrip() throws {
+        let mapping = try PortMapping.parse("127.0.0.1:8080:80/tcp")
+        XCTAssertEqual(mapping.description, "127.0.0.1:8080:80")
+    }
+}

@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 DoI contributors
+
+import Foundation
+
+public struct DockerRequest: Hashable, Sendable {
+    public var method: String
+    public var path: String
+    public var query: [String: String]
+    public var body: Data?
+    public var headers: [String: String]
+
+    public init(
+        method: String,
+        path: String,
+        query: [String: String] = [:],
+        body: Data? = nil,
+        headers: [String: String] = [:]
+    ) {
+        self.method = method
+        self.path = path
+        self.query = query
+        self.body = body
+        self.headers = headers
+    }
+}
+
+public struct DockerResponse: Equatable, Sendable {
+    public var status: Int
+    public var body: Data
+
+    public init(status: Int, body: Data) {
+        self.status = status
+        self.body = body
+    }
+}
+
+/// Where the Docker API actually lives: over the app's `hostfwd` loopback port,
+/// or over a unix socket if the transport supports it.
+public protocol DockerTransport: Sendable {
+    func send(_ request: DockerRequest) async throws -> DockerResponse
+}
+
+public enum DockerClientError: Error, Equatable, CustomStringConvertible {
+    case unexpectedStatus(code: Int, message: String)
+    case decoding(String)
+    case emptyResponse
+
+    public var description: String {
+        switch self {
+        case .unexpectedStatus(let code, let message):
+            return "движок ответил \(code): \(message)"
+        case .decoding(let message):
+            return "не удалось разобрать ответ движка: \(message)"
+        case .emptyResponse:
+            return "движок вернул пустой ответ"
+        }
+    }
+}
+
+public struct DockerClient: Sendable {
+    private let transport: DockerTransport
+
+    public init(transport: DockerTransport) {
+        self.transport = transport
+    }
+
+    public func ping() async throws {
+        let response = try await transport.send(DockerRequest(method: "GET", path: "/_ping"))
+        guard response.status == 200 else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(data: response.body, encoding: .utf8) ?? ""
+            )
+        }
+    }
+
+    public func listContainers(all: Bool = true) async throws -> [ContainerSummary] {
+        let response = try await transport.send(
+            DockerRequest(method: "GET", path: "/containers/json", query: ["all": all ? "1" : "0"])
+        )
+        return try decode([ContainerSummary].self, from: response)
+    }
+
+    public func listImages() async throws -> [ImageSummary] {
+        let response = try await transport.send(DockerRequest(method: "GET", path: "/images/json"))
+        return try decode([ImageSummary].self, from: response)
+    }
+
+    public func createContainer(_ request: CreateContainerRequest, name: String? = nil) async throws -> String {
+        var query: [String: String] = [:]
+        if let name { query["name"] = name }
+        let body = try JSONEncoder().encode(request)
+        let response = try await transport.send(
+            DockerRequest(
+                method: "POST",
+                path: "/containers/create",
+                query: query,
+                body: body,
+                headers: ["Content-Type": "application/json"]
+            )
+        )
+        let created = try decode(CreateContainerResponse.self, from: response)
+        return created.id
+    }
+
+    public func startContainer(id: String) async throws {
+        try await expectNoContent(DockerRequest(method: "POST", path: "/containers/\(id)/start"))
+    }
+
+    public func stopContainer(id: String, timeoutSeconds: Int = 10) async throws {
+        try await expectNoContent(
+            DockerRequest(
+                method: "POST",
+                path: "/containers/\(id)/stop",
+                query: ["t": String(timeoutSeconds)]
+            )
+        )
+    }
+
+    public func removeContainer(id: String, force: Bool = false) async throws {
+        try await expectNoContent(
+            DockerRequest(
+                method: "DELETE",
+                path: "/containers/\(id)",
+                query: ["force": force ? "1" : "0"]
+            )
+        )
+    }
+
+    public func stats(id: String) async throws -> ContainerStats {
+        let response = try await transport.send(
+            DockerRequest(
+                method: "GET",
+                path: "/containers/\(id)/stats",
+                query: ["stream": "false", "one-shot": "true"]
+            )
+        )
+        return try decode(ContainerStats.self, from: response)
+    }
+
+    public func logs(id: String, tail: Int = 200) async throws -> String {
+        let response = try await transport.send(
+            DockerRequest(
+                method: "GET",
+                path: "/containers/\(id)/logs",
+                query: ["stdout": "1", "stderr": "1", "tail": String(tail)]
+            )
+        )
+        // Docker multiplexes stdout/stderr with an 8-byte header per frame.
+        return Self.demultiplexLogs(response.body)
+    }
+
+    /// `POST /build` with a tar context. The context is built by
+    /// `ImageBuildContext` on the app side; the client only carries bytes.
+    public func buildImage(contextTar: Data, tag: String, buildArgs: [String: String] = [:]) async throws -> Data {
+        var headers = ["Content-Type": "application/x-tar"]
+        var query: [String: String] = ["t": tag, "dockerfile": "Dockerfile"]
+        // Build args travel as a JSON-encoded query parameter, as the API expects.
+        if !buildArgs.isEmpty, let encoded = try? JSONEncoder().encode(buildArgs) {
+            query["buildargs"] = String(data: encoded, encoding: .utf8)
+        }
+        headers["X-Registry-Config"] = "e30="
+        let response = try await transport.send(
+            DockerRequest(method: "POST", path: "/build", query: query, body: contextTar, headers: headers)
+        )
+        guard response.status == 200 else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(data: response.body, encoding: .utf8) ?? ""
+            )
+        }
+        return response.body
+    }
+
+    private func expectNoContent(_ request: DockerRequest) async throws {
+        let response = try await transport.send(request)
+        guard (200...299).contains(response.status) else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(data: response.body, encoding: .utf8) ?? ""
+            )
+        }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from response: DockerResponse) throws -> T {
+        guard (200...299).contains(response.status) else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(data: response.body, encoding: .utf8) ?? ""
+            )
+        }
+        guard !response.body.isEmpty else { throw DockerClientError.emptyResponse }
+        do {
+            return try JSONDecoder().decode(type, from: response.body)
+        } catch {
+            throw DockerClientError.decoding(String(describing: error))
+        }
+    }
+
+    static func demultiplexLogs(_ data: Data) -> String {
+        var output = Data()
+        var index = data.startIndex
+        while index < data.endIndex {
+            guard data.distance(from: index, to: data.endIndex) >= 8 else {
+                output.append(data[index...])
+                break
+            }
+            let header = data[index..<data.index(index, offsetBy: 8)]
+            let size = header.dropFirst(4).reduce(0) { $0 << 8 | Int($1) }
+            let start = data.index(index, offsetBy: 8)
+            guard let end = data.index(start, offsetBy: size, limitedBy: data.endIndex) else { break }
+            output.append(data[start..<end])
+            index = end
+        }
+        return String(data: output, encoding: .utf8) ?? ""
+    }
+}
+
+/// Talks to the guest over the loopback port QEMU forwards into the VM.
+///
+/// Apple platforms only: on Linux the core is used for tests with a fake
+/// transport, and linking FoundationNetworking there drags in a libcurl build
+/// that does not match Fedora's.
+#if canImport(Darwin)
+public struct LoopbackDockerTransport: DockerTransport {
+    private let baseURL: URL
+    private let session: URLSession
+
+    public init(port: Int, session: URLSession = .shared) {
+        self.baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        self.session = session
+    }
+
+    public func send(_ request: DockerRequest) async throws -> DockerResponse {
+        var components = URLComponents(url: baseURL.appendingPathComponent(request.path), resolvingAgainstBaseURL: false)
+        if !request.query.isEmpty {
+            components?.queryItems = request.query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = components?.url else { throw DockerClientError.emptyResponse }
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = request.method
+        urlRequest.httpBody = request.body
+        for (key, value) in request.headers {
+            urlRequest.setValue(value, forHTTPHeaderField: key)
+        }
+        let (data, response) = try await session.data(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return DockerResponse(status: status, body: data)
+    }
+}
+#endif

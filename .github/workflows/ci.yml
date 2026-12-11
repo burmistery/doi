@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    name: Ядро и тесты (Linux)
+    runs-on: ubuntu-24.04
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        run: swift test --parallel
+
+  app:
+    name: Приложение (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen
+        run: brew install xcodegen
+      - name: Сгенерировать проект
+        run: xcodegen generate
+      - name: Собрать приложение
+        run: |
+          xcodebuild -project DoI.xcodeproj \
+            -scheme DoI \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Тесты ядра на macOS
+        run: swift test

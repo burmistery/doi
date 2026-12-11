@@ -1,2 +1,13 @@
 .DS_Store
 *.swp
+
+# Swift
+.build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+
+# Артефакты сборки
+dist/
+Frameworks/
+DerivedData/

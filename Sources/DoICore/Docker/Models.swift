@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 DoI contributors
+
+import Foundation
+
+public enum ContainerStatus: String, Codable, Sendable {
+    case created
+    case running
+    case paused
+    case restarting
+    case exited
+    case dead
+    case removing
+
+    public var isRunning: Bool { self == .running || self == .restarting }
+}
+
+public struct ContainerSummary: Codable, Equatable, Sendable {
+    public var id: String
+    public var names: [String]
+    public var image: String
+    public var state: ContainerStatus
+    public var status: String?
+    public var labels: [String: String]
+
+    public init(
+        id: String,
+        names: [String],
+        image: String,
+        state: ContainerStatus,
+        status: String? = nil,
+        labels: [String: String] = [:]
+    ) {
+        self.id = id
+        self.names = names
+        self.image = image
+        self.state = state
+        self.status = status
+        self.labels = labels
+    }
+
+    public var displayName: String {
+        names.first.map { $0.hasPrefix("/") ? String($0.dropFirst()) : $0 } ?? String(id.prefix(12))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id = "Id"
+        case names = "Names"
+        case image = "Image"
+        case state = "State"
+        case status = "Status"
+        case labels = "Labels"
+    }
+}
+
+public struct ImageSummary: Codable, Equatable, Sendable {
+    public var id: String
+    public var repoTags: [String]
+    public var sizeBytes: Int64
+
+    public init(id: String, repoTags: [String], sizeBytes: Int64) {
+        self.id = id
+        self.repoTags = repoTags
+        self.sizeBytes = sizeBytes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id = "Id"
+        case repoTags = "RepoTags"
+        case sizeBytes = "Size"
+    }
+}
+
+/// One sample of `docker stats` in its one-shot form.
+public struct ContainerStats: Codable, Equatable, Sendable {
+    public var containerID: String
+    public var memoryUsageBytes: Int64
+    public var memoryLimitBytes: Int64
+    public var cpuPercent: Double
+
+    public init(containerID: String, memoryUsageBytes: Int64, memoryLimitBytes: Int64, cpuPercent: Double) {
+        self.containerID = containerID
+        self.memoryUsageBytes = memoryUsageBytes
+        self.memoryLimitBytes = memoryLimitBytes
+        self.cpuPercent = cpuPercent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case containerID = "id"
+        case memoryStats = "memory_stats"
+        case cpuStats = "cpu_stats"
+        case precpuStats = "precpu_stats"
+    }
+
+    private struct MemoryStats: Codable {
+        var usage: Int64?
+        var limit: Int64?
+    }
+
+    private struct CPUStats: Codable {
+        var cpuUsage: CPUUsage?
+        var systemUsage: Int64?
+
+        struct CPUUsage: Codable {
+            var totalUsage: Int64?
+
+            enum CodingKeys: String, CodingKey {
+                case totalUsage = "total_usage"
+            }
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case cpuUsage = "cpu_usage"
+            case systemUsage = "system_cpu_usage"
+        }
+    }
+
+    enum MemoryCodingKeys: String, CodingKey {
+        case usage
+        case limit
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        containerID = try container.decodeIfPresent(String.self, forKey: .containerID) ?? ""
+        let memory = try container.decodeIfPresent(MemoryStats.self, forKey: .memoryStats)
+        memoryUsageBytes = memory?.usage ?? 0
+        memoryLimitBytes = memory?.limit ?? 0
+
+        let cpu = try container.decodeIfPresent(CPUStats.self, forKey: .cpuStats)
+        let previous = try container.decodeIfPresent(CPUStats.self, forKey: .precpuStats)
+        let cpuDelta = Double((cpu?.cpuUsage?.totalUsage ?? 0) - (previous?.cpuUsage?.totalUsage ?? 0))
+        let systemDelta = Double((cpu?.systemUsage ?? 0) - (previous?.systemUsage ?? 0))
+        if systemDelta > 0, cpuDelta >= 0 {
+            cpuPercent = cpuDelta / systemDelta * 100
+        } else {
+            cpuPercent = 0
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(containerID, forKey: .containerID)
+    }
+}
+
+/// Request body for `POST /containers/create`.
+public struct CreateContainerRequest: Codable, Equatable, Sendable {
+    public struct HostConfig: Codable, Equatable, Sendable {
+        public var memoryBytes: Int64?
+        public var nanoCPUs: Int64?
+        public var pidsLimit: Int?
+        public var shmSizeBytes: Int64?
+        public var portBindings: [String: [PortBinding]]
+        public var binds: [String]
+        public var restartPolicy: RestartPolicySpec
+
+        public struct PortBinding: Codable, Equatable, Sendable {
+            public var hostIP: String
+            public var hostPort: String
+
+            public init(hostIP: String = "", hostPort: String) {
+                self.hostIP = hostIP
+                self.hostPort = hostPort
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case hostIP = "HostIp"
+                case hostPort = "HostPort"
+            }
+        }
+
+        public struct RestartPolicySpec: Codable, Equatable, Sendable {
+            public var name: String
+            public var maximumRetryCount: Int
+
+            public init(name: String = "no", maximumRetryCount: Int = 0) {
+                self.name = name
+                self.maximumRetryCount = maximumRetryCount
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case name = "Name"
+                case maximumRetryCount = "MaximumRetryCount"
+            }
+        }
+
+        public init(
+            memoryBytes: Int64? = nil,
+            nanoCPUs: Int64? = nil,
+            pidsLimit: Int? = nil,
+            shmSizeBytes: Int64? = nil,
+            portBindings: [String: [PortBinding]] = [:],
+            binds: [String] = [],
+            restartPolicy: RestartPolicySpec = .init()
+        ) {
+            self.memoryBytes = memoryBytes
+            self.nanoCPUs = nanoCPUs
+            self.pidsLimit = pidsLimit
+            self.shmSizeBytes = shmSizeBytes
+            self.portBindings = portBindings
+            self.binds = binds
+            self.restartPolicy = restartPolicy
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case memoryBytes = "Memory"
+            case nanoCPUs = "NanoCpus"
+            case pidsLimit = "PidsLimit"
+            case shmSizeBytes = "ShmSize"
+            case portBindings = "PortBindings"
+            case binds = "Binds"
+            case restartPolicy = "RestartPolicy"
+        }
+    }
+
+    public var image: String
+    public var cmd: [String]?
+    public var entrypoint: [String]?
+    public var environment: [String]
+    public var exposedPorts: [String: [String: String]]
+    public var workingDir: String?
+    public var user: String?
+    public var hostConfig: HostConfig
+    public var labels: [String: String]
+
+    public init(
+        image: String,
+        cmd: [String]? = nil,
+        entrypoint: [String]? = nil,
+        environment: [String] = [],
+        exposedPorts: [String: [String: String]] = [:],
+        workingDir: String? = nil,
+        user: String? = nil,
+        hostConfig: HostConfig = .init(),
+        labels: [String: String] = [:]
+    ) {
+        self.image = image
+        self.cmd = cmd
+        self.entrypoint = entrypoint
+        self.environment = environment
+        self.exposedPorts = exposedPorts
+        self.workingDir = workingDir
+        self.user = user
+        self.hostConfig = hostConfig
+        self.labels = labels
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case image = "Image"
+        case cmd = "Cmd"
+        case entrypoint = "Entrypoint"
+        case environment = "Env"
+        case exposedPorts = "ExposedPorts"
+        case workingDir = "WorkingDir"
+        case user = "User"
+        case hostConfig = "HostConfig"
+        case labels = "Labels"
+    }
+}
+
+public struct CreateContainerResponse: Codable, Equatable, Sendable {
+    public var id: String
+
+    enum CodingKeys: String, CodingKey {
+        case id = "Id"
+    }
+}

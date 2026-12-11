@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 DoI contributors
+
+import Foundation
+
+/// A service the app ships and vouches for.
+///
+/// The catalog is not a store: every entry is a checked recipe (image, ports,
+/// volumes, memory) that the app can start in one tap. Entries without
+/// `linux/arm64` never make it here — the loader rejects them.
+public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
+    public enum Category: String, Codable, Sendable, CaseIterable {
+        case diagnostics
+        case files
+        case data
+        case web
+        case app
+    }
+
+    public var id: String
+    public var title: String
+    public var summary: String
+    public var image: String
+    public var category: Category
+    public var ports: [String]
+    public var volumes: [String]
+    public var environment: [String: String]
+    public var memoryLimitMB: Int
+    public var architectures: [String]
+
+    public init(
+        id: String,
+        title: String,
+        summary: String,
+        image: String,
+        category: Category,
+        ports: [String],
+        volumes: [String] = [],
+        environment: [String: String] = [:],
+        memoryLimitMB: Int,
+        architectures: [String] = ["linux/arm64"]
+    ) {
+        self.id = id
+        self.title = title
+        self.summary = summary
+        self.image = image
+        self.category = category
+        self.ports = ports
+        self.volumes = volumes
+        self.environment = environment
+        self.memoryLimitMB = memoryLimitMB
+        self.architectures = architectures
+    }
+}
+
+public struct Catalog: Equatable, Sendable {
+    public var services: [CatalogService]
+
+    public init(services: [CatalogService]) {
+        self.services = services
+    }
+
+    public static func load(from url: URL) throws -> Catalog {
+        let text = try String(contentsOf: url, encoding: .utf8)
+        return try load(yaml: text)
+    }
+
+    public static func load(yaml: String) throws -> Catalog {
+        let root = try MiniYAML.parse(yaml)
+        guard case .object(let top) = root, case .array(let rawServices)? = top["services"] else {
+            throw CatalogError.malformed
+        }
+
+        var services: [CatalogService] = []
+        for node in rawServices {
+            guard
+                case .object(let raw) = node,
+                let id = raw["id"]?.stringValue,
+                let title = raw["title"]?.stringValue,
+                let image = raw["image"]?.stringValue,
+                let categoryRaw = raw["category"]?.stringValue,
+                let category = CatalogService.Category(rawValue: categoryRaw),
+                let memory = raw["memory_limit_mb"]?.intValue
+            else { throw CatalogError.missingField }
+
+            services.append(
+                CatalogService(
+                    id: id,
+                    title: title,
+                    summary: raw["summary"]?.stringValue ?? "",
+                    image: image,
+                    category: category,
+                    ports: raw["ports"].flatMap(Self.strings) ?? [],
+                    volumes: raw["volumes"].flatMap(Self.strings) ?? [],
+                    environment: raw["environment"]?.stringDictionary ?? [:],
+                    memoryLimitMB: memory,
+                    architectures: raw["architectures"].flatMap(Self.strings) ?? ["linux/arm64"]
+                )
+            )
+        }
+        let catalog = Catalog(services: services)
+        try catalog.validate()
+        return catalog
+    }
+
+    private static func strings(_ node: YAMLValue) -> [String]? {
+        guard case .array(let items) = node else { return nil }
+        return items.compactMap(\.stringValue)
+    }
+
+    public func validate() throws {
+        var seenIDs = Set<String>()
+        var seenPorts = Set<Int>()
+        for service in services {
+            guard seenIDs.insert(service.id).inserted else {
+                throw CatalogError.duplicateID(service.id)
+            }
+            guard service.architectures.contains("linux/arm64") else {
+                throw CatalogError.noARM64(service.id)
+            }
+            guard service.memoryLimitMB > 0 else {
+                throw CatalogError.badMemory(service.id)
+            }
+            for raw in service.ports {
+                guard let mapping = try? PortMapping.parse(raw) else {
+                    throw CatalogError.badPort(service.id, raw)
+                }
+                guard seenPorts.insert(mapping.hostPort).inserted else {
+                    throw CatalogError.duplicateHostPort(service.id, mapping.hostPort)
+                }
+            }
+        }
+    }
+
+    /// Services whose memory limits fit into the guest budget.
+    public func fitting(in budget: SectionBudget) -> [CatalogService] {
+        var used = 0
+        var result: [CatalogService] = []
+        for service in services.sorted(by: { $0.memoryLimitMB < $1.memoryLimitMB }) {
+            if used + service.memoryLimitMB <= budget.availableForContainersMB {
+                used += service.memoryLimitMB
+                result.append(service)
+            }
+        }
+        return result
+    }
+}
+
+public enum CatalogError: Error, Equatable, CustomStringConvertible {
+    case malformed
+    case missingField
+    case duplicateID(String)
+    case noARM64(String)
+    case badMemory(String)
+    case badPort(String, String)
+    case duplicateHostPort(String, Int)
+
+    public var description: String {
+        switch self {
+        case .malformed: return "каталог повреждён"
+        case .missingField: return "в записи каталога не хватает обязательного поля"
+        case .duplicateID(let id): return "повторяющийся идентификатор сервиса: \(id)"
+        case .noARM64(let id): return "у сервиса \(id) нет сборки linux/arm64"
+        case .badMemory(let id): return "у сервиса \(id) некорректный лимит памяти"
+        case .badPort(let id, let raw): return "у сервиса \(id) некорректный порт: \(raw)"
+        case .duplicateHostPort(let id, let port): return "сервис \(id) повторно занимает порт \(port)"
+        }
+    }
+}
+
+public extension Catalog {
+    /// The catalog that ships inside the app bundle.
+    static func bundled() throws -> Catalog {
+        guard let url = Bundle.module.url(forResource: "catalog", withExtension: "yaml") else {
+            throw CatalogError.malformed
+        }
+        return try load(from: url)
+    }
+}

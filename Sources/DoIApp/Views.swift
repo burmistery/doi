@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 DoI contributors
+
+import SwiftUI
+import DoICore
+
+struct CatalogView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            if let error = model.loadError {
+                Section {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            ForEach(CatalogService.Category.allCases, id: \.self) { category in
+                let services = model.catalog.services.filter { $0.category == category }
+                if !services.isEmpty {
+                    Section(category.title) {
+                        ForEach(services) { service in
+                            NavigationLink {
+                                ServiceDetailView(service: service)
+                            } label: {
+                                row(for: service)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("Среда") {
+                LabeledContent("Память для сервисов", value: "\(model.budget.availableForContainersMB) МБ")
+                LabeledContent("Режим", value: model.device.isSupported ? "интерпретатор" : "устройство не поддерживается")
+            }
+        }
+    }
+
+    private func row(for service: CatalogService) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(service.title)
+                .font(.body.weight(.medium))
+            Text(service.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            HStack(spacing: 12) {
+                Label("\(service.memoryLimitMB) МБ", systemImage: "memorychip")
+                if let port = service.ports.first {
+                    Label(port, systemImage: "network")
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+extension CatalogService.Category {
+    var title: String {
+        switch self {
+        case .diagnostics: return "Диагностика"
+        case .files: return "Файлы"
+        case .data: return "Данные"
+        case .web: return "Веб"
+        case .app: return "Приложения"
+        }
+    }
+}
+
+struct ServiceDetailView: View {
+    let service: CatalogService
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            Section("Образ") {
+                LabeledContent("Имя", value: service.image)
+                LabeledContent("Память", value: "\(service.memoryLimitMB) МБ")
+                LabeledContent("Порты", value: service.ports.joined(separator: ", "))
+            }
+
+            if !service.volumes.isEmpty {
+                Section("Тома") {
+                    ForEach(service.volumes, id: \.self) { volume in
+                        Text(volume).font(.callout.monospaced())
+                    }
+                }
+            }
+
+            Section("Доступ") {
+                Text("Сервис доступен на этом телефоне по адресу http://127.0.0.1:\(hostPort).")
+                Text("Публикация в локальную сеть включается отдельно и требует разрешения iOS.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle(service.title)
+    }
+
+    private var hostPort: Int {
+        (try? PortMapping.parse(service.ports.first ?? ""))?.hostPort ?? 0
+    }
+}
+
+struct ResourcesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var memoryMB: Double = 2048
+    @State private var cpus: Double = 2
+    @State private var showingWarning = false
+
+    var body: some View {
+        Form {
+            Section("Память среды") {
+                Slider(value: $memoryMB, in: 1024...3072, step: 256) {
+                    Text("Память")
+                } minimumValueLabel: {
+                    Text("1 ГБ").font(.caption2)
+                } maximumValueLabel: {
+                    Text("3 ГБ").font(.caption2)
+                }
+                LabeledContent("Выбрано", value: "\(Int(memoryMB)) МБ")
+            }
+
+            Section("Ядра") {
+                Stepper("\(Int(cpus)) ядра", value: $cpus, in: 1...4)
+            }
+
+            Section {
+                Text("Изменение ресурсов пересоздаёт среду: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Применить") {
+                    showingWarning = true
+                }
+            }
+        }
+        .navigationTitle("Ресурсы")
+        .alert("Перезапустить среду?", isPresented: $showingWarning) {
+            Button("Отмена", role: .cancel) {}
+            Button("Перезапустить", role: .destructive) {
+                model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
+            }
+        } message: {
+            Text("Среда загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
+        }
+    }
+}
