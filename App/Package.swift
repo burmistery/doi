@@ -1,13 +1,16 @@
 // swift-tools-version: 6.0
 //
-// Манифест приложения: сборка iOS-таргета из SwiftPM (xtool на Linux,
-// XcodeGen/Xcode на macOS). Ядро берётся из пакета уровнем выше и тестируется
-// отдельно, поэтому здесь только исполняемый таргет и C-шов к движку.
+// Манифест приложения в том виде, который ждёт xtool: библиотечный продукт
+// с точкой входа `@main struct DoIApp: App`. xtool собирает из него .app.
+// XcodeGen/xcodebuild тот же код собирает как application-таргет.
 import PackageDescription
 
 let package = Package(
     name: "DoIApp",
     platforms: [.iOS(.v18)],
+    products: [
+        .library(name: "DoIApp", targets: ["DoIApp"])
+    ],
     dependencies: [
         .package(path: "..")
     ],
@@ -17,7 +20,7 @@ let package = Package(
             name: "QEMUShim",
             path: "Sources/QEMUShim"
         ),
-        .executableTarget(
+        .target(
             name: "DoIApp",
             dependencies: [
                 "QEMUShim",
