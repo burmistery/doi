@@ -14,3 +14,8 @@ DerivedData/
 
 # xtool
 .xtool-tmp/
+
+# Гостевые артефакты (собираются scripts/prepare-guest.sh)
+App/Resources/vmlinuz
+App/Resources/guest.img.zlib
+App/Resources/guest.img

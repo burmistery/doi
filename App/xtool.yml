@@ -4,3 +4,9 @@ bundleID: dev.doi.app
 
 # SourceKit-LSP в проекте не нужен: собираем и проверяем через CI.
 skipLSP: true
+
+# Гостевые артефакты: ядро и сжатый образ диска.
+# Их готовит scripts/prepare-guest.sh, в git они не попадают.
+resources:
+- Resources/vmlinuz
+- Resources/guest.img.zlib

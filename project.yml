@@ -27,6 +27,8 @@ targets:
     platform: iOS
     sources:
       - App/Sources/DoIApp
+      - path: App/Resources
+        buildPhase: resources
     dependencies:
       - package: DoICore
         product: DoICore

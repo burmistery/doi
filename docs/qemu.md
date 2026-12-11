@@ -17,6 +17,20 @@ DoIApp ── EngineHosting ── QEMUEngineHost ──┤ QEMUShim (C) ├─�
 - `App/Sources/DoIApp/QEMUEngineHost.swift` — Swift-обёртка: образы берёт из
   бандла, блокирующие вызовы уводит с главного потока, отдаёт `DockerClient`.
 
+## Гостевые артефакты
+
+В бандл кладутся два файла:
+
+| Файл | Что это | Размер |
+|---|---|---|
+| `Resources/vmlinuz` | ядро Alpine `linux-virt` | 11 МБ |
+| `Resources/guest.img.zlib` | образ ext4 (Alpine + dockerd), сжатый zlib | ~112 МБ |
+
+Распакованный образ занимает 4 ГБ, поэтому в бандле он лежит сжатым, а
+`GuestImage` разворачивает его в Application Support при первом запуске и
+исключает из резервных копий. Готовит файлы `scripts/prepare-guest.sh`
+(разреженный образ через `mke2fs -d` + zlib); в git они не попадают.
+
 ## Чего не хватает
 
 1. **Собранного QEMU.** Задача 2.1: `scripts/fetch-frameworks.sh` клонирует UTM

@@ -39,8 +39,14 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.doi.engine", qos: .userInitiated)
 
     func start(budget: SectionBudget) async throws {
-        let kernel = try imagePath("vmlinuz")
-        let disk = try imagePath("guest.qcow2")
+        // Сначала проверяем движок: распаковывать 4 ГБ образа ради сообщения
+        // «движок не вкомпилирован» бессмысленно.
+        guard doi_qemu_is_available() == 1 else { throw HostError.engineMissing }
+
+        // Готовим среду: ядро из бандла, диск распакуется при первом запуске
+        // (один раз, дальше лежит готовым в Application Support).
+        let kernel = try GuestImage.kernelURL().path
+        let disk = try GuestImage.diskURL().path
         let memory = Int32(budget.guestMemoryMB)
         let port = Int32(dockerPort)
 
@@ -118,18 +124,6 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     }
 
     // MARK: - Helpers
-
-    private func imagePath(_ name: String) throws -> String {
-        let url: URL?
-        if name.contains(".") {
-            let parts = name.split(separator: ".", maxSplits: 1).map(String.init)
-            url = Bundle.main.url(forResource: parts[0], withExtension: parts[1])
-        } else {
-            url = Bundle.main.url(forResource: name, withExtension: nil)
-        }
-        guard let url else { throw HostError.guestImageMissing(name) }
-        return url.path
-    }
 
     private func run(_ work: @escaping @Sendable () throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
