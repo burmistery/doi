@@ -206,6 +206,7 @@ static int qmp_command(int monitor_port, const char *command_json)
 }
 
 stead_qemu *stead_qemu_start(const char *kernel,
+                         const char *initramfs,
                          const char *disk,
                          const char *data_disk,
                          const char *console_path,
@@ -213,8 +214,8 @@ stead_qemu *stead_qemu_start(const char *kernel,
                          int cpus,
                          int docker_port)
 {
-    if (kernel == NULL || disk == NULL || data_disk == NULL) {
-        set_error("не переданы пути к ядру или дискам");
+    if (kernel == NULL || initramfs == NULL || disk == NULL || data_disk == NULL) {
+        set_error("не переданы пути к ядру, initramfs или дискам");
         return NULL;
     }
     if (!stead_qemu_is_available()) {
@@ -272,6 +273,8 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = memory_arg;
     args[argc++] = "-kernel";
     args[argc++] = kernel_arg;
+    args[argc++] = "-initrd";
+    args[argc++] = initramfs;
     args[argc++] = "-append";
     args[argc++] = "console=ttyAMA0 root=/dev/vda rw quiet";
     args[argc++] = "-drive";
@@ -295,10 +298,16 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = "-no-reboot";
     args[argc] = NULL;
 
-    // argv копируется в один блок: поток получает свои данные и не зависит
-    // от стека вызывающего.
+    // argv и сами строки копируются в один блок: поток получает свои данные и
+    // не зависит от стека вызывающего. Строки важны не меньше указателей:
+    // часть из них лежит в локальных буферах этой функции, и без копирования
+    // QEMU читал бы освобождённый стек.
     size_t argv_bytes = sizeof(char *) * (size_t)(argc + 1);
-    void *context = calloc(1, sizeof(int) + argv_bytes);
+    size_t strings_bytes = 0;
+    for (int index = 0; index < argc; index++) {
+        strings_bytes += strlen(args[index]) + 1;
+    }
+    void *context = calloc(1, sizeof(int) + argv_bytes + strings_bytes);
     if (context == NULL) {
         set_error("нет памяти под аргументы QEMU");
         free(instance);
@@ -307,8 +316,12 @@ stead_qemu *stead_qemu_start(const char *kernel,
 
     *(int *)context = argc;
     char **argv = (char **)((char **)context + 1);
+    char *cursor = (char *)argv + argv_bytes;
     for (int index = 0; index < argc; index++) {
-        argv[index] = (char *)args[index];
+        size_t length = strlen(args[index]) + 1;
+        memcpy(cursor, args[index], length);
+        argv[index] = cursor;
+        cursor += length;
     }
 
     if (pthread_create(&instance->thread, NULL, run_qemu, context) != 0) {

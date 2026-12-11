@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the guest image that ships inside the app.
 #
-# Output: dist/guest/rootfs.tar.zst (Alpine + dockerd + agent) and dist/guest/vmlinuz.
+# Output: dist/guest/rootfs.tar.zst (Alpine + dockerd + agent),
+#         dist/guest/vmlinuz и dist/guest/initramfs-virt.
 # Runs on Linux or macOS with Docker or Podman; does not need a Mac.
 set -euo pipefail
 
@@ -9,23 +10,39 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist/guest"
 ALPINE_VERSION="${ALPINE_VERSION:-3.25}"
 CLI="${CONTAINER_CLI:-docker}"
+# Гость — arm64 (iPhone). Контейнер обязан быть той же архитектуры: собранный
+# на x86 хосте rootfs несёт x86-бинарники, и ядро такого гостя не запускает
+# («Exec format error» на /sbin/init). На Linux-хосте нужен binfmt (qemu-user).
+GUEST_ARCH="${GUEST_ARCH:-arm64}"
 
 mkdir -p "$OUT"
 # Rootless podman maps container root to a subuid; a world-writable output
 # directory is the simplest way to let both steps write their artifacts.
 chmod 0777 "$OUT"
 
-if [ -f "$OUT/rootfs.tar.zst" ] && [ "${FORCE:-0}" != "1" ]; then
-    echo "==> rootfs уже собран, пропускаю (FORCE=1 чтобы пересобрать)"
+if [ -f "$OUT/rootfs.tar.zst" ] && [ -f "$OUT/vmlinuz" ] && [ -f "$OUT/initramfs-virt" ] \
+   && [ "${FORCE:-0}" != "1" ]; then
+    echo "==> rootfs и initramfs уже собраны, пропускаю (FORCE=1 чтобы пересобрать)"
 else
-echo "==> rootfs Alpine $ALPINE_VERSION с dockerd"
-"$CLI" run --rm --privileged \
+echo "==> rootfs Alpine $ALPINE_VERSION ($GUEST_ARCH) с dockerd"
+"$CLI" run --rm --privileged --arch "$GUEST_ARCH" \
     -v "$OUT:/out" \
     "alpine:$ALPINE_VERSION" \
     /bin/sh -euc '
-        apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs
+        apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs \
+            linux-virt mkinitfs
         rc-update add docker default
         rc-update add cgroups boot
+
+        # Ядро и initramfs. virtio_blk и ext4 в linux-virt — модули, поэтому
+        # без initramfs ядро не видит ни одного диска и падает «VFS: Unable to
+        # mount root fs». Образ с /lib/modules даёт mkinitfs собрать ровно тот
+        # initramfs, который нужен этому ядру.
+        KERNEL_RELEASE="$(ls /lib/modules | head -1)"
+        mkinitfs -k "$KERNEL_RELEASE"
+        cp /boot/vmlinuz-virt /out/vmlinuz
+        cp /boot/initramfs-virt /out/initramfs-virt
+        ls -la /out/vmlinuz /out/initramfs-virt
 
         # Гостевой агент: отдаёт Docker API по TCP в сети VM.
         # В slirp-сети этот порт не виден снаружи; наружу он попадает только
@@ -121,24 +138,6 @@ FSTAB
             -c . | zstd -19 -T0 > /out/rootfs.tar.zst
     '
 fi
-
-echo "==> ядро"
-# Берём ядро прямо из пакета: запускать ради копирования файла контейнер с apk
-# оказалось медленнее и хрупче, чем распаковать apk (это tar.gz).
-MIRROR="https://dl-cdn.alpinelinux.org/alpine/v$ALPINE_VERSION/main/aarch64"
-KERNEL_PKG="${KERNEL_PKG:-$(curl -fsSL "$MIRROR/" | grep -oE 'linux-virt-[0-9][^"]*\.apk' | sort -uV | tail -1)}"
-if [ -z "${KERNEL_PKG:-}" ]; then
-    echo "ОШИБКА: не удалось определить имя пакета linux-virt" >&2
-    exit 1
-fi
-echo "    пакет: $KERNEL_PKG"
-
-TMP="$(mktemp -d)"
-curl -fsSL -o "$TMP/linux.apk" "$MIRROR/$KERNEL_PKG"
-tar -xzf "$TMP/linux.apk" -C "$TMP" --wildcards 'boot/vmlinuz-virt'
-cp "$TMP/boot/vmlinuz-virt" "$OUT/vmlinuz"
-rm -rf "$TMP"
-
 
 echo "==> готово: $OUT"
 ls -la "$OUT"

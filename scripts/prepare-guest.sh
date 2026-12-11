@@ -15,7 +15,7 @@ OUT="$ROOT/App/Resources"
 DISK_SIZE="${DISK_SIZE:-2G}"
 DATA_SIZE="${DATA_SIZE:-64G}"
 
-if [ ! -f "$SRC/vmlinuz" ] || [ ! -f "$SRC/rootfs.tar.zst" ]; then
+if [ ! -f "$SRC/vmlinuz" ] || [ ! -f "$SRC/rootfs.tar.zst" ] || [ ! -f "$SRC/initramfs-virt" ]; then
     echo "==> гостевых артефактов нет, собираю"
     "$ROOT/guest/build.sh"
 fi
@@ -37,6 +37,20 @@ echo "==> распаковываю rootfs"
 zstd -dc "$SRC/rootfs.tar.zst" \
     | tar -x -C "$ROOTFS" --no-same-owner --no-same-permissions \
         --exclude=./dev --exclude=./proc --exclude=./sys
+
+# Точки монтирования в tar не попадают (исключены выше), а без них
+# initramfs не может смонтировать /proc, /sys и /dev на корень только для чтения.
+# Сам каталог rootfs распакован с правами 0555, поэтому сначала возвращаем запись.
+chmod u+w "$ROOTFS"
+mkdir -p "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys"
+
+# Гость — arm64. x86-rootfs на aarch64-ядре даёт «Exec format error» на
+# /sbin/init, поэтому архитектуру проверяем по ELF-заголовку (e_machine=183).
+machine="$(od -An -tu2 -j18 -N2 "$ROOTFS/bin/busybox" | tr -d ' ')"
+if [ "$machine" != "183" ]; then
+    echo "ОШИБКА: rootfs не aarch64 (e_machine=$machine); собери образ с GUEST_ARCH=arm64" >&2
+    exit 1
+fi
 
 echo "==> добавляю init-скрипты"
 # Скрипты лежат в репозитории, а не внутри контейнерной сборки: так их можно
@@ -78,6 +92,17 @@ python3 "$ROOT/scripts/pack-sparse.py" \
     "$DATA_IMG" "$OUT/data.img.zlib" "$OUT/data.img.map.json"
 
 cp "$SRC/vmlinuz" "$OUT/vmlinuz"
+
+echo "==> копирую initramfs"
+# Ядро linux-virt держит virtio_blk и ext4 модулями: без initramfs гость не
+# видит дисков вообще. Проверяем, что нужные модули действительно внутри.
+install -m 0644 "$SRC/initramfs-virt" "$OUT/initramfs-virt"
+# grep без -q: с pipefail ранний выход по -q закрывает трубу zcat (SIGPIPE)
+# и проверка падает на ровном месте.
+zcat "$OUT/initramfs-virt" | grep -ac 'virtio_blk' >/dev/null \
+    || { echo "ОШИБКА: в initramfs нет virtio_blk" >&2; exit 1; }
+zcat "$OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
+    || { echo "ОШИБКА: в initramfs нет ext4" >&2; exit 1; }
 
 echo "==> готово:"
 ls -lh "$OUT"

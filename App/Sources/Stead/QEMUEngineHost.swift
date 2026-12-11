@@ -58,9 +58,10 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             throw HostError.startFailed(String(cString: stead_qemu_last_error()))
         }
 
-        // Готовим среду: ядро из бандла, диск распакуется при первом запуске
-        // (один раз, дальше лежит готовым в Application Support).
+        // Готовим среду: ядро и initramfs из бандла, диск распакуется при
+        // первом запуске (один раз, дальше лежит готовым в Application Support).
         let kernel = try GuestImage.kernelURL().path
+        let initramfs = try GuestImage.initramfsURL().path
         let disk = try GuestImage.diskURL().path
         let dataDisk = try GuestImage.dataDiskURL().path
         let memory = Int32(budget.guestMemoryMB)
@@ -73,7 +74,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             guard stead_qemu_is_available() == 1 else { throw HostError.engineMissing }
 
             let console = Self.consoleLogURL?.path ?? "/dev/null"
-            guard let started = stead_qemu_start(kernel, disk, dataDisk, console, memory, 2, port) else {
+            guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, 2, port) else {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
             if stead_qemu_wait_ready(started, 90_000) != 0 {

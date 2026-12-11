@@ -12,14 +12,17 @@ typedef struct stead_qemu stead_qemu;
 
 /// Starts the guest and returns immediately.
 ///
-/// `kernel` is the guest `vmlinuz`, `disk` holds the root filesystem,
-/// `data_disk` is mounted at /var/lib/docker by the guest and holds images and
-/// containers, `docker_port` is the loopback port for the Docker API.
+/// `kernel` is the guest `vmlinuz`, `initramfs` is the initramfs that carries
+/// the virtio_blk/ext4 modules (linux-virt keeps them as modules), `disk`
+/// holds the root filesystem, `data_disk` is mounted at /var/lib/docker by
+/// the guest and holds images and containers, `docker_port` is the loopback
+/// port for the Docker API.
 /// Returns NULL on failure; call `stead_qemu_last_error` for the reason.
 /// Sets the directory that holds the engine dylibs (the app bundle).
 void stead_qemu_set_library_dir(const char *directory);
 
 stead_qemu *stead_qemu_start(const char *kernel,
+                         const char *initramfs,
                          const char *disk,
                          const char *data_disk,
                          const char *console_path,

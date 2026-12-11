@@ -17,6 +17,7 @@ DerivedData/
 
 # Гостевые артефакты (собираются scripts/prepare-guest.sh)
 App/Resources/vmlinuz
+App/Resources/initramfs-virt
 App/Resources/guest.img.zlib
 App/Resources/guest.img
 App/Resources/data.img.zlib

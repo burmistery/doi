@@ -38,10 +38,20 @@ enum GuestImage {
     static let dataStreamAsset = "data.img.zlib"
     static let dataMapAsset = "data.img.map.json"
     static let kernelAsset = "vmlinuz"
+    static let initramfsAsset = "initramfs-virt"
 
     static func kernelURL() throws -> URL {
         guard let url = Bundle.main.url(forResource: kernelAsset, withExtension: nil) else {
             throw PrepareError.missingAsset(kernelAsset)
+        }
+        return url
+    }
+
+    /// Initramfs с модулями virtio_blk и ext4: ядро linux-virt держит их
+    /// снаружи, и без initramfs гость не видит ни одного диска.
+    static func initramfsURL() throws -> URL {
+        guard let url = Bundle.main.url(forResource: initramfsAsset, withExtension: nil) else {
+            throw PrepareError.missingAsset(initramfsAsset)
         }
         return url
     }

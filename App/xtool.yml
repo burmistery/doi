@@ -9,6 +9,7 @@ skipLSP: true
 # Их готовит scripts/prepare-guest.sh, в git они не попадают.
 resources:
 - Resources/vmlinuz
+- Resources/initramfs-virt
 - Resources/guest.img.zlib
 - Resources/data.img.zlib
 - Resources/data.img.map.json
