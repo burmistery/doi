@@ -34,7 +34,8 @@ jobs:
         continue-on-error: true   # движок ещё не встроен, шаг документирует пайплайн
 
       - name: Импортировать сертификат
-        if: ${{ secrets.SIGNING_CERT_P12 != '' }}
+        # secrets нельзя использовать в if: — только через env.
+        if: env.CERT != ''
         env:
           CERT: ${{ secrets.SIGNING_CERT_P12 }}
           CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
