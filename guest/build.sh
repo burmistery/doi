@@ -110,6 +110,9 @@ tmpfs /var/log tmpfs mode=0755,nosuid,nodev 0 0
 FSTAB
         # dhcpcd пишет resolv.conf при каждом старте; на ro-корне это
         # возможно только через симлинк в /run.
+        # docker и podman держат /etc/resolv.conf смонтированным внутрь
+        # контейнера: без umount замена файла на симлинк падает «Resource busy».
+        umount /etc/resolv.conf 2>/dev/null || true
         rm -f /etc/resolv.conf
         ln -s /run/resolv.conf /etc/resolv.conf
         mkdir -p /var/lib/containerd

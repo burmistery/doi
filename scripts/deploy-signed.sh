@@ -32,10 +32,10 @@ echo "==> подпись (рекурсивно, вместе с dylib)"
 "$RC" sign --pem-file "$IDENTITY" -e "$ENTITLEMENTS" "$BUNDLE_DIR" >/dev/null
 
 echo "==> упаковка ipa"
-rm -rf /tmp/doi-pkg && mkdir -p /tmp/doi-pkg/Payload
-cp -R "$BUNDLE_DIR" /tmp/doi-pkg/Payload/
+rm -rf /tmp/stead-pkg && mkdir -p /tmp/stead-pkg/Payload
+cp -R "$BUNDLE_DIR" /tmp/stead-pkg/Payload/
 mkdir -p "$ROOT/dist"
-(cd /tmp/doi-pkg && zip -qry "$ROOT/dist/Stead.ipa" Payload)
+(cd /tmp/stead-pkg && zip -qry "$ROOT/dist/Stead.ipa" Payload)
 
 echo "==> установка"
 "$XTOOL" install --usb "$ROOT/dist/Stead.ipa" 2>&1 | tail -1

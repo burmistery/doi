@@ -1,6 +1,6 @@
 name: Stead
 options:
-  bundleIdPrefix: dev.doi
+  bundleIdPrefix: dev.stead
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
@@ -18,7 +18,7 @@ targets:
       - App/Sources/QEMUShim
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.doi.qemushim
+        PRODUCT_BUNDLE_IDENTIFIER: dev.stead.qemushim
         DEFINES_MODULE: YES
         SWIFT_INSTALL_OBJC_HEADER: NO
 

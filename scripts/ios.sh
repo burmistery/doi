@@ -31,7 +31,7 @@ PMD3="${PMD3:-$HOME/.local/pymd3/bin/pymobiledevice3}"
 TRANSPORT="${IOS_TRANSPORT:-all}"
 CONFIG="${IOS_CONFIG:-debug}"
 BUNDLE_FALLBACK="dev.stead.app"
-APP_NAME="SteadApp"
+APP_NAME="Stead"
 
 if [ -d "$HOME/.local/swift/usr/bin" ]; then
     export PATH="$HOME/.local/swift/usr/bin:$PATH"
@@ -271,7 +271,9 @@ cmd_build() {
     info "xtool dev build ($CONFIG)"
     cd "$APP"
     run "$XTOOL" dev build -c "$CONFIG" "$@"
-    info "готово: $APP/xtool/SteadApp.app"
+    local app
+    app="$(ls -d "$APP"/xtool/*.app 2>/dev/null | head -1)"
+    info "готово: ${app:-$APP/xtool/}"
 }
 
 cmd_ipa() {
