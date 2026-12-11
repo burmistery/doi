@@ -15,6 +15,9 @@ import DoICore
 final class AppModel {
     var engineState: EngineState = .stopped
     var catalog: Catalog = Catalog(services: [])
+    /// Состояние подготовки гостевой среды (распаковка образа).
+    var guestStatus: String = "не подготовлена"
+    var isPreparingGuest = false
     var loadError: String?
     var budget: SectionBudget
     var device: DeviceProfile
@@ -52,6 +55,31 @@ final class AppModel {
             engineState = .failed
             loadError = "\(error)"
         }
+    }
+
+    /// Разворачивает гостевой образ в Application Support и сообщает,
+    /// сколько это заняло. Полезно и без движка: проверяет, что артефакты
+    /// в бандле целы и что распаковка укладывается во время и место.
+    func prepareGuest() async {
+        guard !isPreparingGuest else { return }
+        isPreparingGuest = true
+        guestStatus = "подготовка…"
+        let started = Date()
+        do {
+            let kernel = try GuestImage.kernelURL()
+            let disk = try GuestImage.diskURL()
+            let size = (try? FileManager.default.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)??.int64Value ?? 0
+            let seconds = Date().timeIntervalSince(started)
+            guestStatus = String(
+                format: "готова за %.1f с, %.0f МБ, ядро %@",
+                seconds,
+                Double(size) / 1_000_000,
+                kernel.lastPathComponent
+            )
+        } catch {
+            guestStatus = "\(error)"
+        }
+        isPreparingGuest = false
     }
 
     func stop() async {

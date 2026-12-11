@@ -32,6 +32,14 @@ struct CatalogView: View {
                 }
             }
 
+            Section("Гостевая среда") {
+                LabeledContent("Состояние", value: model.guestStatus)
+                Button(model.isPreparingGuest ? "Подготовка…" : "Подготовить среду") {
+                    Task { await model.prepareGuest() }
+                }
+                .disabled(model.isPreparingGuest)
+            }
+
             Section("Среда") {
                 LabeledContent("Память для сервисов", value: "\(model.budget.availableForContainersMB) МБ")
                 LabeledContent("Режим", value: model.device.isSupported ? "интерпретатор" : "устройство не поддерживается")
