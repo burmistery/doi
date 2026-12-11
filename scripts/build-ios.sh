@@ -14,6 +14,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 XTOOL="${XTOOL:-$HOME/.local/bin/xtool}"
 
+# xtool ищет swiftc в PATH; локальный тулчейн не всегда там.
+if [ -d "$HOME/.local/swift/usr/bin" ]; then
+    export PATH="$HOME/.local/swift/usr/bin:$PATH"
+fi
+
 if [ ! -x "$XTOOL" ]; then
     cat >&2 <<'MSG'
 xtool не найден. Установка:
