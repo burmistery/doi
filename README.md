@@ -1,5 +1,7 @@
 # DoI — контейнеры на iPhone
 
+[![CI](https://github.com/burmistery/doi/actions/workflows/ci.yml/badge.svg)](https://github.com/burmistery/doi/actions/workflows/ci.yml)
+
 Портативный сервер в кармане: приложение для iOS, которое запускает Docker-контейнеры
 внутри себя, без внешнего хоста и без sideload. Гостевая Linux-среда исполняется
 интерпретатором QEMU — это единственный путь, проходящий в App Store (правило 2.5.2
