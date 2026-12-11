@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "DoICore", targets: ["DoICore"])
     ],
     targets: [
+        // Правила и модели: только Foundation, собирается и тестируется где угодно.
         .target(
             name: "DoICore",
             resources: [.copy("Resources/catalog.yaml")]

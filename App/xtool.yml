@@ -1,0 +1,8 @@
+# Конфигурация xtool: сборка iOS-приложения из SwiftPM на Linux или macOS.
+#
+# Только ключи, которые xtool документирует: version, bundleID, resources.
+# Info.plist xtool формирует сам; строку NSLocalNetworkUsageDescription и
+# entitlement увеличенного лимита памяти нужно будет добавить, когда xtool
+# начнёт собирать проект стабильно (см. docs/build.md, раздел «xtool»).
+version: 1
+bundleID: dev.doi.app
