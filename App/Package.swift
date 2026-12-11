@@ -1,15 +1,15 @@
 // swift-tools-version: 6.0
 //
 // Манифест приложения в том виде, который ждёт xtool: библиотечный продукт
-// с точкой входа `@main struct DoIApp: App`. xtool собирает из него .app.
+// с точкой входа `@main struct SteadApp: App`. xtool собирает из него .app.
 // XcodeGen/xcodebuild тот же код собирает как application-таргет.
 import PackageDescription
 
 let package = Package(
-    name: "DoIApp",
+    name: "Stead",
     platforms: [.iOS(.v18)],
     products: [
-        .library(name: "DoIApp", targets: ["DoIApp"])
+        .library(name: "Stead", targets: ["Stead"])
     ],
     dependencies: [
         .package(path: "..")
@@ -27,13 +27,13 @@ let package = Package(
             path: "Sources/CZlib"
         ),
         .target(
-            name: "DoIApp",
+            name: "Stead",
             dependencies: [
                 "QEMUShim",
                 "CZlib",
-                .product(name: "DoICore", package: "DoI")
+                .product(name: "SteadCore", package: "DoI")
             ],
-            path: "Sources/DoIApp"
+            path: "Sources/Stead"
         )
     ]
 )

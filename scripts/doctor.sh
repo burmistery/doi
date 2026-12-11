@@ -7,7 +7,7 @@ ok()   { printf '  ✓ %s\n' "$1"; }
 warn() { printf '  ! %s\n' "$1"; }
 bad()  { printf '  ✗ %s\n' "$1"; }
 
-echo "DoI — проверка окружения"
+echo "Stead — проверка окружения"
 
 if [ "$(uname -s)" != "Darwin" ]; then
     bad "это не macOS ($(uname -s)); собирать iOS-приложение здесь нельзя"
@@ -57,4 +57,4 @@ if [ -n "${FREE_GB:-}" ]; then
 fi
 
 echo
-echo "Дальше: xcodegen generate && open DoI.xcodeproj"
+echo "Дальше: xcodegen generate && open Stead.xcodeproj"

@@ -1,11 +1,11 @@
 import Foundation
-import DoICore
+import SteadCore
 import QEMUShim
 
 /// Мост к настоящему движку: поднимает QEMU с гостевым образом из бандла
 /// и разговаривает с `dockerd` через loopback-порт, который пробрасывает QEMU.
 ///
-/// Пока в сборке нет QEMU, `doi_qemu_is_available()` возвращает 0 и запуск
+/// Пока в сборке нет QEMU, `stead_qemu_is_available()` возвращает 0 и запуск
 /// честно падает с объяснением — приложение при этом собирается и работает.
 ///
 /// Все вызовы в C блокирующие (ожидание `dockerd` длится десятки секунд),
@@ -36,12 +36,27 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     private let lock = NSLock()
     private var instance: OpaquePointer?
     private var client: DockerClient?
-    private let queue = DispatchQueue(label: "dev.doi.engine", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "dev.stead.engine", qos: .userInitiated)
+
+    /// Каталог с dylib'ами движка — сам бандл приложения.
+    private static var libraryDirectory: String {
+        Bundle.main.bundlePath
+    }
+
+    /// Файл, куда QEMU пишет консоль гостя: по нему видно, дошла ли загрузка
+    /// до ядра и что именно случилось.
+    static var consoleLogURL: URL? {
+        GuestImage.guestDirectory()?.appendingPathComponent("console.log")
+    }
 
     func start(budget: SectionBudget) async throws {
-        // Сначала проверяем движок: распаковывать 4 ГБ образа ради сообщения
+        stead_qemu_set_library_dir(Self.libraryDirectory)
+
+        // Сначала проверяем движок: распаковывать образ среды ради сообщения
         // «движок не вкомпилирован» бессмысленно.
-        guard doi_qemu_is_available() == 1 else { throw HostError.engineMissing }
+        guard stead_qemu_is_available() == 1 else {
+            throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+        }
 
         // Готовим среду: ядро из бандла, диск распакуется при первом запуске
         // (один раз, дальше лежит готовым в Application Support).
@@ -55,14 +70,15 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard instance == nil else { return }
-            guard doi_qemu_is_available() == 1 else { throw HostError.engineMissing }
+            guard stead_qemu_is_available() == 1 else { throw HostError.engineMissing }
 
-            guard let started = doi_qemu_start(kernel, disk, dataDisk, memory, 2, port) else {
-                throw HostError.startFailed(String(cString: doi_qemu_last_error()))
+            let console = Self.consoleLogURL?.path ?? "/dev/null"
+            guard let started = stead_qemu_start(kernel, disk, dataDisk, console, memory, 2, port) else {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
-            if doi_qemu_wait_ready(started, 90_000) != 0 {
-                let message = String(cString: doi_qemu_last_error())
-                doi_qemu_stop(started)
+            if stead_qemu_wait_ready(started, 90_000) != 0 {
+                let message = String(cString: stead_qemu_last_error())
+                stead_qemu_stop(started)
                 throw HostError.notReady(message)
             }
             instance = started
@@ -75,7 +91,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             if let instance {
-                doi_qemu_stop(instance)
+                stead_qemu_stop(instance)
             }
             instance = nil
             client = nil
@@ -106,8 +122,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard let instance else { throw HostError.engineMissing }
-            if doi_qemu_add_hostfwd(instance, rule) != 0 {
-                throw HostError.startFailed(String(cString: doi_qemu_last_error()))
+            if stead_qemu_add_hostfwd(instance, rule) != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
         }
     }
@@ -118,8 +134,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard let instance else { throw HostError.engineMissing }
-            if doi_qemu_savevm(instance) != 0 {
-                throw HostError.startFailed(String(cString: doi_qemu_last_error()))
+            if stead_qemu_savevm(instance) != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
         }
     }

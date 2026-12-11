@@ -30,28 +30,28 @@ echo "==> rootfs Alpine $ALPINE_VERSION с dockerd"
         # Гостевой агент: отдаёт Docker API по TCP в сети VM.
         # В slirp-сети этот порт не виден снаружи; наружу он попадает только
         # через hostfwd, который добавляет приложение.
-        cat > /usr/local/bin/doi-agent <<"AGENT"
+        cat > /usr/local/bin/stead-agent <<"AGENT"
 #!/bin/sh
 exec socat TCP-LISTEN:2375,fork,reuseaddr,bind=0.0.0.0 UNIX-CONNECT:/var/run/docker.sock
 AGENT
-        chmod +x /usr/local/bin/doi-agent
+        chmod +x /usr/local/bin/stead-agent
 
         # Автозапуск агента вместе с системой.
-        cat > /etc/init.d/doi-agent <<"INIT"
+        cat > /etc/init.d/stead-agent <<"INIT"
 #!/sbin/openrc-run
-name="doi-agent"
-command="/usr/local/bin/doi-agent"
+name="stead-agent"
+command="/usr/local/bin/stead-agent"
 command_background=true
-pidfile="/run/doi-agent.pid"
+pidfile="/run/stead-agent.pid"
 depend() { need docker; }
 INIT
-        chmod +x /etc/init.d/doi-agent
-        rc-update add doi-agent default
+        chmod +x /etc/init.d/stead-agent
+        rc-update add stead-agent default
 
         # Диск данных: /dev/vdb монтируется в /var/lib/docker до старта докера.
         # Образы и контейнеры живут здесь, а не в корневой ФС, поэтому
         # корневой образ остаётся маленьким и хорошо сжимается.
-        cat > /etc/init.d/doi-data <<"INIT"
+        cat > /etc/init.d/stead-data <<"INIT"
 #!/sbin/openrc-run
 description="Docker data disk"
 depend() { need localmount; before docker; }
@@ -79,16 +79,16 @@ stop() {
     return 0
 }
 INIT
-        chmod +x /etc/init.d/doi-data
-        rc-update add doi-data default
+        chmod +x /etc/init.d/stead-data
+        rc-update add stead-data default
 
         # Целостность: после старта служб корневая ФС переводится в режим
         # только для чтения, а всё изменяемое уезжает в tmpfs. Образы и данные
         # Docker и так на отдельном диске, поэтому писать в систему незачем.
-        cat > /etc/init.d/doi-lockdown <<"INIT"
+        cat > /etc/init.d/stead-lockdown <<"INIT"
 #!/sbin/openrc-run
 description="Lock the root filesystem"
-depend() { after docker doi-data doi-agent networking; }
+depend() { after docker stead-data stead-agent networking; }
 
 start() {
     mountpoint -q /var/log || mount -t tmpfs -o size=16m tmpfs /var/log
@@ -98,8 +98,8 @@ start() {
     eend 0
 }
 INIT
-        chmod +x /etc/init.d/doi-lockdown
-        rc-update add doi-lockdown default
+        chmod +x /etc/init.d/stead-lockdown
+        rc-update add stead-lockdown default
 
         # Корень монтируется только для чтения: система не меняется во время
         # работы, образ можно проверять по digest и подменять целиком.

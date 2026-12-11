@@ -2,7 +2,7 @@
 description="Lock the root filesystem"
 
 depend() {
-    after docker doi-data doi-agent networking
+    after docker stead-data stead-agent networking
 }
 
 start() {

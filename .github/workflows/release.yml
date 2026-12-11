@@ -56,11 +56,11 @@ jobs:
 
       - name: Архив
         run: |
-          xcodebuild -project DoI.xcodeproj \
-            -scheme DoI \
+          xcodebuild -project Stead.xcodeproj \
+            -scheme Stead \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath build/DoI.xcarchive \
+            -archivePath build/Stead.xcarchive \
             CODE_SIGN_STYLE=Automatic \
             archive
 
@@ -68,13 +68,13 @@ jobs:
         run: |
           cp scripts/exportOptions.plist build/exportOptions.plist
           xcodebuild -exportArchive \
-            -archivePath build/DoI.xcarchive \
+            -archivePath build/Stead.xcarchive \
             -exportPath build/ipa \
             -exportOptionsPlist build/exportOptions.plist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DoI-ipa
+          name: Stead-ipa
           path: build/ipa/*.ipa
           if-no-files-found: warn
 
@@ -89,6 +89,6 @@ jobs:
           echo "$PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8
           xcrun altool --upload-app \
             --type ios \
-            --file build/ipa/DoI.ipa \
+            --file build/ipa/Stead.ipa \
             --apiKey "$KEY_ID" \
             --apiIssuer "$ISSUER"

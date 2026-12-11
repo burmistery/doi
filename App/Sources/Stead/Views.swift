@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
-// Copyright (C) 2026 DoI contributors
+// Copyright (C) 2026 Stead contributors
 
 import SwiftUI
-import DoICore
+import SteadCore
 
 struct CatalogView: View {
     @Environment(AppModel.self) private var model
@@ -32,20 +32,16 @@ struct CatalogView: View {
                 }
             }
 
-            Section("Гостевая среда") {
-                LabeledContent("Состояние", value: model.guestStatus)
-                Button(model.isPreparingGuest ? "Подготовка…" : "Подготовить среду") {
-                    Task { await model.prepareGuest() }
+            Section("Запуск") {
+                ForEach(Array(model.launchLog.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.footnote.monospaced())
+                        .textSelection(.enabled)
                 }
-                .disabled(model.isPreparingGuest)
-            }
-
-            Section("Среда") {
-                LabeledContent("Память для сервисов", value: "\(model.budget.availableForContainersMB) МБ")
-                LabeledContent("Режим", value: model.device.isSupported ? "интерпретатор" : "устройство не поддерживается")
+                Button("Повторить") { Task { await model.restart() } }
+                    .disabled(model.isPreparingGuest)
             }
         }
-        .task { await model.prepareGuestIfNeeded() }
     }
 
     private func row(for service: CatalogService) -> some View {

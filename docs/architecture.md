@@ -4,9 +4,9 @@
 
 ```
 ┌──────────────────────────────────────────────┐
-│ SwiftUI: каталог, сервис, ресурсы, терминал   │  Sources/DoIApp
+│ SwiftUI: каталог, сервис, ресурсы, терминал   │  Sources/SteadApp
 ├──────────────────────────────────────────────┤
-│ DoICore: compose, docker, бюджет, снапшоты    │  Sources/DoICore
+│ SteadCore: compose, docker, бюджет, снапшоты    │  Sources/SteadCore
 ├──────────────────────────────────────────────┤
 │ EngineHosting (QEMUEngineHost → QEMU xcframework)
 ├──────────────────────────────────────────────┤
@@ -39,10 +39,10 @@ docker-сущности. Приложение не изобретает форм
 
 | Файл | Роль |
 |---|---|
-| `Sources/DoICore/Compose/` | модель, загрузчик, подстановка переменных, порты |
-| `Sources/DoICore/Docker/` | модели API, клиент, демультиплексор логов |
-| `Sources/DoICore/Engine/` | состояние движка, политика снапшотов, бюджет памяти |
-| `Sources/DoICore/Catalog/` | каталог сервисов и его проверка |
-| `Sources/DoIApp/` | экраны и `EngineHosting` |
+| `Sources/SteadCore/Compose/` | модель, загрузчик, подстановка переменных, порты |
+| `Sources/SteadCore/Docker/` | модели API, клиент, демультиплексор логов |
+| `Sources/SteadCore/Engine/` | состояние движка, политика снапшотов, бюджет памяти |
+| `Sources/SteadCore/Catalog/` | каталог сервисов и его проверка |
+| `Sources/SteadApp/` | экраны и `EngineHosting` |
 | `guest/build.sh` | сборка гостевого образа |
 | `scripts/fetch-frameworks.sh` | сборка QEMU для iOS (macOS) |

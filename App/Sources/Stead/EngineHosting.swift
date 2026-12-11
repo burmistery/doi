@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
-// Copyright (C) 2026 DoI contributors
+// Copyright (C) 2026 Stead contributors
 
 import Foundation
-import DoICore
+import SteadCore
 
 /// The seam between the UI and the virtual machine.
 ///

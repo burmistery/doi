@@ -26,8 +26,8 @@ jobs:
         run: xcodegen generate
       - name: Собрать приложение
         run: |
-          xcodebuild -project DoI.xcodeproj \
-            -scheme DoI \
+          xcodebuild -project Stead.xcodeproj \
+            -scheme Stead \
             -destination 'generic/platform=iOS Simulator' \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \

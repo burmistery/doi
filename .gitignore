@@ -24,3 +24,8 @@ App/Resources/data.img.map.json
 
 # артефакты сборки приложения (xtool кладёт .app сюда)
 App/xtool/
+
+# Движок: dylib'ы QEMU из sysroot UTM и rom-файлы (готовит scripts/fetch-engine.sh)
+App/Frameworks/
+App/Resources/bios/
+dist/

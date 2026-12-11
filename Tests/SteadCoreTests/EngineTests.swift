@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
-// Copyright (C) 2026 DoI contributors
+// Copyright (C) 2026 Stead contributors
 
 import XCTest
-@testable import DoICore
+@testable import SteadCore
 
 final class EngineStateTests: XCTestCase {
     func testColdBootPath() throws {

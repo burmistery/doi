@@ -30,8 +30,8 @@ XTOOL="${XTOOL:-$HOME/.local/bin/xtool}"
 PMD3="${PMD3:-$HOME/.local/pymd3/bin/pymobiledevice3}"
 TRANSPORT="${IOS_TRANSPORT:-all}"
 CONFIG="${IOS_CONFIG:-debug}"
-BUNDLE_FALLBACK="dev.doi.app"
-APP_NAME="DoIApp"
+BUNDLE_FALLBACK="dev.stead.app"
+APP_NAME="SteadApp"
 
 if [ -d "$HOME/.local/swift/usr/bin" ]; then
     export PATH="$HOME/.local/swift/usr/bin:$PATH"
@@ -66,7 +66,7 @@ bundle_id() {
     printf '%s' "${id:-$BUNDLE_FALLBACK}"
 }
 
-# xtool ставит приложение с префиксом команды: XTL-<TEAM>.dev.doi.app.
+# xtool ставит приложение с префиксом команды: XTL-<TEAM>.dev.stead.app.
 # Поэтому «bundle id для устройства» — не то, что написано в xtool.yml.
 installed_bundle_id() {
     local base
@@ -179,7 +179,7 @@ resolve_lldb() {
 
 cmd_doctor() {
     local ok=0
-    printf 'DoI — окружение для сборки и установки на iPhone\n'
+    printf 'Stead — окружение для сборки и установки на iPhone\n'
 
     if [ -x "$XTOOL" ]; then
         printf '  ✓ xtool %s\n' "$("$XTOOL" --version 2>/dev/null | awk '{print $2}')"
@@ -271,7 +271,7 @@ cmd_build() {
     info "xtool dev build ($CONFIG)"
     cd "$APP"
     run "$XTOOL" dev build -c "$CONFIG" "$@"
-    info "готово: $APP/xtool/DoIApp.app"
+    info "готово: $APP/xtool/SteadApp.app"
 }
 
 cmd_ipa() {

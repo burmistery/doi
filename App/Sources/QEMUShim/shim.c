@@ -1,19 +1,20 @@
 // Шов между приложением и QEMU.
 //
-// Две сборки этого файла:
-//   DOI_WITH_QEMU определён  — линкуется с QEMU (libqemu-system-aarch64),
-//                              собирается на macOS из UTM/QEMU.
-//   DOI_WITH_QEMU не определён — заглушка: приложение собирается и работает,
-//                              но движок честно сообщает, что его нет.
+// QEMU не линкуется в бинарник: iOS-сборка UTM кладёт движок в
+// libqemu-aarch64-softmmu.dylib, поэтому загружаем его через dlopen из
+// каталога приложения и вызываем qemu_init/qemu_main_loop. Это тот же путь,
+// которым идёт сам UTM, и он не требует собирать QEMU под наш линковщик.
 //
-// Реализация с QEMU не проверена на устройстве: она компилируется только в
-// сборке с движком. Аргументы командной строки сверять с той версией QEMU,
-// которая попадёт в xcframework (docs/qemu.md).
+// Библиотеки обязаны лежать рядом с исполняемым файлом: пути внутри dylib
+// переписаны на @loader_path (scripts/patch-dylibs.py).
 
 #include "QEMUShim.h"
 
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,62 +24,144 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DOI_ERROR_MAX 512
+#define STEAD_ERROR_MAX 512
+#define STEAD_QEMU_LIBRARY "libqemu-aarch64-softmmu.dylib"
 
-static char g_last_error[DOI_ERROR_MAX];
+static char g_last_error[STEAD_ERROR_MAX];
+static char g_library_dir[PATH_MAX];
+static char g_log_path[PATH_MAX];
+static void *g_handle;
+
+typedef void (*qemu_init_fn)(int argc, char **argv);
+typedef int (*qemu_main_loop_fn)(void);
 
 static void set_error(const char *message)
 {
     snprintf(g_last_error, sizeof(g_last_error), "%s", message);
 }
 
-const char *doi_qemu_last_error(void)
+const char *stead_qemu_last_error(void)
 {
     return g_last_error;
 }
 
-#ifdef DOI_WITH_QEMU
+void stead_qemu_set_library_dir(const char *directory)
+{
+    if (directory == NULL) {
+        g_library_dir[0] = '\0';
+        return;
+    }
+    snprintf(g_library_dir, sizeof(g_library_dir), "%s", directory);
+}
 
-extern int qemu_main(int argc, char **argv);
+/// Загружает движок один раз. Возвращает NULL и пишет причину в g_last_error.
+static void *load_engine(void)
+{
+    if (g_handle != NULL) {
+        return g_handle;
+    }
+    if (g_library_dir[0] == '\0') {
+        set_error("не задан каталог с библиотеками движка");
+        return NULL;
+    }
 
-struct doi_qemu {
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s", g_library_dir, STEAD_QEMU_LIBRARY);
+
+    // RTLD_GLOBAL: glib и pixman из состава движка должны видеть друг друга.
+    g_handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+    if (g_handle == NULL) {
+        const char *reason = dlerror();
+        char message[STEAD_ERROR_MAX];
+        snprintf(message, sizeof(message), "не удалось загрузить движок: %s",
+                 reason != NULL ? reason : "неизвестная ошибка dlopen");
+        set_error(message);
+        return NULL;
+    }
+    return g_handle;
+}
+
+int stead_qemu_is_available(void)
+{
+    void *handle = load_engine();
+    if (handle == NULL) {
+        return 0;
+    }
+    return dlsym(handle, "qemu_init") != NULL && dlsym(handle, "qemu_main_loop") != NULL;
+}
+
+struct stead_qemu {
     pthread_t thread;
-    char *monitor_path;
+    char log_path[PATH_MAX];
     int docker_port;
+    int monitor_port;
     int started;
 };
 
-static char *dup_string(const char *value)
+/// Каталог для файлов, которые движку нужно писать: сокет QMP и его stderr.
+/// Бандл приложения доступен только на чтение, поэтому всё уходит туда же,
+/// где лежит консоль гостя (Application Support/Guest).
+static void work_directory_for(const char *console_path, char *out, size_t size)
 {
-    size_t length = strlen(value) + 1;
-    char *copy = malloc(length);
-    if (copy != NULL) {
-        memcpy(copy, value, length);
+    snprintf(out, size, "%s", console_path != NULL ? console_path : ".");
+    char *slash = strrchr(out, '/');
+    if (slash != NULL) {
+        *slash = '\0';
+    } else {
+        snprintf(out, size, ".");
     }
-    return copy;
 }
 
 static void *run_qemu(void *context)
 {
     int argc = *(int *)context;
     char **argv = (char **)((char **)context + 1);
-    qemu_main(argc, argv);
+
+    void *handle = load_engine();
+    if (handle == NULL) {
+        return NULL;
+    }
+    qemu_init_fn qemu_init = (qemu_init_fn)dlsym(handle, "qemu_init");
+    qemu_main_loop_fn qemu_main_loop = (qemu_main_loop_fn)dlsym(handle, "qemu_main_loop");
+    if (qemu_init == NULL || qemu_main_loop == NULL) {
+        set_error("в движке нет qemu_init/qemu_main_loop");
+        return NULL;
+    }
+
+    // QEMU печатает причины отказа в stderr, а при фатальной ошибке вызывает
+    // exit() — процесс исчезает без крэш-лога. Поэтому stdout/stderr уводим
+    // в файл рядом с консолью гостя.
+    if (g_log_path[0] != '\0') {
+        int fd = open(g_log_path, O_CREAT | O_WRONLY | O_APPEND, 0644);
+        if (fd >= 0) {
+            dup2(fd, STDOUT_FILENO);
+            dup2(fd, STDERR_FILENO);
+            close(fd);
+        }
+    }
+
+    qemu_init(argc, argv);
+    qemu_main_loop();
     return NULL;
 }
 
 /// Отправляет одну команду в QMP-монитор и проверяет ответ на "error".
-static int qmp_command(const char *monitor_path, const char *command_json)
+///
+/// Монитор — TCP на loopback: unix-сокет не годится, у песочницы iOS путь
+/// длиннее 104 байт, а это жёсткий предел sockaddr_un.
+static int qmp_command(int monitor_port, const char *command_json)
 {
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        set_error("не удалось создать unix-сокет для QMP");
+        set_error("не удалось создать сокет для QMP");
         return -1;
     }
 
-    struct sockaddr_un address;
+    struct sockaddr_in address;
     memset(&address, 0, sizeof(address));
-    address.sun_family = AF_UNIX;
-    strncpy(address.sun_path, monitor_path, sizeof(address.sun_path) - 1);
+    address.sin_family = AF_INET;
+    address.sin_port = htons((uint16_t)monitor_port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
         close(fd);
@@ -122,87 +205,102 @@ static int qmp_command(const char *monitor_path, const char *command_json)
     return 0;
 }
 
-doi_qemu *doi_qemu_start(const char *kernel,
+stead_qemu *stead_qemu_start(const char *kernel,
                          const char *disk,
                          const char *data_disk,
+                         const char *console_path,
                          int memory_mb,
                          int cpus,
                          int docker_port)
 {
     if (kernel == NULL || disk == NULL || data_disk == NULL) {
-        set_error("не заданы ядро или диск");
+        set_error("не переданы пути к ядру или дискам");
         return NULL;
     }
-    if (memory_mb < 512 || cpus < 1) {
-        set_error("некорректные ресурсы среды");
+    if (!stead_qemu_is_available()) {
         return NULL;
     }
 
-    doi_qemu *instance = calloc(1, sizeof(doi_qemu));
+    stead_qemu *instance = calloc(1, sizeof(stead_qemu));
     if (instance == NULL) {
-        set_error("нет памяти под структуру движка");
+        set_error("нет памяти под состояние движка");
         return NULL;
     }
     instance->docker_port = docker_port;
+    char work_dir[PATH_MAX];
+    work_directory_for(console_path, work_dir, sizeof(work_dir));
+    snprintf(instance->log_path, sizeof(instance->log_path), "%s/qemu.log", work_dir);
+    snprintf(g_log_path, sizeof(g_log_path), "%s", instance->log_path);
+    instance->monitor_port = docker_port + 1;
 
-    char monitor_path[256];
-    snprintf(monitor_path, sizeof(monitor_path),
-             "/tmp/doi-qmp-%d.sock", (int)getpid());
-    instance->monitor_path = dup_string(monitor_path);
+    char root_arg[PATH_MAX + 64];
+    char data_arg[PATH_MAX + 64];
+    char kernel_arg[PATH_MAX + 16];
+    char monitor_arg[PATH_MAX + 32];
+    char netdev_arg[256];
+    char serial_arg[PATH_MAX + 32];
+    char memory_arg[32];
+    char smp_arg[32];
 
-    char memory[32];
-    char smp[16];
-    char monitor_arg[320];
-    char netdev[256];
-    char append[128];
-    char root_drive[512];
-    char data_drive[512];
-
-    snprintf(memory, sizeof(memory), "%d", memory_mb);
-    snprintf(smp, sizeof(smp), "%d", cpus);
-    snprintf(monitor_arg, sizeof(monitor_arg), "unix:%s,server,nowait", monitor_path);
-    snprintf(netdev, sizeof(netdev),
+    snprintf(root_arg, sizeof(root_arg),
+             "file=%s,if=virtio,format=raw,cache=writeback,id=root", disk);
+    // Диск данных не входит во внутренние снапшоты: скачанные образы должны
+    // пережить откат к снапшоту.
+    snprintf(data_arg, sizeof(data_arg),
+             "file=%s,if=virtio,format=raw,cache=writeback,snapshot=off,id=data", data_disk);
+    snprintf(kernel_arg, sizeof(kernel_arg), "%s", kernel);
+    snprintf(monitor_arg, sizeof(monitor_arg), "tcp:127.0.0.1:%d,server,nowait", instance->monitor_port);
+    snprintf(netdev_arg, sizeof(netdev_arg),
              "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:2375", docker_port);
-    snprintf(append, sizeof(append),
-             "console=ttyAMA0 root=/dev/vda ro quiet");
-    // Формат задаём явно: сырой образ без заголовка QEMU иначе угадывает.
-    snprintf(root_drive, sizeof(root_drive),
-             "file=%s,if=virtio,format=raw,cache=writeback", disk);
-    // Диск данных не входит во внутренние снапшоты: скачанные образы и
-    // контейнеры должны пережить откат к снапшоту, иначе запуск из снапшота
-    // отматывал бы пользователю только что загруженные образы.
-    snprintf(data_drive, sizeof(data_drive),
-             "file=%s,if=virtio,format=raw,cache=writeback,snapshot=off", data_disk);
+    snprintf(serial_arg, sizeof(serial_arg), "file:%s",
+             console_path != NULL ? console_path : "/dev/null");
+    snprintf(memory_arg, sizeof(memory_arg), "%d", memory_mb);
+    snprintf(smp_arg, sizeof(smp_arg), "%d", cpus);
 
-    const char *args[] = {
-        "qemu-system-aarch64",
-        "-machine", "virt,highmem=off",
-        "-cpu", "max",
-        "-smp", smp,
-        "-m", memory,
-        "-kernel", kernel,
-        "-append", append,
-        "-drive", root_drive,
-        "-drive", data_drive,
-        "-netdev", netdev,
-        "-device", "virtio-net-device,netdev=net0",
-        "-qmp", monitor_arg,
-        "-nographic",
-        "-serial", "none",
-        NULL
-    };
-
+    const char *args[48];
     int argc = 0;
-    while (args[argc] != NULL) {
-        argc++;
-    }
+    args[argc++] = "qemu-system-aarch64";
+    args[argc++] = "-M";
+    args[argc++] = "virt";
+    args[argc++] = "-cpu";
+    args[argc++] = "max";
+    args[argc++] = "-accel";
+    args[argc++] = "tcg,thread=single";
+    args[argc++] = "-smp";
+    args[argc++] = smp_arg;
+    args[argc++] = "-m";
+    args[argc++] = memory_arg;
+    args[argc++] = "-kernel";
+    args[argc++] = kernel_arg;
+    args[argc++] = "-append";
+    args[argc++] = "console=ttyAMA0 root=/dev/vda rw quiet";
+    args[argc++] = "-drive";
+    args[argc++] = root_arg;
+    args[argc++] = "-drive";
+    args[argc++] = data_arg;
+    args[argc++] = "-netdev";
+    args[argc++] = netdev_arg;
+    args[argc++] = "-device";
+    args[argc++] = "virtio-net-pci,netdev=net0";
+    args[argc++] = "-display";
+    args[argc++] = "none";
+    args[argc++] = "-serial";
+    args[argc++] = serial_arg;
+    // Каталог с rom-файлами (efi-virtio.rom и прочие) — корень бандла:
+    // QEMU без них отказывается создавать virtio-pci устройства.
+    args[argc++] = "-L";
+    args[argc++] = g_library_dir;
+    args[argc++] = "-qmp";
+    args[argc++] = monitor_arg;
+    args[argc++] = "-no-reboot";
+    args[argc] = NULL;
 
-    // Массив argv и argc упаковываются в один блок, чтобы поток получил копию.
+    // argv копируется в один блок: поток получает свои данные и не зависит
+    // от стека вызывающего.
     size_t argv_bytes = sizeof(char *) * (size_t)(argc + 1);
-    void *context = calloc(1, sizeof(int) + argv_bytes + (size_t)(argc + 1) * 8);
+    void *context = calloc(1, sizeof(int) + argv_bytes);
     if (context == NULL) {
         set_error("нет памяти под аргументы QEMU");
-        free(instance->monitor_path);
         free(instance);
         return NULL;
     }
@@ -216,7 +314,6 @@ doi_qemu *doi_qemu_start(const char *kernel,
     if (pthread_create(&instance->thread, NULL, run_qemu, context) != 0) {
         set_error("не удалось запустить поток QEMU");
         free(context);
-        free(instance->monitor_path);
         free(instance);
         return NULL;
     }
@@ -241,7 +338,7 @@ static int tcp_reachable(int port)
     return result == 0;
 }
 
-int doi_qemu_wait_ready(doi_qemu *instance, int timeout_ms)
+int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms)
 {
     if (instance == NULL) {
         set_error("движок не запущен");
@@ -261,7 +358,7 @@ int doi_qemu_wait_ready(doi_qemu *instance, int timeout_ms)
     return -1;
 }
 
-int doi_qemu_add_hostfwd(doi_qemu *instance, const char *rule)
+int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule)
 {
     if (instance == NULL || rule == NULL) {
         set_error("некорректный вызов hostfwd");
@@ -272,91 +369,28 @@ int doi_qemu_add_hostfwd(doi_qemu *instance, const char *rule)
              "{\"execute\":\"human-monitor-command\",\"arguments\":"
              "{\"command-line\":\"hostfwd_add net0 %s\"}}\n",
              rule);
-    return qmp_command(instance->monitor_path, command);
+    return qmp_command(instance->monitor_port, command);
 }
 
-int doi_qemu_savevm(doi_qemu *instance)
+int stead_qemu_savevm(stead_qemu *instance)
 {
     if (instance == NULL) {
         set_error("движок не запущен");
         return -1;
     }
-    return qmp_command(instance->monitor_path,
+    return qmp_command(instance->monitor_port,
                        "{\"execute\":\"human-monitor-command\",\"arguments\":"
-                       "{\"command-line\":\"savevm doi\"}}\n");
+                       "{\"command-line\":\"savevm stead\"}}\n");
 }
 
-void doi_qemu_stop(doi_qemu *instance)
+void stead_qemu_stop(stead_qemu *instance)
 {
     if (instance == NULL) {
         return;
     }
     if (instance->started) {
-        qmp_command(instance->monitor_path,
-                    "{\"execute\":\"quit\"}\n");
+        qmp_command(instance->monitor_port, "{\"execute\":\"quit\"}\n");
         pthread_join(instance->thread, NULL);
     }
-    unlink(instance->monitor_path);
-    free(instance->monitor_path);
     free(instance);
 }
-
-int doi_qemu_is_available(void)
-{
-    return 1;
-}
-
-#else /* заглушка */
-
-struct doi_qemu {
-    int unused;
-};
-
-doi_qemu *doi_qemu_start(const char *kernel,
-                         const char *disk,
-                         const char *data_disk,
-                         int memory_mb,
-                         int cpus,
-                         int docker_port)
-{
-    (void)kernel;
-    (void)disk;
-    (void)data_disk;
-    (void)memory_mb;
-    (void)cpus;
-    (void)docker_port;
-    set_error("движок не вкомпилирован: соберите Frameworks/QEMU.xcframework и определите DOI_WITH_QEMU");
-    return NULL;
-}
-
-int doi_qemu_wait_ready(doi_qemu *instance, int timeout_ms)
-{
-    (void)instance;
-    (void)timeout_ms;
-    return -1;
-}
-
-int doi_qemu_add_hostfwd(doi_qemu *instance, const char *rule)
-{
-    (void)instance;
-    (void)rule;
-    return -1;
-}
-
-int doi_qemu_savevm(doi_qemu *instance)
-{
-    (void)instance;
-    return -1;
-}
-
-void doi_qemu_stop(doi_qemu *instance)
-{
-    (void)instance;
-}
-
-int doi_qemu_is_available(void)
-{
-    return 0;
-}
-
-#endif

@@ -4,18 +4,18 @@
 
 См. `proposal.md` — Why. Состояние на момент планирования:
 
-- `DoI`/`doi` встречается в 35 отслеживаемых файлах (`git grep -lI -e DoI -e doi -- . ':!openspec'`), но источников правды всего пять: `project.yml` (XcodeGen: имя проекта, `bundleIdPrefix`, `CFBundleDisplayName`, идентификаторы таргетов, схема), `Package.swift` и `App/Package.swift` (SwiftPM: имя пакета, модуль, тестовый таргет), `App/xtool.yml` (`bundleID` для сборки на Linux) и `guest/build.sh` (имя гостевого агента).
-- `Support/` на диске пуст: `Support/Info.plist` и `Support/DoI.entitlements` генерирует XcodeGen из `project.yml`, руками их править нельзя.
-- `App/xtool/DoIApp.app/Info.plist` — закоммиченный артефакт сборки xtool, не генерируется на лету.
+- `Stead`/`doi` встречается в 35 отслеживаемых файлах (`git grep -lI -e Stead -e doi -- . ':!openspec'`), но источников правды всего пять: `project.yml` (XcodeGen: имя проекта, `bundleIdPrefix`, `CFBundleDisplayName`, идентификаторы таргетов, схема), `Package.swift` и `App/Package.swift` (SwiftPM: имя пакета, модуль, тестовый таргет), `App/xtool.yml` (`bundleID` для сборки на Linux) и `guest/build.sh` (имя гостевого агента).
+- `Support/` на диске пуст: `Support/Info.plist` и `Support/Stead.entitlements` генерирует XcodeGen из `project.yml`, руками их править нельзя.
+- `App/xtool/SteadApp.app/Info.plist` — закоммиченный артефакт сборки xtool, не генерируется на лету.
 - Имя репозитория `burmistery/doi` зашито в значок CI в `README.md`, в `NOTICE` и в двух workflow через имя проекта.
 - Имена docker-сущностей внутри гостя (`/var/run/docker.sock`, `/var/lib/docker`) к продукту отношения не имеют и в переименование не входят.
-- `openspec/changes/add-ios-container-runtime/` в работе и описывает DoI; его тексты обновляются отдельно, чтобы не смешивать переименование с изменением плана движка.
+- `openspec/changes/add-ios-container-runtime/` в работе и описывает Stead; его тексты обновляются отдельно, чтобы не смешивать переименование с изменением плана движка.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- Ноль вхождений `DoI`/`doi` в отслеживаемых файлах вне `openspec/`.
+- Ноль вхождений `Stead`/`doi` в отслеживаемых файлах вне `openspec/`.
 - Идентификаторы приложения: `dev.stead.app`, `dev.stead.qemushim`; отображаемое имя — `Stead`.
 - Сборка и тесты зелёные после переименования: `./scripts/test.sh` на Linux, macOS-джоба CI.
 
@@ -72,26 +72,26 @@
 
 ### D4. Порядок исполнения: `git mv` → механика → сборка
 
-1. Сначала `git mv` файлов и каталогов (`Sources/DoICore` → `Sources/SteadCore`, `App/Sources/DoIApp` → `App/Sources/SteadApp`, `Tests/DoICoreTests` → `Tests/SteadCoreTests`, `App/xtool/DoIApp.app` → `App/xtool/Stead.app`), чтобы git сохранил историю файлов.
-2. Затем механическая замена в текстах, от длинных подстрок к коротким: `DoICoreTests`→`SteadCoreTests`, `DoICore`→`SteadCore`, `DoIApp`→`SteadApp`, `dev.doi`→`dev.stead`, `burmistery/doi`→`burmistery/stead`, `doi_qemu`→`stead_qemu`, `doi-qmp`→`stead-qmp`, `doi-agent`→`stead-agent`, `doi-data`→`stead-data`, `doi-lockdown`→`stead-lockdown`, оставшиеся `DoI`→`Stead`.
-3. Три вещи, которые не ловятся грубой заменой `DoI`→`Stead`: C-префикс шва в нижнем регистре (`struct doi_qemu`, все `doi_qemu_*` в заголовке, `shim.c` и 13 вызовов в `QEMUEngineHost.swift`), имена трёх init-скриптов гостя (`doi-agent`, `doi-data`, `doi-lockdown`) и путь QMP-сокета `/tmp/doi-qmp-<pid>.sock`. Они перечислены отдельными правилами выше именно поэтому.
-4. Проверка: `grep -rn "DoI\|doi"` должен давать пусто вне `openspec/`; `./scripts/test.sh` на Linux; macOS-джоба CI собирает приложение по переименованной схеме.
+1. Сначала `git mv` файлов и каталогов (`Sources/SteadCore` → `Sources/SteadCore`, `App/Sources/SteadApp` → `App/Sources/SteadApp`, `Tests/SteadCoreTests` → `Tests/SteadCoreTests`, `App/xtool/SteadApp.app` → `App/xtool/Stead.app`), чтобы git сохранил историю файлов.
+2. Затем механическая замена в текстах, от длинных подстрок к коротким: `SteadCoreTests`→`SteadCoreTests`, `SteadCore`→`SteadCore`, `SteadApp`→`SteadApp`, `dev.doi`→`dev.stead`, `burmistery/doi`→`burmistery/stead`, `stead_qemu`→`stead_qemu`, `doi-qmp`→`stead-qmp`, `stead-agent`→`stead-agent`, `stead-data`→`stead-data`, `stead-lockdown`→`stead-lockdown`, оставшиеся `Stead`→`Stead`.
+3. Три вещи, которые не ловятся грубой заменой `Stead`→`Stead`: C-префикс шва в нижнем регистре (`struct stead_qemu`, все `stead_qemu_*` в заголовке, `shim.c` и 13 вызовов в `QEMUEngineHost.swift`), имена трёх init-скриптов гостя (`stead-agent`, `stead-data`, `stead-lockdown`) и путь QMP-сокета `/tmp/stead-qmp-<pid>.sock`. Они перечислены отдельными правилами выше именно поэтому.
+4. Проверка: `grep -rn "Stead\|doi"` должен давать пусто вне `openspec/`; `./scripts/test.sh` на Linux; macOS-джоба CI собирает приложение по переименованной схеме.
 
 ### D5. Гость: три init-скрипта переименовываются вместе с образом
 
-В образе живут три сервиса с префиксом продукта: `doi-agent` (socat к `/var/run/docker.sock`), `doi-data` (монтирование диска данных в `/var/lib/docker`), `doi-lockdown` (сетевые ограничения). Все три переименовываются: имя файла в `/usr/local/bin` (у агента), `/etc/init.d/<name>`, `name=`, `pidfile=/run/<name>.pid`, `rc-update add`, зависимость `after docker doi-data doi-agent` в lockdown.
+В образе живут три сервиса с префиксом продукта: `stead-agent` (socat к `/var/run/docker.sock`), `stead-data` (монтирование диска данных в `/var/lib/docker`), `stead-lockdown` (сетевые ограничения). Все три переименовываются: имя файла в `/usr/local/bin` (у агента), `/etc/init.d/<name>`, `name=`, `pidfile=/run/<name>.pid`, `rc-update add`, зависимость `after docker stead-data stead-agent` в lockdown.
 
 Сокет остаётся `/var/run/docker.sock`, порт 2375 — приложение знает их по конфигурации, и это docker-сущности, а не имена продукта. Меняются только имена, видимые в логах гостя и в `openrc`; они должны совпадать с продуктом, иначе переименование в документации расходится с образом.
 
-### D6. C-шов: `doi_qemu_*` → `stead_qemu_*`
+### D6. C-шов: `stead_qemu_*` → `stead_qemu_*`
 
-Все символы шва названы `doi_qemu_*` (и тип `struct doi_qemu`), включая путь QMP-сокета `/tmp/doi-qmp-<pid>.sock`. Это ABI, но внешних потребителей у него нет: заголовок и единственный вызывающий (`QEMUEngineHost.swift`) собираются в одном бандле, сторонних сборок не существует. Оставить префикс `doi_` — значит навсегда закрепить старое имя в самом заметном месте C-кода и не выполнить цель «ноль вхождений». Переименование дешевле сейчас, чем после публикации шапки.
+Все символы шва названы `stead_qemu_*` (и тип `struct stead_qemu`), включая путь QMP-сокета `/tmp/stead-qmp-<pid>.sock`. Это ABI, но внешних потребителей у него нет: заголовок и единственный вызывающий (`QEMUEngineHost.swift`) собираются в одном бандле, сторонних сборок не существует. Оставить префикс `doi_` — значит навсегда закрепить старое имя в самом заметном месте C-кода и не выполнить цель «ноль вхождений». Переименование дешевле сейчас, чем после публикации шапки.
 
 ## Risks / Trade-offs
 
 - Товарный знак `Stead` не проверен по реестрам (Роспатент/USPTO/EUIPO) → проверить до подачи в App Store; переименование до релиза остаётся дешёвым, после — нет.
 - bundle id неизменяем после первой загрузки → все идентификаторы фиксируются этим change до релиза, а не после.
-- Механическая замена может зацепить неожиданные места → ревью диффа целиком и проверка `grep` до коммита; `DoI` в верхнем регистре в коде встречается только как имя продукта.
+- Механическая замена может зацепить неожиданные места → ревью диффа целиком и проверка `grep` до коммита; `Stead` в верхнем регистре в коде встречается только как имя продукта.
 - Переименование репозитория ломает внешние ссылки → GitHub отдаёт редирект со старого имени; дополнительно обновляются badge, README, NOTICE.
 - Пока `add-ios-container-runtime` не заархивирован, в проекте живут оба имени → тексты того change обновляются сразу после применения этого, иначе архив зафиксирует старое имя.
 

@@ -41,11 +41,11 @@ zstd -dc "$SRC/rootfs.tar.zst" \
 echo "==> добавляю init-скрипты"
 # Скрипты лежат в репозитории, а не внутри контейнерной сборки: так их можно
 # менять и проверять без пересборки rootfs.
-install -m 0755 "$ROOT/guest/init/doi-data" "$ROOTFS/etc/init.d/doi-data"
-install -m 0755 "$ROOT/guest/init/doi-lockdown" "$ROOTFS/etc/init.d/doi-lockdown"
+install -m 0755 "$ROOT/guest/init/stead-data" "$ROOTFS/etc/init.d/stead-data"
+install -m 0755 "$ROOT/guest/init/stead-lockdown" "$ROOTFS/etc/init.d/stead-lockdown"
 mkdir -p "$ROOTFS/etc/runlevels/default"
-ln -sfn /etc/init.d/doi-data "$ROOTFS/etc/runlevels/default/doi-data"
-ln -sfn /etc/init.d/doi-lockdown "$ROOTFS/etc/runlevels/default/doi-lockdown"
+ln -sfn /etc/init.d/stead-data "$ROOTFS/etc/runlevels/default/stead-data"
+ln -sfn /etc/init.d/stead-lockdown "$ROOTFS/etc/runlevels/default/stead-lockdown"
 
 echo "==> создаю системный образ $DISK_SIZE"
 truncate -s "$DISK_SIZE" "$SYSTEM_IMG"
@@ -54,8 +54,8 @@ mke2fs -q -t ext4 -d "$ROOTFS" -F "$SYSTEM_IMG"
 echo "==> проверяю системный образ"
 debugfs -R "stat /usr/bin/dockerd" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
     || { echo "ОШИБКА: в образе нет /usr/bin/dockerd" >&2; exit 1; }
-debugfs -R "stat /etc/init.d/doi-data" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
-    || { echo "ОШИБКА: в образе нет doi-data" >&2; exit 1; }
+debugfs -R "stat /etc/init.d/stead-data" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
+    || { echo "ОШИБКА: в образе нет stead-data" >&2; exit 1; }
 
 echo "==> сжимаю системный образ"
 python3 - "$SYSTEM_IMG" "$OUT/guest.img.zlib" <<'PY'

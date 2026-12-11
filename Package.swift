@@ -2,20 +2,22 @@
 import PackageDescription
 
 let package = Package(
+    // Имя пакета — по каталогу: SwiftPM считает идентичность по имени папки,
+    // а продукт и приложение называются Stead.
     name: "DoI",
     platforms: [.macOS(.v14), .iOS(.v18)],
     products: [
-        .library(name: "DoICore", targets: ["DoICore"])
+        .library(name: "SteadCore", targets: ["SteadCore"])
     ],
     targets: [
         // Правила и модели: только Foundation, собирается и тестируется где угодно.
         .target(
-            name: "DoICore",
+            name: "SteadCore",
             resources: [.copy("Resources/catalog.yaml")]
         ),
         .testTarget(
-            name: "DoICoreTests",
-            dependencies: ["DoICore"]
+            name: "SteadCoreTests",
+            dependencies: ["SteadCore"]
         )
     ]
 )

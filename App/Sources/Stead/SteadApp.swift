@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
-// Copyright (C) 2026 DoI contributors
+// Copyright (C) 2026 Stead contributors
 
 import SwiftUI
-import DoICore
+import SteadCore
 
 @main
-struct DoIApp: App {
+struct SteadApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {

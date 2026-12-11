@@ -82,12 +82,12 @@ xcodebuild -version
 brew install xcodegen
 
 # 3. Проект
-git clone <репозиторий> DoI && cd DoI
+git clone <репозиторий> Stead && cd Stead
 xcodegen generate
-open DoI.xcodeproj
+open Stead.xcodeproj
 ```
 
-В Xcode: выбрать схему `DoI`, таргет — симулятор iPhone 16 Pro, запустить.
+В Xcode: выбрать схему `Stead`, таргет — симулятор iPhone 16 Pro, запустить.
 Для запуска на своём iPhone понадобится бесплатный Apple ID (7 дней подписи)
 или платный аккаунт разработчика.
 

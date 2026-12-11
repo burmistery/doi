@@ -3,18 +3,18 @@
 ## Что уже есть
 
 ```
-DoIApp ── EngineHosting ── QEMUEngineHost ──┤ QEMUShim (C) ├── QEMU (пока нет)
+SteadApp ── EngineHosting ── QEMUEngineHost ──┤ QEMUShim (C) ├── QEMU (пока нет)
                                     │
                                     └── DockerClient (loopback:23750)
 ```
 
 - `App/Sources/QEMUShim/include/QEMUShim.h` — интерфейс: старт, ожидание
   готовности `dockerd`, проброс порта, `savevm`, остановка.
-- `App/Sources/QEMUShim/shim.c` — две реализации под `#ifdef DOI_WITH_QEMU`.
+- `App/Sources/QEMUShim/shim.c` — две реализации под `#ifdef STEAD_WITH_QEMU`.
   Без макроса это заглушка: приложение собирается, запускается и честно говорит,
   что движка нет. С макросом — формируется командная строка QEMU, машина
   поднимается в отдельном потоке, управление идёт через QMP-монитор.
-- `App/Sources/DoIApp/QEMUEngineHost.swift` — Swift-обёртка: образы берёт из
+- `App/Sources/SteadApp/QEMUEngineHost.swift` — Swift-обёртка: образы берёт из
   бандла, блокирующие вызовы уводит с главного потока, отдаёт `DockerClient`.
 
 ## Гостевые артефакты
@@ -31,7 +31,7 @@ DoIApp ── EngineHosting ── QEMUEngineHost ──┤ QEMUShim (C) ├─�
 Образов и контейнеров в бандле нет: они живут на **втором диске**, который
 приложение создаёт на телефоне разреженным (64 ГБ «на бумаге», занято столько,
 сколько реально скачано). Гость форматирует его при первой загрузке и монтирует
-в `/var/lib/docker` до старта `dockerd` (init-скрипт `doi-data`).
+в `/var/lib/docker` до старта `dockerd` (init-скрипт `stead-data`).
 
 Системный образ монтируется **только для чтения**: `/tmp` и `/var/log` — tmpfs,
 `/var/lib/containerd` — симлинк на диск данных, `/etc/resolv.conf` — симлинк в
@@ -46,9 +46,9 @@ DoIApp ── EngineHosting ── QEMUEngineHost ──┤ QEMUShim (C) ├─�
 ## Чего не хватает
 
 1. **Собранного QEMU.** Задача 2.1: `scripts/fetch-frameworks.sh` клонирует UTM
-   и собирает зависимости. В `project.yml` у таргета `DoI` пока нет зависимости
+   и собирает зависимости. В `project.yml` у таргета `Stead` пока нет зависимости
    от `QEMU.xcframework` — её нужно добавить, когда сборка появится.
-2. **Определения `DOI_WITH_QEMU`.** Достаточно выставить макрос в build settings
+2. **Определения `STEAD_WITH_QEMU`.** Достаточно выставить макрос в build settings
    таргета `QEMUShim`, и заглушка перестанет компилироваться, а вместо неё
    подключится настоящая реализация.
 3. **Гостевого диска в бандле.** Ожидаются `vmlinuz` и `guest.qcow2`;
@@ -57,7 +57,7 @@ DoIApp ── EngineHosting ── QEMUEngineHost ──┤ QEMUShim (C) ├─�
 4. **Проверки аргументов.** Список параметров `qemu-system-aarch64` в `shim.c`
    написан по документации QEMU и **не проверен на устройстве**. Первый запуск
    с движком — это ревизия `-machine virt`, `-cpu max`, `-drive` и `-serial`.
-5. **Снапшота в жизненном цикле.** `savevm` вызывается через `doi_qemu_savevm`,
+5. **Снапшота в жизненном цикле.** `savevm` вызывается через `stead_qemu_savevm`,
    но политика (`SnapshotPolicy`) пока не подключена к хосту: она уже написана
    и протестирована в ядре, осталось вызвать её при старте и сохранять манифест.
 
@@ -69,7 +69,7 @@ DoIApp ── EngineHosting ── QEMUEngineHost ──┤ QEMUShim (C) ├─�
 
 ## Как проверить, что движок подключился
 
-1. `doi_qemu_is_available()` возвращает 1 (заглушка возвращает 0).
+1. `stead_qemu_is_available()` возвращает 1 (заглушка возвращает 0).
 2. В приложении статус среды переходит из «подготовка» в «готова» — это значит,
    что `dockerd` ответил на порту 23750.
 3. `docker ps` внутри гостя показывает контейнер, запущенный из приложения.

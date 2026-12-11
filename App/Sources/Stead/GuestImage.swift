@@ -1,5 +1,8 @@
 import CZlib
 import Foundation
+import os
+
+private let imageLog = Logger(subsystem: "dev.stead.app", category: "image")
 
 /// Готовит гостевую среду: ядро и системный образ из бандла, диск данных —
 /// разреженный файл, собранный из упакованных участков.
@@ -75,13 +78,13 @@ enum GuestImage {
             }
             output.synchronizeFile()
             try output.close()
-            NSLog("DoI: распаковано %lld байт в %@", written, partial.lastPathComponent)
+            imageLog.notice("распаковано \(written) байт в \(partial.lastPathComponent, privacy: .public)")
         } catch {
             try? output.close()
             try? FileManager.default.removeItem(at: partial)
             throw error
         }
-        NSLog("DoI: занято на диске %lld байт", allocatedSize(of: partial))
+        imageLog.notice("занято на диске \(self.allocatedSize(of: partial)) байт")
         guard allocatedSize(of: partial) > 32 << 20 else {
             try? FileManager.default.removeItem(at: partial)
             throw PrepareError.decompressionFailed("получился пустой образ")

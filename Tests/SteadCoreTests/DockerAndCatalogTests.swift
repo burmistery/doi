@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
-// Copyright (C) 2026 DoI contributors
+// Copyright (C) 2026 Stead contributors
 
 import XCTest
-@testable import DoICore
+@testable import SteadCore
 
 private struct FakeTransport: DockerTransport {
     var responses: [DockerRequest: DockerResponse]
@@ -19,7 +19,7 @@ private struct FakeTransport: DockerTransport {
 final class DockerClientTests: XCTestCase {
     func testContainerListDecoding() async throws {
         let json = """
-        [{"Id":"abc123","Names":["/web"],"Image":"nginx:alpine","State":"running","Status":"Up 5 minutes","Labels":{"doi.project":"shop"}}]
+        [{"Id":"abc123","Names":["/web"],"Image":"nginx:alpine","State":"running","Status":"Up 5 minutes","Labels":{"stead.project":"shop"}}]
         """
         let request = DockerRequest(method: "GET", path: "/containers/json", query: ["all": "1"])
         let transport = FakeTransport(
@@ -30,7 +30,7 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(containers.count, 1)
         XCTAssertEqual(containers.first?.displayName, "web")
         XCTAssertEqual(containers.first?.state, .running)
-        XCTAssertEqual(containers.first?.labels["doi.project"], "shop")
+        XCTAssertEqual(containers.first?.labels["stead.project"], "shop")
     }
 
     func testStatsDecodingComputesCPUPercent() throws {
@@ -73,7 +73,7 @@ final class DockerClientTests: XCTestCase {
                 portBindings: ["80/tcp": [.init(hostPort: "8082")]],
                 restartPolicy: .init(name: "unless-stopped")
             ),
-            labels: ["doi.project": "shop"]
+            labels: ["stead.project": "shop"]
         )
         let data = try JSONEncoder().encode(request)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -107,8 +107,10 @@ final class DockerClientTests: XCTestCase {
 final class CatalogTests: XCTestCase {
     func testBundledCatalogIsValid() throws {
         let catalog = try Catalog.bundled()
-        XCTAssertEqual(catalog.services.count, 5)
-        XCTAssertEqual(Set(catalog.services.map(\.id)), ["whoami", "nginx", "redis", "filebrowser", "gitea"])
+        // Каталог намеренно минимальный: один сервис, пока движок не проверен
+        // на устройстве.
+        XCTAssertEqual(catalog.services.count, 1)
+        XCTAssertEqual(Set(catalog.services.map(\.id)), ["nginx"])
         for service in catalog.services {
             XCTAssertTrue(service.architectures.contains("linux/arm64"), service.id)
             XCTAssertGreaterThan(service.memoryLimitMB, 0)
@@ -158,9 +160,9 @@ final class CatalogTests: XCTestCase {
     func testFittingRespectsBudget() throws {
         let catalog = try Catalog.bundled()
         let small = catalog.fitting(in: SectionBudget(guestMemoryMB: 512))
-        XCTAssertEqual(Set(small.map(\.id)), ["whoami", "nginx", "redis", "filebrowser"])
+        XCTAssertEqual(Set(small.map(\.id)), ["nginx"])
         let roomy = catalog.fitting(in: SectionBudget(guestMemoryMB: 1024))
-        XCTAssertEqual(roomy.count, 5)
+        XCTAssertEqual(roomy.count, 1)
     }
 }
 

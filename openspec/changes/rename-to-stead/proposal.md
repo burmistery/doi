@@ -2,7 +2,7 @@
 
 ## Why
 
-Имя `DoI` не работает как имя продукта: по-английски оно читается как вопрос («Do I?»), в поиске и цитировании занято цифровыми идентификаторами объектов (`doi:10.…`), а как имя пакета и домена давно разобрано. По-русски «ДоИ» спотыкается на произношении.
+Имя `Stead` не работает как имя продукта: по-английски оно читается как вопрос («Do I?»), в поиске и цитировании занято цифровыми идентификаторами объектов (`doi:10.…`), а как имя пакета и домена давно разобрано. По-русски «ДоИ» спотыкается на произношении.
 
 Момент выбран сейчас, потому что переименование ещё бесплатно: приложение ни разу не загружалось в App Store, bundle id и запись продукта не созданы, а после первой загрузки идентификатор приложения изменить нельзя никогда.
 
@@ -10,14 +10,14 @@
 
 ## What Changes
 
-- Продукт, приложение и репозиторий получают имя **Stead**; `DoI` исчезает из кода, конфигурации сборки, документации и идентификаторов.
-- Сборка: `name: DoI` → `Stead` в `project.yml` и `Package.swift`, `bundleIdPrefix: dev.doi` → `dev.stead`, `bundleID: dev.doi.app` → `dev.stead.app` в `App/xtool.yml`; проект XcodeGen и схема становятся `Stead.xcodeproj` и `-scheme Stead`, вызовы в CI обновляются.
-- Идентификаторы приложения: `dev.doi.app` → `dev.stead.app`, `dev.doi.qemushim` → `dev.stead.qemushim`, `CFBundleDisplayName: DoI` → `Stead`.
-- Модули Swift: `DoICore` → `SteadCore`, `DoIApp` → `SteadApp`, `DoICoreTests` → `SteadCoreTests`; каталоги `Sources/DoICore`, `App/Sources/DoIApp`, `Tests/DoICoreTests` переименовываются вместе с импортами.
-- Три гостевых init-сервиса: `doi-agent` → `stead-agent`, `doi-data` → `stead-data`, `doi-lockdown` → `stead-lockdown` (имя файла, `/etc/init.d`, `pidfile`, `rc-update`, зависимости); путь к сокету не меняется — он остаётся `/var/run/docker.sock`, потому что это docker-сущность, а не имя продукта.
+- Продукт, приложение и репозиторий получают имя **Stead**; `Stead` исчезает из кода, конфигурации сборки, документации и идентификаторов.
+- Сборка: `name: Stead` → `Stead` в `project.yml` и `Package.swift`, `bundleIdPrefix: dev.doi` → `dev.stead`, `bundleID: dev.stead.app` → `dev.stead.app` в `App/xtool.yml`; проект XcodeGen и схема становятся `Stead.xcodeproj` и `-scheme Stead`, вызовы в CI обновляются.
+- Идентификаторы приложения: `dev.stead.app` → `dev.stead.app`, `dev.doi.qemushim` → `dev.stead.qemushim`, `CFBundleDisplayName: Stead` → `Stead`.
+- Модули Swift: `SteadCore` → `SteadCore`, `SteadApp` → `SteadApp`, `SteadCoreTests` → `SteadCoreTests`; каталоги `Sources/SteadCore`, `App/Sources/SteadApp`, `Tests/SteadCoreTests` переименовываются вместе с импортами.
+- Три гостевых init-сервиса: `stead-agent` → `stead-agent`, `stead-data` → `stead-data`, `stead-lockdown` → `stead-lockdown` (имя файла, `/etc/init.d`, `pidfile`, `rc-update`, зависимости); путь к сокету не меняется — он остаётся `/var/run/docker.sock`, потому что это docker-сущность, а не имя продукта.
 - Репозиторий: `github.com/burmistery/doi` → `github.com/burmistery/stead`; значок CI, ссылки в README и `NOTICE` обновляются.
 - Логотип и подзаголовок: «In stead of a server» / «Docker-контейнеры на iPhone». Слово `Docker` в имени продукта, bundle id и домене не используется — только как описание совместимости.
-- C-шов к QEMU: символы `doi_qemu_*` и тип `struct doi_qemu` → `stead_qemu_*` / `struct stead_qemu`, путь QMP-сокета `/tmp/doi-qmp-<pid>.sock` → `/tmp/stead-qmp-<pid>.sock` (решение и причина — `design.md`, D6).
+- C-шов к QEMU: символы `stead_qemu_*` и тип `struct stead_qemu` → `stead_qemu_*` / `struct stead_qemu`, путь QMP-сокета `/tmp/stead-qmp-<pid>.sock` → `/tmp/stead-qmp-<pid>.sock` (решение и причина — `design.md`, D6).
 - **BREAKING**: да для внешних ссылок на прежние идентификаторы, но пользователей у них нет — продукт не опубликован, миграция не нужна.
 
 ## Capabilities
@@ -34,7 +34,7 @@
 
 ## Impact
 
-- 35 отслеживаемых файлов: `Package.swift`, `project.yml`, `App/Package.swift`, `App/xtool.yml`, пять файлов `DoIApp`, двенадцать файлов `DoICore`, три теста, `QEMUShim` (C-шов и заголовок), `guest/build.sh`, три документа, два workflow, `README`, `NOTICE`, `scripts/doctor.sh`, а также закоммиченный `App/xtool/DoIApp.app/Info.plist` (каталог целиком отслеживается и весит 124 МБ).
-- `Support/Info.plist` и `Support/DoI.entitlements` генерируются XcodeGen из `project.yml` — переименование задаётся в одном месте, руками файлы не правятся.
+- 35 отслеживаемых файлов: `Package.swift`, `project.yml`, `App/Package.swift`, `App/xtool.yml`, пять файлов `SteadApp`, двенадцать файлов `SteadCore`, три теста, `QEMUShim` (C-шов и заголовок), `guest/build.sh`, три документа, два workflow, `README`, `NOTICE`, `scripts/doctor.sh`, а также закоммиченный `App/xtool/SteadApp.app/Info.plist` (каталог целиком отслеживается и весит 124 МБ).
+- `Support/Info.plist` и `Support/Stead.entitlements` генерируются XcodeGen из `project.yml` — переименование задаётся в одном месте, руками файлы не правятся.
 - Необратимо после релиза: bundle id приложения в App Store не меняется; всё остальное обратимо.
 - Внешние действия, которые агент не выполняет сам: переименование репозитория на GitHub и обновление публичных ссылок на него.

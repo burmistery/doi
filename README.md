@@ -1,6 +1,6 @@
-# DoI — контейнеры на iPhone
+# Stead — контейнеры на iPhone
 
-[![CI](https://github.com/burmistery/doi/actions/workflows/ci.yml/badge.svg)](https://github.com/burmistery/doi/actions/workflows/ci.yml)
+[![CI](https://github.com/burmistery/stead/actions/workflows/ci.yml/badge.svg)](https://github.com/burmistery/stead/actions/workflows/ci.yml)
 
 Портативный сервер в кармане: приложение для iOS, которое запускает Docker-контейнеры
 внутри себя, без внешнего хоста и без sideload. Гостевая Linux-среда исполняется
@@ -13,7 +13,7 @@
 
 | Часть | Состояние |
 |---|---|
-| `DoICore` — модель и разбор Compose | работает, покрыто тестами |
+| `SteadCore` — модель и разбор Compose | работает, покрыто тестами |
 | Подстановка `${VAR:-default}`, `.env`, якоря и `<<` | работает, покрыто тестами |
 | Порты, конфликты портов, лимиты памяти, бюджет | работает, покрыто тестами |
 | Состояние движка, политика снапшотов | работает, покрыто тестами |
@@ -42,7 +42,7 @@
 ./scripts/doctor.sh             # проверит macOS, Xcode, место
 brew install xcodegen
 xcodegen generate
-open DoI.xcodeproj
+open Stead.xcodeproj
 ```
 
 Собрать и поставить на свой iPhone можно и с Linux, без Mac — через `xtool`:
