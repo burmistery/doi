@@ -20,7 +20,7 @@ final class AppModel {
     var device: DeviceProfile
     private let host: EngineHosting
 
-    init(host: EngineHosting = StubEngineHost(), device: DeviceProfile = .current) {
+    init(host: EngineHosting = QEMUEngineHost(), device: DeviceProfile = .current) {
         self.host = host
         self.device = device
         self.budget = SectionBudget(

@@ -11,6 +11,17 @@ packages:
     path: .
 
 targets:
+  QEMUShim:
+    type: framework
+    platform: iOS
+    sources:
+      - App/Sources/QEMUShim
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.doi.qemushim
+        DEFINES_MODULE: YES
+        SWIFT_INSTALL_OBJC_HEADER: NO
+
   DoI:
     type: application
     platform: iOS
@@ -19,6 +30,8 @@ targets:
     dependencies:
       - package: DoICore
         product: DoICore
+      - target: QEMUShim
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.doi.app
