@@ -9,7 +9,7 @@ jobs:
   core:
     name: Ядро и тесты (Linux)
     runs-on: ubuntu-24.04
-    container: swift:6.3
+    container: swift:6.4.2
     steps:
       - uses: actions/checkout@v4
       - name: swift test
