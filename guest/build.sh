@@ -54,10 +54,22 @@ INIT
 fi
 
 echo "==> ядро"
-"$CLI" run --rm -v "$OUT:/out" "alpine:$ALPINE_VERSION" /bin/sh -euc '
-    apk add --no-cache linux-virt
-    cp /boot/vmlinuz-virt /out/vmlinuz
-'
+# Берём ядро прямо из пакета: запускать ради копирования файла контейнер с apk
+# оказалось медленнее и хрупче, чем распаковать apk (это tar.gz).
+MIRROR="https://dl-cdn.alpinelinux.org/alpine/v$ALPINE_VERSION/main/aarch64"
+KERNEL_PKG="${KERNEL_PKG:-$(curl -fsSL "$MIRROR/" | grep -oE 'linux-virt-[0-9][^"]*\.apk' | sort -uV | tail -1)}"
+if [ -z "${KERNEL_PKG:-}" ]; then
+    echo "ОШИБКА: не удалось определить имя пакета linux-virt" >&2
+    exit 1
+fi
+echo "    пакет: $KERNEL_PKG"
+
+TMP="$(mktemp -d)"
+curl -fsSL -o "$TMP/linux.apk" "$MIRROR/$KERNEL_PKG"
+tar -xzf "$TMP/linux.apk" -C "$TMP" --wildcards 'boot/vmlinuz-virt'
+cp "$TMP/boot/vmlinuz-virt" "$OUT/vmlinuz"
+rm -rf "$TMP"
+
 
 echo "==> готово: $OUT"
 ls -la "$OUT"
