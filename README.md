@@ -45,6 +45,18 @@ xcodegen generate
 open DoI.xcodeproj
 ```
 
+Собрать и поставить на свой iPhone можно и с Linux, без Mac — через `xtool`:
+
+```sh
+./scripts/ios.sh doctor         # xtool, SDK, Apple ID, usbmuxd, устройство, ресурсы
+./scripts/ios.sh deploy         # собрать, подписать, установить, запустить
+./scripts/ios.sh logs           # консоль приложения
+./scripts/ios.sh watch          # пересборка на каждое сохранение
+```
+
+Один раз на машине нужны `xtool`, Apple ID, iOS SDK, запущенный `usbmuxd` и
+`pymobiledevice3` для логов — пошагово в `docs/ios-device.md`.
+
 Подробный чек-лист для чужого Mac — `docs/build.md`. Сборка QEMU и подпись для
 App Store идут в macOS-раннере CI (`.github/workflows/release.yml`), локальный Mac
 для этого не нужен.

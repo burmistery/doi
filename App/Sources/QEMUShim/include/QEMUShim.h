@@ -12,11 +12,13 @@ typedef struct doi_qemu doi_qemu;
 
 /// Starts the guest and returns immediately.
 ///
-/// `kernel` is the guest `vmlinuz`, `disk` is the qcow2 image that holds the
-/// rootfs, `docker_port` is the loopback port the app will talk to Docker API on.
+/// `kernel` is the guest `vmlinuz`, `disk` holds the root filesystem,
+/// `data_disk` is mounted at /var/lib/docker by the guest and holds images and
+/// containers, `docker_port` is the loopback port for the Docker API.
 /// Returns NULL on failure; call `doi_qemu_last_error` for the reason.
 doi_qemu *doi_qemu_start(const char *kernel,
                          const char *disk,
+                         const char *data_disk,
                          int memory_mb,
                          int cpus,
                          int docker_port);

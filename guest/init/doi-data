@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+description="Docker data disk"
+
+depend() {
+    need localmount
+    before docker
+}
+
+start() {
+    if [ ! -b /dev/vdb ]; then
+        eerror "нет диска данных /dev/vdb"
+        return 1
+    fi
+    mkdir -p /var/lib/docker
+    ebegin "монтирую диск данных в /var/lib/docker"
+    mount -t ext4 /dev/vdb /var/lib/docker
+    eend $?
+}
+
+stop() {
+    umount /var/lib/docker 2>/dev/null
+    return 0
+}

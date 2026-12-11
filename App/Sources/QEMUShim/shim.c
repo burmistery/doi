@@ -124,11 +124,12 @@ static int qmp_command(const char *monitor_path, const char *command_json)
 
 doi_qemu *doi_qemu_start(const char *kernel,
                          const char *disk,
+                         const char *data_disk,
                          int memory_mb,
                          int cpus,
                          int docker_port)
 {
-    if (kernel == NULL || disk == NULL) {
+    if (kernel == NULL || disk == NULL || data_disk == NULL) {
         set_error("не заданы ядро или диск");
         return NULL;
     }
@@ -154,6 +155,8 @@ doi_qemu *doi_qemu_start(const char *kernel,
     char monitor_arg[320];
     char netdev[256];
     char append[128];
+    char root_drive[512];
+    char data_drive[512];
 
     snprintf(memory, sizeof(memory), "%d", memory_mb);
     snprintf(smp, sizeof(smp), "%d", cpus);
@@ -161,7 +164,12 @@ doi_qemu *doi_qemu_start(const char *kernel,
     snprintf(netdev, sizeof(netdev),
              "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:2375", docker_port);
     snprintf(append, sizeof(append),
-             "console=ttyAMA0 root=/dev/vda rw quiet");
+             "console=ttyAMA0 root=/dev/vda ro quiet");
+    // Формат задаём явно: сырой образ без заголовка QEMU иначе угадывает.
+    snprintf(root_drive, sizeof(root_drive),
+             "file=%s,if=virtio,format=raw,cache=writeback", disk);
+    snprintf(data_drive, sizeof(data_drive),
+             "file=%s,if=virtio,format=raw,cache=writeback", data_disk);
 
     const char *args[] = {
         "qemu-system-aarch64",
@@ -171,7 +179,8 @@ doi_qemu *doi_qemu_start(const char *kernel,
         "-m", memory,
         "-kernel", kernel,
         "-append", append,
-        "-drive", disk ? disk : "",
+        "-drive", root_drive,
+        "-drive", data_drive,
         "-netdev", netdev,
         "-device", "virtio-net-device,netdev=net0",
         "-qmp", monitor_arg,
@@ -302,12 +311,14 @@ struct doi_qemu {
 
 doi_qemu *doi_qemu_start(const char *kernel,
                          const char *disk,
+                         const char *data_disk,
                          int memory_mb,
                          int cpus,
                          int docker_port)
 {
     (void)kernel;
     (void)disk;
+    (void)data_disk;
     (void)memory_mb;
     (void)cpus;
     (void)docker_port;

@@ -47,6 +47,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         // (один раз, дальше лежит готовым в Application Support).
         let kernel = try GuestImage.kernelURL().path
         let disk = try GuestImage.diskURL().path
+        let dataDisk = try GuestImage.dataDiskURL().path
         let memory = Int32(budget.guestMemoryMB)
         let port = Int32(dockerPort)
 
@@ -56,7 +57,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             guard instance == nil else { return }
             guard doi_qemu_is_available() == 1 else { throw HostError.engineMissing }
 
-            guard let started = doi_qemu_start(kernel, disk, memory, 2, port) else {
+            guard let started = doi_qemu_start(kernel, disk, dataDisk, memory, 2, port) else {
                 throw HostError.startFailed(String(cString: doi_qemu_last_error()))
             }
             if doi_qemu_wait_ready(started, 90_000) != 0 {

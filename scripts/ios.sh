@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# Один вход в цикл разработки iOS-приложения с Linux: сборка, установка
+# на iPhone, запуск и логи. Поверх xtool (сборка/подпись/устройства)
+# и pymobiledevice3 (логи и крэши).
+#
+#   ./scripts/ios.sh doctor          что готово, а что нет
+#   ./scripts/ios.sh build           debug .app
+#   ./scripts/ios.sh ipa             подписанный .ipa в dist/
+#   ./scripts/ios.sh deploy          собрать, установить, запустить
+#   ./scripts/ios.sh logs            поток логов приложения
+#   ./scripts/ios.sh crashes         крэш-репорты приложения
+#   ./scripts/ios.sh devices         какие устройства видны
+#   ./scripts/ios.sh uninstall       снять приложение
+#   ./scripts/ios.sh watch           deploy на каждое изменение исходников
+#
+# Переменные окружения:
+#   IOS_UDID       какое устройство брать (иначе все найденные)
+#   IOS_TRANSPORT  usb | network | all (по умолчанию all)
+#   IOS_CONFIG     debug | release (по умолчанию debug)
+#   XTOOL          путь к xtool
+#   PMD3           venv pymobiledevice3 (по умолчанию ~/.local/pymd3)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$ROOT/App"
+XTOOL="${XTOOL:-$HOME/.local/bin/xtool}"
+PMD3="${PMD3:-$HOME/.local/pymd3/bin/pymobiledevice3}"
+TRANSPORT="${IOS_TRANSPORT:-all}"
+CONFIG="${IOS_CONFIG:-debug}"
+BUNDLE_FALLBACK="dev.doi.app"
+APP_NAME="DoIApp"
+
+if [ -d "$HOME/.local/swift/usr/bin" ]; then
+    export PATH="$HOME/.local/swift/usr/bin:$PATH"
+fi
+
+# Шум линкера: тулчейн собран под Ubuntu, хост — Fedora.
+noise_filter() {
+    grep --line-buffered -vE \
+        -e 'no version information available' \
+        -e "^warning: '\.xtool-tmp'" \
+        -e '^\(anon\):setopt' \
+        -e 'gitstatus failed to initialize' \
+        -e '^\s*$'
+}
+
+# Запуск с фильтром шума и кодом возврата самой команды, не grep.
+run() {
+    local status
+    set +e
+    "$@" 2>&1 | noise_filter
+    status=${PIPESTATUS[0]}
+    set -e
+    return "$status"
+}
+
+die() { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
+info() { printf '==> %s\n' "$*"; }
+
+bundle_id() {
+    local id
+    id="$(awk '/^bundleID:/{print $2; exit}' "$APP/xtool.yml" 2>/dev/null)"
+    printf '%s' "${id:-$BUNDLE_FALLBACK}"
+}
+
+udid_flags() {
+    local flags=("--$TRANSPORT")
+    if [ -n "${IOS_UDID:-}" ]; then
+        flags+=(--udid "$IOS_UDID")
+    fi
+    printf '%s\n' "${flags[@]}"
+}
+
+require_tool() {
+    [ -x "$XTOOL" ] || die "xtool не найден: $XTOOL (или задай XTOOL=...)"
+}
+
+# usbmuxd держит USB-канал до iPhone. Без него xtool устройств не увидит.
+usbmuxd_alive() {
+    python3 - <<'PY' >/dev/null 2>&1
+import socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(1)
+s.connect("/run/usbmuxd")
+PY
+}
+
+hint_usbmuxd() {
+    cat <<'MSG' >&2
+usbmuxd не отвечает. Без него iPhone по USB не виден.
+
+  sudo systemctl start usbmuxd
+
+Если сервис не установлен: sudo dnf install usbmuxd
+MSG
+}
+
+resources_missing() {
+    awk '/^resources:/{f=1;next} f&&/^[^ -]/{f=0} f&&/^- /{sub(/^- /,"");print}' \
+        "$APP/xtool.yml" 2>/dev/null |
+        while read -r rel; do
+            [ -z "$rel" ] && continue
+            [ -e "$APP/$rel" ] || printf '%s\n' "$rel"
+        done
+}
+
+cmd_doctor() {
+    local ok=0
+    printf 'DoI — окружение для сборки и установки на iPhone\n'
+
+    if [ -x "$XTOOL" ]; then
+        printf '  ✓ xtool %s\n' "$("$XTOOL" --version 2>/dev/null | awk '{print $2}')"
+    else
+        printf '  ✗ xtool не найден (%s)\n' "$XTOOL"; ok=1
+    fi
+
+    local sdk
+    sdk="$("$XTOOL" sdk status 2>&1 | head -1 || true)"
+    case "$sdk" in
+        *installed*) printf '  ✓ iOS SDK: %s\n' "$sdk" ;;
+        *) printf '  ✗ iOS SDK: %s\n' "${sdk:-нет ответа}"
+           printf '      xtool sdk install <путь к Xcode.xip>\n'; ok=1 ;;
+    esac
+
+    local auth
+    auth="$("$XTOOL" auth status 2>&1 | head -2 | tr '\n' ' ' || true)"
+    case "$auth" in
+        *"Logged in"*) printf '  ✓ Apple ID: %s\n' "$auth" ;;
+        *) printf '  ✗ Apple ID: %s\n' "${auth:-нет ответа}"
+           printf '      xtool auth login\n'; ok=1 ;;
+    esac
+
+    if command -v swift >/dev/null 2>&1; then
+        printf '  ✓ swift: %s\n' "$(swift --version 2>/dev/null | head -1)"
+    else
+        printf '  ✗ swift не в PATH\n'; ok=1
+    fi
+
+    if usbmuxd_alive; then
+        printf '  ✓ usbmuxd отвечает\n'
+        local devs
+        devs="$("$XTOOL" devices --all --no-wait 2>&1 || true)"
+        if [ -n "$devs" ]; then
+            printf '  ✓ устройства:\n%s\n' "$devs" | sed 's/^/      /'
+        else
+            printf '  ! устройств не видно: подключи iPhone по USB и разреши «Доверять»\n'
+        fi
+    else
+        printf '  ✗ usbmuxd не отвечает — iPhone по USB не виден\n'
+        printf '      sudo systemctl start usbmuxd\n'; ok=1
+    fi
+
+    if [ -x "$PMD3" ]; then
+        printf '  ✓ pymobiledevice3 %s\n' "$("$PMD3" version 2>/dev/null || echo '?')"
+    else
+        printf '  ! pymobiledevice3 нет: логи и крэши недоступны (%s)\n' "$PMD3"
+        printf '      python3 -m venv ~/.local/pymd3 && ~/.local/pymd3/bin/pip install pymobiledevice3\n'
+    fi
+
+    local missing
+    missing="$(resources_missing)"
+    if [ -z "$missing" ]; then
+        printf '  ✓ ресурсы из App/xtool.yml на месте\n'
+    else
+        printf '  ✗ в App/xtool.yml перечислены отсутствующие файлы:\n'
+        printf '%s\n' "$missing" | sed 's/^/      /'
+        printf '      ./scripts/prepare-guest.sh\n'
+        ok=1
+    fi
+
+    local free_gb
+    free_gb="$(df -BG --output=avail "$ROOT" 2>/dev/null | tail -1 | tr -dc '0-9')"
+    if [ -n "$free_gb" ] && [ "$free_gb" -lt 5 ]; then
+        printf '  ! %s ГБ свободно — сборка с образом просит больше\n' "$free_gb"
+    elif [ -n "$free_gb" ]; then
+        printf '  ✓ %s ГБ свободно\n' "$free_gb"
+    fi
+
+    printf '\nBundle ID: %s\n' "$(bundle_id)"
+    if [ "$ok" -ne 0 ]; then
+        printf '\nЕсть блокеры — см. ✗ выше.\n'
+        return 1
+    fi
+    printf '\nВсё готово: ./scripts/ios.sh deploy\n'
+}
+
+cmd_build() {
+    require_tool
+    info "xtool dev build ($CONFIG)"
+    cd "$APP"
+    run "$XTOOL" dev build -c "$CONFIG" "$@"
+    info "готово: $APP/xtool/DoIApp.app"
+}
+
+cmd_ipa() {
+    require_tool
+    mkdir -p "$ROOT/dist"
+    info "подписанный .ipa ($CONFIG)"
+    cd "$APP"
+    run "$XTOOL" dev build -c "$CONFIG" -s -i "$@"
+    local ipa
+    ipa="$(find "$APP" "$ROOT/dist" -maxdepth 3 -name '*.ipa' -newermt '-10 minutes' 2>/dev/null | head -1)"
+    if [ -n "$ipa" ]; then
+        mkdir -p "$ROOT/dist"
+        if [ "$(dirname "$ipa")" != "$ROOT/dist" ]; then
+            mv -f "$ipa" "$ROOT/dist/"
+            ipa="$ROOT/dist/$(basename "$ipa")"
+        fi
+        info "ipa: $ipa"
+        python3 - "$ipa" <<'PY'
+import sys, zipfile
+path = sys.argv[1]
+names = zipfile.ZipFile(path).namelist()
+signed = any("_CodeSignature/CodeResources" in n for n in names)
+profile = any(n.endswith("embedded.mobileprovision") for n in names)
+print(f"  {'✓' if signed else '✗'} подпись (_CodeSignature)")
+print(f"  {'✓' if profile else '✗'} provisioning profile")
+if not signed:
+    print("  собрано без подписи: установка на устройство не пройдёт")
+PY
+    else
+        info "ipa собран, но файл не найден в App/ или dist/ — проверь вывод выше"
+    fi
+}
+
+cmd_deploy() {
+    require_tool
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    local flags=()
+    while IFS= read -r f; do flags+=("$f"); done < <(udid_flags)
+    info "сборка, установка и запуск ($CONFIG, ${flags[*]})"
+    cd "$APP"
+    run "$XTOOL" dev run -c "$CONFIG" "${flags[@]}" "$@"
+    info "запущено: $(bundle_id)"
+}
+
+cmd_install() {
+    require_tool
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    local path="${1:-}"
+    [ -n "$path" ] || die "укажи путь к .app или .ipa"
+    shift || true
+    local flags=()
+    while IFS= read -r f; do flags+=("$f"); done < <(udid_flags)
+    run "$XTOOL" install "${flags[@]}" "$path" "$@"
+}
+
+cmd_launch() {
+    require_tool
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    local flags=()
+    while IFS= read -r f; do flags+=("$f"); done < <(udid_flags)
+    run "$XTOOL" launch "${flags[@]}" "$(bundle_id)" "$@"
+}
+
+cmd_uninstall() {
+    require_tool
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    local flags=()
+    while IFS= read -r f; do flags+=("$f"); done < <(udid_flags)
+    run "$XTOOL" uninstall "${flags[@]}" "$(bundle_id)"
+}
+
+cmd_devices() {
+    require_tool
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    info "xtool devices"
+    "$XTOOL" devices --all --no-wait
+    if [ -x "$PMD3" ]; then
+        info "usbmux (pymobiledevice3)"
+        "$PMD3" usbmux list 2>&1 | tail -20 || true
+    fi
+}
+
+cmd_logs() {
+    [ -x "$PMD3" ] || die "pymobiledevice3 не найден: $PMD3"
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    local out="$ROOT/dist/logs"
+    mkdir -p "$out"
+    local file="$out/$(date +%Y%m%d-%H%M%S)-$APP_NAME.log"
+    info "логи $APP_NAME → $file  (Ctrl+C — стоп)"
+    # -pn берёт процесс по имени; до первого запуска приложения совпадений нет,
+    # поэтому поток продолжается и подхватывает его после старта.
+    set +e
+    "$PMD3" --no-color syslog live -pn "$APP_NAME" -o "$file" "$@"
+    set -e
+}
+
+cmd_crashes() {
+    [ -x "$PMD3" ] || die "pymobiledevice3 не найден: $PMD3"
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    local out="$ROOT/dist/crashes"
+    mkdir -p "$out"
+    info "крэш-репорты $APP_NAME → $out"
+    "$PMD3" crash pull "$out" -m "$APP_NAME" 2>&1 || true
+    find "$out" -name "*$APP_NAME*" -newermt '-24 hours' -printf '%T+ %p\n' 2>/dev/null |
+        sort -r | head -5 | cut -d' ' -f2-
+}
+
+cmd_watch() {
+    command -v inotifywait >/dev/null 2>&1 || die "нужен inotify-tools (sudo dnf install inotify-tools)"
+    info "слежу за исходниками; Ctrl+C — стоп"
+    cmd_deploy || true
+    while true; do
+        inotifywait -q -r -e modify,create,delete,move \
+            "$APP/Sources" "$ROOT/Sources" "$APP/Package.swift" "$ROOT/Package.swift" \
+            >/dev/null 2>&1 || true
+        sleep 1   # склеиваем серию событий от одного сохранения
+        info "изменение — пересобираю"
+        cmd_deploy || true
+    done
+}
+
+usage() {
+    sed -n '2,/^set -euo/p' "$0" | sed -e 's/^# \{0,1\}//' -e '/^set -euo/d'
+}
+
+main() {
+    local cmd="${1:-}"
+    [ $# -gt 0 ] && shift || true
+    case "$cmd" in
+        doctor)    cmd_doctor "$@" ;;
+        build)     cmd_build "$@" ;;
+        ipa)       cmd_ipa "$@" ;;
+        deploy|run) cmd_deploy "$@" ;;
+        install)   cmd_install "$@" ;;
+        launch)    cmd_launch "$@" ;;
+        uninstall) cmd_uninstall "$@" ;;
+        devices)   cmd_devices "$@" ;;
+        logs)      cmd_logs "$@" ;;
+        crashes)   cmd_crashes "$@" ;;
+        watch)     cmd_watch "$@" ;;
+        ''|-h|--help|help) usage ;;
+        *) die "неизвестная команда: $cmd (см. --help)" ;;
+    esac
+}
+
+main "$@"

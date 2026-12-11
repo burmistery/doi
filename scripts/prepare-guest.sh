@@ -2,16 +2,18 @@
 # Готовит гостевые артефакты для бандла приложения.
 #
 # Вход:  dist/guest/vmlinuz и dist/guest/rootfs.tar.zst (их собирает guest/build.sh)
-# Выход: App/Resources/vmlinuz и App/Resources/guest.img.zlib
+# Выход: App/Resources/vmlinuz, guest.img.zlib, data.img.zlib, data.img.map.json
 #
-# Образ диска создаётся разреженным (4 ГБ логически, ~330 МБ физически) и
-# сжимается zlib: приложение распаковывает его при первом запуске.
+# Системный образ (guest.img) — Alpine + dockerd, 2 ГБ, сжатый zlib.
+# Диск данных (data.img) — пустая ext4 на 64 ГБ: в бандл идут только занятые
+# участки (карта + поток), приложение разворачивает их в разреженный файл.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/dist/guest"
 OUT="$ROOT/App/Resources"
-DISK_SIZE="${DISK_SIZE:-4G}"
+DISK_SIZE="${DISK_SIZE:-2G}"
+DATA_SIZE="${DATA_SIZE:-64G}"
 
 if [ ! -f "$SRC/vmlinuz" ] || [ ! -f "$SRC/rootfs.tar.zst" ]; then
     echo "==> гостевых артефактов нет, собираю"
@@ -26,29 +28,37 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# rootfs и образ лежат рядом, но не друг в друге: mke2fs -d читает каталог,
-# и если положить образ внутрь него, получится рекурсия.
 ROOTFS="$TMP/rootfs"
-IMG="$TMP/guest.img"
+SYSTEM_IMG="$TMP/guest.img"
+DATA_IMG="$TMP/data.img"
 mkdir -p "$ROOTFS"
 
 echo "==> распаковываю rootfs"
-# Без сохранения владельцев и прав: распаковка идёт от обычного пользователя,
-# права внутри образа расставляет mke2fs.
 zstd -dc "$SRC/rootfs.tar.zst" \
     | tar -x -C "$ROOTFS" --no-same-owner --no-same-permissions \
         --exclude=./dev --exclude=./proc --exclude=./sys
 
-echo "==> создаю образ $DISK_SIZE"
-truncate -s "$DISK_SIZE" "$IMG"
-mke2fs -q -t ext4 -d "$ROOTFS" -F "$IMG"
+echo "==> добавляю init-скрипты"
+# Скрипты лежат в репозитории, а не внутри контейнерной сборки: так их можно
+# менять и проверять без пересборки rootfs.
+install -m 0755 "$ROOT/guest/init/doi-data" "$ROOTFS/etc/init.d/doi-data"
+install -m 0755 "$ROOT/guest/init/doi-lockdown" "$ROOTFS/etc/init.d/doi-lockdown"
+mkdir -p "$ROOTFS/etc/runlevels/default"
+ln -sfn /etc/init.d/doi-data "$ROOTFS/etc/runlevels/default/doi-data"
+ln -sfn /etc/init.d/doi-lockdown "$ROOTFS/etc/runlevels/default/doi-lockdown"
 
-echo "==> проверяю содержимое образа"
-debugfs -R "stat /usr/bin/dockerd" "$IMG" 2>/dev/null | grep -q "Type: regular" \
+echo "==> создаю системный образ $DISK_SIZE"
+truncate -s "$DISK_SIZE" "$SYSTEM_IMG"
+mke2fs -q -t ext4 -d "$ROOTFS" -F "$SYSTEM_IMG"
+
+echo "==> проверяю системный образ"
+debugfs -R "stat /usr/bin/dockerd" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
     || { echo "ОШИБКА: в образе нет /usr/bin/dockerd" >&2; exit 1; }
+debugfs -R "stat /etc/init.d/doi-data" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
+    || { echo "ОШИБКА: в образе нет doi-data" >&2; exit 1; }
 
-echo "==> сжимаю zlib"
-python3 - "$IMG" "$OUT/guest.img.zlib" <<'PY'
+echo "==> сжимаю системный образ"
+python3 - "$SYSTEM_IMG" "$OUT/guest.img.zlib" <<'PY'
 import sys, zlib
 source, target = sys.argv[1], sys.argv[2]
 with open(source, "rb") as src, open(target, "wb") as dst:
@@ -60,6 +70,12 @@ with open(source, "rb") as src, open(target, "wb") as dst:
         dst.write(compressor.compress(chunk))
     dst.write(compressor.flush())
 PY
+
+echo "==> создаю диск данных $DATA_SIZE и упаковываю занятые участки"
+truncate -s "$DATA_SIZE" "$DATA_IMG"
+mke2fs -q -t ext4 -F "$DATA_IMG"
+python3 "$ROOT/scripts/pack-sparse.py" \
+    "$DATA_IMG" "$OUT/data.img.zlib" "$OUT/data.img.map.json"
 
 cp "$SRC/vmlinuz" "$OUT/vmlinuz"
 

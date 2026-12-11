@@ -19,3 +19,8 @@ DerivedData/
 App/Resources/vmlinuz
 App/Resources/guest.img.zlib
 App/Resources/guest.img
+App/Resources/data.img.zlib
+App/Resources/data.img.map.json
+
+# артефакты сборки приложения (xtool кладёт .app сюда)
+App/xtool/

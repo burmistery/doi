@@ -66,15 +66,15 @@ final class AppModel {
         guestStatus = "подготовка…"
         let started = Date()
         do {
-            let kernel = try GuestImage.kernelURL()
-            let disk = try GuestImage.diskURL()
-            let size = (try? FileManager.default.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)??.int64Value ?? 0
+            _ = try GuestImage.kernelURL()
+            let system = try GuestImage.diskURL()
+            let data = try GuestImage.dataDiskURL()
+            let systemMB = Double((try? FileManager.default.attributesOfItem(atPath: system.path)[.size] as? NSNumber)??.int64Value ?? 0) / 1_000_000
+            let dataMB = Double((try? data.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize) ?? 0) / 1_000_000
             let seconds = Date().timeIntervalSince(started)
             guestStatus = String(
-                format: "готова за %.1f с, %.0f МБ, ядро %@",
-                seconds,
-                Double(size) / 1_000_000,
-                kernel.lastPathComponent
+                format: "готова за %.1f с: система %.0f МБ, данные %.0f МБ",
+                seconds, systemMB, dataMB
             )
         } catch {
             guestStatus = "\(error)"

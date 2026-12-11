@@ -10,3 +10,5 @@ skipLSP: true
 resources:
 - Resources/vmlinuz
 - Resources/guest.img.zlib
+- Resources/data.img.zlib
+- Resources/data.img.map.json

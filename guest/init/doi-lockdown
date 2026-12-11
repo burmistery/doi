@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Lock the root filesystem"
+
+depend() {
+    after docker doi-data doi-agent networking
+}
+
+start() {
+    mountpoint -q /var/log || mount -t tmpfs -o size=16m tmpfs /var/log
+    mountpoint -q /tmp || mount -t tmpfs -o size=64m tmpfs /tmp
+    ebegin "перевожу корневую ФС в режим только для чтения"
+    mount -o remount,ro /
+    eend $?
+}

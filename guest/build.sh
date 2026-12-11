@@ -23,7 +23,7 @@ echo "==> rootfs Alpine $ALPINE_VERSION с dockerd"
     -v "$OUT:/out" \
     "alpine:$ALPINE_VERSION" \
     /bin/sh -euc '
-        apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux
+        apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs
         rc-update add docker default
         rc-update add cgroups boot
 
@@ -47,6 +47,72 @@ depend() { need docker; }
 INIT
         chmod +x /etc/init.d/doi-agent
         rc-update add doi-agent default
+
+        # Диск данных: /dev/vdb монтируется в /var/lib/docker до старта докера.
+        # Образы и контейнеры живут здесь, а не в корневой ФС, поэтому
+        # корневой образ остаётся маленьким и хорошо сжимается.
+        cat > /etc/init.d/doi-data <<"INIT"
+#!/sbin/openrc-run
+description="Docker data disk"
+depend() { need localmount; before docker; }
+
+start() {
+    if [ ! -b /dev/vdb ]; then
+        eerror "нет диска данных /dev/vdb"
+        return 1
+    fi
+    if ! blkid /dev/vdb >/dev/null 2>&1; then
+        einfo "форматирую диск данных"
+        mkfs.ext4 -q -F /dev/vdb || return 1
+    fi
+    mkdir -p /var/lib/docker
+    ebegin "монтирую диск данных"
+    mount /dev/vdb /var/lib/docker
+    eend $? || return 1
+    # Состояние containerd тоже на диске данных: корень только для чтения.
+    mkdir -p /var/lib/docker/containerd
+    ln -sfn /var/lib/docker/containerd /var/lib/containerd
+}
+
+stop() {
+    umount /var/lib/docker 2>/dev/null
+    return 0
+}
+INIT
+        chmod +x /etc/init.d/doi-data
+        rc-update add doi-data default
+
+        # Целостность: после старта служб корневая ФС переводится в режим
+        # только для чтения, а всё изменяемое уезжает в tmpfs. Образы и данные
+        # Docker и так на отдельном диске, поэтому писать в систему незачем.
+        cat > /etc/init.d/doi-lockdown <<"INIT"
+#!/sbin/openrc-run
+description="Lock the root filesystem"
+depend() { after docker doi-data doi-agent networking; }
+
+start() {
+    mountpoint -q /var/log || mount -t tmpfs -o size=16m tmpfs /var/log
+    mountpoint -q /tmp || mount -t tmpfs -o size=64m tmpfs /tmp
+    ebegin "перевожу корневую ФС в режим только для чтения"
+    mount -o remount,ro / || eend 1
+    eend 0
+}
+INIT
+        chmod +x /etc/init.d/doi-lockdown
+        rc-update add doi-lockdown default
+
+        # Корень монтируется только для чтения: система не меняется во время
+        # работы, образ можно проверять по digest и подменять целиком.
+        # Всё изменяемое уезжает в tmpfs или на диск данных.
+        cat >> /etc/fstab <<"FSTAB"
+tmpfs /tmp tmpfs mode=1777,nosuid,nodev 0 0
+tmpfs /var/log tmpfs mode=0755,nosuid,nodev 0 0
+FSTAB
+        # dhcpcd пишет resolv.conf при каждом старте; на ro-корне это
+        # возможно только через симлинк в /run.
+        rm -f /etc/resolv.conf
+        ln -s /run/resolv.conf /etc/resolv.conf
+        mkdir -p /var/lib/containerd
 
         tar -C / --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./out \
             -c . | zstd -19 -T0 > /out/rootfs.tar.zst
