@@ -11,3 +11,6 @@
 dist/
 Frameworks/
 DerivedData/
+
+# xtool
+.xtool-tmp/

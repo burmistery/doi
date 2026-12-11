@@ -17,6 +17,6 @@ fi
 
 cd "$ROOT"
 case "$(uname -s)" in
-    Linux) exec swift test -Xlinker --allow-shlib-undefined "$@" ;;
-    *) exec swift test "$@" ;;
+    Linux) exec "$ROOT/scripts/filter-noise.sh" swift test -Xlinker --allow-shlib-undefined "$@" ;;
+    *) exec "$ROOT/scripts/filter-noise.sh" swift test "$@" ;;
 esac

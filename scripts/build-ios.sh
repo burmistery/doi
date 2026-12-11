@@ -44,4 +44,4 @@ fi
 
 cd "$ROOT/App"
 echo "==> xtool dev build"
-"$XTOOL" dev build "$@"
+"$ROOT/scripts/filter-noise.sh" "$XTOOL" dev build "$@"
