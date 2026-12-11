@@ -149,7 +149,7 @@ enum GuestImage {
 
         // Финальный проход выталкивает хвост потока.
         while !finished {
-            streamPointer.pointee.src_ptr = destination
+            streamPointer.pointee.src_ptr = UnsafePointer(destination)
             streamPointer.pointee.src_size = 0
             streamPointer.pointee.dst_ptr = destination
             streamPointer.pointee.dst_size = chunkSize
