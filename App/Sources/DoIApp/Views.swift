@@ -45,6 +45,7 @@ struct CatalogView: View {
                 LabeledContent("Режим", value: model.device.isSupported ? "интерпретатор" : "устройство не поддерживается")
             }
         }
+        .task { await model.prepareGuestIfNeeded() }
     }
 
     private func row(for service: CatalogService) -> some View {
@@ -77,6 +78,40 @@ extension CatalogService.Category {
         case .web: return "Веб"
         case .app: return "Приложения"
         }
+    }
+}
+
+struct DiagnosticsView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            Section("Что видит приложение") {
+                if model.diagnostics.isEmpty {
+                    Text("ещё не собиралось")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(model.diagnostics.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
+            Section {
+                Button("Собрать заново") { model.runDiagnostics() }
+                Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
+            } footer: {
+                Text("Удаление заставляет приложение распаковать образ среды с нуля — это и есть повторная попытка.")
+            }
+
+            Section("Среда") {
+                LabeledContent("Состояние", value: model.guestStatus)
+            }
+        }
+        .navigationTitle("Диагностика")
+        .onAppear { model.runDiagnostics() }
     }
 }
 

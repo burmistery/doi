@@ -34,9 +34,19 @@ struct RootView: View {
                             Image(systemName: "slider.horizontal.3")
                         }
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NavigationLink {
+                            DiagnosticsView()
+                        } label: {
+                            Image(systemName: "stethoscope")
+                        }
+                    }
                 }
         }
         .task {
+            // Диагностика при старте: цифры попадают в syslog, поэтому
+            // проблему видно, даже если до экрана не дошли.
+            model.runDiagnostics()
             await model.startIfNeeded()
         }
     }

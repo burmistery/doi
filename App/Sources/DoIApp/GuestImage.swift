@@ -1,4 +1,4 @@
-import Compression
+import CZlib
 import Foundation
 
 /// Готовит гостевую среду: ядро и системный образ из бандла, диск данных —
@@ -44,37 +44,87 @@ enum GuestImage {
     }
 
     /// Системный образ, распакованный в Application Support.
+    ///
+    /// Готовым считается только образ осмысленного размера: прерванная
+    /// распаковка иначе оставляет пустой файл, и следующий запуск решает,
+    /// что среда уже есть, — ровно так «готова за 0.0 с: система 0 МБ».
     static func diskURL() throws -> URL {
         let directory = try workingDirectory()
         let target = directory.appendingPathComponent(diskFileName)
-        if FileManager.default.fileExists(atPath: target.path) {
+        if allocatedSize(of: target) > 32 << 20 {
             return target
         }
+        try? FileManager.default.removeItem(at: target)
         guard let source = Bundle.main.url(forResource: compressedAsset, withExtension: nil) else {
             throw PrepareError.missingAsset(compressedAsset)
         }
         let reader = try InflateReader(url: source)
         defer { reader.close() }
 
-        guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
-            throw PrepareError.cannotCreate(target.path)
+        let partial = directory.appendingPathComponent(diskFileName + ".part")
+        try? FileManager.default.removeItem(at: partial)
+        guard FileManager.default.createFile(atPath: partial.path, contents: nil) else {
+            throw PrepareError.cannotCreate(partial.path)
         }
-        let output = try FileHandle(forWritingTo: target)
-        defer { try? output.close() }
-
-        while let chunk = try reader.read(upTo: 1 << 20), !chunk.isEmpty {
-            output.write(chunk)
+        let output = try FileHandle(forWritingTo: partial)
+        var written: Int64 = 0
+        do {
+            while let chunk = try reader.read(upTo: 1 << 20), !chunk.isEmpty {
+                output.write(chunk)
+                written += Int64(chunk.count)
+            }
+            output.synchronizeFile()
+            try output.close()
+            NSLog("DoI: распаковано %lld байт в %@", written, partial.lastPathComponent)
+        } catch {
+            try? output.close()
+            try? FileManager.default.removeItem(at: partial)
+            throw error
         }
+        NSLog("DoI: занято на диске %lld байт", allocatedSize(of: partial))
+        guard allocatedSize(of: partial) > 32 << 20 else {
+            try? FileManager.default.removeItem(at: partial)
+            throw PrepareError.decompressionFailed("получился пустой образ")
+        }
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: partial, to: target)
         return target
+    }
+
+    /// Каталог среды — для экрана диагностики и сброса.
+    static func guestDirectory() -> URL? {
+        try? workingDirectory()
+    }
+
+    /// Что лежит в каталоге среды: имя, логический и занятый размер.
+    static func describeContents() -> [String] {
+        guard let directory = guestDirectory(),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+            return ["каталог среды недоступен"]
+        }
+        if names.isEmpty { return ["каталог среды пуст"] }
+        return names.sorted().map { name in
+            let url = directory.appendingPathComponent(name)
+            let logical = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let allocated = allocatedSize(of: url)
+            return "\(name): \(logical / 1_000_000) МБ (занято \(allocated / 1_000_000) МБ)"
+        }
+    }
+
+    /// Готова ли среда: системный образ осмысленного размера уже на месте.
+    static func isPrepared() -> Bool {
+        guard let directory = try? workingDirectory() else { return false }
+        return allocatedSize(of: directory.appendingPathComponent(diskFileName)) > 32 << 20
     }
 
     /// Диск данных: разреженный файл с уже готовой ext4.
     static func dataDiskURL() throws -> URL {
         let directory = try workingDirectory()
         let target = directory.appendingPathComponent(dataFileName)
-        if FileManager.default.fileExists(atPath: target.path) {
+        if allocatedSize(of: target) > 0 {
             return target
         }
+        try? FileManager.default.removeItem(at: target)
         guard let streamURL = Bundle.main.url(forResource: dataStreamAsset, withExtension: nil),
               let mapURL = Bundle.main.url(forResource: dataMapAsset, withExtension: nil) else {
             throw PrepareError.missingAsset(dataStreamAsset)
@@ -112,6 +162,16 @@ enum GuestImage {
         return target
     }
 
+    /// Сколько блоков файл реально занимает: разреженный образ на 64 ГБ
+    /// может лежать пустым, и «файл существует» ничего не доказывает.
+    private static func allocatedSize(of url: URL) -> Int64 {
+        guard let values = try? url.resourceValues(forKeys: [.fileAllocatedSizeKey, .totalFileAllocatedSizeKey]) else {
+            return 0
+        }
+        let size = values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0
+        return Int64(size)
+    }
+
     private static func workingDirectory() throws -> URL {
         let base = try FileManager.default.url(
             for: .applicationSupportDirectory,
@@ -140,31 +200,42 @@ enum GuestImage {
     }
 }
 
-/// Потоковый inflate поверх zlib: держит небольшой буфер и отдаёт ровно
-/// столько байт, сколько попросили, чтобы не съесть начало следующего участка.
+/// Потоковый inflate поверх zlib.
+///
+/// libcompression (`Compression.framework`) на этом образе отдавала 76 КБ из
+/// двух гигабайт и сообщала конец потока, поэтому распаковка идёт через zlib:
+/// поведение совпадает с `python3 -c 'zlib.decompress'`, и его можно проверить
+/// на хосте, а не только на телефоне.
 final class InflateReader {
     private let input: FileHandle
-    private let stream: UnsafeMutablePointer<compression_stream>
+    private let stream: UnsafeMutablePointer<z_stream>
     private let buffer: UnsafeMutablePointer<UInt8>
     private let bufferSize = 1 << 20
     private var pending = Data()
     private var finished = false
+    private var started = false
 
     init(url: URL) throws {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
             throw GuestImage.PrepareError.cannotCreate(url.path)
         }
         input = handle
-        stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
-        buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
-        guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
-            == COMPRESSION_STATUS_OK else {
-            throw GuestImage.PrepareError.decompressionFailed("не удалось инициализировать декодер")
+        stream = UnsafeMutablePointer<z_stream>.allocate(capacity: 1)
+        stream.initialize(to: z_stream())
+        buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 1 << 20)
+
+        // 15 + 32: окно до 32 КБ и автоматическое распознавание zlib/gzip.
+        let status = inflateInit2_(
+            stream, 15 + 32, zlibVersion(), Int32(MemoryLayout<z_stream>.size)
+        )
+        guard status == Z_OK else {
+            throw GuestImage.PrepareError.decompressionFailed("zlib: код \(status)")
         }
+        started = true
     }
 
     deinit {
-        compression_stream_destroy(stream)
+        if started { inflateEnd(stream) }
         stream.deallocate()
         buffer.deallocate()
         try? input.close()
@@ -174,43 +245,55 @@ final class InflateReader {
         try? input.close()
     }
 
-    /// Возвращает следующий кусок не длиннее `limit`; пустой Data — конец потока.
+    /// Следующий кусок не длиннее `limit`; nil — поток закончился.
     func read(upTo limit: Int) throws -> Data? {
         while pending.count < limit && !finished {
             try pump()
         }
         if pending.isEmpty { return nil }
         let take = min(limit, pending.count)
-        let chunk = pending.prefix(take)
+        let chunk = Data(pending.prefix(take))
         pending.removeFirst(take)
-        return Data(chunk)
+        return chunk
     }
 
     private func pump() throws {
         let chunk = input.readData(ofLength: bufferSize)
         if chunk.isEmpty {
+            // Вход кончился, а конец потока не объявлен: файл обрезан.
+            if !finished {
+                throw GuestImage.PrepareError.decompressionFailed(
+                    "поток оборван: прочитано \(pending.count) байт на выходе"
+                )
+            }
             finished = true
             return
         }
+
         try chunk.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-            stream.pointee.src_ptr = base
-            stream.pointee.src_size = chunk.count
+            stream.pointee.next_in = UnsafeMutablePointer(mutating: base)
+            stream.pointee.avail_in = uInt(chunk.count)
 
-            while stream.pointee.src_size > 0 {
-                stream.pointee.dst_ptr = buffer
-                stream.pointee.dst_size = bufferSize
-                let status = compression_stream_process(stream, 0)
-                let produced = bufferSize - stream.pointee.dst_size
+            while stream.pointee.avail_in > 0 {
+                stream.pointee.next_out = buffer
+                stream.pointee.avail_out = uInt(bufferSize)
+
+                let status = inflate(stream, Z_NO_FLUSH)
+                let produced = bufferSize - Int(stream.pointee.avail_out)
                 if produced > 0 {
                     pending.append(buffer, count: produced)
                 }
-                if status == COMPRESSION_STATUS_END {
+                if status == Z_STREAM_END {
                     finished = true
                     return
                 }
-                if status == COMPRESSION_STATUS_ERROR {
-                    throw GuestImage.PrepareError.decompressionFailed("поток zlib повреждён")
+                if status != Z_OK && status != Z_BUF_ERROR {
+                    throw GuestImage.PrepareError.decompressionFailed("zlib: код \(status)")
+                }
+                // Дальше не продвинуться: вход исчерпан, выход не появился.
+                if stream.pointee.avail_in == 0 && produced == 0 {
+                    return
                 }
             }
         }

@@ -20,10 +20,17 @@ let package = Package(
             name: "QEMUShim",
             path: "Sources/QEMUShim"
         ),
+        // zlib напрямую: libcompression отдавала 76 КБ из 2 ГБ и рапортовала
+        // конец потока, поэтому распаковка идёт через проверенную zlib.
+        .systemLibrary(
+            name: "CZlib",
+            path: "Sources/CZlib"
+        ),
         .target(
             name: "DoIApp",
             dependencies: [
                 "QEMUShim",
+                "CZlib",
                 .product(name: "DoICore", package: "DoI")
             ],
             path: "Sources/DoIApp"
