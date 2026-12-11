@@ -29,3 +29,4 @@ App/xtool/
 App/Frameworks/
 App/Resources/bios/
 dist/
+.worktrees/

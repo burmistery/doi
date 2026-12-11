@@ -9,11 +9,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/App"
-IDENTITY="${DOI_IDENTITY:-$HOME/xtool-identity/identity.pem}"
-PROFILE="${DOI_PROFILE:-$HOME/xtool-identity/embedded.mobileprovision}"
-ENTITLEMENTS="${DOI_ENTITLEMENTS:-$HOME/xtool-identity/entitlements.plist}"
-BUNDLE="${DOI_BUNDLE_ID:-XTL-GNWR3RGYB2.dev.stead.app}"
-RC="${DOI_RCODESIGN:-$HOME/.local/bin/rcodesign}"
+IDENTITY="${STEAD_IDENTITY:-$HOME/xtool-identity/identity.pem}"
+PROFILE="${STEAD_PROFILE:-$HOME/xtool-identity/embedded.mobileprovision}"
+ENTITLEMENTS="${STEAD_ENTITLEMENTS:-$HOME/xtool-identity/entitlements.plist}"
+BUNDLE="${STEAD_BUNDLE_ID:-XTL-GNWR3RGYB2.dev.stead.app}"
+RC="${STEAD_RCODESIGN:-$HOME/.local/bin/rcodesign}"
 XTOOL="${XTOOL:-$HOME/.local/bin/xtool}"
 PMD3="${PMD3:-$HOME/.local/pymd3/bin/pymobiledevice3}"
 
