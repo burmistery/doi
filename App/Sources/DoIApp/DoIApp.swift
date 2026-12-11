@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DoI contributors
 
 import SwiftUI
+import DoICore
 
 @main
 struct DoIApp: App {
