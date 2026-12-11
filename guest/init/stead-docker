@@ -1,0 +1,64 @@
+#!/sbin/openrc-run
+# dockerd с собственным containerd и повторами.
+#
+# Почему не штатный сервис `docker`: dockerd сам поднимает containerd и ждёт
+# его готовности 15 секунд. Под интерпретатором TCI containerd стартует
+# минутами, поэтому штатный запуск гарантированно падает с
+# «failed to start containerd: timeout waiting for containerd to start»,
+# причём каждый повтор убивает уже начавший грузиться containerd.
+#
+# Здесь containerd поднимается один раз и без ограничения по времени, а
+# dockerd перезапускается, пока не откроет /run/docker.sock.
+description="Docker daemon (containerd поднимается отдельно)"
+
+# Сколько секунд ждать между попытками и сколько попыток делать.
+stead_docker_attempts="${STEAD_DOCKER_ATTEMPTS:-20}"
+stead_docker_delay="${STEAD_DOCKER_DELAY:-20}"
+
+depend() {
+    need localmount
+    need networking
+    need stead-data
+}
+
+start() {
+    if ! pidof containerd >/dev/null 2>&1; then
+        ebegin "containerd"
+        /usr/bin/containerd >>/var/log/containerd.log 2>&1 &
+        eend 0
+    fi
+
+    attempt=1
+    while [ "$attempt" -le "$stead_docker_attempts" ]; do
+        if [ -S /run/docker.sock ] && pidof dockerd >/dev/null 2>&1; then
+            einfo "docker уже отвечает"
+            return 0
+        fi
+        ebegin "dockerd (попытка $attempt из $stead_docker_attempts)"
+        /usr/bin/dockerd \
+            --containerd /run/containerd/containerd.sock \
+            --pidfile /run/docker.pid \
+            >>/var/log/docker.log 2>&1 &
+        pid=$!
+        sleep "$stead_docker_delay"
+        if [ -S /run/docker.sock ] && pidof dockerd >/dev/null 2>&1; then
+            eend 0
+            return 0
+        fi
+        eend 1
+        kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        attempt=$((attempt + 1))
+    done
+
+    eerror "dockerd не поднялся за $stead_docker_attempts попыток; лог: /var/log/docker.log"
+    return 1
+}
+
+stop() {
+    ebegin "останавливаю dockerd"
+    if [ -f /run/docker.pid ]; then
+        kill "$(cat /run/docker.pid)" 2>/dev/null
+    fi
+    eend 0
+}

@@ -1,0 +1,10 @@
+# Сеть гостя: loopback и один virtio-net, адрес по DHCP от slirp QEMU.
+#
+# Файла нет в контейнерном образе Alpine, а без него `networking` падает с
+# «ifquery: could not parse /etc/network/interfaces», и openrc отказывается
+# запускать docker: «cannot start docker as networking would not start».
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp

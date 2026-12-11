@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+# Печатает состояние гостя в консоль (ttyAMA0).
+#
+# Приложение сохраняет консоль гостя в console.log и показывает на экране
+# диагностики, а без этого сервиса по консоли видно только загрузку openrc:
+# пустой ответ Docker API выглядит одинаково и когда демон не стартовал, и
+# когда не поднялся агент.
+description="Состояние Docker на консоли гостя"
+
+depend() {
+    after docker stead-docker stead-agent
+}
+
+start() {
+    (
+        # Ждём сокет демона; под эмуляцией dockerd поднимается минутами.
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            [ -S /run/docker.sock ] && break
+            sleep 10
+        done
+        {
+            echo "=== stead: состояние гостя ==="
+            uname -a
+            cat /etc/hostname
+            ip -brief address 2>/dev/null
+            ls -l /run/docker.sock /var/log/docker.log 2>&1
+            docker version 2>&1 | head -20
+            echo "--- /var/log/docker.log ---"
+            tail -n 40 /var/log/docker.log 2>/dev/null
+            echo "=== конец ==="
+        } >> /dev/console 2>&1
+    ) &
+}

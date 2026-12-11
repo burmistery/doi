@@ -31,7 +31,8 @@ echo "==> rootfs Alpine $ALPINE_VERSION ($GUEST_ARCH) с dockerd"
     /bin/sh -euc '
         apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs \
             linux-virt mkinitfs
-        rc-update add docker default
+        # Штатный сервис docker в runlevel не ставим: dockerd поднимает
+        # guest/init/stead-docker (см. причину в его комментарии).
         rc-update add cgroups boot
 
         # Ядро и initramfs. virtio_blk и ext4 в linux-virt — модули, поэтому
@@ -60,7 +61,7 @@ name="stead-agent"
 command="/usr/local/bin/stead-agent"
 command_background=true
 pidfile="/run/stead-agent.pid"
-depend() { need docker; }
+depend() { after docker stead-docker networking; }
 INIT
         chmod +x /etc/init.d/stead-agent
         rc-update add stead-agent default

@@ -55,11 +55,19 @@ fi
 echo "==> добавляю init-скрипты"
 # Скрипты лежат в репозитории, а не внутри контейнерной сборки: так их можно
 # менять и проверять без пересборки rootfs.
+install -m 0644 "$ROOT/guest/init/interfaces" "$ROOTFS/etc/network/interfaces"
+install -m 0644 "$ROOT/guest/init/hostname" "$ROOTFS/etc/hostname"
 install -m 0755 "$ROOT/guest/init/stead-data" "$ROOTFS/etc/init.d/stead-data"
 install -m 0755 "$ROOT/guest/init/stead-lockdown" "$ROOTFS/etc/init.d/stead-lockdown"
+install -m 0755 "$ROOT/guest/init/stead-docker" "$ROOTFS/etc/init.d/stead-docker"
+install -m 0755 "$ROOT/guest/init/stead-status" "$ROOTFS/etc/init.d/stead-status"
 mkdir -p "$ROOTFS/etc/runlevels/default"
 ln -sfn /etc/init.d/stead-data "$ROOTFS/etc/runlevels/default/stead-data"
 ln -sfn /etc/init.d/stead-lockdown "$ROOTFS/etc/runlevels/default/stead-lockdown"
+ln -sfn /etc/init.d/stead-docker "$ROOTFS/etc/runlevels/default/stead-docker"
+ln -sfn /etc/init.d/stead-status "$ROOTFS/etc/runlevels/default/stead-status"
+# Штатный сервис docker не должен стартовать параллельно со stead-docker.
+rm -f "$ROOTFS/etc/runlevels/default/docker" "$ROOTFS/etc/runlevels/boot/docker"
 
 echo "==> создаю системный образ $DISK_SIZE"
 truncate -s "$DISK_SIZE" "$SYSTEM_IMG"
