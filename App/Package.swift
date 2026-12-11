@@ -6,7 +6,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "Stead",
+    // Имя пакета совпадает с каталогом App: SwiftPM сверяет его с именем
+    // папки. Приложение называется Stead — это имя продукта.
+    name: "App",
     platforms: [.iOS(.v18)],
     products: [
         .library(name: "Stead", targets: ["Stead"])
@@ -31,7 +33,7 @@ let package = Package(
             dependencies: [
                 "QEMUShim",
                 "CZlib",
-                .product(name: "SteadCore", package: "DoI")
+                .product(name: "SteadCore", package: "Stead")
             ],
             path: "Sources/Stead"
         )

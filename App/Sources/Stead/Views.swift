@@ -33,6 +33,14 @@ struct CatalogView: View {
             }
 
             Section("Запуск") {
+                if let phase = model.enginePhase {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(phase)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 ForEach(Array(model.launchLog.enumerated()), id: \.offset) { _, line in
                     Text(line)
                         .font(.footnote.monospaced())

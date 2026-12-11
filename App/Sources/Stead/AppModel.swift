@@ -112,20 +112,54 @@ final class AppModel {
     /// Порт, который QEMU пробрасывает на Docker API гостя.
     private let dockerPort = 23750
 
-    /// Спрашивает у гостя версию Docker API: это единственный честный признак
-    /// того, что Alpine загрузился и `dockerd` действительно слушает порт.
+    /// Состояние ожидания, которое видно на экране: спиннер и текст.
+    var enginePhase: String?
+
+    /// Сколько ждём `dockerd`. QEMU под интерпретатором грузит Alpine минуты,
+    /// поэтому один запрос с таймаутом в 60 с — не проверка, а лотерея.
+    private let dockerWaitTimeout: TimeInterval = 600
+
+    /// Спрашивает у гостя версию Docker API, пока она не ответит.
+    /// Пока ждём, крутится индикатор: иначе экран выглядит зависшим.
     func checkDocker() async {
-        guard let url = URL(string: "http://127.0.0.1:\(dockerPort)/version") else { return }
+        let started = Date()
+        var attempts = 0
+        while Date().timeIntervalSince(started) < dockerWaitTimeout {
+            attempts += 1
+            enginePhase = String(
+                format: "ждём docker… %.0f с (попытка %d)",
+                Date().timeIntervalSince(started), attempts
+            )
+            // Пока ждём — показываем последнюю строку консоли гостя: видно,
+            // что ядро дошло, OpenRC стартует и на чём всё стоит.
+            if attempts % 3 == 0 { appendConsoleTail() }
+
+            if let version = await probeDocker() {
+                enginePhase = nil
+                note("docker: \(version)")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        }
+        enginePhase = nil
+        note("docker: не ответил за \(Int(dockerWaitTimeout)) с")
+        appendEngineLog()
+    }
+
+    /// Один запрос к Docker API с коротким таймаутом.
+    private func probeDocker() async -> String? {
+        guard let url = URL(string: "http://127.0.0.1:\(dockerPort)/version") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 5
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, _) = try await URLSession.shared.data(for: request)
             let text = String(decoding: data, as: UTF8.self)
             if let range = text.range(of: "\"Version\":\"[^\"]*\"", options: .regularExpression) {
-                note("docker: \(text[range])")
-            } else {
-                note("docker: ответ без версии (\(text.prefix(60))…)")
+                return String(text[range])
             }
+            return "ответ без версии"
         } catch {
-            note("docker: не отвечает — \(error.localizedDescription)")
+            return nil
         }
     }
 
@@ -135,6 +169,24 @@ final class AppModel {
 
     private func fileSize(_ url: URL) -> Int {
         (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+    }
+
+    /// Последняя строка `console.log` гостя, если она изменилась.
+    private var lastConsoleLine = ""
+
+    private func appendConsoleTail() {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("console.log"),
+              let handle = try? FileHandle(forReadingFrom: url) else { return }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let window: UInt64 = 2000
+        try? handle.seek(toOffset: size > window ? size - window : 0)
+        let data = (try? handle.readToEnd()) ?? Data()
+        let text = String(decoding: data, as: UTF8.self)
+        guard let line = text.split(separator: "\r").last?.split(separator: "\n").last.map(String.init),
+              !line.isEmpty, line != lastConsoleLine else { return }
+        lastConsoleLine = line
+        note("гость: " + line.trimmingCharacters(in: .whitespaces))
     }
 
     /// Хвост `qemu.log`: QEMU пишет туда свои причины отказа, а сам при этом

@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     // Имя пакета — по каталогу: SwiftPM считает идентичность по имени папки,
     // а продукт и приложение называются Stead.
-    name: "DoI",
+    name: "Stead",
     platforms: [.macOS(.v14), .iOS(.v18)],
     products: [
         .library(name: "SteadCore", targets: ["SteadCore"])
