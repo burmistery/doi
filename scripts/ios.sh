@@ -12,6 +12,7 @@
 #   ./scripts/ios.sh devices         какие устройства видны
 #   ./scripts/ios.sh pid             работает ли приложение и с каким pid
 #   ./scripts/ios.sh shot            снимок экрана телефона
+#   ./scripts/ios.sh debug           lldb, точки останова (нужен терминал)
 #   ./scripts/ios.sh uninstall       снять приложение
 #   ./scripts/ios.sh watch           deploy на каждое изменение исходников
 #
@@ -77,12 +78,29 @@ try:
     data = json.load(sys.stdin)
 except Exception:
     raise SystemExit
-apps = data if isinstance(data, list) else list(data.values())
-for app in apps:
-    ident = app.get("CFBundleIdentifier") if isinstance(app, dict) else None
-    if not ident and isinstance(app, dict):
-        ident = app.get("BundleIdentifier")
-    if ident and (ident == base or ident.endswith("." + base)):
+
+# pymobiledevice3 отдаёт словарь «bundle id -> сведения о приложении»;
+# старые версии — список записей. Собираем идентификаторы из обоих вида.
+idents = []
+if isinstance(data, dict):
+    idents.extend(data.keys())
+    entries = data.values()
+else:
+    entries = data
+for entry in entries:
+    if isinstance(entry, dict):
+        ident = entry.get("CFBundleIdentifier") or entry.get("BundleIdentifier")
+        if ident:
+            idents.append(ident)
+    elif isinstance(entry, list):
+        for inner in entry:
+            if isinstance(inner, dict):
+                ident = inner.get("CFBundleIdentifier") or inner.get("BundleIdentifier")
+                if ident:
+                    idents.append(ident)
+
+for ident in idents:
+    if ident == base or ident.endswith("." + base):
         print(ident)
         break
 ' "$base"
@@ -145,6 +163,20 @@ resources_missing() {
         done
 }
 
+# В PATH первым идёт Swift-тулчейн, а его lldb на Fedora не запускается.
+resolve_lldb() {
+    local c
+    for c in "${LLDB:-}" "$HOME/.local/bin/lldb" "$(command -v lldb 2>/dev/null || true)" \
+             "$HOME/.local/swift/usr/bin/lldb"; do
+        [ -n "$c" ] && [ -x "$c" ] || continue
+        if "$c" --version >/dev/null 2>&1; then
+            printf '%s' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
 cmd_doctor() {
     local ok=0
     printf 'DoI — окружение для сборки и установки на iPhone\n'
@@ -178,14 +210,11 @@ cmd_doctor() {
     fi
 
     local lldb_bin
-    lldb_bin="$(command -v lldb 2>/dev/null || true)"
-    if [ -z "$lldb_bin" ] && [ -x "$HOME/.local/swift/usr/bin/lldb" ]; then
-        lldb_bin="$HOME/.local/swift/usr/bin/lldb"
-    fi
-    if [ -n "$lldb_bin" ] && "$lldb_bin" --version >/dev/null 2>&1; then
-        printf '  ✓ lldb: %s (точки останова через debugserver)\n' "$("$lldb_bin" --version 2>&1 | head -1)"
+    if lldb_bin="$(resolve_lldb)"; then
+        printf '  ✓ lldb: %s\n' "$("$lldb_bin" --version 2>&1 | grep -v 'no version information' | head -1)"
     else
-        printf '  ! lldb не работает (нет libedit.so.2 / libpython3.12): sudo dnf install lldb\n'
+        printf '  ! lldb не работает (Swift-тулчейн просит libedit.so.2):\n'
+        printf '      dnf download --destdir /tmp/lldbpkg lldb llvm-libs clang-libs python3-lldb && распаковать в ~/.local/lldb22\n'
     fi
 
     if usbmuxd_alive; then
@@ -193,7 +222,8 @@ cmd_doctor() {
         local devs
         devs="$("$XTOOL" devices --all --no-wait 2>&1 || true)"
         if [ -n "$devs" ]; then
-            printf '  ✓ устройства:\n%s\n' "$devs" | sed 's/^/      /'
+            printf '  ✓ устройства:\n'
+            printf '%s\n' "$devs" | sed 's/^/      /' 
         else
             printf '  ! устройств не видно: подключи iPhone по USB и разреши «Доверять»\n'
         fi
@@ -325,6 +355,26 @@ cmd_pid() {
     printf '%s (pid %s)\n' "$(installed_bundle_id)" "${pid:-0}"
 }
 
+cmd_debug() {
+    [ -x "$PMD3" ] || die "pymobiledevice3 не найден: $PMD3"
+    usbmuxd_alive || { hint_usbmuxd; exit 1; }
+    [ -t 0 ] || die "нужен терминал: lldb интерактивный (запускай руками, не из скрипта)"
+    local id
+    id="$(installed_bundle_id)"
+    [ -n "$id" ] || die "приложение не установлено: ./scripts/ios.sh deploy"
+    local lldb_bin
+    lldb_bin="$(resolve_lldb)" || die "lldb не найден (см. ./scripts/ios.sh doctor)"
+    local args=(developer debugserver lldb "$id" --lldb-command "$lldb_bin")
+    if [ "${1:-}" = "--attach" ]; then
+        shift
+    else
+        args+=(--launch)
+    fi
+    # Первый attach ползёт минутами: lldb читает системные библиотеки из памяти
+    # телефона. Один раз лечит: pymobiledevice3 developer fetch-symbols download
+    exec "$PMD3" "${args[@]}" "$@"
+}
+
 cmd_shot() {
     [ -x "$PMD3" ] || die "pymobiledevice3 не найден: $PMD3"
     local out="${1:-$ROOT/dist/shots/$(date +%H%M%S).png}"
@@ -422,6 +472,7 @@ main() {
         logs)      cmd_logs "$@" ;;
         crashes)   cmd_crashes "$@" ;;
         pid)       cmd_pid "$@" ;;
+        debug)     cmd_debug "$@" ;;
         shot|screenshot) cmd_shot "$@" ;;
         watch)     cmd_watch "$@" ;;
         ''|-h|--help|help) usage ;;

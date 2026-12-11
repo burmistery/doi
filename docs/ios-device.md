@@ -23,11 +23,22 @@ information available`), который иначе забивает вывод �
 
 ```sh
 ./scripts/ios.sh deploy     # собрать, подписать, поставить, запустить
+./scripts/ios.sh pid        # работает ли и с каким pid
+./scripts/ios.sh shot       # снимок экрана телефона в dist/shots/
 ./scripts/ios.sh logs       # консоль приложения, поток в dist/logs/
 ./scripts/ios.sh watch      # то же deploy на каждое сохранение исходника
 ./scripts/ios.sh crashes    # крэш-репорты приложения в dist/crashes/
 ./scripts/ios.sh ipa        # подписанный .ipa в dist/ (для передачи, не для App Store)
+./scripts/ios.sh debug      # lldb через debugserver, из настоящего терминала
 ```
+
+Две вещи, которые xtool 1.24 делает не так, и скрипт обходит сам:
+
+- установленное приложение называется `XTL-<TEAM>.dev.doi.app`, а не `dev.doi.app`
+  из `xtool.yml` — по короткому id его не найти;
+- `xtool dev run` на iOS 26/27 печатает «запущено» и выходит с кодом 0, но не
+  запускает: его debugserver отвечает `DebugserverClient.Error.unknown`. Поэтому
+  после установки скрипт сам поднимает приложение через DVT и проверяет pid.
 
 Выбор устройства и канала: `IOS_UDID=<udid> ./scripts/ios.sh deploy`,
 `IOS_TRANSPORT=usb|network|all` (по умолчанию `all`). Список устройств —
@@ -37,14 +48,25 @@ information available`), который иначе забивает вывод �
 
 Есть:
 
+- **LLDB и точки останова.** `./scripts/ios.sh debug` поднимает debugserver на
+  телефоне и отдаёт управление lldb: `breakpoint set -n`, `bt`, `po`. Нужен
+  настоящий терминал (помощник pymobiledevice3 дёргает ioctl у stdout) и один
+  раз `~/.local/pymd3/bin/pymobiledevice3 developer fetch-symbols download` —
+  без символов первый attach читает системные библиотеки из памяти телефона и
+  висит минутами. `lldb` берётся из пакетов Fedora, распакованных в
+  `~/.local/lldb22` (тот, что в Swift-тулчейне, требует libedit.so.2 и
+  libpython3.12 из Ubuntu и не стартует).
 - консоль устройства через `syslog live -pn DoIApp` (`-m` / `-v` — фильтры,
-  `-o` — файл); для своих сообщений удобнее `Logger(subsystem:category:)`,
-  тогда фильтр по подсистеме режет системный шум;
+  `-o` — файл). Показывает только то, что приложение само пишет: пустой экран в
+  потоке — не поломка, а отсутствие `Logger`/`NSLog` в коде;
 - крэш-репорты `.ips` (JSON с текстовым заголовком) — `./scripts/ios.sh crashes`;
+- снимок экрана и pid — `shot` и `pid`: быстрее, чем логи, отвечают на вопрос
+  «оно вообще живо и что показывает»;
 - debug-сборка (`-c debug`): без оптимизаций, с assertions.
 
-Нет: подключения LLDB и точек останова — в xtool нет attach к процессу на
-устройстве, для этого нужен Xcode. Поэтому отладка идёт по логам.
+Чего нет: Xcode-отладчика с UI, Instruments и симулятора. Всё остальное — через
+lldb в терминале, который не умеет разворачивать Swift-значения так же красиво,
+как Xcode.
 
 ## Ограничения
 
