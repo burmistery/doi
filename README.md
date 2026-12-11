@@ -34,14 +34,18 @@
 Скрипт добавляет флаг сам; в CI используется контейнер `swift:6.3`, где этой
 проблемы нет.
 
-Приложение (нужен macOS с Xcode 26):
+Приложение (нужен macOS с Xcode 16.4+; релиз — через CI):
 
 ```sh
+./scripts/doctor.sh             # проверит macOS, Xcode, место
 brew install xcodegen
-./scripts/fetch-frameworks.sh   # собирает QEMU xcframework из UTM
 xcodegen generate
 open DoI.xcodeproj
 ```
+
+Подробный чек-лист для чужого Mac — `docs/build.md`. Сборка QEMU и подпись для
+App Store идут в macOS-раннере CI (`.github/workflows/release.yml`), локальный Mac
+для этого не нужен.
 
 Гостевой образ (Linux или macOS, Docker или Podman):
 

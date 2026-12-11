@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "DoI",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS(.v18)],
     products: [
         .library(name: "DoICore", targets: ["DoICore"])
     ],
