@@ -242,6 +242,44 @@ final class AppModel {
     private(set) var running: [RunningService] = []
     /// id сервиса, который стартует прямо сейчас (кнопка показывает спиннер).
     var busyServiceID: String?
+    /// id сервисов, которые останавливаются прямо сейчас.
+    var stoppingServiceIDs: Set<String> = []
+    /// Контейнеры в госте — так, как их видит демон.
+    private(set) var containers: [ContainerSummary] = []
+    /// Образы, уже скачанные в гостя.
+    private(set) var images: [ImageSummary] = []
+
+    /// Запущенные контейнеры сверху, остальные — по имени.
+    var sortedContainers: [ContainerSummary] {
+        containers.sorted { lhs, rhs in
+            if lhs.state.isRunning != rhs.state.isRunning { return lhs.state.isRunning }
+            return lhs.displayName < rhs.displayName
+        }
+    }
+
+    /// Сервис занят: стартует, останавливается или уже существует контейнер.
+    func isRunning(serviceID: String) -> Bool {
+        running.contains { $0.id == serviceID }
+            || containers.contains { $0.displayName == "stead-\(serviceID)" }
+    }
+
+    func isStopping(serviceID: String) -> Bool {
+        stoppingServiceIDs.contains(serviceID)
+    }
+
+    /// Перечитывает контейнеры и образы. Вызывается после каждого действия и по
+    /// кнопке «обновить»: под эмуляцией состояние меняется медленно и асинхронно.
+    func refreshEngineState() async {
+        guard engineState == .ready else { return }
+        guard let fetched = try? await host.containers() else { return }
+        containers = fetched
+        images = (try? await host.images()) ?? images
+        let alive = Set(fetched.map { $0.id })
+        // Записи о запущенном держим только пока контейнер существует.
+        running.removeAll { item in
+            !alive.contains(item.containerID) && !stoppingServiceIDs.contains(item.id)
+        }
+    }
     /// Последняя ошибка запуска — показывается на экране сервиса.
     var serviceError: String?
 
@@ -296,24 +334,40 @@ final class AppModel {
                     url: url
                 )
             )
+            await refreshEngineState()
         } catch {
             serviceError = "\(service.title): \(error)"
             note("сервис \(service.title): ошибка — \(error)")
         }
     }
 
-    /// Останавливает сервис и убирает его из списка запущенных.
+    /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.
+    ///
+    /// Под TCI демон отвечает на stop/remove десятки секунд, и раньше кнопка
+    /// выглядела «мёртвой» — пользователь жал её снова и получал 409 «уже
+    /// удаляется». Теперь первое нажатие сразу убирает контейнер из списков, а
+    /// повторные нажатия отсекаются до конца операции.
     func stopService(_ service: CatalogService) async {
-        guard let item = runningService(for: service) else { return }
+        guard !stoppingServiceIDs.contains(service.id) else { return }
+        let containerID = runningService(for: service)?.containerID
+            ?? containers.first { $0.displayName == "stead-\(service.id)" }?.id
+        guard let containerID else { return }
+
         serviceError = nil
+        stoppingServiceIDs.insert(service.id)
+        running.removeAll { $0.id == service.id }
+        containers.removeAll { $0.id == containerID }
+        note("сервис \(service.title): останавливаю в фоне")
+
         do {
-            try await host.removeService(containerID: item.containerID)
+            try await host.removeService(containerID: containerID)
             note("сервис \(service.title): остановлен")
         } catch {
             serviceError = "\(service.title): \(error)"
             note("сервис \(service.title): не остановился — \(error)")
         }
-        running.removeAll { $0.id == service.id }
+        stoppingServiceIDs.remove(service.id)
+        await refreshEngineState()
     }
 
     /// Добавляет пользовательский сервис: проверяет ввод, сохраняет на диск.
@@ -326,6 +380,28 @@ final class AppModel {
             throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
         }
         note("сервис \(service.title): добавлен пользователем")
+    }
+
+    /// Обновляет пользовательский сервис.
+    ///
+    /// Править можно только остановленный: конфигурация контейнера в docker
+    /// неизменяема, для новых значений его пришлось бы пересоздавать — это уже
+    /// не «правка», а другой запуск, и решать его должен пользователь.
+    func updateCustomService(id: String, draft: ServiceDraft) throws {
+        guard let index = customServices.firstIndex(where: { $0.id == id }) else {
+            throw ServiceDraftError.badEnvironment("сервис не найден")
+        }
+        guard !isRunning(serviceID: id) else {
+            throw ServiceDraftError.badEnvironment("сначала останови контейнер")
+        }
+        let updated = try draft.makeService(id: id)
+        let previous = customServices[index]
+        customServices[index] = updated
+        guard CustomServiceStore.save(customServices) else {
+            customServices[index] = previous
+            throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
+        }
+        note("сервис \(updated.title): изменён")
     }
 
     /// Удаляет пользовательский сервис. Тома в госте остаются: удаляется только

@@ -35,6 +35,9 @@ protocol EngineHosting: Sendable {
 
     /// Логи контейнера (stdout+stderr, последние `tail` строк).
     func logs(containerID: String, tail: Int) async throws -> String
+
+    /// Установленные образы: что уже скачано в гостя.
+    func images() async throws -> [ImageSummary]
 }
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
@@ -56,4 +59,5 @@ struct StubEngineHost: EngineHosting {
     func publish(localPort: Int, guestPort: Int) async throws {}
     func removeService(containerID: String) async throws {}
     func logs(containerID: String, tail: Int) async throws -> String { "" }
+    func images() async throws -> [ImageSummary] { [] }
 }

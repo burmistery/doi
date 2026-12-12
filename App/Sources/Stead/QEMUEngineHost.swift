@@ -236,6 +236,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await client.removeContainer(id: containerID, force: true)
     }
 
+    /// Образы, уже лежащие в госте.
+    func images() async throws -> [ImageSummary] {
+        let client = try await connectedClient()
+        return try await client.listImages()
+    }
+
     /// Логи контейнера: то, что сервис печатает в stdout/stderr.
     func logs(containerID: String, tail: Int) async throws -> String {
         let client = try await connectedClient()

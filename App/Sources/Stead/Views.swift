@@ -7,31 +7,46 @@ import SteadCore
 struct CatalogView: View {
     @Environment(AppModel.self) private var model
     @State private var showingAddService = false
+    @State private var editing: CatalogService?
+    @State private var pendingDelete: CatalogService?
 
     var body: some View {
         List {
-            if model.allServices.isEmpty {
-                Section {
-                    Text("Сервисов пока нет. Нажми «+», чтобы добавить свой: достаточно имени образа.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            containersSection
+            imagesSection
 
             if !model.customServices.isEmpty {
                 Section("Мои сервисы") {
                     ForEach(model.customServices) { service in
-                        NavigationLink {
-                            ServiceDetailView(service: service)
-                        } label: {
-                            row(for: service)
+                        HStack(spacing: 8) {
+                            NavigationLink {
+                                ServiceDetailView(service: service)
+                            } label: {
+                                row(for: service)
+                            }
+                            controls(for: service)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                pendingDelete = service
+                            } label: {
+                                Label("Удалить", systemImage: "trash")
+                            }
+                            Button {
+                                editing = service
+                            } label: {
+                                Label("Изменить", systemImage: "square.and.pencil")
+                            }
+                            .tint(.blue)
+                            .disabled(model.isRunning(serviceID: service.id))
                         }
                     }
-                    .onDelete { indexSet in
-                        for index in indexSet {
-                            model.deleteCustomService(id: model.customServices[index].id)
-                        }
-                    }
+                }
+            } else if model.allServices.isEmpty {
+                Section {
+                    Text("Сервисов пока нет. Нажми «+», чтобы добавить свой: достаточно имени образа.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -48,30 +63,14 @@ struct CatalogView: View {
                 if !services.isEmpty {
                     Section(category.title) {
                         ForEach(services) { service in
-                            NavigationLink {
-                                ServiceDetailView(service: service)
-                            } label: {
-                                row(for: service)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !model.running.isEmpty {
-                Section("Запущено") {
-                    ForEach(model.running) { item in
-                        if let url = item.url {
-                            Link(destination: url) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title).font(.body.weight(.medium))
-                                    Text(url.absoluteString)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                NavigationLink {
+                                    ServiceDetailView(service: service)
+                                } label: {
+                                    row(for: service)
                                 }
+                                controls(for: service)
                             }
-                        } else {
-                            Text(item.title)
                         }
                     }
                 }
@@ -88,6 +87,8 @@ struct CatalogView: View {
                 }
             }
         }
+        .refreshable { await model.refreshEngineState() }
+        .task { await model.refreshEngineState() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -99,14 +100,143 @@ struct CatalogView: View {
             }
         }
         .sheet(isPresented: $showingAddService) {
-            AddServiceView()
+            ServiceFormView()
+        }
+        .sheet(item: $editing) { service in
+            ServiceFormView(editing: service)
+        }
+        .confirmationDialog(
+            "Удалить сервис?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { service in
+            Button("Удалить", role: .destructive) {
+                model.deleteCustomService(id: service.id)
+                pendingDelete = nil
+            }
+            Button("Отмена", role: .cancel) { pendingDelete = nil }
+        } message: { service in
+            Text("\(service.title) исчезнет из списка. Данные в томах останутся в госте.")
+        }
+    }
+
+    // MARK: - Верх списка: что реально работает
+
+    private var containersSection: some View {
+        Section("Контейнеры") {
+            if model.sortedContainers.isEmpty {
+                Text("Ни одного контейнера")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.sortedContainers, id: \.id) { container in
+                if let service = model.allServices.first(where: { "stead-\($0.id)" == container.displayName }) {
+                    NavigationLink {
+                        ServiceDetailView(service: service)
+                    } label: {
+                        containerRow(container)
+                    }
+                } else {
+                    containerRow(container)
+                }
+            }
+        }
+    }
+
+    private func containerRow(_ container: ContainerSummary) -> some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(container.state.isRunning ? Color.green : Color.secondary.opacity(0.35))
+                .frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(container.displayName)
+                    .font(.body.weight(.medium))
+                Text(container.status ?? "")
+                    .font(.caption2)
+                    .foregroundStyle(container.state.isRunning ? Color.green : Color.secondary)
+            }
+            Spacer()
+            Text(String(container.id.prefix(8)))
+                .font(.caption2.monospaced())
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private var imagesSection: some View {
+        Section("Образы") {
+            if model.images.isEmpty {
+                Text("Образов нет — они появятся после первого запуска")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.images, id: \.id) { image in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(image.repoTags.first.map(shortReference) ?? "<none>")
+                        .font(.callout.monospaced())
+                        .lineLimit(1)
+                    Text(ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// `docker.io/library/nginx:alpine` → `nginx:alpine`; полное имя остаётся
+    /// в подсказке, чтобы реестр не терялся.
+    private func shortReference(_ tag: String) -> String {
+        tag
+            .replacingOccurrences(of: "docker.io/library/", with: "")
+            .replacingOccurrences(of: "docker.io/", with: "")
+    }
+
+    /// Кнопка запуска/остановки прямо в строке сервиса, без текста.
+    @ViewBuilder
+    private func controls(for service: CatalogService) -> some View {
+        if model.isStopping(serviceID: service.id) || model.busyServiceID == service.id {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 28)
+        } else if model.isRunning(serviceID: service.id) {
+            Button {
+                Task { await model.stopService(service) }
+            } label: {
+                Image(systemName: "stop.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Остановить \(service.title)")
+        } else {
+            Button {
+                Task { await model.startService(service) }
+            } label: {
+                Image(systemName: "play.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.green)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Запустить \(service.title)")
+            .disabled(model.busyServiceID != nil || model.isStopping(serviceID: service.id) || model.engineState != .ready)
         }
     }
 
     private func row(for service: CatalogService) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(service.title)
-                .font(.body.weight(.medium))
+            HStack(spacing: 6) {
+                Text(service.title)
+                    .font(.body.weight(.medium))
+                if model.isRunning(serviceID: service.id) {
+                    Circle().fill(.green).frame(width: 7, height: 7)
+                }
+                if model.isStopping(serviceID: service.id) {
+                    ProgressView().controlSize(.mini)
+                }
+            }
             Text(service.summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -216,6 +346,7 @@ struct ServiceDetailView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var showingDelete = false
+    @State private var showingEdit = false
 
     var body: some View {
         List {
@@ -235,9 +366,17 @@ struct ServiceDetailView: View {
                             Label("Открыть \(url.absoluteString)", systemImage: "safari")
                         }
                     }
-                    Button("Остановить", role: .destructive) {
+                    Button(role: .destructive) {
                         Task { await model.stopService(service) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(model.isStopping(serviceID: service.id) ? "Останавливаю…" : "Остановить")
+                            if model.isStopping(serviceID: service.id) {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                     }
+                    .disabled(model.isStopping(serviceID: service.id))
                 } else {
                     Button {
                         Task { await model.startService(service) }
@@ -249,7 +388,7 @@ struct ServiceDetailView: View {
                             }
                         }
                     }
-                    .disabled(model.busyServiceID != nil || model.engineState != .ready)
+                    .disabled(model.busyServiceID != nil || model.isStopping(serviceID: service.id) || model.engineState != .ready)
                 }
 
                 if let error = model.serviceError {
@@ -275,6 +414,21 @@ struct ServiceDetailView: View {
 
             if service.origin == .custom {
                 Section {
+                    Button {
+                        showingEdit = true
+                    } label: {
+                        Label("Изменить настройки", systemImage: "square.and.pencil")
+                    }
+                    .disabled(model.isRunning(serviceID: service.id))
+                } footer: {
+                    if model.isRunning(serviceID: service.id) {
+                        Text("Пока контейнер запущен, настройки не меняются: останови его, чтобы отредактировать.")
+                    }
+                }
+            }
+
+            if service.origin == .custom {
+                Section {
                     Button(role: .destructive) {
                         showingDelete = true
                     } label: {
@@ -295,6 +449,9 @@ struct ServiceDetailView: View {
             }
         } message: {
             Text("Запись исчезнет из списка. Данные в томах останутся в госте.")
+        }
+        .sheet(isPresented: $showingEdit) {
+            ServiceFormView(editing: service)
         }
     }
 

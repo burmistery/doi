@@ -4,25 +4,45 @@
 import SwiftUI
 import SteadCore
 
-/// Форма «свой сервис»: образ обязателен, остальное — по желанию.
+/// Форма сервиса: и создание, и правка — экран один.
 ///
 /// Порты, тома и переменные вводятся списком: одна строка на значение и кнопка
-/// «+», которая добавляет ещё одну. Так список любой длины остаётся читаемым, а
-/// пустые строки просто не сохраняются. Проверка ввода — в ядре (`ServiceDraft`),
-/// чтобы ошибка была видна до обращения к Docker.
-struct AddServiceView: View {
+/// «+», которая добавляет ещё одну. Пустые строки не сохраняются. Проверка
+/// ввода — в ядре (`ServiceDraft`), чтобы ошибка была видна до обращения к
+/// Docker. Правка допустима только для остановленного сервиса: конфигурация
+/// контейнера в docker неизменяема.
+struct ServiceFormView: View {
+    let editing: CatalogService?
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
-    @State private var image = ""
-    @State private var title = ""
-    @State private var registry = ""
-    @State private var ports: [String] = [""]
-    @State private var volumes: [String] = [""]
-    @State private var environment: [String] = [""]
-    @State private var memoryMB = 256
-    @State private var advanced = false
+    @State private var image: String
+    @State private var title: String
+    @State private var registry: String
+    @State private var ports: [String]
+    @State private var volumes: [String]
+    @State private var environment: [String]
+    @State private var memoryMB: Int
+    @State private var advanced: Bool
     @State private var error: String?
+
+    init(editing: CatalogService? = nil) {
+        self.editing = editing
+        let service = editing
+        _image = State(initialValue: service?.image ?? "")
+        _title = State(initialValue: service?.title ?? "")
+        _registry = State(initialValue: service?.registry ?? "")
+        _ports = State(initialValue: Self.initialList(service?.ports))
+        _volumes = State(initialValue: Self.initialList(service?.volumes))
+        _environment = State(
+            initialValue: Self.initialList(
+                service?.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+            )
+        )
+        _memoryMB = State(initialValue: service?.memoryLimitMB ?? 256)
+        _advanced = State(initialValue: false)
+    }
 
     var body: some View {
         NavigationStack {
@@ -58,7 +78,7 @@ struct AddServiceView: View {
                     }
                 }
             }
-            .navigationTitle("Новый сервис")
+            .navigationTitle(editing == nil ? "Новый сервис" : "Настройки сервиса")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { dismiss() }
@@ -119,7 +139,11 @@ struct AddServiceView: View {
             memoryMB: memoryMB
         )
         do {
-            try model.addCustomService(draft)
+            if let editing {
+                try model.updateCustomService(id: editing.id, draft: draft)
+            } else {
+                try model.addCustomService(draft)
+            }
             dismiss()
         } catch {
             self.error = "\(error)"
@@ -130,5 +154,11 @@ struct AddServiceView: View {
         values
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+    }
+
+    /// Список всегда начинается с одного поля, даже если значений не было.
+    private static func initialList(_ values: [String]?) -> [String] {
+        guard let values, !values.isEmpty else { return [""] }
+        return values
     }
 }
