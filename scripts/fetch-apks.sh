@@ -12,7 +12,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${APK_CACHE:-$ROOT/dist/apks}"
 ALPINE_VERSION="${ALPINE_VERSION:-3.25}"
-CLI="${CONTAINER_CLI:-docker}"
+# podman есть почти всегда, docker — не обязательно; берём то, что установлено.
+CLI="${CONTAINER_CLI:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}"
 PACKAGES="docker docker-cli-compose openrc socat zstd util-linux e2fsprogs linux-virt mkinitfs nftables"
 
 mkdir -p "$DEST"

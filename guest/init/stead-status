@@ -9,7 +9,7 @@
 description="Состояние Docker на консоли гостя"
 
 depend() {
-    after docker stead-docker stead-agent
+    after docker stead-agent
 }
 
 dump_state() {

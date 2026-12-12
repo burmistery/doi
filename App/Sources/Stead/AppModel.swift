@@ -150,11 +150,16 @@ final class AppModel {
         appendEngineLog()
     }
 
-    /// Один запрос к Docker API с коротким таймаутом.
+    /// Один запрос к Docker API.
+    ///
+    /// Таймаут большой намеренно: под интерпретатором TCI гость отвечает на
+    /// `/version` десятками секунд (проверено: запрос с таймаутом 5 с
+    /// отменялся, с 90 с — вернул версию). Короткий таймаут означал бы «docker
+    /// не отвечает» при живом демоне.
     private func probeDocker() async -> String? {
         guard let url = URL(string: "http://127.0.0.1:\(dockerPort)/version") else { return nil }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 5
+        request.timeoutInterval = 120
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             let text = String(decoding: data, as: UTF8.self)

@@ -65,17 +65,6 @@ fi
         if [ "${GUEST_DEBUG_SHELL:-0}" = "1" ]; then
             echo "ttyAMA0::respawn:/sbin/getty -L ttyAMA0 115200 vt100" >> /etc/inittab
             sed -i "s|^root:[^:]*:|root::|" /etc/shadow
-            # getty под qemu-user иногда не доходит до приглашения, поэтому для
-            # отладки дополнительно поднимаем интерактивный root-шелл.
-            cat > /etc/init.d/stead-shell <<"SHELL_SERVICE"
-#!/sbin/openrc-run
-description="root shell on the console (debug build only)"
-start() {
-    setsid sh -i </dev/console >/dev/console 2>&1 &
-}
-SHELL_SERVICE
-            chmod +x /etc/init.d/stead-shell
-            rc-update add stead-shell default
             echo "отладочная консоль включена"
         fi
 

@@ -79,12 +79,13 @@ start() {
 
         waited=0
         while [ "$waited" -lt "$stead_docker_delay" ]; do
-            # timeout обязателен: если сокет уже есть, но API ещё не отвечает,
-            # docker CLI висит без ограничения и цикл замирает навсегда.
-            if timeout 30 docker version >/dev/null 2>&1; then
+            # timeout щедрый: под эмуляцией `docker version` отвечает десятками
+            # секунд, и короткий таймаут даёт ложное «не поднялся».
+            if timeout 180 docker version >/dev/null 2>&1; then
                 einfo "docker отвечает"
                 return 0
             fi
+            echo "stead: dockerd инициализируется, ${waited} с (попытка $attempt)" >>/dev/console 2>&1
             if ! pidof dockerd >/dev/null 2>&1; then
                 break
             fi
