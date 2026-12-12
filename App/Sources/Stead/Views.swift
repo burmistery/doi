@@ -42,7 +42,9 @@ struct ContainersView: View {
                         ServiceCardView(
                             card: card,
                             busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
-                            phase: model.phase(for: card.id) ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
+                            phase: model.phase(for: card.id)
+                                ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
+                                ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
                             onStart: {
                                 if let service = card.service { model.start(service) }
                             },

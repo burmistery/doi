@@ -594,7 +594,12 @@ final class AppModel {
         guard !busyServiceIDs.contains(service.id) else { return }
         serviceError = nil
         busyServiceIDs.insert(service.id)
-        defer { busyServiceIDs.remove(service.id) }
+        // Фаза ставится сразу: между нажатием и первым запросом проходит время,
+        // и карточка успевала показать «остановлен».
+        servicePhases[service.id] = "запуск…"
+        defer {
+            busyServiceIDs.remove(service.id)
+        }
 
         do {
             // «80» значит «дай мне любой свободный порт снаружи»: держать на
@@ -614,6 +619,7 @@ final class AppModel {
             let reference = service.imageReference
 
             try Task.checkCancellation()
+            servicePhases[service.id] = "проверяю образ…"
             record("проверяю образ \(reference)", for: service.id)
             if !(await hasImage(reference)) {
                 // Скачивание тянется минутами под эмуляцией: без отдельной фазы
