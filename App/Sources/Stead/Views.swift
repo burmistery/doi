@@ -428,11 +428,22 @@ struct ImagesView: View {
                                         .font(.caption.monospaced())
                                         .lineLimit(1)
                                 }
-                                TimelineView(.periodic(from: download.started, by: 1)) { context in
-                                    let seconds = Int(context.date.timeIntervalSince(download.started))
-                                    Text("скачивается… \(seconds) с · \(download.serviceTitle)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                HStack(spacing: 8) {
+                                    TimelineView(.periodic(from: download.started, by: 1)) { context in
+                                        let seconds = Int(context.date.timeIntervalSince(download.started))
+                                        Text("скачивается… \(seconds) с · \(download.serviceTitle)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Button {
+                                        model.cancelDownload(reference)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Отменить скачивание")
                                 }
                                 ProgressView()
                             }
@@ -538,9 +549,11 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
-                .font(.caption2.monospaced())
-                .foregroundStyle(.tertiary)
+            if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
+                Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
@@ -592,7 +605,7 @@ struct DownloadImageView: View {
                         let name = image
                         let host = registry
                         dismiss()
-                        Task { await model.downloadImage(image: name, registry: host) }
+                        model.downloadImage(image: name, registry: host)
                     }
                     .disabled(image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

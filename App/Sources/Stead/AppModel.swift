@@ -753,15 +753,18 @@ final class AppModel {
         return port
     }
 
-    /// Скачивает образ по имени. Отдельное действие: запуск контейнера работает
-    /// с тем, что уже лежит в госте, и в сеть не ходит вовсе.
-    func downloadImage(image raw: String, registry server: String = "") async {
+    /// Задания скачивания образов: по ним работает кнопка «отменить».
+    private var downloadTasks: [String: Task<Void, Never>] = [:]
+
+    /// Скачивает образ по имени в отдельной задаче, чтобы скачивание можно было
+    /// отменить. Отдельное действие: запуск контейнера работает с тем, что уже
+    /// лежит в госте.
+    func downloadImage(image raw: String, registry server: String = "") {
         let image = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !image.isEmpty else { return }
         let reference = server.isEmpty ? image : "\(server)/\(image)"
-        guard !reference.isEmpty else { return }
-        guard !downloading.keys.contains(reference) else { return }
+        guard downloadTasks[reference] == nil else { return }
 
         downloading[reference] = Download(serviceTitle: "вручную", started: Date())
         if !images.contains(where: { $0.repoTags.contains(reference) }) {
@@ -770,26 +773,39 @@ final class AppModel {
                 at: 0
             )
         }
-        defer {
-            downloading[reference] = nil
-            images.removeAll { $0.id == "downloading-\(reference)" }
-        }
 
-        do {
-            try await host.pullImage(reference: reference)
-            knownImages.insert(reference)
-            if !images.contains(where: { $0.repoTags.contains(reference) }) {
-                images.append(
-                    ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
-                )
+        downloadTasks[reference] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.host.pullImage(reference: reference)
+                self.knownImages.insert(reference)
+                if !self.images.contains(where: { $0.repoTags.contains(reference) }) {
+                    self.images.append(
+                        ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
+                    )
+                }
+                self.saveCachedImages()
+                self.note("образ \(reference): скачан")
+            } catch is CancellationError {
+                self.note("образ \(reference): скачивание отменено")
+            } catch {
+                self.note("образ \(reference): не скачался — \(error)")
+                self.failureMessage = "Не удалось скачать \(reference): \(Self.short(error))"
             }
-            saveCachedImages()
-            note("образ \(reference): скачан")
-        } catch {
-            note("образ \(reference): не скачался — \(error)")
-            failureMessage = "Не удалось скачать \(reference): \(Self.short(error))"
+            self.downloading[reference] = nil
+            self.images.removeAll { $0.id == "downloading-\(reference)" }
+            self.downloadTasks[reference] = nil
+            await self.refreshEngineState()
         }
-        await refreshEngineState()
+    }
+
+    /// Отменяет скачивание образа: пользователь передумал ждать.
+    func cancelDownload(_ reference: String) {
+        downloadTasks[reference]?.cancel()
+        downloadTasks[reference] = nil
+        downloading[reference] = nil
+        images.removeAll { $0.id == "downloading-\(reference)" }
+        note("образ \(reference): скачивание отменено")
     }
 
     /// Подсказывает свободный порт на телефоне для формы настроек.
