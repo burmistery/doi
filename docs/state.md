@@ -1,8 +1,10 @@
 # Состояние Stead
 
 Короткая карта того, что приложение делает сегодня. Требования — в
-`openspec/changes/` (`app-shell-and-operations`, `add-custom-services`,
-`add-ios-container-runtime`); здесь — обзор, чтобы не перечитывать их целиком.
+`openspec/specs/` (слиты из закрытых изменений: `app-shell`,
+`container-lifecycle`, `images-and-volumes`, `custom-services`,
+`container-engine` и другие). Несделанное — в
+`openspec/changes/post-mvp-roadmap/tasks.md`, без отметок «готово».
 
 ## Что это
 
