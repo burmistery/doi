@@ -321,6 +321,18 @@ struct ServiceCardView: View {
                     .buttonStyle(.borderless)
                     .disabled(!card.engineReady && !busy)
                     .accessibilityLabel(busy ? "Отменить запуск" : "Остановить")
+
+                    // Пока идёт остановка, кнопка меняется на «добить»: второе
+                    // нажатие убивает контейнер, не дожидаясь SIGTERM.
+                    if card.stopping {
+                        Button(action: onStop) {
+                            Image(systemName: "bolt.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.orange)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Добить контейнер")
+                    }
                 } else {
                     Button(action: onStart) {
                         Image(systemName: "play.circle.fill")
@@ -394,7 +406,7 @@ struct ServiceCardView: View {
 
     private var statusText: String {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
-        if card.stopping { return "останавливаю…" }
+        if card.stopping { return "останавливаю… ещё раз — добить" }
         if let phase { return phase }
         if !card.engineReady { return "среда загружается…" }
         if card.isRunning, !card.reachable { return "запускается…" }
@@ -759,6 +771,11 @@ struct ImagesView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button {
+                        Task { await model.refreshEngineState() }
+                    } label: {
+                        Label("Обновить", systemImage: "arrow.clockwise")
+                    }
                     Button(role: .destructive) {
                         showingUnusedCleanup = true
                     } label: {
@@ -785,7 +802,6 @@ struct ImagesView: View {
         .sheet(isPresented: $showingDownload) {
             DownloadImageView()
         }
-        .refreshable { await model.refreshEngineState() }
         .task {
             // Размеры приходят из демона с задержкой: опрос обновляет их сам.
             while !Task.isCancelled {

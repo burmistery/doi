@@ -78,7 +78,6 @@ struct ServiceFormView: View {
                         Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
 
                         Toggle("Интерактивный (есть оболочка)", isOn: $interactive)
-                        Toggle("Жёсткая остановка (сразу SIGKILL)", isOn: $hardStop)
                     }
                 }
 

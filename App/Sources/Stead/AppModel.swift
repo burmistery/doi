@@ -312,6 +312,9 @@ final class AppModel {
     /// Проверки готовности, которые уже идут, — чтобы не плодить запросы.
     private var probingIDs: Set<String> = []
 
+    /// Контейнер, который сейчас останавливается: второе нажатие убивает его.
+    private var stoppingContainers: [String: String] = [:]
+
     /// Контейнеры, которые уже убираются как «без сервиса»: не трогаем повторно.
     private var pruningIDs: Set<String> = []
     /// Контейнеры в госте — так, как их видит демон.
@@ -1069,41 +1072,38 @@ final class AppModel {
     /// удаляется». Теперь первое нажатие сразу убирает контейнер из списков, а
     /// повторные нажатия отсекаются до конца операции.
     func stopService(_ service: CatalogService) async {
-        guard !stoppingServiceIDs.contains(service.id) else { return }
+        // Второе нажатие, пока идёт остановка, — жёсткая: SIGKILL.
+        if stoppingServiceIDs.contains(service.id) {
+            guard let id = stoppingContainers[service.id] else { return }
+            record("жёсткая остановка (SIGKILL)", for: service.id)
+            try? await host.kill(containerID: id)
+            return
+        }
+
         let containerID = runningService(for: service)?.containerID
             ?? containerID(for: service)
         guard let containerID else { return }
 
         serviceError = nil
         stoppingServiceIDs.insert(service.id)
+        stoppingContainers[service.id] = containerID
         running.removeAll { $0.id == service.id }
         containers.removeAll { $0.id == containerID }
+        reachableServiceIDs.remove(service.id)
         record("останавливаю контейнер \(String(containerID.prefix(12)))", for: service.id)
         note("сервис \(service.title): останавливаю в фоне")
 
         do {
-            // По умолчанию даём 3 секунды на SIGTERM и добиваем SIGKILL: под
-            // эмуляцией десять секунд ожидания выглядят как зависание. Для
-            // сервисов с базой можно включить «Жёсткая остановка» — там этот
-            // путь ещё короче, но без шанса дописать данные.
-            if service.hardStop {
-                record("жёсткая остановка (SIGKILL)", for: service.id)
-                try await host.kill(containerID: containerID)
-            } else {
-                do {
-                    try await host.stopOnly(containerID: containerID, graceSeconds: 3)
-                } catch {
-                    record("SIGTERM не сработал за 3 с — добиваю SIGKILL", for: service.id)
-                    try await host.kill(containerID: containerID)
-                }
-            }
+            try await host.stopOnly(containerID: containerID, graceSeconds: 3)
             record("контейнер остановлен (данные сохранены)", for: service.id)
             note("сервис \(service.title): остановлен")
         } catch {
-            serviceError = "\(service.title): \(error)"
-            note("сервис \(service.title): не остановился — \(error)")
+            // Не уложился в три секунды — добиваем, чтобы не висело.
+            record("SIGTERM не сработал за 3 с — добиваю SIGKILL", for: service.id)
+            try? await host.kill(containerID: containerID)
         }
         stoppingServiceIDs.remove(service.id)
+        stoppingContainers[service.id] = nil
         await refreshEngineState()
     }
 
