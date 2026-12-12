@@ -523,11 +523,19 @@ struct ContainerDetailView: View {
     private var terminalView: some View {
         VStack(spacing: 0) {
             ScrollView {
-                Text(terminal.isEmpty ? "команды выполняются в контейнере: /bin/sh -c <команда>" : terminal)
-                    .font(.caption2.monospaced())
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+                if !card.isRunning {
+                    Text("Контейнер не запущен")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                } else if !terminal.isEmpty {
+                    Text(terminal)
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
             }
             Divider()
             HStack(spacing: 8) {
@@ -546,7 +554,9 @@ struct ContainerDetailView: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .disabled(running || command.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(!card.isRunning
+                          || running
+                          || command.trimmingCharacters(in: .whitespaces).isEmpty)
                 .accessibilityLabel("Выполнить")
             }
             .padding(12)
@@ -558,9 +568,13 @@ struct ContainerDetailView: View {
         guard !line.isEmpty, let id = card.containerID else { return }
         command = ""
         running = true
-        let prompt = "$ \(line)\n"
+        let prompt = "\(card.service?.resolvedShell ?? "/bin/sh") $ \(line)\n"
         Task {
-            let result = await model.runCommand(containerID: id, command: line)
+            let result = await model.runCommand(
+                containerID: id,
+                command: line,
+                shell: card.service?.resolvedShell ?? "/bin/sh"
+            )
             terminal += prompt + result + "\n"
             running = false
         }

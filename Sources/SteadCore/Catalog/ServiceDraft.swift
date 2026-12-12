@@ -22,6 +22,8 @@ public struct ServiceDraft: Equatable, Sendable {
     public var interactive: Bool
     /// Останавливать сразу SIGKILL.
     public var hardStop: Bool
+    /// Оболочка терминала; пусто — `/bin/sh`.
+    public var shell: String
 
     public init(
         image: String = "",
@@ -33,7 +35,8 @@ public struct ServiceDraft: Equatable, Sendable {
         memoryMB: Int = 256,
         containerName: String = "",
         interactive: Bool = false,
-        hardStop: Bool = false
+        hardStop: Bool = false,
+        shell: String = ""
     ) {
         self.image = image
         self.title = title
@@ -45,6 +48,7 @@ public struct ServiceDraft: Equatable, Sendable {
         self.containerName = containerName
         self.interactive = interactive
         self.hardStop = hardStop
+        self.shell = shell
     }
 }
 
@@ -128,7 +132,10 @@ extension ServiceDraft {
             registry: registry.isEmpty ? nil : registry,
             containerName: nameText.isEmpty ? nil : nameText,
             interactive: interactive,
-            hardStop: hardStop
+            hardStop: hardStop,
+            shell: shell.trimmingCharacters(in: .whitespaces).isEmpty
+                ? nil
+                : shell.trimmingCharacters(in: .whitespaces)
         )
     }
 

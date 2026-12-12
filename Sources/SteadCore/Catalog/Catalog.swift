@@ -42,6 +42,15 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var interactive: Bool
     /// Останавливать сразу SIGKILL: быстрее, но без шанса сохранить состояние.
     public var hardStop: Bool
+    /// Оболочка для терминала: в Alpine обычно нет bash, есть busybox sh.
+    public var shell: String?
+
+    /// Оболочка терминала: по умолчанию `/bin/sh`.
+    public var resolvedShell: String {
+        guard let shell else { return "/bin/sh" }
+        let trimmed = shell.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "/bin/sh" : trimmed
+    }
 
     /// Имя контейнера в docker.
     ///
@@ -84,7 +93,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         registry: String? = nil,
         containerName: String? = nil,
         interactive: Bool = false,
-        hardStop: Bool = false
+        hardStop: Bool = false,
+        shell: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -101,6 +111,7 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.containerName = containerName
         self.interactive = interactive
         self.hardStop = hardStop
+        self.shell = shell
     }
 }
 

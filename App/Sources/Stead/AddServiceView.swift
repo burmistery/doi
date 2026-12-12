@@ -24,6 +24,7 @@ struct ServiceFormView: View {
     @State private var containerName: String
     @State private var interactive: Bool
     @State private var hardStop: Bool
+    @State private var shell: String
     @State private var ports: [String]
     @State private var volumes: [String]
     @State private var environment: [String]
@@ -40,6 +41,7 @@ struct ServiceFormView: View {
         _containerName = State(initialValue: service?.containerName ?? "")
         _interactive = State(initialValue: service?.interactive ?? false)
         _hardStop = State(initialValue: service?.hardStop ?? false)
+        _shell = State(initialValue: service?.shell ?? "")
         _ports = State(initialValue: Self.initialList(service?.ports))
         _volumes = State(initialValue: Self.initialList(service?.volumes))
         _environment = State(
@@ -78,6 +80,12 @@ struct ServiceFormView: View {
                         Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
 
                         Toggle("Интерактивный (есть оболочка)", isOn: $interactive)
+                        if interactive {
+                            TextField("Оболочка: /bin/sh", text: $shell)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.callout.monospaced())
+                        }
                     }
                 }
 
@@ -248,7 +256,8 @@ struct ServiceFormView: View {
             // списке», а другое — «как звать в docker», бессмысленно.
             containerName: name,
             interactive: interactive,
-            hardStop: hardStop
+            hardStop: hardStop,
+            shell: shell
         )
         do {
             if let editing {

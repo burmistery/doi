@@ -1033,11 +1033,11 @@ final class AppModel {
     }
 
     /// Выполняет команду в контейнере: `/bin/sh -c <команда>`.
-    func runCommand(containerID: String, command: String) async -> String {
+    func runCommand(containerID: String, command: String, shell: String = "/bin/sh") async -> String {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         do {
-            let result = try await host.exec(containerID: containerID, command: ["/bin/sh", "-c", trimmed])
+            let result = try await host.exec(containerID: containerID, command: [shell, "-c", trimmed])
             var text = result.output
             if result.exitCode != 0 {
                 text += text.isEmpty ? "" : "\n"
