@@ -711,7 +711,11 @@ struct ImagesView: View {
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("Отменить скачивание")
                                 }
-                                ProgressView()
+                                if let fraction = download.progress {
+                                    ProgressView(value: fraction)
+                                } else {
+                                    ProgressView()
+                                }
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)

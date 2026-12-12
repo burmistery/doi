@@ -39,6 +39,26 @@ public struct DockerResponse: Equatable, Sendable {
 /// or over a unix socket if the transport supports it.
 public protocol DockerTransport: Sendable {
     func send(_ request: DockerRequest) async throws -> DockerResponse
+
+    /// Потоковая отправка: `onChunk` вызывается по мере прихода данных.
+    /// Нужна там, где важен прогресс (скачивание образа), — Docker пишет
+    /// прогресс строками JSON по мере загрузки слоёв.
+    func stream(
+        _ request: DockerRequest,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse
+}
+
+public extension DockerTransport {
+    /// По умолчанию — обычный запрос одним куском.
+    func stream(
+        _ request: DockerRequest,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
+        let response = try await send(request)
+        onChunk(response.body)
+        return response
+    }
 }
 
 public enum DockerClientError: Error, Equatable, CustomStringConvertible {
@@ -93,18 +113,33 @@ public struct DockerClient: Sendable {
     /// Прогресс приходит потоком JSON-строк; здесь он читается целиком — на
     /// телефоне образ в десятки мегабайт идёт секунды-минуты, а разбирать
     /// поток по кадрам ради индикатора пока не нужно.
-    public func pullImage(reference: String) async throws {
+    public func pullImage(
+        reference: String,
+        progress: (@Sendable (Double?) -> Void)? = nil
+    ) async throws {
         let parts = ImageReference.split(reference)
-        let response = try await transport.send(
-            DockerRequest(
-                method: "POST",
-                path: "/images/create",
-                query: [
-                    "fromImage": parts.repository,
-                    "tag": parts.tag
-                ]
+        let tracker = PullProgressTracker()
+        let response: DockerResponse
+        if let progress {
+            response = try await transport.stream(
+                DockerRequest(
+                    method: "POST",
+                    path: "/images/create",
+                    query: ["fromImage": parts.repository, "tag": parts.tag]
+                )
+            ) { chunk in
+                tracker.consume(chunk)
+                progress(tracker.fraction)
+            }
+        } else {
+            response = try await transport.send(
+                DockerRequest(
+                    method: "POST",
+                    path: "/images/create",
+                    query: ["fromImage": parts.repository, "tag": parts.tag]
+                )
             )
-        )
+        }
         guard (200..<300).contains(response.status) else {
             throw DockerClientError.unexpectedStatus(
                 code: response.status,
@@ -369,6 +404,39 @@ public struct LoopbackDockerTransport: DockerTransport {
     }
 
     public func send(_ request: DockerRequest) async throws -> DockerResponse {
+        let urlRequest = try makeRequest(request)
+        let (data, response) = try await session.data(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return DockerResponse(status: status, body: data)
+    }
+
+    /// Читает ответ по мере прихода байт: так видно прогресс скачивания образа.
+    public func stream(
+        _ request: DockerRequest,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
+        let urlRequest = try makeRequest(request)
+        let (bytes, response) = try await session.bytes(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var body = Data()
+        var chunk = Data()
+        chunk.reserveCapacity(16 * 1024)
+        for try await byte in bytes {
+            chunk.append(byte)
+            if chunk.count >= 8 * 1024 {
+                body.append(chunk)
+                onChunk(chunk)
+                chunk.removeAll(keepingCapacity: true)
+            }
+        }
+        if !chunk.isEmpty {
+            body.append(chunk)
+            onChunk(chunk)
+        }
+        return DockerResponse(status: status, body: body)
+    }
+
+    private func makeRequest(_ request: DockerRequest) throws -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(request.path), resolvingAgainstBaseURL: false)
         if !request.query.isEmpty {
             components?.queryItems = request.query.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -380,9 +448,7 @@ public struct LoopbackDockerTransport: DockerTransport {
         for (key, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
-        let (data, response) = try await session.data(for: urlRequest)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        return DockerResponse(status: status, body: data)
+        return urlRequest
     }
 }
 #endif

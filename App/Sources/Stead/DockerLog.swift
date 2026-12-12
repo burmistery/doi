@@ -46,6 +46,25 @@ final class LoggingDockerTransport: DockerTransport {
         }
     }
 
+    /// Потоковая отправка: прогресс скачивания идёт через тот же транспорт, а
+    /// в лог пишем итог, чтобы не забивать файл сотнями строк прогресса.
+    func stream(
+        _ request: DockerRequest,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
+        record("→ \(request.method) \(request.path) (поток)")
+        let started = Date()
+        do {
+            let response = try await inner.stream(request, onChunk: onChunk)
+            let seconds = Date().timeIntervalSince(started)
+            record(String(format: "← %d за %.1f с (поток, %d байт)", response.status, seconds, response.body.count))
+            return response
+        } catch {
+            record("✗ \(request.method) \(request.path): \(error)")
+            throw error
+        }
+    }
+
     /// Файл лога рядом с гостевыми образами: его видно на экране диагностики
     /// и можно забрать через `pymobiledevice3 apps pull`.
     static func logURL() -> URL? {

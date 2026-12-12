@@ -893,6 +893,8 @@ final class AppModel {
     struct Download: Equatable {
         var serviceTitle: String
         var started: Date
+        /// Доля скачанного, если Docker уже сообщил размеры слоёв.
+        var progress: Double?
     }
 
     private(set) var downloading: [String: Download] = [:]
@@ -1010,7 +1012,12 @@ final class AppModel {
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.host.pullImage(reference: reference)
+                try await self.host.pullImage(reference: reference) { [weak self] fraction in
+                    guard let fraction else { return }
+                    Task { @MainActor [weak self] in
+                        self?.downloading[reference]?.progress = fraction
+                    }
+                }
                 self.knownImages.insert(reference)
                 if !self.images.contains(where: { $0.repoTags.contains(reference) }) {
                     self.images.append(

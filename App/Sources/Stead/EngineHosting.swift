@@ -61,9 +61,9 @@ protocol EngineHosting: Sendable {
     /// Выполняет команду в контейнере.
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
 
-    /// Скачивает образ, если его нет. Отдельным шагом, чтобы интерфейс мог
-    /// показать «скачивание», пока реестр отдаёт слои.
-    func pullImage(reference: String) async throws
+    /// Скачивает образ. `progress` получает долю скачанного (0…1), пока реестр
+    /// отдаёт слои; `nil` — размеры ещё неизвестны.
+    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws
 }
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
@@ -95,8 +95,15 @@ struct StubEngineHost: EngineHosting {
     func volumes() async throws -> [VolumeSummary] { [] }
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
     func removeVolume(name: String) async throws {}
-    func pullImage(reference: String) async throws {}
+    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {}
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
         ("", 0)
+    }
+}
+
+extension EngineHosting {
+    /// Скачивание без отчёта о прогрессе.
+    func pullImage(reference: String) async throws {
+        try await pullImage(reference: reference, progress: nil)
     }
 }
