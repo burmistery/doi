@@ -6,9 +6,27 @@ import SteadCore
 
 struct CatalogView: View {
     @Environment(AppModel.self) private var model
+    @State private var showingAddService = false
 
     var body: some View {
         List {
+            if !model.customServices.isEmpty {
+                Section("Мои сервисы") {
+                    ForEach(model.customServices) { service in
+                        NavigationLink {
+                            ServiceDetailView(service: service)
+                        } label: {
+                            row(for: service)
+                        }
+                    }
+                    .onDelete { indexSet in
+                        for index in indexSet {
+                            model.deleteCustomService(id: model.customServices[index].id)
+                        }
+                    }
+                }
+            }
+
             if let error = model.loadError {
                 Section {
                     Text(error)
@@ -51,23 +69,29 @@ struct CatalogView: View {
                 }
             }
 
-            Section("Запуск") {
-                if let phase = model.enginePhase {
+            if let phase = model.enginePhase, model.engineState != .ready {
+                Section {
                     HStack(spacing: 8) {
                         ProgressView()
                         Text(phase)
-                            .font(.footnote.monospaced())
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
-                ForEach(Array(model.launchLog.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.footnote.monospaced())
-                        .textSelection(.enabled)
-                }
-                Button("Повторить") { Task { await model.restart() } }
-                    .disabled(model.isPreparingGuest)
             }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingAddService = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Добавить сервис")
+            }
+        }
+        .sheet(isPresented: $showingAddService) {
+            AddServiceView()
         }
     }
 
@@ -79,6 +103,11 @@ struct CatalogView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
+            if service.origin == .custom {
+                Text("свой")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tint)
+            }
             HStack(spacing: 12) {
                 Label("\(service.memoryLimitMB) МБ", systemImage: "memorychip")
                 if let port = service.ports.first {
@@ -120,6 +149,10 @@ struct DiagnosticsView: View {
                             .textSelection(.enabled)
                     }
                 }
+            }
+
+            Section("Логи") {
+                NavigationLink("Движок и Docker") { LogsView() }
             }
 
             Section {
@@ -177,7 +210,7 @@ struct ServiceDetailView: View {
     var body: some View {
         List {
             Section("Образ") {
-                LabeledContent("Имя", value: service.image)
+                LabeledContent("Имя", value: service.imageReference)
                 LabeledContent("Память", value: "\(service.memoryLimitMB) МБ")
                 LabeledContent("Порты", value: service.ports.joined(separator: ", "))
             }
@@ -221,6 +254,22 @@ struct ServiceDetailView: View {
                     ForEach(service.volumes, id: \.self) { volume in
                         Text(volume).font(.callout.monospaced())
                     }
+                }
+            }
+
+            if model.runningService(for: service) != nil {
+                Section("Логи") {
+                    NavigationLink("Логи сервиса") { ServiceLogsView(service: service) }
+                }
+            }
+
+            if service.origin == .custom {
+                Section {
+                    Button("Удалить сервис", role: .destructive) {
+                        model.deleteCustomService(id: service.id)
+                    }
+                } footer: {
+                    Text("Удаляется только запись о сервисе. Данные в томах остаются в госте.")
                 }
             }
 
@@ -291,5 +340,126 @@ struct ResourcesView: View {
         } message: {
             Text("Среда загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
         }
+    }
+}
+
+/// Логи движка и Docker — отдельный экран, а не главный список.
+///
+/// Разделены намеренно: «Движок» отвечает на вопрос «как загружаются QEMU,
+/// Alpine и dockerd», «Docker» — «что приложение просит у демона и что он
+/// отвечает». Смешивать их в одном потоке бесполезно: у них разный ритм и
+/// разный адресат.
+struct LogsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var tab = Tab.engine
+    @State private var engineLines: [String] = []
+    @State private var consoleLines: [String] = []
+    @State private var qemuLines: [String] = []
+    @State private var dockerLines: [String] = []
+    @State private var guestDockerLines: [String] = []
+    @State private var apiLines: [String] = []
+
+    enum Tab: String, CaseIterable {
+        case engine = "Движок"
+        case docker = "Docker"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Раздел", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+
+            List {
+                switch tab {
+                case .engine:
+                    section("Шаги запуска", engineLines)
+                    section("QEMU (stderr)", qemuLines)
+                    section("Консоль гостя", consoleLines)
+                case .docker:
+                    section("Запросы приложения к Docker", apiLines)
+                    section("dockerd в госте", guestDockerLines)
+                }
+            }
+            .listStyle(.plain)
+        }
+        .navigationTitle("Логи")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("Обновить")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Повторить запуск") { Task { await model.restart(); refresh() } }
+                    .disabled(model.isPreparingGuest)
+            }
+        }
+        .task { refresh() }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ lines: [String]) -> some View {
+        Section(title) {
+            if lines.isEmpty {
+                Text("пусто")
+                    .foregroundStyle(.secondary)
+                    .font(.footnote)
+            } else {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private func refresh() {
+        engineLines = Array(model.launchLog.suffix(200))
+        qemuLines = model.engineLogTail()
+        consoleLines = model.guestConsoleTail()
+        model.refreshDockerLog()
+        apiLines = model.dockerAPILog
+        guestDockerLines = model.guestDockerLogTail()
+    }
+}
+
+/// Логи одного сервиса: то, что контейнер печатает в stdout/stderr.
+struct ServiceLogsView: View {
+    let service: CatalogService
+    @Environment(AppModel.self) private var model
+    @State private var text = "загружаю…"
+
+    var body: some View {
+        ScrollView {
+            Text(text)
+                .font(.caption2.monospaced())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+        }
+        .navigationTitle(service.title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await reload() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("Обновить")
+            }
+        }
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        text = await model.loadServiceLogs(for: service)
     }
 }

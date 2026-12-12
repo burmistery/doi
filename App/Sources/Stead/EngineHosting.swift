@@ -18,13 +18,23 @@ protocol EngineHosting: Sendable {
     func containers() async throws -> [ContainerSummary]
 
     /// Создаёт и запускает контейнер из каталога. Возвращает его id.
-    func startService(image: String, name: String, ports: [PortMapping], memoryMB: Int) async throws -> String
+    func startService(
+        image: String,
+        name: String,
+        ports: [PortMapping],
+        volumes: [String],
+        environment: [String: String],
+        memoryMB: Int
+    ) async throws -> String
 
     /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
     func publish(localPort: Int, guestPort: Int) async throws
 
     /// Останавливает и удаляет контейнер.
     func removeService(containerID: String) async throws
+
+    /// Логи контейнера (stdout+stderr, последние `tail` строк).
+    func logs(containerID: String, tail: Int) async throws -> String
 }
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
@@ -33,9 +43,17 @@ struct StubEngineHost: EngineHosting {
     func stop() async throws {}
     func restart(budget: SectionBudget, cpus: Int) async throws {}
     func containers() async throws -> [ContainerSummary] { [] }
-    func startService(image: String, name: String, ports: [PortMapping], memoryMB: Int) async throws -> String {
+    func startService(
+        image: String,
+        name: String,
+        ports: [PortMapping],
+        volumes: [String],
+        environment: [String: String],
+        memoryMB: Int
+    ) async throws -> String {
         "stub-\(name)"
     }
     func publish(localPort: Int, guestPort: Int) async throws {}
     func removeService(containerID: String) async throws {}
+    func logs(containerID: String, tail: Int) async throws -> String { "" }
 }

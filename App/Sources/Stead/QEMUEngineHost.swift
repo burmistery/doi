@@ -154,6 +154,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         image: String,
         name: String,
         ports: [PortMapping],
+        volumes: [String],
+        environment: [String: String],
         memoryMB: Int
     ) async throws -> String {
         let client = try await connectedClient()
@@ -177,11 +179,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
         let config = CreateContainerRequest(
             image: image,
-            environment: [],
+            environment: environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
             exposedPorts: exposed,
             hostConfig: .init(
                 memoryBytes: memoryMB > 0 ? Int64(memoryMB) * 1_000_000 : nil,
-                portBindings: bindings
+                portBindings: bindings,
+                binds: volumes
             ),
             labels: ["stead.service": name]
         )
@@ -215,6 +218,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         let client = try await connectedClient()
         try await client.stopContainer(id: containerID)
         try await client.removeContainer(id: containerID, force: true)
+    }
+
+    /// Логи контейнера: то, что сервис печатает в stdout/stderr.
+    func logs(containerID: String, tail: Int) async throws -> String {
+        let client = try await connectedClient()
+        return try await client.logs(id: containerID, tail: tail)
     }
 
     /// Просит QEMU сохранить состояние машины для быстрого следующего старта.

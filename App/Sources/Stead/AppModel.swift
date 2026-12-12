@@ -20,6 +20,9 @@ private let guestLog = Logger(subsystem: "dev.stead.app", category: "guest")
 final class AppModel {
     var engineState: EngineState = .stopped
     var catalog: Catalog = Catalog(services: [])
+    /// Сервисы, добавленные пользователем: хранятся на диске, переживают
+    /// перезапуск и запускаются тем же путём, что и каталожные.
+    var customServices: [CatalogService] = []
     /// Состояние подготовки гостевой среды (распаковка образа).
     var guestStatus: String = "не подготовлена"
     var isPreparingGuest = false
@@ -43,7 +46,12 @@ final class AppModel {
         // упирается в OOM. 1 ГБ — проверенный минимум; больше выставляет
         // пользователь на экране ресурсов.
         self.budget = SectionBudget(guestMemoryMB: 1024)
+        self.customServices = CustomServiceStore.load()
     }
+
+    /// Все сервисы, которые показывает список: поставляемый каталог плюс
+    /// добавленные пользователем.
+    var allServices: [CatalogService] { catalog.services + customServices }
 
     func loadCatalog() {
         do {
@@ -254,11 +262,14 @@ final class AppModel {
         do {
             let ports = try service.ports.map { try PortMapping.parse($0) }
             let name = "stead-\(service.id)"
-            note("сервис \(service.title): создаю контейнер \(service.image)")
+            let reference = service.imageReference
+            note("сервис \(service.title): создаю контейнер \(reference)")
             let containerID = try await host.startService(
-                image: service.image,
+                image: reference,
                 name: name,
                 ports: ports,
+                volumes: service.volumes,
+                environment: service.environment,
                 memoryMB: service.memoryLimitMB
             )
             note("сервис \(service.title): контейнер \(String(containerID.prefix(12))) запущен")
@@ -304,9 +315,87 @@ final class AppModel {
         running.removeAll { $0.id == service.id }
     }
 
+    /// Добавляет пользовательский сервис: проверяет ввод, сохраняет на диск.
+    /// Ошибки проверки возвращаются текстом — форма показывает их под полем.
+    func addCustomService(_ draft: ServiceDraft) throws {
+        let service = try draft.makeService(id: "custom-\(UUID().uuidString.prefix(8).lowercased())")
+        customServices.append(service)
+        if !CustomServiceStore.save(customServices) {
+            customServices.removeLast()
+            throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
+        }
+        note("сервис \(service.title): добавлен пользователем")
+    }
+
+    /// Удаляет пользовательский сервис. Тома в госте остаются: удаляется только
+    /// рецепт, а не данные.
+    func deleteCustomService(id: String) {
+        guard let service = customServices.first(where: { $0.id == id }) else { return }
+        if let item = runningService(for: service) {
+            Task { await stopService(service) }
+            running.removeAll { $0.id == id }
+            _ = item
+        }
+        customServices.removeAll { $0.id == id }
+        _ = CustomServiceStore.save(customServices)
+        note("сервис \(service.title): удалён из списка")
+    }
+
     /// Подтягивает хвост лога Docker API (файл пишет `LoggingDockerTransport`).
     func refreshDockerLog() {
         dockerAPILog = LoggingDockerTransport.tail(lines: 60)
+    }
+
+    // MARK: - Логи
+
+    /// Консоль гостя: то, как загружается ядро, initramfs, openrc и dockerd.
+    /// Пишет сам QEMU в `console.log` рядом с образами.
+    func guestConsoleTail(lines: Int = 200) -> [String] {
+        Self.tail(of: GuestImage.guestDirectory()?.appendingPathComponent("console.log"), lines: lines)
+    }
+
+    /// Собственный вывод QEMU (stderr движка), отдельно от консоли гостя.
+    func engineLogTail(lines: Int = 100) -> [String] {
+        Self.tail(of: engineLogURL, lines: lines)
+    }
+
+    /// Хвост dockerd изнутри гостя: его пишет `stead-status` в консоль, поэтому
+    /// отдельного файла нет — вытаскиваем строки про docker из консоли.
+    func guestDockerLogTail(lines: Int = 120) -> [String] {
+        guestConsoleTail(lines: 400).filter {
+            $0.contains("level=") || $0.contains("dockerd") || $0.contains("containerd")
+        }.suffix(lines).map { $0 }
+    }
+
+    /// Логи контейнера сервиса: stdout+stderr из Docker API.
+    func loadServiceLogs(for service: CatalogService, tail: Int = 200) async -> String {
+        let name = "stead-\(service.id)"
+        let containerID: String?
+        if let known = runningService(for: service)?.containerID {
+            containerID = known
+        } else {
+            containerID = (try? await host.containers())?.first { $0.displayName == name }?.id
+        }
+        guard let containerID else {
+            return "контейнер не найден: сервис не запущен"
+        }
+        do {
+            let text = try await host.logs(containerID: containerID, tail: tail)
+            return text.isEmpty ? "контейнер пока ничего не печатал" : text
+        } catch {
+            return "не удалось получить логи: \(error)"
+        }
+    }
+
+    private static func tail(of url: URL?, lines: Int) -> [String] {
+        guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text
+            .replacingOccurrences(of: "\r", with: "")
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .suffix(lines)
+            .map { $0 }
     }
 
     /// Собирает цифры о том, что реально лежит в бандле и на диске,

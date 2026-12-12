@@ -17,6 +17,12 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         case app
     }
 
+    /// Откуда сервис: из поставляемого каталога или добавлен пользователем.
+    public enum Origin: String, Codable, Sendable {
+        case catalog
+        case custom
+    }
+
     public var id: String
     public var title: String
     public var summary: String
@@ -27,6 +33,17 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var environment: [String: String]
     public var memoryLimitMB: Int
     public var architectures: [String]
+    public var origin: Origin
+    /// Реестр-префикс: если задан, образ собирается как `<registry>/<image>`.
+    public var registry: String?
+
+    /// Итоговая ссылка на образ с учётом реестра.
+    public var imageReference: String {
+        guard let registry, !registry.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return image
+        }
+        return "\(registry.trimmingCharacters(in: .whitespaces))/\(image)"
+    }
 
     public init(
         id: String,
@@ -38,7 +55,9 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         volumes: [String] = [],
         environment: [String: String] = [:],
         memoryLimitMB: Int,
-        architectures: [String] = ["linux/arm64"]
+        architectures: [String] = ["linux/arm64"],
+        origin: Origin = .catalog,
+        registry: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -50,6 +69,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.environment = environment
         self.memoryLimitMB = memoryLimitMB
         self.architectures = architectures
+        self.origin = origin
+        self.registry = registry
     }
 }
 
