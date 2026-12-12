@@ -633,6 +633,38 @@ struct ImagesView: View {
                 .padding([.horizontal, .top], 12)
             }
 
+            if !model.missingImages.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Нужно скачать")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                    ForEach(model.missingImages) { missing in
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.down.circle")
+                                .foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(shortReference(missing.reference))
+                                    .font(.caption.monospaced())
+                                    .lineLimit(1)
+                                Text(missing.serviceTitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            Button("Скачать") {
+                                model.downloadImage(image: missing.reference)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(10)
+                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                .padding([.horizontal, .top], 12)
+            }
+
             if model.images.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.stack.3d.up")

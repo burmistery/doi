@@ -772,6 +772,13 @@ final class AppModel {
 
     /// Образы, которые скачиваются прямо сейчас: имя образа → название сервиса.
     /// Показываются во вкладке «Образы» до того, как появятся в госте.
+    /// Образ, который нужен сервису, но в госте его нет.
+    struct MissingImage: Identifiable, Equatable {
+        var reference: String
+        var serviceTitle: String
+        var id: String { reference }
+    }
+
     struct Download: Equatable {
         var serviceTitle: String
         var started: Date
@@ -935,6 +942,25 @@ final class AppModel {
         downloading[reference] = nil
         images.removeAll { $0.id == "downloading-\(reference)" }
         note("образ \(reference): скачивание отменено")
+    }
+
+    /// Образы, которые нужны сервисам, но ещё не скачаны: во вкладке «Образы»
+    /// показываются предложением скачать.
+    var missingImages: [MissingImage] {
+        var seen = Set<String>()
+        var result: [MissingImage] = []
+        for service in allServices {
+            let reference = service.imageReference
+            guard !seen.contains(reference) else { continue }
+            seen.insert(reference)
+            let known = knownImages.contains(reference)
+                || images.contains { $0.repoTags.contains(reference) }
+                || downloading.keys.contains(reference)
+            if !known {
+                result.append(MissingImage(reference: reference, serviceTitle: service.title))
+            }
+        }
+        return result
     }
 
     /// Подсказывает свободный порт на телефоне для формы настроек.
