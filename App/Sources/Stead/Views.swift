@@ -123,6 +123,17 @@ struct ContainersView: View {
             Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
         }
         .alert(
+            "Не удалось запустить",
+            isPresented: Binding(
+                get: { model.failureMessage != nil },
+                set: { if !$0 { model.failureMessage = nil } }
+            )
+        ) {
+            Button("Понятно", role: .cancel) { model.failureMessage = nil }
+        } message: {
+            Text(model.failureMessage ?? "")
+        }
+        .alert(
             "Не удалось клонировать",
             isPresented: Binding(
                 get: { cloneError != nil },
@@ -220,6 +231,10 @@ struct ServiceCardView: View {
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture {
+            if card.service != nil { onEdit() }
+        }
         .contextMenu {
             if card.service != nil {
                 Button {

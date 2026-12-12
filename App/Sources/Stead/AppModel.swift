@@ -264,6 +264,12 @@ final class AppModel {
         activity[serviceID] = Array(lines.suffix(300))
     }
 
+    /// Короткий текст ошибки для уведомления: первая строка, не больше 200 знаков.
+    private static func short(_ error: Error) -> String {
+        let text = "\(error)".split(whereSeparator: \.isNewline).first.map(String.init) ?? "\(error)"
+        return text.count > 200 ? String(text.prefix(200)) + "…" : text
+    }
+
     private static let clock: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
@@ -542,6 +548,8 @@ final class AppModel {
     }
     /// Последняя ошибка запуска — показывается на экране сервиса.
     var serviceError: String?
+    /// Всплывающее уведомление о неудачном запуске: короткий текст ошибки.
+    var failureMessage: String?
 
     func runningService(for service: CatalogService) -> RunningService? {
         running.first { $0.id == service.id }
@@ -589,7 +597,19 @@ final class AppModel {
         defer { busyServiceIDs.remove(service.id) }
 
         do {
-            let ports = try service.ports.map { try PortMapping.parse($0) }
+            // «80» значит «дай мне любой свободный порт снаружи»: держать на
+            // телефоне тот же номер, что внутри контейнера, незачем — он может
+            // быть занят другим сервисом.
+            var allocated = Set<Int>()
+            var ports: [PortMapping] = []
+            for raw in service.ports {
+                var mapping = try PortMapping.parse(raw)
+                if !raw.contains(":") {
+                    mapping.hostPort = freeHostPort(excluding: allocated, serviceID: service.id)
+                }
+                allocated.insert(mapping.hostPort)
+                ports.append(mapping)
+            }
             let name = service.resolvedName
             let reference = service.imageReference
 
@@ -665,6 +685,7 @@ final class AppModel {
             serviceError = "\(service.title): \(error)"
             record("ошибка: \(error)", for: service.id)
             note("сервис \(service.title): ошибка — \(error)")
+            failureMessage = "\(service.title): \(Self.short(error))"
         }
         servicePhases[service.id] = nil
     }
@@ -693,6 +714,20 @@ final class AppModel {
               let data = try? Data(contentsOf: url),
               let stored = try? JSONDecoder().decode([String: Int].self, from: data) else { return }
         servicePorts = stored
+    }
+
+    /// Свободный порт на телефоне: занятыми считаем те, что уже опубликованы.
+    private func freeHostPort(excluding taken: Set<Int>, serviceID: String) -> Int {
+        var used = taken
+        // Свой прежний порт не считаем занятым: иначе каждый запуск выбирал бы
+        // новый адрес и ссылка менялась бы на ровном месте.
+        used.formUnion(servicePorts.filter { $0.key != serviceID }.values)
+        if let previous = servicePorts[serviceID], !used.contains(previous) {
+            return previous
+        }
+        var port = 8080
+        while used.contains(port) && port < 65_000 { port += 1 }
+        return port
     }
 
     /// Есть ли образ в госте уже сейчас.

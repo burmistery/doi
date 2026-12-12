@@ -46,6 +46,12 @@ struct ServiceFormView: View {
         _advanced = State(initialValue: false)
     }
 
+    /// Настройки запущенного контейнера менять нельзя: docker пересоздал бы его.
+    private var isLocked: Bool {
+        guard let editing else { return false }
+        return model.isRunning(serviceID: editing.id)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -72,6 +78,14 @@ struct ServiceFormView: View {
                     }
                 }
 
+                if isLocked {
+                    Section {
+                        Text("Контейнер запущен — останови его, чтобы менять настройки.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if let error {
                     Section {
                         Text(error)
@@ -87,7 +101,7 @@ struct ServiceFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Сохранить") { save() }
-                        .disabled(image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isLocked)
                 }
             }
         }
