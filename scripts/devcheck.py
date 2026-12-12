@@ -11,6 +11,7 @@
     ./scripts/devcheck.py press home        аппаратная кнопка
     ./scripts/devcheck.py type "nginx"      ввод текста (раскладка телефона!)
     ./scripts/devcheck.py key backspace 3   служебные клавиши
+    ./scripts/devcheck.py unlock "1234"     разбудить телефон и ввести код разблокировки
     ./scripts/devcheck.py find-color #34c759   где на экране кнопка такого цвета
     ./scripts/devcheck.py a11y              дерево доступности (что за элементы)
     ./scripts/devcheck.py log --grep POST   журнал запросов приложения к Docker API
@@ -141,6 +142,90 @@ def cmd_key(args: list[str]) -> int:
         extra = ["--count", extra[0], "--inter-delay", "0.2"]
     pmd3("developer", "core-device", "universal-hid-service", "key", args[0], *extra)
     return 0
+
+
+UNLOCK_DELAYS = ("--inter-delay", "0.1", "--char-delay", "0.06")
+
+
+def _passcode_field_visible() -> bool | None:
+    """Видно ли на экране поле ввода кода: ряд ровных светлых колец.
+
+    None — посчитать нечем (нет Pillow), тогда команда не гадает, а просит снимок.
+    """
+    shot = SHOTS / "unlock-probe.png"
+    shot.parent.mkdir(parents=True, exist_ok=True)
+    pmd3("developer", "core-device", "screen-capture", "screenshot", str(shot))
+    try:
+        from PIL import Image
+    except ImportError:  # pragma: no cover
+        return None
+    image = Image.open(shot).convert("L")
+    width, height = image.size
+    data = image.tobytes()
+    left, right = int(width * 0.15), int(width * 0.85)
+    for y in range(int(height * 0.15), int(height * 0.6), 2):
+        row = y * width
+        runs: list[tuple[int, int]] = []
+        start = -1
+        for x in range(left, right):
+            bright = data[row + x] > 190
+            if bright and start < 0:
+                start = x
+            elif not bright and start >= 0:
+                runs.append((start, x - start))
+                start = -1
+        if start >= 0:
+            runs.append((start, right - start))
+        rings = [r for r in runs if 6 <= r[1] <= max(8, int(width * 0.035))]
+        if 4 <= len(rings) <= 8:
+            xs = [r[0] for r in rings]
+            gaps = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+            if gaps and max(gaps) - min(gaps) <= 8 and width * 0.05 <= gaps[0] <= width * 0.12:
+                return True
+    return False
+
+
+def cmd_unlock(args: list[str]) -> int:
+    """Разбудить телефон и ввести код разблокировки.
+
+    Пакет цифр без задержки теряет нажатия: клавиатура кода ещё доезжает, а
+    первое нажатие уходит в анимацию. Поэтому команда сама поднимает клавиатуру,
+    выжидает и печатает цифры с задержкой 0.1 с — на этом сценарий разблокировки
+    воспроизводился стабильно.
+    """
+    if not args:
+        die('нужен код разблокировки: unlock "1234"')
+    code = args[0].strip()
+    if not code.isdigit():
+        die("код состоит только из цифр")
+    # 1. Экран мог быть выключен — будим и ждём, пока покажется локскрин.
+    pmd3("developer", "core-device", "hid", "button", "lock")
+    time.sleep(1.5)
+    # 2. Delete на пустом поле поднимает клавиатуру кода и ничего не стирает.
+    pmd3("developer", "core-device", "universal-hid-service", "key", "backspace")
+    time.sleep(2.0)
+    if _passcode_field_visible() is False:
+        # Нажатие ушло в спящий экран — повторяем будильник и клавиатуру.
+        pmd3("developer", "core-device", "hid", "button", "lock")
+        time.sleep(1.5)
+        pmd3("developer", "core-device", "universal-hid-service", "key", "backspace")
+        time.sleep(2.0)
+    # 3. Все цифры одним вызовом: 0.1 с между цифрами, 0.06 с на нажатие.
+    pmd3("developer", "core-device", "universal-hid-service", "type", code, *UNLOCK_DELAYS)
+    time.sleep(2.0)
+    visible = _passcode_field_visible()
+    if visible is False:
+        print("разблокировано")
+        return 0
+    if visible is None:
+        print("код отправлен, но проверить экран нечем (нет Pillow) — сделай shot")
+        return 0
+    print(
+        "поле ввода кода всё ещё на экране: цифры могли не доехать. "
+        "Повтори unlock; если не помогает — key backspace 4 и ввод заново",
+        file=sys.stderr,
+    )
+    return 1
 
 
 def cmd_a11y(_args: list[str]) -> int:
@@ -375,6 +460,7 @@ COMMANDS = {
     "launch": cmd_launch,
     "pid": cmd_pid,
     "kill": cmd_kill,
+    "unlock": cmd_unlock,
 }
 
 
