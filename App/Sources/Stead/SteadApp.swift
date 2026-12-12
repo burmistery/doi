@@ -60,6 +60,20 @@ struct RootView: View {
             model.runDiagnostics()
             await model.startIfNeeded()
         }
+        .overlay(alignment: .bottom) {
+            // Итог действия, который не ошибка: «Запуск отменён». Тихо, внизу,
+            // само гаснет — алерт для этого слишком громкий.
+            if let toast = model.toast {
+                Text(toast)
+                    .font(.footnote)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(.bottom, 64)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: model.toast)
         .alert(
             "Нет образа",
             isPresented: Binding(

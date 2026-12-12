@@ -19,6 +19,7 @@ struct ContainersView: View {
     @State private var browsing: BrowserTarget?
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
+    @State private var pendingCancelStart: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
     @State private var pendingRemove: AppModel.ServiceCard?
@@ -119,9 +120,11 @@ struct ContainersView: View {
             },
             onStop: {
                 guard let service = card.service else { return }
-                // Пока идёт запуск, «остановить» = отменить его.
+                // Пока идёт запуск, кнопка означает «отменить запуск» — и это
+                // только через подтверждение: раньше второе нажатие молча
+                // убирало контейнер вместе с томами.
                 if model.isBusy(serviceID: service.id) {
-                    model.cancelStart(service)
+                    pendingCancelStart = card
                 } else {
                     Task { await model.stopService(service) }
                 }
@@ -424,6 +427,24 @@ struct ContainersView: View {
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { card in
             Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
+        }
+        .confirmationDialog(
+            "Отменить запуск?",
+            isPresented: Binding(
+                get: { pendingCancelStart != nil },
+                set: { if !$0 { pendingCancelStart = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingCancelStart
+        ) { card in
+            Button("Отменить запуск", role: .destructive) {
+                guard let service = card.service else { return }
+                pendingCancelStart = nil
+                model.cancelStart(service)
+            }
+            Button("Продолжить", role: .cancel) { pendingCancelStart = nil }
+        } message: { _ in
+            Text("Скачивание и создание остановятся. Уже созданный контейнер и его тома останутся в госте — убрать их можно отдельно.")
         }
         .confirmationDialog(
             "Сбросить данные?",

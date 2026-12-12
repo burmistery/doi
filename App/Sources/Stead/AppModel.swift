@@ -744,6 +744,23 @@ final class AppModel {
     var serviceError: String?
     /// Всплывающее уведомление о неудачном запуске: короткий текст ошибки.
     var failureMessage: String?
+    /// Сырой текст ошибки для экрана «Подробности»: код, домен, адрес.
+    var failureDetails: String?
+    /// Короткое сообщение внизу экрана: итог действия, который не ошибка
+    /// («Запуск отменён»). Сам гаснет через несколько секунд.
+    var toast: String?
+    private var toastTask: Task<Void, Never>?
+
+    /// Показывает короткое сообщение и снимает его через три секунды.
+    func flash(_ text: String) {
+        toast = text
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
     /// Запрос на скачивание образа: показывается окно «Нет образа. Скачать?».
     struct DownloadOffer: Identifiable, Equatable {
         var reference: String
@@ -789,8 +806,10 @@ final class AppModel {
 
     /// Отменяет запуск: пользователь передумал, пока шло скачивание или создание.
     ///
-    /// Задача отменяется, а контейнер, если он успел появиться, убирается — иначе
-    /// «передумал» оставлял в госте живой контейнер, которого нет в интерфейсе.
+    /// Отмена останавливает только работу приложения. Уже созданный контейнер и
+    /// его тома остаются в госте — убирать их отсюда нельзя: «передумал ждать»
+    /// не значит «удали данные», и раньше именно так и происходило
+    /// (`dropVolumes: true` без вопроса).
     func cancelStart(_ service: CatalogService) {
         // Участник ещё в очереди пакетного запуска: убираем его до старта,
         // освобождать слот не нужно — он его не занимал.
@@ -804,12 +823,7 @@ final class AppModel {
         busyServiceIDs.remove(service.id)
         record("запуск отменён", for: service.id)
         note("сервис \(service.title): запуск отменён")
-        Task {
-            if let id = containerID(for: service) {
-                try? await host.removeService(containerID: id, dropVolumes: true)
-            }
-            await refreshEngineState()
-        }
+        flash("Запуск отменён")
     }
 
     /// Запускает сервис: контейнер в госте и проброс порта в loopback.
