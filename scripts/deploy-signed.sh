@@ -40,7 +40,7 @@ mkdir -p "$ROOT/dist"
 echo "==> установка"
 # xtool install без устройства виснет навсегда: нет таймаута и нет ошибки.
 # Проверяем, что телефон вообще виден по USB, и ограничиваем установку.
-if ! "$PMD3" usbmux list 2>/dev/null | grep -q usb; then
+if ! "$PMD3" usbmux list 2>/dev/null | grep -qi '"ConnectionType": *"usb"'; then
     echo "ОШИБКА: телефон не виден по USB. Разблокируй его, подключи кабель," >&2
     echo "проверь: $PMD3 usbmux list   (и: systemctl start usbmuxd)" >&2
     exit 4
