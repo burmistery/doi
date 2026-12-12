@@ -32,6 +32,25 @@ struct CatalogView: View {
                 }
             }
 
+            if !model.running.isEmpty {
+                Section("Запущено") {
+                    ForEach(model.running) { item in
+                        if let url = item.url {
+                            Link(destination: url) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title).font(.body.weight(.medium))
+                                    Text(url.absoluteString)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        } else {
+                            Text(item.title)
+                        }
+                    }
+                }
+            }
+
             Section("Запуск") {
                 if let phase = model.enginePhase {
                     HStack(spacing: 8) {
@@ -122,6 +141,7 @@ struct DiagnosticsView: View {
 struct ServiceDetailView: View {
     let service: CatalogService
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         List {
@@ -129,6 +149,40 @@ struct ServiceDetailView: View {
                 LabeledContent("Имя", value: service.image)
                 LabeledContent("Память", value: "\(service.memoryLimitMB) МБ")
                 LabeledContent("Порты", value: service.ports.joined(separator: ", "))
+            }
+
+            Section("Запуск") {
+                if let running = model.runningService(for: service) {
+                    LabeledContent("Контейнер", value: running.shortContainerID)
+                    if let url = running.url {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Label("Открыть \(url.absoluteString)", systemImage: "safari")
+                        }
+                    }
+                    Button("Остановить", role: .destructive) {
+                        Task { await model.stopService(service) }
+                    }
+                } else {
+                    Button {
+                        Task { await model.startService(service) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Запустить")
+                            if model.busyServiceID == service.id {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(model.busyServiceID != nil || model.engineState != .ready)
+                }
+
+                if let error = model.serviceError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
             }
 
             if !service.volumes.isEmpty {
@@ -140,7 +194,7 @@ struct ServiceDetailView: View {
             }
 
             Section("Доступ") {
-                Text("Сервис доступен на этом телефоне по адресу http://127.0.0.1:\(hostPort).")
+                Text(accessText)
                 Text("Публикация в локальную сеть включается отдельно и требует разрешения iOS.")
                     .foregroundStyle(.secondary)
             }
@@ -148,8 +202,20 @@ struct ServiceDetailView: View {
         .navigationTitle(service.title)
     }
 
-    private var hostPort: Int {
-        (try? PortMapping.parse(service.ports.first ?? ""))?.hostPort ?? 0
+    /// Адрес показывается только после того, как порт реально проброшен:
+    /// до этого `127.0.0.1` отвечает отказом, и ссылка была бы обманом.
+    private var accessText: String {
+        if let url = model.runningService(for: service)?.url {
+            return "Сервис доступен на этом телефоне по адресу \(url.absoluteString)."
+        }
+        if let port = expectedHostPort {
+            return "После запуска сервис будет доступен по адресу http://127.0.0.1:\(port)."
+        }
+        return "У сервиса нет портов: он не публикует сеть."
+    }
+
+    private var expectedHostPort: Int? {
+        (try? PortMapping.parse(service.ports.first ?? ""))?.hostPort
     }
 }
 

@@ -214,6 +214,92 @@ final class AppModel {
         NSLog("Stead: %@", line)
     }
 
+    // MARK: - Сервисы
+
+    /// Запущенный сервис: контейнер в госте плюс проброшенный порт.
+    struct RunningService: Identifiable, Equatable, Sendable {
+        var id: String            // id сервиса из каталога
+        var title: String
+        var containerID: String
+        var hostPort: Int?
+        var url: URL?
+
+        var shortContainerID: String { String(containerID.prefix(12)) }
+    }
+
+    /// Что сейчас запущено из каталога.
+    private(set) var running: [RunningService] = []
+    /// id сервиса, который стартует прямо сейчас (кнопка показывает спиннер).
+    var busyServiceID: String?
+    /// Последняя ошибка запуска — показывается на экране сервиса.
+    var serviceError: String?
+
+    func runningService(for service: CatalogService) -> RunningService? {
+        running.first { $0.id == service.id }
+    }
+
+    /// Запускает сервис: контейнер в госте и проброс порта в loopback.
+    ///
+    /// Два шага обязательны оба: docker публикует порт внутри гостя (`-p`),
+    /// QEMU — на телефоне (`hostfwd`). Пока не сделан второй, `http://127.0.0.1`
+    /// отвечает отказом, поэтому адрес появляется только после публикации.
+    func startService(_ service: CatalogService) async {
+        guard busyServiceID == nil else { return }
+        serviceError = nil
+        busyServiceID = service.id
+        defer { busyServiceID = nil }
+
+        do {
+            let ports = try service.ports.map { try PortMapping.parse($0) }
+            let name = "stead-\(service.id)"
+            note("сервис \(service.title): создаю контейнер \(service.image)")
+            let containerID = try await host.startService(
+                image: service.image,
+                name: name,
+                ports: ports,
+                memoryMB: service.memoryLimitMB
+            )
+            note("сервис \(service.title): контейнер \(String(containerID.prefix(12))) запущен")
+
+            var hostPort: Int?
+            var url: URL?
+            if let mapping = ports.first(where: { $0.proto == .tcp }) {
+                try await host.publish(hostPort: mapping.hostPort, containerPort: mapping.containerPort)
+                hostPort = mapping.hostPort
+                url = URL(string: "http://127.0.0.1:\(mapping.hostPort)")
+                note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.containerPort)")
+            }
+
+            running.removeAll { $0.id == service.id }
+            running.append(
+                RunningService(
+                    id: service.id,
+                    title: service.title,
+                    containerID: containerID,
+                    hostPort: hostPort,
+                    url: url
+                )
+            )
+        } catch {
+            serviceError = "\(service.title): \(error)"
+            note("сервис \(service.title): ошибка — \(error)")
+        }
+    }
+
+    /// Останавливает сервис и убирает его из списка запущенных.
+    func stopService(_ service: CatalogService) async {
+        guard let item = runningService(for: service) else { return }
+        serviceError = nil
+        do {
+            try await host.removeService(containerID: item.containerID)
+            note("сервис \(service.title): остановлен")
+        } catch {
+            serviceError = "\(service.title): \(error)"
+            note("сервис \(service.title): не остановился — \(error)")
+        }
+        running.removeAll { $0.id == service.id }
+    }
+
     /// Собирает цифры о том, что реально лежит в бандле и на диске,
     /// и проверяет декодер на первых мегабайтах образа.
     func runDiagnostics() {

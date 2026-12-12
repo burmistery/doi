@@ -67,7 +67,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         let memory = Int32(budget.guestMemoryMB)
         let port = Int32(dockerPort)
 
-        try await run { [self] in
+        try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
             guard instance == nil else { return }
@@ -88,7 +88,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     }
 
     func stop() async throws {
-        try await run { [self] in
+        try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
             if let instance {
@@ -119,7 +119,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     /// Пробрасывает порт контейнера в loopback приложения.
     func publish(rule: String) async throws {
-        try await run { [self] in
+        try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
             guard let instance else { throw HostError.engineMissing }
@@ -129,9 +129,72 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
     }
 
+    /// Пробрасывает порт гостя в loopback приложения.
+    ///
+    /// `hostPort` — порт на стороне телефона (его открывает QEMU), `containerPort`
+    /// — порт, который контейнер опубликовал внутри гостя через `-p`.
+    func publish(hostPort: Int, containerPort: Int) async throws {
+        try await publish(rule: "tcp:127.0.0.1:\(hostPort)-:\(containerPort)")
+    }
+
+    /// Создаёт и запускает контейнер с опубликованными портами.
+    ///
+    /// Порты публикуются дважды и по-разному: `-p` внутри гостя (docker делает
+    /// DNAT на eth0 гостя) и `hostfwd` в QEMU (loopback телефона → порт гостя).
+    /// Одно без другого не работает: без `-p` гость не слушает порт, без
+    /// `hostfwd` до гостя не добраться с телефона.
+    func startService(
+        image: String,
+        name: String,
+        ports: [PortMapping],
+        memoryMB: Int
+    ) async throws -> String {
+        let client = try await connectedClient()
+        var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
+        var exposed: [String: [String: String]] = [:]
+        for mapping in ports where mapping.proto == .tcp {
+            let key = "\(mapping.containerPort)/tcp"
+            bindings[key] = [.init(hostIP: "", hostPort: "\(mapping.hostPort)")]
+            exposed[key] = [:]
+        }
+        let config = CreateContainerRequest(
+            image: image,
+            environment: [],
+            exposedPorts: exposed,
+            hostConfig: .init(
+                memoryBytes: memoryMB > 0 ? Int64(memoryMB) * 1_000_000 : nil,
+                portBindings: bindings
+            ),
+            labels: ["stead.service": name]
+        )
+        let id = try await client.createContainer(config, name: name)
+        try await client.startContainer(id: id)
+        return id
+    }
+
+    private func connectedClient() async throws -> DockerClient {
+        let value: DockerClient? = await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                lock.lock()
+                let current = client
+                lock.unlock()
+                continuation.resume(returning: current)
+            }
+        }
+        guard let value else { throw HostError.engineMissing }
+        return value
+    }
+
+    /// Останавливает и удаляет контейнер сервиса.
+    func removeService(containerID: String) async throws {
+        let client = try await connectedClient()
+        try await client.stopContainer(id: containerID)
+        try await client.removeContainer(id: containerID, force: true)
+    }
+
     /// Просит QEMU сохранить состояние машины для быстрого следующего старта.
     func saveSnapshot() async throws {
-        try await run { [self] in
+        try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
             guard let instance else { throw HostError.engineMissing }
@@ -143,7 +206,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private func run(_ work: @escaping @Sendable () throws -> Void) async throws {
+    private func runBlocking(_ work: @escaping @Sendable () throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 do {
