@@ -24,7 +24,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             case .guestImageMissing(let name):
                 return "в бандле нет \(name)"
             case .startFailed(let message):
-                return "движок не запустился: \(message)"
+                // Текст уже содержит ответ «что делать»: префикс «движок не
+                // запустился» только путал, когда дело было в образе.
+                return message
             case .notReady(let message):
                 return "среда не готова: \(message)"
             }
@@ -207,11 +209,11 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// «что делать», а не домен ошибки CFNetwork.
     private static func friendly(_ error: Error, image: String) -> Error {
         if isConnectionLost(error) {
-            return HostError.startFailed("связь с демоном Docker пропала — попробуйте ещё раз")
+            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите")
         }
         let text = "\(error)"
         if text.contains("No such image") {
-            return HostError.startFailed("образ \(image) не скачан — скачайте его во вкладке «Образы»")
+            return HostError.startFailed("образ \(image) не скачался. Проверьте сеть и скачайте его во вкладке «Образы»")
         }
         return error
     }
@@ -257,18 +259,28 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     }
 
     /// Останавливает и удаляет контейнер сервиса.
-    func removeService(containerID: String) async throws {
+    func stopOnly(containerID: String) async throws {
+        let client = try await connectedClient()
+        try? await retrying { try await client.stopContainer(id: containerID) }
+    }
+
+    func startExisting(containerID: String) async throws {
+        let client = try await connectedClient()
+        try await retrying { try await client.startContainer(id: containerID) }
+    }
+
+    func removeService(containerID: String, dropVolumes: Bool) async throws {
         let client = try await connectedClient()
         // Остановка может ответить 304 (уже стоит) или 409 (идёт удаление) —
         // это не повод не удалять. Раньше `try` на stop обрывал всю операцию, и
         // контейнеры без сервиса оставались жить.
         try? await retrying { try await client.stopContainer(id: containerID) }
         do {
-            try await retrying { try await client.removeContainer(id: containerID, force: true) }
+            try await retrying { try await client.removeContainer(id: containerID, force: true, volumes: dropVolumes) }
         } catch {
             // 409/500 «removal already in progress» — дать демону секунду и повторить.
             try? await Task.sleep(for: .seconds(2))
-            try await client.removeContainer(id: containerID, force: true)
+            try await client.removeContainer(id: containerID, force: true, volumes: dropVolumes)
         }
     }
 

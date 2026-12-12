@@ -32,8 +32,14 @@ protocol EngineHosting: Sendable {
     /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
     func publish(localPort: Int, guestPort: Int) async throws
 
-    /// Останавливает и удаляет контейнер.
-    func removeService(containerID: String) async throws
+    /// Останавливает и удаляет контейнер вместе с его томами.
+    func removeService(containerID: String, dropVolumes: Bool) async throws
+
+    /// Останавливает контейнер, не удаляя его: данные и анонимные тома остаются.
+    func stopOnly(containerID: String) async throws
+
+    /// Запускает уже существующий контейнер, без пересоздания.
+    func startExisting(containerID: String) async throws
 
     /// Логи контейнера (stdout+stderr, последние `tail` строк).
     func logs(containerID: String, tail: Int) async throws -> String
@@ -71,7 +77,9 @@ struct StubEngineHost: EngineHosting {
         "stub-\(name)"
     }
     func publish(localPort: Int, guestPort: Int) async throws {}
-    func removeService(containerID: String) async throws {}
+    func removeService(containerID: String, dropVolumes: Bool) async throws {}
+    func stopOnly(containerID: String) async throws {}
+    func startExisting(containerID: String) async throws {}
     func logs(containerID: String, tail: Int) async throws -> String { "" }
     func images() async throws -> [ImageSummary] { [] }
     func removeImage(id: String) async throws {}

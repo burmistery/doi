@@ -163,12 +163,14 @@ public struct DockerClient: Sendable {
         )
     }
 
-    public func removeContainer(id: String, force: Bool = false) async throws {
+    /// Удаляет контейнер. `volumes` сносит и анонимные тома контейнера — это
+    /// и есть «сбросить данные».
+    public func removeContainer(id: String, force: Bool = false, volumes: Bool = false) async throws {
         try await expectNoContent(
             DockerRequest(
                 method: "DELETE",
                 path: "/containers/\(id)",
-                query: ["force": force ? "1" : "0"]
+                query: ["force": force ? "1" : "0", "v": volumes ? "1" : "0"]
             )
         )
     }

@@ -16,6 +16,7 @@ struct ContainersView: View {
     @State private var opened: AppModel.ServiceCard?
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
+    @State private var pendingReset: AppModel.ServiceCard?
     @State private var cloneError: String?
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
@@ -63,6 +64,7 @@ struct ContainersView: View {
                     cloneError = "\(error)"
                 }
             },
+            onResetData: { pendingReset = card },
             onDelete: { pendingDelete = card }
         )
     }
@@ -179,6 +181,25 @@ struct ContainersView: View {
         } message: {
             Text(model.failureMessage ?? "")
         }
+        .confirmationDialog(
+            "Сбросить данные?",
+            isPresented: Binding(
+                get: { pendingReset != nil },
+                set: { if !$0 { pendingReset = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingReset
+        ) { card in
+            Button("Сбросить", role: .destructive) {
+                guard let service = card.service else { return }
+                let target = service
+                pendingReset = nil
+                Task { await model.resetData(for: target) }
+            }
+            Button("Отмена", role: .cancel) { pendingReset = nil }
+        } message: { card in
+            Text("Контейнер \(card.name) будет удалён вместе с данными внутри — аккаунты, настройки, файлы. Сервис останется в списке.")
+        }
         .alert(
             "Не удалось клонировать",
             isPresented: Binding(
@@ -204,6 +225,7 @@ struct ServiceCardView: View {
     let onOpen: () -> Void
     let onEdit: () -> Void
     let onClone: () -> Void
+    let onResetData: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
@@ -293,11 +315,11 @@ struct ServiceCardView: View {
                 } label: {
                     Label("Клонировать", systemImage: "doc.on.doc")
                 }
-            }
-            Button {
-                onLogs()
-            } label: {
-                Label("Логи", systemImage: "doc.text.magnifyingglass")
+                Button {
+                    onResetData()
+                } label: {
+                    Label("Сбросить данные", systemImage: "arrow.counterclockwise")
+                }
             }
             Button(role: .destructive) {
                 onDelete()

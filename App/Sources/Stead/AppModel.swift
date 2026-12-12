@@ -50,6 +50,7 @@ final class AppModel {
         loadCachedImages()
         loadCachedContainers()
         loadPorts()
+        loadBindings()
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -432,7 +433,7 @@ final class AppModel {
                 record("удаляю контейнер \(container.displayName) перед образом", for: service.id)
             }
             do {
-                try await host.removeService(containerID: container.id)
+                try await host.removeService(containerID: container.id, dropVolumes: true)
             } catch {
                 failed = error
             }
@@ -461,7 +462,7 @@ final class AppModel {
     /// Останавливает и удаляет контейнер, у которого нет сервиса.
     func removeContainer(id: String) async {
         do {
-            try await host.removeService(containerID: id)
+            try await host.removeService(containerID: id, dropVolumes: true)
             note("контейнер \(String(id.prefix(12))): удалён")
         } catch {
             note("контейнер не удалился — \(error)")
@@ -549,7 +550,7 @@ final class AppModel {
         where !stoppingServiceIDs.contains(container.id) && !pruningIDs.contains(container.id) {
             pruningIDs.insert(container.id)
             note("контейнер \(container.displayName): сервиса нет — удаляю")
-            try? await host.removeService(containerID: container.id)
+            try? await host.removeService(containerID: container.id, dropVolumes: true)
             pruningIDs.remove(container.id)
         }
         if !victims.isEmpty {
@@ -587,7 +588,7 @@ final class AppModel {
         note("сервис \(service.title): запуск отменён")
         Task {
             if let id = containerID(for: service) {
-                try? await host.removeService(containerID: id)
+                try? await host.removeService(containerID: id, dropVolumes: true)
             }
             await refreshEngineState()
         }
@@ -627,6 +628,36 @@ final class AppModel {
             }
             let name = service.resolvedName
             let reference = service.imageReference
+            let print = fingerprint(service)
+
+            // Тот же контейнер, те же настройки — просто запускаем его. Иначе
+            // терялись анонимные тома: аккаунты и данные внутри сервиса.
+            if let binding = bindings[service.id],
+               binding.fingerprint == print,
+               containers.contains(where: { $0.id == binding.containerID }) {
+                servicePhases[service.id] = "запускаю контейнер…"
+                record("контейнер \(String(binding.containerID.prefix(12))): запускаю существующий (данные сохранятся)", for: service.id)
+                try await host.startExisting(containerID: binding.containerID)
+                if let port = service.ports.first, let mapping = try? PortMapping.parse(port) {
+                    let hostPort = servicePorts[service.id] ?? mapping.hostPort
+                    try? await host.publish(localPort: hostPort, guestPort: hostPort)
+                    storePort(hostPort, for: service.id)
+                    running.removeAll { $0.id == service.id }
+                    running.append(
+                        RunningService(
+                            id: service.id,
+                            title: service.title,
+                            containerID: binding.containerID,
+                            hostPort: hostPort,
+                            url: URL(string: LocalNetwork.serviceURL(port: hostPort)
+                                       ?? "http://127.0.0.1:\(hostPort)")
+                        )
+                    )
+                }
+                await refreshEngineState()
+                servicePhases[service.id] = nil
+                return
+            }
 
             try Task.checkCancellation()
             servicePhases[service.id] = "проверяю образ…"
@@ -692,6 +723,8 @@ final class AppModel {
                 note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.hostPort)")
             }
 
+            bindings[service.id] = ContainerBinding(containerID: containerID, fingerprint: print)
+            saveBindings()
             running.removeAll { $0.id == service.id }
             running.append(
                 RunningService(
@@ -728,6 +761,41 @@ final class AppModel {
     /// начинался с сетевого запроса, и его таймаут превращался в «образ не
     /// скачался».
     private var knownImages: Set<String> = []
+    /// Привязка сервиса к его контейнеру. Нужна, чтобы при повторном запуске не
+    /// создавать контейнер заново: вместе с ним пропадали анонимные тома, то есть
+    /// аккаунты и настройки внутри сервиса.
+    struct ContainerBinding: Codable, Equatable {
+        var containerID: String
+        var fingerprint: String
+    }
+
+    private(set) var bindings: [String: ContainerBinding] = [:]
+
+    /// Отпечаток настроек: если он изменился, контейнер придётся пересоздать.
+    private func fingerprint(_ service: CatalogService) -> String {
+        [
+            service.imageReference,
+            service.resolvedName,
+            service.ports.joined(separator: ","),
+            service.volumes.joined(separator: ","),
+            service.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
+            String(service.memoryLimitMB)
+        ].joined(separator: "|")
+    }
+
+    private func saveBindings() {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("bindings.json"),
+              let data = try? JSONEncoder().encode(bindings) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func loadBindings() {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("bindings.json"),
+              let data = try? Data(contentsOf: url),
+              let stored = try? JSONDecoder().decode([String: ContainerBinding].self, from: data) else { return }
+        bindings = stored
+    }
+
     /// Образы, которые удаляются прямо сейчас: демон отвечает секундами, и
     /// без этого списка обновление возвращало карточку («моргнула и вернулась»).
     private var deletingImageIDs: Set<String> = []
@@ -864,8 +932,8 @@ final class AppModel {
         note("сервис \(service.title): останавливаю в фоне")
 
         do {
-            try await host.removeService(containerID: containerID)
-            record("контейнер остановлен и удалён", for: service.id)
+            try await host.stopOnly(containerID: containerID)
+            record("контейнер остановлен (данные сохранены)", for: service.id)
             note("сервис \(service.title): остановлен")
         } catch {
             serviceError = "\(service.title): \(error)"
@@ -939,6 +1007,22 @@ final class AppModel {
         return slug.isEmpty ? "container" : slug
     }
 
+    /// Сбрасывает данные контейнера: удаляет его вместе с томами. Сам сервис
+    /// остаётся в списке — следующий запуск создаст контейнер с чистого листа.
+    func resetData(for service: CatalogService) async {
+        guard let id = containerID(for: service) else {
+            record("сбрасывать нечего: контейнера нет", for: service.id)
+            return
+        }
+        record("сбрасываю данные: удаляю контейнер и его тома", for: service.id)
+        try? await host.removeService(containerID: id, dropVolumes: true)
+        bindings[service.id] = nil
+        saveBindings()
+        running.removeAll { $0.id == service.id }
+        servicePorts[service.id] = nil
+        await refreshEngineState()
+    }
+
     /// Обновляет пользовательский сервис.
     ///
     /// Править можно только остановленный: конфигурация контейнера в docker
@@ -973,6 +1057,8 @@ final class AppModel {
         }
         customServices.removeAll { $0.id == id }
         servicePorts[id] = nil
+        bindings[id] = nil
+        saveBindings()
         _ = CustomServiceStore.save(customServices)
         note("сервис \(service.title): удалён из списка")
     }
@@ -991,7 +1077,7 @@ final class AppModel {
             || container.labels["stead.service"] != nil {
             let owned = container.labels["stead.service"].map { knownIDs.contains($0) } ?? false
             guard !owned, !knownNames.contains(container.displayName) else { continue }
-            try? await host.removeService(containerID: container.id)
+            try? await host.removeService(containerID: container.id, dropVolumes: true)
             note("удалён контейнер без сервиса: \(container.displayName)")
         }
     }
