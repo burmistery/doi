@@ -48,6 +48,7 @@ final class AppModel {
         self.budget = SectionBudget(guestMemoryMB: 1024)
         self.customServices = CustomServiceStore.load()
         loadCachedImages()
+        loadCachedContainers()
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -268,6 +269,8 @@ final class AppModel {
         let hostPort: Int?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
         let name: String
+        /// Среда ещё поднимается: состояние контейнера пока неизвестно.
+        let engineReady: Bool
 
         var isRunning: Bool { state?.isRunning ?? false }
         var isOrphan: Bool { service == nil }
@@ -288,7 +291,8 @@ final class AppModel {
                     state: container?.state,
                     url: runningService(for: service)?.url,
                     hostPort: runningService(for: service)?.hostPort,
-                    name: container?.displayName ?? service.resolvedName
+                    name: container?.displayName ?? service.resolvedName,
+                    engineReady: engineState == .ready
                 )
             )
         }
@@ -312,6 +316,26 @@ final class AppModel {
         guard let url = Self.imagesCacheURL,
               let data = try? JSONEncoder().encode(images) else { return }
         try? data.write(to: url, options: .atomic)
+    }
+
+    /// Последний известный список контейнеров: после перезапуска приложения
+    /// (iOS может выгрузить его из памяти, пока открыт Safari) карточки не
+    /// показывают «не запущен» до того, как гость ответит.
+    func loadCachedContainers() {
+        guard let url = Self.containersCacheURL,
+              let data = try? Data(contentsOf: url),
+              let cached = try? JSONDecoder().decode([ContainerSummary].self, from: data) else { return }
+        if containers.isEmpty { containers = cached }
+    }
+
+    private func saveCachedContainers() {
+        guard let url = Self.containersCacheURL,
+              let data = try? JSONEncoder().encode(containers) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static var containersCacheURL: URL? {
+        GuestImage.guestDirectory()?.appendingPathComponent("containers.cache.json")
     }
 
     private static var imagesCacheURL: URL? {
@@ -394,6 +418,7 @@ final class AppModel {
         guard engineState == .ready else { return }
         guard let fetched = try? await host.containers() else { return }
         containers = fetched
+        saveCachedContainers()
         if let fetchedImages = try? await host.images() {
             images = fetchedImages
             saveCachedImages()

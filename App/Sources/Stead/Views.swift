@@ -119,7 +119,7 @@ struct ServiceCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(card.isRunning ? Color.green : Color.secondary.opacity(0.35))
+                    .fill(statusColor)
                     .frame(width: 8, height: 8)
                 Text(card.title)
                     .font(.subheadline.weight(.semibold))
@@ -153,6 +153,7 @@ struct ServiceCardView: View {
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.borderless)
+                    .disabled(!card.engineReady)
                     .accessibilityLabel("Остановить")
                 } else {
                     Button(action: onStart) {
@@ -161,16 +162,9 @@ struct ServiceCardView: View {
                             .foregroundStyle(.green)
                     }
                     .buttonStyle(.borderless)
+                    .disabled(!card.engineReady || card.service == nil)
                     .accessibilityLabel("Запустить")
                 }
-
-                Button(action: onLogs) {
-                    Image(systemName: "doc.text")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Логи")
 
                 Spacer(minLength: 0)
 
@@ -208,7 +202,13 @@ struct ServiceCardView: View {
         }
     }
 
+    private var statusColor: Color {
+        if !card.engineReady { return .orange }
+        return card.isRunning ? .green : Color.secondary.opacity(0.35)
+    }
+
     private var statusText: String {
+        if !card.engineReady { return "среда загружается…" }
         guard let state = card.state else { return "не запущен" }
         switch state {
         case .running: return card.hostPort.map { "\($0) · работает" } ?? "работает"
