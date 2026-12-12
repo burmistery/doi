@@ -80,12 +80,17 @@ struct ServiceFormView: View {
         )
     }
 
+    /// Образ не введён: без него сохранять нечего — и «Сохранить» недоступна.
+    private var imageIsEmpty: Bool {
+        image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Образ") {
+                Section {
                     HStack(spacing: 8) {
-                        TextField("nginx:alpine", text: $image)
+                        TextField("например, nginx:alpine", text: $image)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         if !availableImages.isEmpty {
@@ -109,6 +114,14 @@ struct ServiceFormView: View {
                         Text("Имя уже занято сервисом «\(nameOwner.title)». Выбери другое.")
                             .font(.caption)
                             .foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("Образ")
+                } footer: {
+                    // Пока образа нет, «Сохранить» недоступна — причина написана
+                    // здесь словами, а не угадывается по серой кнопке.
+                    if imageIsEmpty {
+                        Text("Образ не выбран. Введи имя или выбери из скачанных — кнопкой со списком. Пока образа нет, сохранить нельзя.")
                     }
                 }
 
@@ -161,12 +174,7 @@ struct ServiceFormView: View {
                     Button("Сохранить") {
                         Task { await save() }
                     }
-                    .disabled(
-                        image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || isLocked
-                            || saving
-                            || nameOwner != nil
-                    )
+                    .disabled(imageIsEmpty || isLocked || saving || nameOwner != nil)
                 }
             }
         }
