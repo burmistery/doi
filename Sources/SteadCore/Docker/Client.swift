@@ -163,6 +163,13 @@ public struct DockerClient: Sendable {
         )
     }
 
+    /// Убивает контейнер сразу (SIGKILL), без ожидания завершения процессов.
+    public func killContainer(id: String) async throws {
+        try await expectNoContent(
+            DockerRequest(method: "POST", path: "/containers/\(id)/kill")
+        )
+    }
+
     /// Удаляет контейнер. `volumes` сносит и анонимные тома контейнера — это
     /// и есть «сбросить данные».
     public func removeContainer(id: String, force: Bool = false, volumes: Bool = false) async throws {

@@ -40,6 +40,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var containerName: String?
     /// Контейнер с оболочкой: для него имеет смысл окно терминала.
     public var interactive: Bool
+    /// Останавливать сразу SIGKILL: быстрее, но без шанса сохранить состояние.
+    public var hardStop: Bool
 
     /// Имя контейнера в docker.
     ///
@@ -81,7 +83,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         origin: Origin = .catalog,
         registry: String? = nil,
         containerName: String? = nil,
-        interactive: Bool = false
+        interactive: Bool = false,
+        hardStop: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -97,6 +100,7 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.registry = registry
         self.containerName = containerName
         self.interactive = interactive
+        self.hardStop = hardStop
     }
 }
 

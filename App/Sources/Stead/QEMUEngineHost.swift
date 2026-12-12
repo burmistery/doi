@@ -259,9 +259,16 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     }
 
     /// Останавливает и удаляет контейнер сервиса.
-    func stopOnly(containerID: String) async throws {
+    func stopOnly(containerID: String, graceSeconds: Int) async throws {
         let client = try await connectedClient()
-        try? await retrying { try await client.stopContainer(id: containerID) }
+        try await retrying {
+            try await client.stopContainer(id: containerID, timeoutSeconds: graceSeconds)
+        }
+    }
+
+    func kill(containerID: String) async throws {
+        let client = try await connectedClient()
+        try await retrying { try await client.killContainer(id: containerID) }
     }
 
     func startExisting(containerID: String) async throws {

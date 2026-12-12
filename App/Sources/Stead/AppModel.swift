@@ -955,7 +955,21 @@ final class AppModel {
         note("сервис \(service.title): останавливаю в фоне")
 
         do {
-            try await host.stopOnly(containerID: containerID)
+            // По умолчанию даём 3 секунды на SIGTERM и добиваем SIGKILL: под
+            // эмуляцией десять секунд ожидания выглядят как зависание. Для
+            // сервисов с базой можно включить «Жёсткая остановка» — там этот
+            // путь ещё короче, но без шанса дописать данные.
+            if service.hardStop {
+                record("жёсткая остановка (SIGKILL)", for: service.id)
+                try await host.kill(containerID: containerID)
+            } else {
+                do {
+                    try await host.stopOnly(containerID: containerID, graceSeconds: 3)
+                } catch {
+                    record("SIGTERM не сработал за 3 с — добиваю SIGKILL", for: service.id)
+                    try await host.kill(containerID: containerID)
+                }
+            }
             record("контейнер остановлен (данные сохранены)", for: service.id)
             note("сервис \(service.title): остановлен")
         } catch {

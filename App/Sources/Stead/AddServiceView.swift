@@ -23,6 +23,7 @@ struct ServiceFormView: View {
     @State private var registry: String
     @State private var containerName: String
     @State private var interactive: Bool
+    @State private var hardStop: Bool
     @State private var ports: [String]
     @State private var volumes: [String]
     @State private var environment: [String]
@@ -38,6 +39,7 @@ struct ServiceFormView: View {
         _registry = State(initialValue: service?.registry ?? "")
         _containerName = State(initialValue: service?.containerName ?? "")
         _interactive = State(initialValue: service?.interactive ?? false)
+        _hardStop = State(initialValue: service?.hardStop ?? false)
         _ports = State(initialValue: Self.initialList(service?.ports))
         _volumes = State(initialValue: Self.initialList(service?.volumes))
         _environment = State(
@@ -76,6 +78,7 @@ struct ServiceFormView: View {
                         Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
 
                         Toggle("Интерактивный (есть оболочка)", isOn: $interactive)
+                        Toggle("Жёсткая остановка (сразу SIGKILL)", isOn: $hardStop)
                     }
                 }
 
@@ -183,7 +186,8 @@ struct ServiceFormView: View {
             // Имя и есть название: держать два поля, где одно — «как звать в
             // списке», а другое — «как звать в docker», бессмысленно.
             containerName: name,
-            interactive: interactive
+            interactive: interactive,
+            hardStop: hardStop
         )
         do {
             if let editing {

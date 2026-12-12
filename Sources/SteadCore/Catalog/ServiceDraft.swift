@@ -20,6 +20,8 @@ public struct ServiceDraft: Equatable, Sendable {
     public var containerName: String
     /// У контейнера есть оболочка — покажем окно терминала.
     public var interactive: Bool
+    /// Останавливать сразу SIGKILL.
+    public var hardStop: Bool
 
     public init(
         image: String = "",
@@ -30,7 +32,8 @@ public struct ServiceDraft: Equatable, Sendable {
         environment: [String] = [],
         memoryMB: Int = 256,
         containerName: String = "",
-        interactive: Bool = false
+        interactive: Bool = false,
+        hardStop: Bool = false
     ) {
         self.image = image
         self.title = title
@@ -41,6 +44,7 @@ public struct ServiceDraft: Equatable, Sendable {
         self.memoryMB = memoryMB
         self.containerName = containerName
         self.interactive = interactive
+        self.hardStop = hardStop
     }
 }
 
@@ -123,7 +127,8 @@ extension ServiceDraft {
             origin: .custom,
             registry: registry.isEmpty ? nil : registry,
             containerName: nameText.isEmpty ? nil : nameText,
-            interactive: interactive
+            interactive: interactive,
+            hardStop: hardStop
         )
     }
 
