@@ -497,6 +497,7 @@ final class AppModel {
         saveCachedContainers()
         if let fetchedImages = try? await host.images() {
             images = fetchedImages
+            knownImages.formUnion(fetchedImages.flatMap { $0.repoTags })
             saveCachedImages()
         } else if let retry = try? await host.images() {
             images = retry
@@ -569,6 +570,7 @@ final class AppModel {
                 record("скачиваю образ \(reference)", for: service.id)
                 note("сервис \(service.title): скачиваю \(reference)")
                 try await host.pullImage(reference: reference)
+                knownImages.insert(reference)
                 // Список образов из демона под эмуляцией отвечает секунд через
                 // пятнадцать. Только что скачанный образ показываем сразу, а
                 // настоящее чтение заменит его через refreshEngineState.
@@ -589,7 +591,8 @@ final class AppModel {
                 volumes: service.volumes,
                 environment: service.environment,
                 memoryMB: service.memoryLimitMB,
-                serviceID: service.id
+                serviceID: service.id,
+                imagePresent: true
             )
             record("контейнер \(String(containerID.prefix(12))) запущен", for: service.id)
             note("сервис \(service.title): контейнер \(String(containerID.prefix(12))) запущен")
@@ -630,6 +633,12 @@ final class AppModel {
         servicePhases[service.id] = nil
     }
 
+    /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
+    /// при чтении списка и сразу после скачивания: без этого каждый запуск
+    /// начинался с сетевого запроса, и его таймаут превращался в «образ не
+    /// скачался».
+    private var knownImages: Set<String> = []
+
     /// Адрес сервиса в loopback, если порт уже опубликован.
     func url(for service: CatalogService) -> URL? {
         guard let port = servicePorts[service.id] else { return nil }
@@ -652,10 +661,18 @@ final class AppModel {
 
     /// Есть ли образ в госте уже сейчас.
     private func hasImage(_ reference: String) async -> Bool {
-        guard let list = try? await host.images() else { return true }
+        if knownImages.contains(reference) || knownImages.contains("\(reference):latest") {
+            return true
+        }
+        guard let list = try? await host.images() else {
+            // Список не ответил — считаем, что образ есть: `docker create` сам
+            // скажет, если его правда нет. Иначе таймаут списка приводил к
+            // попытке скачивания уже скачанного образа.
+            return true
+        }
+        knownImages.formUnion(list.flatMap { $0.repoTags })
         return list.contains { image in
-            image.repoTags.contains(reference)
-                || image.repoTags.contains("\(reference):latest")
+            image.repoTags.contains(reference) || image.repoTags.contains("\(reference):latest")
         }
     }
 

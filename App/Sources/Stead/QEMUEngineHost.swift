@@ -159,26 +159,27 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         volumes: [String],
         environment: [String: String],
         memoryMB: Int,
-        serviceID: String
+        serviceID: String,
+        imagePresent: Bool
     ) async throws -> String {
         let client = try await connectedClient()
 
-        // `docker create` не тянет образ сам — он отвечает 404. Проверяем список
-        // и скачиваем только если образа нет: повторный pull на каждой кнопке
-        // «Запустить» зря дёргал бы реестр через эмуляцию.
-        let images = (try? await client.listImages()) ?? []
-        let hasImage = images.contains { summary in
-            summary.repoTags.contains(image) || summary.repoTags.contains("\(image):latest")
-        }
+        // `docker create` не тянет образ сам — он отвечает 404. Скачиваем только
+        // если приложение не знает, что образ уже лежит в госте: лишний pull на
+        // каждой кнопке «Запустить» зря дёргает реестр через эмуляцию, а его
+        // сетевые ошибки выглядят как «не удалось скачать образ».
         var pullError: Error?
-        if !hasImage {
-            // Скачивание не должно валить запуск: образ мог уже лежать в госте
-            // (список не успел ответить после перезапуска приложения), а
-            // `docker create` сам скажет, если его правда нет.
-            do {
-                try await client.pullImage(reference: image)
-            } catch {
-                pullError = error
+        if !imagePresent {
+            let images = (try? await client.listImages()) ?? []
+            let hasImage = images.contains { summary in
+                summary.repoTags.contains(image) || summary.repoTags.contains("\(image):latest")
+            }
+            if !hasImage {
+                do {
+                    try await client.pullImage(reference: image)
+                } catch {
+                    pullError = error
+                }
             }
         }
         var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
