@@ -58,6 +58,8 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     case badVolume(String)
     case badEnvironment(String)
     case badName(String)
+    /// Имя контейнера занято другим сервисом: значение, название занявшего.
+    case nameTaken(String, String)
 
     public var description: String {
         switch self {
@@ -71,6 +73,8 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "переменная «\(value)»: нужен вид КЛЮЧ=значение"
         case .badName(let value):
             return "имя «\(value)»: только строчные латинские буквы, цифры и - _ . ; начинаться должно с буквы или цифры"
+        case .nameTaken(let value, let owner):
+            return "имя «\(value)» уже занято сервисом «\(owner)» — выбери другое"
         }
     }
 }
