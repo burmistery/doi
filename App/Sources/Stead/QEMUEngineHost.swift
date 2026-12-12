@@ -167,8 +167,16 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         let hasImage = images.contains { summary in
             summary.repoTags.contains(image) || summary.repoTags.contains("\(image):latest")
         }
+        var pullError: Error?
         if !hasImage {
-            try await client.pullImage(reference: image)
+            // Скачивание не должно валить запуск: образ мог уже лежать в госте
+            // (список не успел ответить после перезапуска приложения), а
+            // `docker create` сам скажет, если его правда нет.
+            do {
+                try await client.pullImage(reference: image)
+            } catch {
+                pullError = error
+            }
         }
         var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
         var exposed: [String: [String: String]] = [:]
@@ -195,7 +203,15 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             try? await client.stopContainer(id: existing.id)
             try? await client.removeContainer(id: existing.id, force: true)
         }
-        let id = try await client.createContainer(config, name: name)
+        let id: String
+        do {
+            id = try await client.createContainer(config, name: name)
+        } catch {
+            if let pullError {
+                throw HostError.startFailed("образ \(image) не скачался: \(pullError)")
+            }
+            throw error
+        }
         try await client.startContainer(id: id)
         return id
     }
