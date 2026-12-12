@@ -515,6 +515,14 @@ final class AppModel {
         await refreshEngineState()
     }
 
+    /// Сбрасывает том: удаляет и создаёт пустой. Данные внутри пропадают.
+    func resetVolume(name: String) async {
+        try? await host.removeVolume(name: name)
+        _ = try? await host.createVolume(name: name)
+        note("том \(name): данные сброшены")
+        await refreshEngineState()
+    }
+
     /// Убирает тома, которые не указаны ни в одном сервисе.
     func removeUnusedVolumes() async {
         var used = Set<String>()

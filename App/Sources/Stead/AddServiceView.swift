@@ -188,6 +188,11 @@ struct ServiceFormView: View {
                                         .dropFirst().first.map(String.init) ?? "/"
                                     values.wrappedValue[index] = "\(volume.name):\(path)"
                                 }
+                                Button(role: .destructive) {
+                                    Task { await model.resetVolume(name: volume.name) }
+                                } label: {
+                                    Label("Сбросить данные «\(volume.name)»", systemImage: "arrow.counterclockwise")
+                                }
                             }
                         } label: {
                             Image(systemName: "list.bullet")

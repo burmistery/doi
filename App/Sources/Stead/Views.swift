@@ -19,6 +19,8 @@ struct ContainersView: View {
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
     @State private var pendingRemove: AppModel.ServiceCard?
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
     @State private var cloneError: String?
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
@@ -31,6 +33,17 @@ struct ContainersView: View {
 
     private var stoppedCards: [AppModel.ServiceCard] {
         model.cards.filter { !$0.isRunning }
+    }
+
+    private func deleteCards(_ cards: [AppModel.ServiceCard]) async {
+        for card in cards {
+            if let service = card.service {
+                model.deleteCustomService(id: service.id)
+            } else if let id = card.containerID {
+                await model.removeContainer(id: id)
+            }
+        }
+        await model.refreshEngineState()
     }
 
     @ViewBuilder
@@ -68,7 +81,11 @@ struct ContainersView: View {
             },
             onResetData: { pendingReset = card },
             onRemove: { pendingRemove = card },
-            onDelete: { pendingDelete = card }
+            onDelete: { pendingDelete = card },
+            selectionTick: selecting ? selected.contains(card.id) : nil,
+            onToggleSelect: {
+                if selected.contains(card.id) { selected.remove(card.id) } else { selected.insert(card.id) }
+            }
         )
     }
 
@@ -143,6 +160,26 @@ struct ContainersView: View {
                 }
                 .accessibilityLabel("Добавить сервис")
             }
+            if selecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        let cards = model.cards.filter { selected.contains($0.id) }
+                        selected.removeAll()
+                        selecting = false
+                        Task { await deleteCards(cards) }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .disabled(selected.isEmpty)
+                    .accessibilityLabel("Удалить выбранные")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Готово") {
+                        selecting = false
+                        selected.removeAll()
+                    }
+                }
+            } else {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
@@ -150,15 +187,21 @@ struct ContainersView: View {
                     } label: {
                         Label("Обновить", systemImage: "arrow.clockwise")
                     }
+                    Button {
+                        selecting = true
+                    } label: {
+                        Label("Выбрать несколько", systemImage: "checkmark.circle")
+                    }
                     Button(role: .destructive) {
                         showingOrphanCleanup = true
                     } label: {
-                        Label("Убрать контейнеры без сервиса", systemImage: "trash")
+                        Label("Убрать контейнеры без сервиса", systemImage: "line.3.horizontal.decrease.circle")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
                 .accessibilityLabel("Настройки контейнеров")
+            }
             }
         }
         .confirmationDialog(
@@ -281,6 +324,9 @@ struct ServiceCardView: View {
     let onResetData: () -> Void
     let onRemove: () -> Void
     let onDelete: () -> Void
+    /// nil — обычный режим; true/false — режим выбора и признак выбранности.
+    let selectionTick: Bool?
+    let onToggleSelect: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -369,7 +415,17 @@ struct ServiceCardView: View {
         .frame(maxWidth: .infinity, minHeight: Self.cardHeight, alignment: .topLeading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
-        .onTapGesture { onOpen() }
+        .overlay(alignment: .topTrailing) {
+            if let tick = selectionTick {
+                Image(systemName: tick ? "checkmark.circle.fill" : "circle")
+                    .font(.footnote)
+                    .foregroundStyle(tick ? Color.accentColor : Color.secondary)
+                    .padding(6)
+            }
+        }
+        .onTapGesture {
+            if selectionTick == nil { onOpen() } else { onToggleSelect() }
+        }
         .contextMenu {
             if card.service != nil {
                 Button {
@@ -387,11 +443,6 @@ struct ServiceCardView: View {
                     ShareLink(item: url) {
                         Label("Поделиться", systemImage: "square.and.arrow.up")
                     }
-                }
-                Button {
-                    onResetData()
-                } label: {
-                    Label("Сбросить данные", systemImage: "arrow.counterclockwise")
                 }
             }
             Button(role: .destructive) {
@@ -674,6 +725,8 @@ struct ImagesView: View {
     @State private var showingDownload = false
     @State private var referenceToDownload = ""
     @State private var showingUnusedCleanup = false
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
@@ -791,22 +844,51 @@ struct ImagesView: View {
                 }
                 .accessibilityLabel("Скачать образ")
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+            if selecting {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task { await model.refreshEngineState() }
+                        Task { await deleteSelected() }
                     } label: {
-                        Label("Обновить", systemImage: "arrow.clockwise")
+                        Image(systemName: "trash")
                     }
-                    Button(role: .destructive) {
-                        showingUnusedCleanup = true
-                    } label: {
-                        Label("Убрать неиспользуемые образы", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .disabled(selected.isEmpty)
+                    .accessibilityLabel("Удалить выбранные")
                 }
-                .accessibilityLabel("Настройки образов")
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Готово") {
+                        selecting = false
+                        selected.removeAll()
+                    }
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            Task { await model.refreshEngineState() }
+                        } label: {
+                            Label("Обновить", systemImage: "arrow.clockwise")
+                        }
+                        Button {
+                            selecting = true
+                        } label: {
+                            Label("Выбрать несколько", systemImage: "checkmark.circle")
+                        }
+                        Button {
+                            selected = Set(model.images.map { $0.id })
+                            selecting = true
+                        } label: {
+                            Label("Удалить все", systemImage: "trash")
+                        }
+                        Button(role: .destructive) {
+                            showingUnusedCleanup = true
+                        } label: {
+                            Label("Убрать неиспользуемые", systemImage: "line.3.horizontal.decrease.circle")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Настройки образов")
+                }
             }
         }
         .confirmationDialog(
@@ -851,6 +933,23 @@ struct ImagesView: View {
         }
     }
 
+    private func toggleSelection(_ image: ImageSummary) {
+        if selected.contains(image.id) {
+            selected.remove(image.id)
+        } else {
+            selected.insert(image.id)
+        }
+    }
+
+    private func deleteSelected() async {
+        let targets = model.images.filter { selected.contains($0.id) }
+        selected.removeAll()
+        selecting = false
+        for image in targets {
+            await model.deleteImage(image)
+        }
+    }
+
     private func imageCard(_ image: ImageSummary) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -858,15 +957,6 @@ struct ImagesView: View {
                     .font(.caption.monospaced())
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                Button {
-                    pendingDelete = image
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Удалить образ")
             }
             if image.id.hasPrefix("downloading-") {
                 Text("скачивается…")
@@ -888,6 +978,27 @@ struct ImagesView: View {
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: ServiceCardView.cardHeight, alignment: .topLeading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(alignment: .topTrailing) {
+            if selecting {
+                Image(systemName: selected.contains(image.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.footnote)
+                    .foregroundStyle(selected.contains(image.id) ? Color.accentColor : Color.secondary)
+                    .padding(6)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture {
+            if selecting { toggleSelection(image) }
+        }
+        .contextMenu {
+            if !selecting {
+                Button(role: .destructive) {
+                    pendingDelete = image
+                } label: {
+                    Label("Удалить", systemImage: "trash")
+                }
+            }
+        }
     }
 
     private func shortReference(_ tag: String) -> String {
