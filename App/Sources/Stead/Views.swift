@@ -116,6 +116,7 @@ struct ContainersView: View {
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
+            engineLoading: model.engineLoadingLabel,
             onStart: {
                 if let service = card.service { model.start(service) }
             },
@@ -209,6 +210,33 @@ struct ContainersView: View {
             }
         }
         .navigationTitle("Контейнеры")
+        .safeAreaInset(edge: .top) {
+            // Среда не поднялась: причина словами и выход — «Перезапустить».
+            // Баннер, а не алерт: экран остаётся доступным, карточки видны.
+            if model.engineState == .failed {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                        Text("Среда не запустилась")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    Text(model.loadError ?? "Загрузка остановилась. Попробуй перезапустить движок.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("Перезапустить движок") {
+                        Task { await model.restart() }
+                    }
+                    .font(.footnote)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.red, lineWidth: 2))
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+            }
+        }
         .searchable(text: $searchText, prompt: "Имя или образ")
         .task {
             // Опрос, пока вкладка открыта: контейнер может упасть сам, и без
@@ -512,6 +540,9 @@ struct ServiceCardView: View {
     let card: AppModel.ServiceCard
     let busy: Bool
     let phase: String?
+    /// Строка «среда загружается · 42 с»: секунды берутся из модели, чтобы
+    /// карточка и бейдж не расходились.
+    let engineLoading: String
     let onStart: () -> Void
     let onStop: () -> Void
     let onLogs: () -> Void
@@ -688,7 +719,7 @@ struct ServiceCardView: View {
         if card.stopping { return "останавливаю… ещё раз — добить" }
         if let phase { return phase }
         if card.suspended { return "среда на паузе" }
-        if !card.engineReady { return "среда загружается…" }
+        if !card.engineReady { return engineLoading }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
@@ -1768,7 +1799,7 @@ struct SettingsView: View {
                 HStack {
                     Text("Движок")
                     Spacer()
-                    EngineBadge(state: model.engineState)
+                    EngineBadge(state: model.engineState, phase: model.enginePhase)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
                 Button("Перезапустить движок") {
@@ -1826,8 +1857,19 @@ struct DiagnosticsView: View {
                 Text("Удаление заставляет приложение распаковать образ среды с нуля — это и есть повторная попытка.")
             }
 
+            // Один источник правды на все три вопроса: работает ли движок,
+            // ответил ли демон, распаковалась ли среда. Раньше единственная
+            // строка «Среда» отвечала на второй вопрос словами третьего.
             Section("Среда") {
-                LabeledContent("Состояние", value: model.guestStatus)
+                LabeledContent("Движок") {
+                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+                }
+                LabeledContent("Docker") {
+                    Text(model.dockerVersion.map { "отвечает, API \($0)" } ?? "не отвечает")
+                        .font(.callout.monospaced())
+                        .foregroundStyle(model.dockerVersion == nil ? .secondary : .primary)
+                }
+                LabeledContent("Распаковка среды", value: model.guestStatus)
             }
 
             if !model.running.isEmpty {

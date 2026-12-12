@@ -115,8 +115,11 @@ final class AppModel {
         note("движок: запуск…")
         do {
             try await host.start(budget: budget)
-            engineState = .ready
-            note("движок: запущен")
+            // Гость загружен, но `dockerd` ещё стартует. «Готова» до ответа
+            // демона — ложь: в прогоне так набегало 112 секунд из 127, и
+            // «Запустить» было доступно при неготовой среде.
+            engineState = .booting
+            note("движок: гость загружен, жду docker")
             await checkDocker()
         } catch {
             engineState = .failed
@@ -141,6 +144,19 @@ final class AppModel {
     /// Состояние ожидания, которое видно на экране: спиннер и текст.
     var enginePhase: String?
 
+    /// Сколько секунд ждём `dockerd` — для строки «среда загружается · 42 с»
+    /// на карточке. Один источник с `enginePhase`.
+    private(set) var engineWaitingSeconds: Int?
+
+    /// Версия Docker API, которую отдал демон. nil — он ещё не ответил.
+    private(set) var dockerVersion: String?
+
+    /// Строка карточки, пока среда не готова к работе.
+    var engineLoadingLabel: String {
+        guard let seconds = engineWaitingSeconds else { return "среда загружается" }
+        return "среда загружается · \(seconds) с"
+    }
+
     /// Сколько ждём `dockerd`. Гость идёт под интерпретатором TCI: загрузка
     /// ядра и initramfs, монтирование образа, openrc и инициализация dockerd
     /// (правила, тома, снапшоттер) занимают десятки минут — на медленном
@@ -155,22 +171,29 @@ final class AppModel {
         var attempts = 0
         while Date().timeIntervalSince(started) < dockerWaitTimeout {
             attempts += 1
-            enginePhase = String(
-                format: "ждём docker… %.0f с (попытка %d)",
-                Date().timeIntervalSince(started), attempts
-            )
+            let seconds = Int(Date().timeIntervalSince(started))
+            // Одна строка на все экраны: бейдж, карточка, диагностика.
+            engineWaitingSeconds = seconds
+            enginePhase = "загрузка · \(seconds) с (попытка \(attempts))"
             // Пока ждём — показываем последнюю строку консоли гостя: видно,
             // что ядро дошло, OpenRC стартует и на чём всё стоит.
             if attempts % 3 == 0 { appendConsoleTail() }
 
             if let version = await probeDocker() {
                 enginePhase = nil
+                engineWaitingSeconds = nil
+                dockerVersion = version
+                engineState = .ready
                 note("docker: \(version)")
                 return
             }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
         }
         enginePhase = nil
+        engineWaitingSeconds = nil
+        dockerVersion = nil
+        engineState = .failed
+        loadError = "Среда загрузилась, но Docker не ответил за \(Int(dockerWaitTimeout)) с."
         note("docker: не ответил за \(Int(dockerWaitTimeout)) с")
         appendEngineLog()
     }
@@ -189,7 +212,12 @@ final class AppModel {
             let (data, _) = try await URLSession.shared.data(for: request)
             let text = String(decoding: data, as: UTF8.self)
             if let range = text.range(of: "\"Version\":\"[^\"]*\"", options: .regularExpression) {
+                // `"Version":"1.57"` → `1.57`: бейдж показывает версию API,
+                // а не кусок JSON.
                 return String(text[range])
+                    .split(separator: ":")
+                    .last
+                    .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
             }
             return "ответ без версии"
         } catch {
@@ -1924,9 +1952,13 @@ final class AppModel {
     func changeResources(memoryMB: Int, cpus: Int) {
         budget = SectionBudget(guestMemoryMB: memoryMB)
         engineState = .preparing
+        dockerVersion = nil
         Task {
             try? await host.restart(budget: budget, cpus: cpus)
-            engineState = .ready
+            // Та же дорога, что и при первом запуске: «готова» — только после
+            // ответа демона.
+            engineState = .booting
+            await checkDocker()
         }
     }
 }

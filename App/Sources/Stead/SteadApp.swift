@@ -137,6 +137,8 @@ struct RootView: View {
 
 struct EngineBadge: View {
     var state: EngineState
+    /// Фаза загрузки с секундами: «загрузка · 42 с (попытка 9)».
+    var phase: String? = nil
 
     var body: some View {
         HStack(spacing: 6) {
@@ -151,6 +153,8 @@ struct EngineBadge: View {
     }
 
     private var title: String {
+        // Пока грузится, секунды важнее слова: по ним видно, что работа идёт.
+        if state == .booting || state == .preparing, let phase { return phase }
         switch state {
         case .stopped: return "остановлена"
         case .preparing: return "подготовка"
