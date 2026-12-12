@@ -64,8 +64,14 @@ struct ContainersView: View {
         }
         .navigationTitle("Контейнеры")
         .refreshable { await model.refreshEngineState() }
-        .task { await model.refreshEngineState() }
-        .onAppear { Task { await model.refreshEngineState() } }
+        .task {
+            // Опрос, пока вкладка открыта: контейнер может упасть сам, и без
+            // этого карточка продолжала показывать «работает» и ссылку.
+            while !Task.isCancelled {
+                await model.refreshEngineState()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -135,6 +141,15 @@ struct ServiceCardView: View {
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
 
+            if let port = card.hostPort, card.isRunning,
+               let address = LocalNetwork.address() {
+                Text("http://\(address):\(port)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+            }
+
             Text(statusText)
                 .font(.caption2)
                 .foregroundStyle(card.isRunning ? Color.green : Color.secondary)
@@ -166,7 +181,7 @@ struct ServiceCardView: View {
 
                 Spacer(minLength: 0)
 
-                if let url = card.url {
+                if card.isRunning, let url = card.url {
                     Link(destination: url) {
                         Image(systemName: "safari")
                             .font(.footnote)
@@ -397,31 +412,19 @@ struct SettingsView: View {
 
     var body: some View {
         List {
-            Section {
+            Section("Адрес телефона") {
                 if let address {
-                    LabeledContent("Адрес телефона") {
+                    LabeledContent("IP") {
                         Text(address)
                             .font(.body.monospaced())
                             .textSelection(.enabled)
                     }
-                    ForEach(model.allServices.filter { model.servicePorts[$0.id] != nil }, id: \.id) { service in
-                        let port = model.servicePorts[service.id] ?? 0
-                        LabeledContent(service.title) {
-                            Text("http://\(address):\(port)")
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                        }
-                    }
                 } else {
-                    Text("Нет адреса в локальной сети — телефон не в Wi-Fi")
+                    Text("нет сети")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Button("Обновить адрес") { address = LocalNetwork.address() }
-            } header: {
-                Text("Доступ с других устройств")
-            } footer: {
-                Text("Эти адреса открываются с компьютера в той же сети. Порт публикуется на все интерфейсы телефона.")
+                Button("Обновить") { address = LocalNetwork.address() }
             }
 
             Section("Среда") {
