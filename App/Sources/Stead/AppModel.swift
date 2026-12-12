@@ -151,6 +151,7 @@ final class AppModel {
             if let version = await probeDocker() {
                 enginePhase = nil
                 note("docker: \(version)")
+                await cleanupLegacyContainers()
                 return
             }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -339,6 +340,21 @@ final class AppModel {
         customServices.removeAll { $0.id == id }
         _ = CustomServiceStore.save(customServices)
         note("сервис \(service.title): удалён из списка")
+    }
+
+    /// Убирает контейнеры сервисов, которых больше нет в списке.
+    ///
+    /// Нужно после удаления каталожного nginx: его контейнер `stead-nginx`
+    /// остался в госте и держал порт. Трогаем только имена с префиксом `stead-`,
+    /// остальное в госте — не наше.
+    func cleanupLegacyContainers() async {
+        guard let containers = try? await host.containers() else { return }
+        let known = Set(allServices.map { "stead-\($0.id)" })
+        for container in containers where container.displayName.hasPrefix("stead-") {
+            guard !known.contains(container.displayName) else { continue }
+            try? await host.removeService(containerID: container.id)
+            note("удалён контейнер без сервиса: \(container.displayName)")
+        }
     }
 
     /// Подтягивает хвост лога Docker API (файл пишет `LoggingDockerTransport`).

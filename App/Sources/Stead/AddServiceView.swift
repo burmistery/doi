@@ -6,9 +6,10 @@ import SteadCore
 
 /// Форма «свой сервис»: образ обязателен, остальное — по желанию.
 ///
-/// Полная настройка спрятана под раскрывающийся блок: обычный случай — ввести
-/// `nginx:alpine` и нажать «Сохранить». Ввод проверяется здесь же (через
-/// `ServiceDraft` в ядре), чтобы ошибка была видна до обращения к Docker.
+/// Порты, тома и переменные вводятся списком: одна строка на значение и кнопка
+/// «+», которая добавляет ещё одну. Так список любой длины остаётся читаемым, а
+/// пустые строки просто не сохраняются. Проверка ввода — в ядре (`ServiceDraft`),
+/// чтобы ошибка была видна до обращения к Docker.
 struct AddServiceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -16,9 +17,9 @@ struct AddServiceView: View {
     @State private var image = ""
     @State private var title = ""
     @State private var registry = ""
-    @State private var ports = ""
-    @State private var volumes = ""
-    @State private var environment = ""
+    @State private var ports: [String] = [""]
+    @State private var volumes: [String] = [""]
+    @State private var environment: [String] = [""]
     @State private var memoryMB = 256
     @State private var advanced = false
     @State private var error: String?
@@ -38,28 +39,15 @@ struct AddServiceView: View {
                         TextField("Реестр, например mirror.gcr.io", text: $registry)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Порты").font(.caption).foregroundStyle(.secondary)
-                            TextField("8082:80", text: $ports, axis: .vertical)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Тома").font(.caption).foregroundStyle(.secondary)
-                            TextField("имя:/путь", text: $volumes, axis: .vertical)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Переменные среды").font(.caption).foregroundStyle(.secondary)
-                            TextField("KEY=VALUE", text: $environment, axis: .vertical)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        }
+
+                        rows(title: "Порты", placeholder: "8082:80", values: $ports)
+                        rows(title: "Тома", placeholder: "имя:/путь", values: $volumes)
+                        rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
+
                         Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
                     }
                 } footer: {
-                    Text("Каждое значение — с новой строки. Порт публикуется в loopback телефона; том с новым именем создаётся автоматически.")
+                    Text("Порт публикуется в loopback телефона. Том с новым именем создаётся автоматически. Значения с $(), обратными кавычками и ; не принимаются.")
                 }
 
                 if let error {
@@ -83,15 +71,51 @@ struct AddServiceView: View {
         }
     }
 
+    @ViewBuilder
+    private func rows(title: String, placeholder: String, values: Binding<[String]>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(values.wrappedValue.indices, id: \.self) { index in
+                HStack(spacing: 8) {
+                    TextField(placeholder, text: values[index])
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                    if values.wrappedValue.count > 1 {
+                        Button {
+                            values.wrappedValue.remove(at: index)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Убрать значение")
+                    }
+                }
+            }
+            Button {
+                values.wrappedValue.append("")
+            } label: {
+                Label("Добавить", systemImage: "plus.circle")
+                    .font(.callout)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+        }
+        .padding(.vertical, 2)
+    }
+
     private func save() {
         error = nil
         let draft = ServiceDraft(
             image: image,
             title: title,
             registry: registry,
-            ports: lines(ports),
-            volumes: lines(volumes),
-            environment: lines(environment),
+            ports: cleaned(ports),
+            volumes: cleaned(volumes),
+            environment: cleaned(environment),
             memoryMB: memoryMB
         )
         do {
@@ -102,9 +126,8 @@ struct AddServiceView: View {
         }
     }
 
-    private func lines(_ text: String) -> [String] {
-        text
-            .split(whereSeparator: \.isNewline)
+    private func cleaned(_ values: [String]) -> [String] {
+        values
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
     }

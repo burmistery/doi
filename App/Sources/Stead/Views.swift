@@ -10,6 +10,14 @@ struct CatalogView: View {
 
     var body: some View {
         List {
+            if model.allServices.isEmpty {
+                Section {
+                    Text("Сервисов пока нет. Нажми «+», чтобы добавить свой: достаточно имени образа.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             if !model.customServices.isEmpty {
                 Section("Мои сервисы") {
                     ForEach(model.customServices) { service in
@@ -206,6 +214,8 @@ struct ServiceDetailView: View {
     let service: CatalogService
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    @State private var showingDelete = false
 
     var body: some View {
         List {
@@ -265,38 +275,29 @@ struct ServiceDetailView: View {
 
             if service.origin == .custom {
                 Section {
-                    Button("Удалить сервис", role: .destructive) {
-                        model.deleteCustomService(id: service.id)
+                    Button(role: .destructive) {
+                        showingDelete = true
+                    } label: {
+                        Label("Удалить сервис", systemImage: "trash")
                     }
                 } footer: {
-                    Text("Удаляется только запись о сервисе. Данные в томах остаются в госте.")
+                    Text("Удаляется только запись о сервисе, данные в томах остаются в госте.")
                 }
             }
 
-            Section("Доступ") {
-                Text(accessText)
-                Text("Публикация в локальную сеть включается отдельно и требует разрешения iOS.")
-                    .foregroundStyle(.secondary)
-            }
         }
         .navigationTitle(service.title)
+        .alert("Удалить сервис?", isPresented: $showingDelete) {
+            Button("Отмена", role: .cancel) {}
+            Button("Удалить", role: .destructive) {
+                model.deleteCustomService(id: service.id)
+                dismiss()
+            }
+        } message: {
+            Text("Запись исчезнет из списка. Данные в томах останутся в госте.")
+        }
     }
 
-    /// Адрес показывается только после того, как порт реально проброшен:
-    /// до этого `127.0.0.1` отвечает отказом, и ссылка была бы обманом.
-    private var accessText: String {
-        if let url = model.runningService(for: service)?.url {
-            return "Сервис доступен на этом телефоне по адресу \(url.absoluteString)."
-        }
-        if let port = expectedHostPort {
-            return "После запуска сервис будет доступен по адресу http://127.0.0.1:\(port)."
-        }
-        return "У сервиса нет портов: он не публикует сеть."
-    }
-
-    private var expectedHostPort: Int? {
-        (try? PortMapping.parse(service.ports.first ?? ""))?.hostPort
-    }
 }
 
 struct ResourcesView: View {

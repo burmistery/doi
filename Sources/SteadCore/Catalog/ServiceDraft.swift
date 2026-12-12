@@ -41,6 +41,7 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     case badPort(String, String)
     case badVolume(String)
     case badEnvironment(String)
+    case unsafeValue(String)
 
     public var description: String {
         switch self {
@@ -52,6 +53,8 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "том «\(value)»: нужен вид имя:/путь внутри контейнера"
         case .badEnvironment(let value):
             return "переменная «\(value)»: нужен вид КЛЮЧ=значение"
+        case .unsafeValue(let value):
+            return "значение «\(value)» содержит символы оболочки ($(...), обратные кавычки, ;, |, &&, <, >). Они не нужны: контейнер получает строку как есть"
         }
     }
 }
@@ -67,6 +70,7 @@ extension ServiceDraft {
 
         var parsedPorts: [String] = []
         for raw in ports where !raw.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard Self.isSafe(raw) else { throw ServiceDraftError.unsafeValue(raw) }
             do {
                 _ = try PortMapping.parse(raw)
             } catch {
@@ -77,6 +81,7 @@ extension ServiceDraft {
 
         var parsedVolumes: [String] = []
         for raw in volumes where !raw.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard Self.isSafe(raw) else { throw ServiceDraftError.unsafeValue(raw) }
             guard Self.isValidVolume(raw) else { throw ServiceDraftError.badVolume(raw) }
             parsedVolumes.append(raw.trimmingCharacters(in: .whitespaces))
         }
@@ -88,10 +93,14 @@ extension ServiceDraft {
                   !parts[0].trimmingCharacters(in: .whitespaces).isEmpty else {
                 throw ServiceDraftError.badEnvironment(raw)
             }
+            guard Self.isSafe(raw) else { throw ServiceDraftError.unsafeValue(raw) }
             parsedEnvironment[parts[0].trimmingCharacters(in: .whitespaces)] = String(parts[1])
         }
 
         let registry = registry.trimmingCharacters(in: .whitespaces)
+        guard Self.isSafe(registry), Self.isSafe(trimmedImage) else {
+            throw ServiceDraftError.unsafeValue(registry.isEmpty ? trimmedImage : registry)
+        }
         let titleText = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return CatalogService(
             id: id,
@@ -119,6 +128,18 @@ extension ServiceDraft {
             name = String(name[..<colon])
         }
         return name.isEmpty ? image : name
+    }
+
+    /// Отсекает символы оболочки.
+    ///
+    /// Docker получает переменные массивом строк и ничего не подставляет, но
+    /// значение с `$(...)` или обратными кавычками в чужом коде (и в нашем
+    /// собственном отладочном шелле) выглядит как команда — такую строку лучше
+    /// не принимать вовсе, чем потом объяснять, почему она «сработала».
+    static func isSafe(_ raw: String) -> Bool {
+        let forbidden = ["$(", "`", ";", "|", "&&", "<", ">", "\n", "\r", "$(( "]
+        if forbidden.contains(where: { raw.contains($0) }) { return false }
+        return true
     }
 
     /// Том в виде `имя:/путь` или `/хост:/путь`; обе части непустые.

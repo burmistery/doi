@@ -105,16 +105,12 @@ final class DockerClientTests: XCTestCase {
 }
 
 final class CatalogTests: XCTestCase {
-    func testBundledCatalogIsValid() throws {
+    func testBundledCatalogIsValidAndEmpty() throws {
         let catalog = try Catalog.bundled()
-        // Каталог намеренно минимальный: один сервис, пока движок не проверен
-        // на устройстве.
-        XCTAssertEqual(catalog.services.count, 1)
-        XCTAssertEqual(Set(catalog.services.map(\.id)), ["nginx"])
-        for service in catalog.services {
-            XCTAssertTrue(service.architectures.contains("linux/arm64"), service.id)
-            XCTAssertGreaterThan(service.memoryLimitMB, 0)
-        }
+        // Каталог пуст намеренно: свои сервисы пользователь добавляет кнопкой «+».
+        // Пустой каталог должен оставаться валидным, а не падать при загрузке.
+        XCTAssertTrue(catalog.services.isEmpty)
+        XCTAssertNoThrow(try catalog.validate())
     }
 
     func testCatalogRejectsMissingARM64() {
@@ -158,11 +154,28 @@ final class CatalogTests: XCTestCase {
     }
 
     func testFittingRespectsBudget() throws {
-        let catalog = try Catalog.bundled()
+        let yaml = """
+        services:
+          - id: light
+            title: Light
+            summary: ""
+            image: nginx:alpine
+            category: web
+            ports: ["8080:80"]
+            memory_limit_mb: 64
+          - id: heavy
+            title: Heavy
+            summary: ""
+            image: nginx:alpine
+            category: web
+            ports: ["8081:80"]
+            memory_limit_mb: 900
+        """
+        let catalog = try Catalog.load(yaml: yaml)
         let small = catalog.fitting(in: SectionBudget(guestMemoryMB: 512))
-        XCTAssertEqual(Set(small.map(\.id)), ["nginx"])
+        XCTAssertEqual(small.map(\.id), ["light"])
         let roomy = catalog.fitting(in: SectionBudget(guestMemoryMB: 1024))
-        XCTAssertEqual(roomy.count, 1)
+        XCTAssertEqual(Set(roomy.map(\.id)), ["light"])
     }
 }
 
