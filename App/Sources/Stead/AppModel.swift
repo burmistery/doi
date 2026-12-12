@@ -267,7 +267,9 @@ final class AppModel {
     /// Демон ответил, что образа нет: только тогда имеет смысл его качать.
     private static func isMissingImage(_ error: Error) -> Bool {
         let text = "\(error)".lowercased()
-        return text.contains("no such image") || text.contains("не скачан")
+        // Демон отвечает `No such image: …`, хост переводит это в «образ … не
+        // скачался» — ловим обе формы.
+        return text.contains("no such image") || text.contains("не скачал")
     }
 
     /// Короткий текст ошибки для уведомления: первая строка, не больше 200 знаков.
