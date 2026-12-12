@@ -601,7 +601,11 @@ final class AppModel {
                 // hostPort внутри гостя (`-p hostPort:containerPort`).
                 try await host.publish(localPort: mapping.hostPort, guestPort: mapping.hostPort)
                 hostPort = mapping.hostPort
-                url = URL(string: "http://127.0.0.1:\(mapping.hostPort)")
+                // Ссылка открывается с телефона тем же адресом, что и с
+                // компьютера: телефон сам себе доступен по своему IP, а
+                // 127.0.0.1 в чужом браузере означал бы чужой телефон.
+                url = URL(string: LocalNetwork.serviceURL(port: mapping.hostPort)
+                          ?? "http://127.0.0.1:\(mapping.hostPort)")
                 storePort(mapping.hostPort, for: service.id)
                 record("порт \(mapping.hostPort): телефон → гость", for: service.id)
                 note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.hostPort)")
@@ -629,7 +633,7 @@ final class AppModel {
     /// Адрес сервиса в loopback, если порт уже опубликован.
     func url(for service: CatalogService) -> URL? {
         guard let port = servicePorts[service.id] else { return nil }
-        return URL(string: "http://127.0.0.1:\(port)")
+        return URL(string: LocalNetwork.serviceURL(port: port) ?? "http://127.0.0.1:\(port)")
     }
 
     private func storePort(_ port: Int, for serviceID: String) {
