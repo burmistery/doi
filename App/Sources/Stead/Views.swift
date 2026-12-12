@@ -65,6 +65,7 @@ struct ContainersView: View {
         .navigationTitle("Контейнеры")
         .refreshable { await model.refreshEngineState() }
         .task { await model.refreshEngineState() }
+        .onAppear { Task { await model.refreshEngineState() } }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -221,23 +222,51 @@ struct ServiceCardView: View {
     }
 }
 
-/// Логи контейнера в листе — открывается с карточки.
+/// Логи контейнера: что делало приложение, что отвечал демон и что печатал
+/// сам процесс. Раньше был только третий пункт, и пустой вывод выглядел как
+/// «логи не работают».
 struct ContainerLogsSheet: View {
     let card: AppModel.ServiceCard
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var text = "загружаю…"
+    @State private var output = "загружаю…"
+    @State private var dockerLines: [String] = []
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                Text(text)
-                    .font(.caption2.monospaced())
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+            List {
+                Section("События") {
+                    let events = card.service.flatMap { model.activity[$0.id] } ?? []
+                    if events.isEmpty {
+                        Text("пока ничего не происходило").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(events.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+
+                Section("Запросы к Docker") {
+                    if dockerLines.isEmpty {
+                        Text("нет подходящих записей").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(dockerLines.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+
+                Section("Вывод контейнера") {
+                    Text(output)
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
+                }
             }
-            .navigationTitle(card.title)
+            .navigationTitle(card.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -245,22 +274,25 @@ struct ContainerLogsSheet: View {
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        Task { await reload() }
+                        reload()
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
             }
-            .task { await reload() }
+            .task { reload() }
         }
     }
 
-    private func reload() async {
-        guard let id = card.containerID else {
-            text = "контейнера нет — сервис не запущен"
-            return
+    private func reload() {
+        dockerLines = model.dockerActivity(for: card.containerID, name: card.name)
+        Task {
+            guard let id = card.containerID else {
+                output = "контейнера нет — сервис не запущен"
+                return
+            }
+            output = await model.loadLogs(containerID: id)
         }
-        text = await model.loadLogs(containerID: id)
     }
 }
 
@@ -301,6 +333,7 @@ struct ImagesView: View {
         .navigationTitle("Образы")
         .refreshable { await model.refreshEngineState() }
         .task { await model.refreshEngineState() }
+        .onAppear { Task { await model.refreshEngineState() } }
         .confirmationDialog(
             "Удалить образ?",
             isPresented: Binding(

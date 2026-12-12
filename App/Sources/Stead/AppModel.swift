@@ -249,6 +249,35 @@ final class AppModel {
     func isBusy(serviceID: String) -> Bool { busyServiceIDs.contains(serviceID) }
     /// Что именно происходит с сервисом: «скачивание образа…», «создаю контейнер…».
     private(set) var servicePhases: [String: String] = [:]
+    /// Что приложение делало с сервисом: скачивание, создание, старт, остановка.
+    /// Показывается вместе с логами контейнера — по этим строкам видно, на каком
+    /// шаге всё встало, даже если сам контейнер молчит.
+    private(set) var activity: [String: [String]] = [:]
+
+    func record(_ line: String, for serviceID: String) {
+        let stamp = Self.clock.string(from: Date())
+        var lines = activity[serviceID] ?? []
+        lines.append("\(stamp) \(line)")
+        activity[serviceID] = Array(lines.suffix(300))
+    }
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    /// Строки журнала Docker API, относящиеся к контейнеру: по id и по имени.
+    func dockerActivity(for containerID: String?, name: String) -> [String] {
+        dockerAPILog.filter { line in
+            if let containerID, !containerID.isEmpty {
+                if line.contains(containerID) { return true }
+                if line.contains(String(containerID.prefix(12))) { return true }
+            }
+            return line.contains("name=\(name)") || line.contains("/\(name)")
+        }.suffix(80).map { $0 }
+    }
+
     /// Порт на телефоне по id сервиса. Хранится на диске: список контейнеров
     /// приходит асинхронно, и привязывать адрес к нему — терять ссылку при
     /// каждом обновлении.
@@ -435,6 +464,9 @@ final class AppModel {
         if let fetchedImages = try? await host.images() {
             images = fetchedImages
             saveCachedImages()
+        } else if let retry = try? await host.images() {
+            images = retry
+            saveCachedImages()
         }
         let alive = Set(fetched.map { $0.id })
         // Записи о запущенном держим только пока контейнер существует.
@@ -495,14 +527,26 @@ final class AppModel {
             let name = service.resolvedName
             let reference = service.imageReference
 
+            record("проверяю образ \(reference)", for: service.id)
             if !(await hasImage(reference)) {
                 // Скачивание тянется минутами под эмуляцией: без отдельной фазы
                 // карточка выглядела «ничего не происходит».
                 servicePhases[service.id] = "скачивание образа…"
+                record("скачиваю образ \(reference)", for: service.id)
                 note("сервис \(service.title): скачиваю \(reference)")
                 try await host.pullImage(reference: reference)
+                // Список образов из демона под эмуляцией отвечает секунд через
+                // пятнадцать. Только что скачанный образ показываем сразу, а
+                // настоящее чтение заменит его через refreshEngineState.
+                if !images.contains(where: { $0.repoTags.contains(reference) }) {
+                    images.append(
+                        ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
+                    )
+                    saveCachedImages()
+                }
             }
             servicePhases[service.id] = "создаю контейнер…"
+            record("создаю контейнер \(name) из \(reference)", for: service.id)
             note("сервис \(service.title): создаю контейнер \(reference)")
             let containerID = try await host.startService(
                 image: reference,
@@ -513,6 +557,7 @@ final class AppModel {
                 memoryMB: service.memoryLimitMB,
                 serviceID: service.id
             )
+            record("контейнер \(String(containerID.prefix(12))) запущен", for: service.id)
             note("сервис \(service.title): контейнер \(String(containerID.prefix(12))) запущен")
 
             var hostPort: Int?
@@ -524,6 +569,7 @@ final class AppModel {
                 hostPort = mapping.hostPort
                 url = URL(string: "http://127.0.0.1:\(mapping.hostPort)")
                 storePort(mapping.hostPort, for: service.id)
+                record("порт \(mapping.hostPort): телефон → гость", for: service.id)
                 note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.hostPort)")
             }
 
@@ -540,6 +586,7 @@ final class AppModel {
             await refreshEngineState()
         } catch {
             serviceError = "\(service.title): \(error)"
+            record("ошибка: \(error)", for: service.id)
             note("сервис \(service.title): ошибка — \(error)")
         }
         servicePhases[service.id] = nil
@@ -590,10 +637,12 @@ final class AppModel {
         stoppingServiceIDs.insert(service.id)
         running.removeAll { $0.id == service.id }
         containers.removeAll { $0.id == containerID }
+        record("останавливаю контейнер \(String(containerID.prefix(12)))", for: service.id)
         note("сервис \(service.title): останавливаю в фоне")
 
         do {
             try await host.removeService(containerID: containerID)
+            record("контейнер остановлен и удалён", for: service.id)
             note("сервис \(service.title): остановлен")
         } catch {
             serviceError = "\(service.title): \(error)"
