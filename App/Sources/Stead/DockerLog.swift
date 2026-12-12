@@ -31,13 +31,16 @@ final class LoggingDockerTransport: DockerTransport {
                 .map { "\($0.key)=\($0.value)" }
                 .joined(separator: "&")
         let body = request.body.flatMap { String(data: $0, encoding: .utf8) }
-        record("→ \(request.method) \(request.path)\(query)\(body.map { " " + Self.oneLine($0, limit: 400) } ?? "")")
+        // Значения переменных среды в телах не пишем: видно имена, не пароли.
+        let shown = body.map { Self.oneLine(LogMasking.maskEnvironment(in: $0), limit: 400) }
+        record("→ \(request.method) \(request.path)\(query)\(shown.map { " " + $0 } ?? "")")
 
         let started = Date()
         do {
             let response = try await inner.send(request)
             let seconds = Date().timeIntervalSince(started)
-            let text = Self.oneLine(String(decoding: response.body.prefix(800), as: UTF8.self), limit: 800)
+            let full = String(decoding: response.body, as: UTF8.self)
+            let text = Self.oneLine(LogMasking.maskEnvironment(in: full), limit: 800)
             record(String(format: "← %d за %.1f с %@", response.status, seconds, text))
             return response
         } catch {
@@ -80,8 +83,10 @@ final class LoggingDockerTransport: DockerTransport {
     }
 
     private func record(_ line: String) {
-        Self.logger.notice("\(line, privacy: .public)")
-        NSLog("Stead docker: %@", line)
+        // Приватный уровень: в syslog видно, что запрос был, а тело — нет.
+        // Тело уже с вырезанными значениями среды, но лишний слой не мешает:
+        // syslog читают не только свои глаза.
+        Self.logger.notice("\(line, privacy: .private)")
         guard let fileURL else { return }
         let stamped = "\(Self.stamp()) \(line)\n"
         lock.lock()
