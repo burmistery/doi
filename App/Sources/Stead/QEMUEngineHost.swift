@@ -164,19 +164,10 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     ) async throws -> String {
         let client = try await connectedClient()
 
-        // Запуск не ходит в сеть: `docker create` работает с образами, которые
-        // уже лежат в госте. Скачивание — отдельное действие во вкладке «Образы»,
-        // иначе любая сетевая помеха превращалась в «не удалось запустить».
-        if !imagePresent {
-            // Образа может не быть: сообщаем это, но не пытаемся его дотянуть.
-            let images = (try? await client.listImages()) ?? []
-            let hasImage = images.contains { summary in
-                summary.repoTags.contains(image) || summary.repoTags.contains("\(image):latest")
-            }
-            if !hasImage {
-                throw HostError.startFailed("образ \(image) не скачан — скачайте его во вкладке «Образы»")
-            }
-        }
+        // Хост не проверяет и не скачивает образ: `docker create` сам отвечает
+        // `No such image`, если его нет. Решение «скачать» принимает приложение,
+        // где есть и кэш имён, и карточка прогресса.
+        _ = imagePresent
         var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
         var exposed: [String: [String: String]] = [:]
         for mapping in ports where mapping.proto == .tcp {

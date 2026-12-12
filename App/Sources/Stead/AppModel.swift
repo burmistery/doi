@@ -620,7 +620,33 @@ final class AppModel {
 
             try Task.checkCancellation()
             servicePhases[service.id] = "проверяю образ…"
-            record("образ \(reference): беру локальную копию", for: service.id)
+            record("образ \(reference): проверяю наличие", for: service.id)
+
+            // Образ мог не скачиваться: тянем его сами, чтобы не заставлять
+            // пользователя ходить во вкладку «Образы». Неудача не фатальна —
+            // образ может уже лежать в госте, и тогда `docker create` сработает.
+            if !knownImages.contains(reference),
+               !images.contains(where: { $0.repoTags.contains(reference) }) {
+                servicePhases[service.id] = "скачивание образа…"
+                downloading[reference] = Download(serviceTitle: service.title, started: Date())
+                if !images.contains(where: { $0.repoTags.contains(reference) }) {
+                    images.insert(
+                        ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
+                        at: 0
+                    )
+                }
+                record("скачиваю образ \(reference)", for: service.id)
+                do {
+                    try await host.pullImage(reference: reference)
+                    knownImages.insert(reference)
+                    record("образ скачан", for: service.id)
+                } catch {
+                    record("скачать не удалось, пробую локальную копию: \(error)", for: service.id)
+                }
+                downloading[reference] = nil
+                images.removeAll { $0.id == "downloading-\(reference)" }
+                servicePhases[service.id] = "проверяю образ…"
+            }
 
             try Task.checkCancellation()
             servicePhases[service.id] = "создаю контейнер…"
