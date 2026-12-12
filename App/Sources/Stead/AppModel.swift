@@ -685,6 +685,15 @@ final class AppModel {
     var serviceError: String?
     /// Всплывающее уведомление о неудачном запуске: короткий текст ошибки.
     var failureMessage: String?
+    /// Запрос на скачивание образа: показывается окно «Нет образа. Скачать?».
+    struct DownloadOffer: Identifiable, Equatable {
+        var reference: String
+        var serviceID: String
+        var serviceTitle: String
+        var id: String { "\(serviceID)|\(reference)" }
+    }
+
+    var downloadOffer: DownloadOffer?
 
     func runningService(for service: CatalogService) -> RunningService? {
         running.first { $0.id == service.id }
@@ -810,48 +819,24 @@ final class AppModel {
                 )
             } catch {
                 guard Self.isMissingImage(error) else { throw error }
-                servicePhases[service.id] = "скачивание образа…"
-                downloading[reference] = Download(serviceTitle: service.title, started: Date())
-                images.insert(
-                    ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
-                    at: 0
-                )
-                record("образа нет в госте — скачиваю \(reference)", for: service.id)
-                do {
-                    try await host.pullImage(reference: reference)
-                } catch {
-                    downloading[reference] = nil
-                    images.removeAll { $0.id == "downloading-\(reference)" }
-                    throw error
-                }
-                knownImages.insert(reference)
-                downloading[reference] = nil
-                images.removeAll { $0.id == "downloading-\(reference)" }
-                servicePhases[service.id] = "создаю контейнер…"
-                containerID = try await host.startService(
-                    image: reference,
-                    name: name,
-                    ports: ports,
-                    volumes: service.volumes,
-                    environment: service.environment,
-                    memoryMB: service.memoryLimitMB,
+                // Образа нет: не качаем молча, а спрашиваем. Пользователь мог
+                // ошибиться в имени — тогда скачивание только добавит мусор.
+                record("образа \(reference) нет в госте — спрашиваю про скачивание", for: service.id)
+                downloadOffer = DownloadOffer(
+                    reference: reference,
                     serviceID: service.id,
-                    imagePresent: true
+                    serviceTitle: service.title
                 )
+                servicePhases[service.id] = nil
+                return
             }
-            record("контейнер \(String(containerID.prefix(12))) запущен", for: service.id)
-            note("сервис \(service.title): контейнер \(String(containerID.prefix(12))) запущен")
-
             var hostPort: Int?
             var url: URL?
             if let mapping = ports.first(where: { $0.proto == .tcp }) {
-                // Порт на телефоне и порт в госте совпадают: docker уже слушает
-                // hostPort внутри гостя (`-p hostPort:containerPort`).
+                // Порт публикуется дважды: docker слушает его в госте, QEMU
+                // пробрасывает в телефон на всех интерфейсах.
                 try await host.publish(localPort: mapping.hostPort, guestPort: mapping.hostPort)
                 hostPort = mapping.hostPort
-                // Ссылка открывается с телефона тем же адресом, что и с
-                // компьютера: телефон сам себе доступен по своему IP, а
-                // 127.0.0.1 в чужом браузере означал бы чужой телефон.
                 url = URL(string: LocalNetwork.serviceURL(port: mapping.hostPort)
                           ?? "http://127.0.0.1:\(mapping.hostPort)")
                 storePort(mapping.hostPort, for: service.id)
@@ -862,7 +847,6 @@ final class AppModel {
                 } else {
                     record("сервис запущен, но не ответил на \(mapping.hostPort)", for: service.id)
                 }
-                note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.hostPort)")
             }
 
             bindings[service.id] = ContainerBinding(containerID: containerID, fingerprint: print)
@@ -1062,6 +1046,39 @@ final class AppModel {
         } catch {
             return "ошибка: \(error)"
         }
+    }
+
+    /// Пользователь согласился скачать образ: качаем и повторяем запуск.
+    func confirmDownloadAndStart(_ offer: DownloadOffer) async {
+        downloadOffer = nil
+        guard let service = allServices.first(where: { $0.id == offer.serviceID }) else { return }
+
+        servicePhases[service.id] = "скачивание образа…"
+        downloading[offer.reference] = Download(serviceTitle: offer.serviceTitle, started: Date())
+        images.insert(
+            ImageSummary(id: "downloading-\(offer.reference)", repoTags: [offer.reference], sizeBytes: 0),
+            at: 0
+        )
+        do {
+            try await host.pullImage(reference: offer.reference) { [weak self] fraction in
+                guard let fraction else { return }
+                Task { @MainActor [weak self] in
+                    self?.downloading[offer.reference]?.progress = fraction
+                }
+            }
+            knownImages.insert(offer.reference)
+        } catch {
+            downloading[offer.reference] = nil
+            images.removeAll { $0.id == "downloading-\(offer.reference)" }
+            servicePhases[service.id] = nil
+            failureMessage = "Не удалось скачать \(offer.reference): \(Self.short(error))"
+            return
+        }
+        downloading[offer.reference] = nil
+        images.removeAll { $0.id == "downloading-\(offer.reference)" }
+        servicePhases[service.id] = nil
+
+        start(service)
     }
 
     /// Отменяет скачивание образа: пользователь передумал ждать.

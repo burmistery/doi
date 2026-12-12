@@ -60,6 +60,21 @@ struct RootView: View {
             await model.startIfNeeded()
         }
         .alert(
+            "Нет образа",
+            isPresented: Binding(
+                get: { model.downloadOffer != nil },
+                set: { if !$0 { model.downloadOffer = nil } }
+            ),
+            presenting: model.downloadOffer
+        ) { offer in
+            Button("Скачать") {
+                Task { await model.confirmDownloadAndStart(offer) }
+            }
+            Button("Отмена", role: .cancel) { model.downloadOffer = nil }
+        } message: { offer in
+            Text("Образ \(offer.reference) не скачан в госте. Скачать его и запустить \(offer.serviceTitle)?")
+        }
+        .alert(
             "Ошибка",
             isPresented: Binding(
                 get: { model.failureMessage != nil },
