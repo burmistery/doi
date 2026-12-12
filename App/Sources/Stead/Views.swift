@@ -194,13 +194,15 @@ struct ContainersView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showingAdd = true
-                } label: {
-                    Image(systemName: "plus")
+            if !selecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingAdd = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Добавить сервис")
                 }
-                .accessibilityLabel("Добавить сервис")
             }
             if selecting {
                 ToolbarItem(placement: .topBarLeading) {
@@ -928,14 +930,16 @@ struct ImagesView: View {
         .navigationTitle("Образы")
         .searchable(text: $searchText, prompt: "Имя образа")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    referenceToDownload = ""
-                    showingDownload = true
-                } label: {
-                    Image(systemName: "plus")
+            if !selecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        referenceToDownload = ""
+                        showingDownload = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Скачать образ")
                 }
-                .accessibilityLabel("Скачать образ")
             }
             if selecting {
                 ToolbarItem(placement: .topBarLeading) {
