@@ -729,8 +729,11 @@ final class AppModel {
 
     /// Скачивает образ по имени. Отдельное действие: запуск контейнера работает
     /// с тем, что уже лежит в госте, и в сеть не ходит вовсе.
-    func downloadImage(reference raw: String) async {
-        let reference = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    func downloadImage(image raw: String, registry server: String = "") async {
+        let image = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !image.isEmpty else { return }
+        let reference = server.isEmpty ? image : "\(server)/\(image)"
         guard !reference.isEmpty else { return }
         guard !downloading.keys.contains(reference) else { return }
 

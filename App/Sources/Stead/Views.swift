@@ -479,17 +479,8 @@ struct ImagesView: View {
                 .accessibilityLabel("Скачать образ")
             }
         }
-        .alert("Скачать образ", isPresented: $showingDownload) {
-            TextField("nginx:alpine", text: $referenceToDownload)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("Скачать") {
-                let reference = referenceToDownload
-                Task { await model.downloadImage(reference: reference) }
-            }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            Text("Образ скачается в гостя. Запуск контейнеров работает и без сети, если образ уже есть.")
+        .sheet(isPresented: $showingDownload) {
+            DownloadImageView()
         }
         .refreshable { await model.refreshEngineState() }
         .task {
@@ -560,6 +551,53 @@ struct ImagesView: View {
         tag
             .replacingOccurrences(of: "docker.io/library/", with: "")
             .replacingOccurrences(of: "docker.io/", with: "")
+    }
+}
+
+/// Скачивание образа: имя и сервер, с которого брать. Раньше это было полем в
+/// настройках контейнера, но скачивание — отдельное действие.
+struct DownloadImageView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var image = ""
+    @State private var registry = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Образ") {
+                    TextField("nginx:alpine", text: $image, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .lineLimit(1...3)
+                        .font(.body.monospaced())
+                }
+                Section("Сервер") {
+                    TextField("docker.io, mirror.gcr.io", text: $registry, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .lineLimit(1...3)
+                        .font(.body.monospaced())
+                }
+            }
+            .navigationTitle("Скачать образ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Скачать") {
+                        let name = image
+                        let host = registry
+                        dismiss()
+                        Task { await model.downloadImage(image: name, registry: host) }
+                    }
+                    .disabled(image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
     }
 }
 

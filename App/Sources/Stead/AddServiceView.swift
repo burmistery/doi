@@ -67,10 +67,6 @@ struct ServiceFormView: View {
 
                 Section {
                     DisclosureGroup("Настройки", isExpanded: $advanced) {
-                        TextField("Реестр, например mirror.gcr.io", text: $registry)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-
                         rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
                         rows(title: "Тома", placeholder: "имя:/путь", values: $volumes)
                         rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
