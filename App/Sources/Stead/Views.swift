@@ -17,10 +17,9 @@ struct ContainersView: View {
     @State private var pendingDelete: AppModel.ServiceCard?
     @State private var cloneError: String?
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
+    /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
+    /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)]
 
     var body: some View {
         ScrollView {
@@ -168,6 +167,7 @@ struct ServiceCardView: View {
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .textSelection(.enabled)
             }
 
@@ -342,10 +342,9 @@ struct ImagesView: View {
     @Environment(AppModel.self) private var model
     @State private var pendingDelete: ImageSummary?
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
+    /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
+    /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)]
 
     var body: some View {
         ScrollView {
