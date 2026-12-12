@@ -245,7 +245,7 @@ struct ServiceCardView: View {
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
 
-            if let port = card.hostPort, card.isRunning,
+            if let port = card.hostPort, card.isServing,
                let address = LocalNetwork.address() {
                 Text(verbatim: "http://\(address):\(port)")
                     .font(.caption2.monospaced())
@@ -288,7 +288,7 @@ struct ServiceCardView: View {
 
                 Spacer(minLength: 0)
 
-                if card.isRunning, let url = card.url {
+                if card.isServing, let url = card.url {
                     Link(destination: url) {
                         Image(systemName: "safari")
                             .font(.footnote)
@@ -336,8 +336,10 @@ struct ServiceCardView: View {
     }
 
     private var statusText: String {
+        if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if !card.engineReady { return "среда загружается…" }
+        if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
         case .running: return card.hostPort.map { "\($0) · работает" } ?? "работает"

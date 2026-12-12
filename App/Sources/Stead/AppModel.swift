@@ -298,6 +298,13 @@ final class AppModel {
     }
     /// id сервисов, которые останавливаются прямо сейчас.
     var stoppingServiceIDs: Set<String> = []
+    /// Сервисы, чей порт уже отвечает. Пока контейнер не начал принимать
+    /// соединения, показывать «работает» и давать ссылку нельзя: сайт ещё не
+    /// открывается.
+    private(set) var reachableServiceIDs: Set<String> = []
+    /// Проверки готовности, которые уже идут, — чтобы не плодить запросы.
+    private var probingIDs: Set<String> = []
+
     /// Контейнеры, которые уже убираются как «без сервиса»: не трогаем повторно.
     private var pruningIDs: Set<String> = []
     /// Контейнеры в госте — так, как их видит демон.
@@ -323,8 +330,14 @@ final class AppModel {
         let name: String
         /// Среда ещё поднимается: состояние контейнера пока неизвестно.
         let engineReady: Bool
+        /// Порт уже отвечает — только тогда показываем ссылку и статус «работает».
+        let reachable: Bool
+        /// Контейнер останавливается прямо сейчас.
+        let stopping: Bool
 
-        var isRunning: Bool { state?.isRunning ?? false }
+        var isRunning: Bool { !stopping && (state?.isRunning ?? false) }
+        /// Работает и уже отвечает на запросы.
+        var isServing: Bool { isRunning && reachable }
         var isOrphan: Bool { service == nil }
     }
 
@@ -344,7 +357,10 @@ final class AppModel {
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
                     name: container?.displayName ?? service.resolvedName,
-                    engineReady: engineState == .ready
+                    engineReady: engineState == .ready,
+                    reachable: reachableServiceIDs.contains(service.id)
+                        || servicePorts[service.id] == nil,
+                    stopping: stoppingServiceIDs.contains(service.id)
                 )
             )
         }
@@ -529,6 +545,7 @@ final class AppModel {
             !alive.contains(item.containerID) && !stoppingServiceIDs.contains(item.id)
         }
         await pruneContainersWithoutService()
+        refreshReachability()
     }
 
     /// Удаляет контейнеры, которым больше не соответствует ни один сервис.
@@ -720,6 +737,12 @@ final class AppModel {
                           ?? "http://127.0.0.1:\(mapping.hostPort)")
                 storePort(mapping.hostPort, for: service.id)
                 record("порт \(mapping.hostPort): телефон → гость", for: service.id)
+                servicePhases[service.id] = "жду ответа сервиса…"
+                if await probeReachability(serviceID: service.id, port: mapping.hostPort) {
+                    record("сервис отвечает на \(mapping.hostPort)", for: service.id)
+                } else {
+                    record("сервис запущен, но не ответил на \(mapping.hostPort)", for: service.id)
+                }
                 note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.hostPort)")
             }
 
@@ -1005,6 +1028,43 @@ final class AppModel {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
         let slug = text.lowercased().filter { allowed.contains($0) }
         return slug.isEmpty ? "container" : slug
+    }
+
+    /// Проверяет, отвечает ли порт сервиса. Ссылка и статус «работает»
+    /// появляются только после этого: контейнер может быть `running`, но сайт
+    /// ещё не поднялся.
+    private func probeReachability(serviceID: String, port: Int, attempts: Int = 30) async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/") else { return false }
+        for _ in 0..<attempts {
+            if Task.isCancelled { return false }
+            var request = URLRequest(url: url)
+            request.httpMethod = "HEAD"
+            request.timeoutInterval = 3
+            if (try? await URLSession.shared.data(for: request)) != nil {
+                reachableServiceIDs.insert(serviceID)
+                return true
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        return false
+    }
+
+    /// Подхватывает готовность уже запущенных контейнеров при обновлении списка.
+    private func refreshReachability() {
+        for card in cards where card.state?.isRunning == true {
+            guard let port = card.hostPort, !reachableServiceIDs.contains(card.id),
+                  !probingIDs.contains(card.id) else { continue }
+            probingIDs.insert(card.id)
+            let id = card.id
+            Task { [weak self] in
+                _ = await self?.probeReachability(serviceID: id, port: port, attempts: 3)
+                self?.probingIDs.remove(id)
+            }
+        }
+        reachableServiceIDs = reachableServiceIDs.filter { id in
+            containers.contains { $0.labels["stead.service"] == id && $0.state.isRunning }
+                || running.contains { $0.id == id }
+        }
     }
 
     /// Сбрасывает данные контейнера: удаляет его вместе с томами. Сам сервис
