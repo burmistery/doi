@@ -83,7 +83,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 throw HostError.notReady(message)
             }
             instance = started
-            client = DockerClient(transport: LoopbackDockerTransport(port: dockerPort))
+            client = DockerClient(
+                transport: LoggingDockerTransport(
+                    inner: LoopbackDockerTransport(port: dockerPort),
+                    fileURL: LoggingDockerTransport.logURL()
+                )
+            )
         }
     }
 
@@ -131,10 +136,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     /// Пробрасывает порт гостя в loopback приложения.
     ///
-    /// `hostPort` — порт на стороне телефона (его открывает QEMU), `containerPort`
-    /// — порт, который контейнер опубликовал внутри гостя через `-p`.
-    func publish(hostPort: Int, containerPort: Int) async throws {
-        try await publish(rule: "tcp:127.0.0.1:\(hostPort)-:\(containerPort)")
+    /// `localPort` — порт на телефоне (его открывает QEMU), `guestPort` — порт,
+    /// который docker слушает **внутри гостя**. Для `-p 8080:80` это 8080, а не
+    /// 80: docker биндит гостевой 8080 и уже оттуда делает DNAT в контейнер.
+    /// Проброс на 80 молча не работает — в госте на нём никто не слушает.
+    func publish(localPort: Int, guestPort: Int) async throws {
+        try await publish(rule: "tcp:127.0.0.1:\(localPort)-:\(guestPort)")
     }
 
     /// Создаёт и запускает контейнер с опубликованными портами.
@@ -178,6 +185,13 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             ),
             labels: ["stead.service": name]
         )
+        // Контейнер с тем же именем от прошлой попытки (или от прошлой сборки)
+        // заставит docker ответить 409. Убираем его, чтобы «Запустить» работало
+        // повторно, а не только с первого раза.
+        if let existing = (try? await client.listContainers())?.first(where: { $0.displayName == name }) {
+            try? await client.stopContainer(id: existing.id)
+            try? await client.removeContainer(id: existing.id, force: true)
+        }
         let id = try await client.createContainer(config, name: name)
         try await client.startContainer(id: id)
         return id

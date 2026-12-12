@@ -132,9 +132,40 @@ struct DiagnosticsView: View {
             Section("Среда") {
                 LabeledContent("Состояние", value: model.guestStatus)
             }
+
+            if !model.running.isEmpty {
+                Section("Запущенные сервисы") {
+                    ForEach(model.running) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(item.title)  \(item.shortContainerID)")
+                                .font(.callout.monospaced())
+                            Text(item.url?.absoluteString ?? "порт не опубликован")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(item.url == nil ? .secondary : .primary)
+                        }
+                    }
+                }
+            }
+
+            Section("Docker API") {
+                if model.dockerAPILog.isEmpty {
+                    Text("пока пусто: запросов к демону не было")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(model.dockerAPILog.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.caption2.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                Button("Обновить лог") { model.refreshDockerLog() }
+            }
         }
         .navigationTitle("Диагностика")
-        .onAppear { model.runDiagnostics() }
+        .onAppear {
+            model.runDiagnostics()
+            model.refreshDockerLog()
+        }
     }
 }
 

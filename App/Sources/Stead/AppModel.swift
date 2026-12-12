@@ -25,6 +25,8 @@ final class AppModel {
     var isPreparingGuest = false
     /// Строки экрана диагностики: ресурсы бандла, проба декодера, файлы среды.
     var diagnostics: [String] = []
+    /// Хвост лога Docker API: что приложение отправило демону и что он ответил.
+    var dockerAPILog: [String] = []
     /// Ход запуска: его видно на главном экране, а не только в логах.
     var launchLog: [String] = []
     private var launchStarted = false
@@ -264,10 +266,12 @@ final class AppModel {
             var hostPort: Int?
             var url: URL?
             if let mapping = ports.first(where: { $0.proto == .tcp }) {
-                try await host.publish(hostPort: mapping.hostPort, containerPort: mapping.containerPort)
+                // Порт на телефоне и порт в госте совпадают: docker уже слушает
+                // hostPort внутри гостя (`-p hostPort:containerPort`).
+                try await host.publish(localPort: mapping.hostPort, guestPort: mapping.hostPort)
                 hostPort = mapping.hostPort
                 url = URL(string: "http://127.0.0.1:\(mapping.hostPort)")
-                note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.containerPort)")
+                note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.hostPort)")
             }
 
             running.removeAll { $0.id == service.id }
@@ -298,6 +302,11 @@ final class AppModel {
             note("сервис \(service.title): не остановился — \(error)")
         }
         running.removeAll { $0.id == service.id }
+    }
+
+    /// Подтягивает хвост лога Docker API (файл пишет `LoggingDockerTransport`).
+    func refreshDockerLog() {
+        dockerAPILog = LoggingDockerTransport.tail(lines: 60)
     }
 
     /// Собирает цифры о том, что реально лежит в бандле и на диске,

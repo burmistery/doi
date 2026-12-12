@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import Foundation
+import SteadCore
+import os
+
+/// Пишет каждый запрос к Docker API в файл и в syslog.
+///
+/// Зачем: на телефоне не видно ни команды, ни ответа демона, и «сервис не
+/// открывается» одинаково выглядит при любой причине. Здесь фиксируется ровно
+/// то, что приложение отправило (`→ POST /containers/create?name=...`) и что
+/// демон ответил (`← 201`, тело ошибки), с длительностью — по ней видно, что
+/// образ качается, а не висит.
+final class LoggingDockerTransport: DockerTransport {
+    private let inner: DockerTransport
+    private let fileURL: URL?
+    private let lock = NSLock()
+    private static let logger = Logger(subsystem: "dev.stead.app", category: "docker")
+
+    init(inner: DockerTransport, fileURL: URL?) {
+        self.inner = inner
+        self.fileURL = fileURL
+    }
+
+    func send(_ request: DockerRequest) async throws -> DockerResponse {
+        let query = request.query.isEmpty
+            ? ""
+            : "?" + request.query
+                .sorted { $0.key < $1.key }
+                .map { "\($0.key)=\($0.value)" }
+                .joined(separator: "&")
+        let body = request.body.flatMap { String(data: $0, encoding: .utf8) }
+        record("→ \(request.method) \(request.path)\(query)\(body.map { " " + Self.oneLine($0, limit: 400) } ?? "")")
+
+        let started = Date()
+        do {
+            let response = try await inner.send(request)
+            let seconds = Date().timeIntervalSince(started)
+            let text = Self.oneLine(String(decoding: response.body.prefix(800), as: UTF8.self), limit: 800)
+            record(String(format: "← %d за %.1f с %@", response.status, seconds, text))
+            return response
+        } catch {
+            record("✗ \(request.method) \(request.path): \(error)")
+            throw error
+        }
+    }
+
+    /// Файл лога рядом с гостевыми образами: его видно на экране диагностики
+    /// и можно забрать через `pymobiledevice3 apps pull`.
+    static func logURL() -> URL? {
+        GuestImage.guestDirectory()?.appendingPathComponent("docker-api.log")
+    }
+
+    /// Последние строки для экрана диагностики.
+    static func tail(lines: Int) -> [String] {
+        guard let url = logURL(), let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return []
+        }
+        return text.split(separator: "\n").suffix(lines).map(String.init)
+    }
+
+    private func record(_ line: String) {
+        Self.logger.notice("\(line, privacy: .public)")
+        NSLog("Stead docker: %@", line)
+        guard let fileURL else { return }
+        let stamped = "\(Self.stamp()) \(line)\n"
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = stamped.data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: fileURL.path),
+           let handle = try? FileHandle(forWritingAtPath: fileURL.path) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: fileURL)
+        }
+    }
+
+    private static func stamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: Date())
+    }
+
+    /// Одна строка: тела ответов приходят JSON-ом в несколько строк.
+    private static func oneLine(_ text: String, limit: Int) -> String {
+        let flattened = text
+            .replacingOccurrences(of: "\r", with: " ")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ⏎ ")
+        return flattened.count > limit ? String(flattened.prefix(limit)) + "…" : flattened
+    }
+}

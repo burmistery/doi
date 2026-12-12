@@ -20,8 +20,8 @@ protocol EngineHosting: Sendable {
     /// Создаёт и запускает контейнер из каталога. Возвращает его id.
     func startService(image: String, name: String, ports: [PortMapping], memoryMB: Int) async throws -> String
 
-    /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:hostPort`.
-    func publish(hostPort: Int, containerPort: Int) async throws
+    /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
+    func publish(localPort: Int, guestPort: Int) async throws
 
     /// Останавливает и удаляет контейнер.
     func removeService(containerID: String) async throws
@@ -36,6 +36,6 @@ struct StubEngineHost: EngineHosting {
     func startService(image: String, name: String, ports: [PortMapping], memoryMB: Int) async throws -> String {
         "stub-\(name)"
     }
-    func publish(hostPort: Int, containerPort: Int) async throws {}
+    func publish(localPort: Int, guestPort: Int) async throws {}
     func removeService(containerID: String) async throws {}
 }

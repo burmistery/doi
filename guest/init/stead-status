@@ -51,7 +51,7 @@ start() {
                 dump_state "docker отвечает"
                 return 0
             fi
-            echo "stead: ~${beat} мин — containerd=$(pidof containerd || echo нет) dockerd=$(pidof dockerd || echo нет) сокет=$([ -S /run/docker.sock ] && echo есть || echo нет), API молчит"
+            echo "stead: ~${beat} мин — containerd=$(pidof containerd || echo нет) dockerd=$(pidof dockerd || echo нет) сокет=$([ -S /run/docker.sock ] && echo есть || echo нет), API молчит; docker.log: $(tail -n 1 /var/log/docker.log 2>/dev/null | cut -c1-200)"
             sleep 60
         done
 
