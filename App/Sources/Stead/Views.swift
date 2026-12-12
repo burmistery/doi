@@ -572,8 +572,8 @@ struct ServiceCardView: View {
             }
 
             Text(card.subtitle)
-                .font(.caption2.monospaced())
-                .foregroundStyle(.tertiary)
+                .font(.caption.monospaced())
+                .foregroundStyle(.primary)
                 .lineLimit(1)
 
 
@@ -625,11 +625,23 @@ struct ServiceCardView: View {
                     .accessibilityLabel("Запустить")
                 }
 
-                Text(statusText)
-                    .font(.caption2)
-                    .foregroundStyle(statusColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                // Статус — словами и в две строки: «останавливаю…» и подсказка
+                // «ещё раз — добить» больше не сжимаются в одну строку с
+                // уменьшением шрифта, а слово не красится в цвет с контрастом
+                // 2:1 (цвет остаётся в точке и рамке).
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(statusText)
+                        .font(.footnote)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    if let hint = statusHint {
+                        Text(hint)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
 
                 Spacer(minLength: 0)
 
@@ -679,6 +691,13 @@ struct ServiceCardView: View {
                 } label: {
                     Label("Клонировать", systemImage: "doc.on.doc")
                 }
+                // Диалог D09 и `resetData` были, а пункта меню не было: действие
+                // существовало только в коде.
+                Button {
+                    onResetData()
+                } label: {
+                    Label("Сбросить данные", systemImage: "arrow.counterclockwise")
+                }
                 if card.isServing, let url = card.url {
                     Button {
                         onOpenBrowser()
@@ -714,9 +733,14 @@ struct ServiceCardView: View {
         return card.isRunning ? .green : .clear
     }
 
+    /// Вторая строка под статусом: что сделает второе нажатие.
+    private var statusHint: String? {
+        card.stopping ? "ещё раз — добить" : nil
+    }
+
     private var statusText: String {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
-        if card.stopping { return "останавливаю… ещё раз — добить" }
+        if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if card.suspended { return "среда на паузе" }
         if !card.engineReady { return engineLoading }
@@ -1065,9 +1089,11 @@ struct ImagesView: View {
                                         .lineLimit(1)
                                 }
                                 HStack(spacing: 8) {
+                                    // Время — всегда: по нему видно, что скачивание
+                                    // идёт, даже когда размер слоёв ещё неизвестен.
                                     TimelineView(.periodic(from: download.started, by: 1)) { context in
                                         let seconds = Int(context.date.timeIntervalSince(download.started))
-                                        Text(verbatim: "скачивается… \(seconds) с · \(download.serviceTitle)")
+                                        Text(verbatim: "скачивается · \(Self.clock(seconds)) · \(download.sourceLabel)")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
@@ -1083,8 +1109,14 @@ struct ImagesView: View {
                                 }
                                 if let fraction = download.progress {
                                     ProgressView(value: fraction)
+                                    Text(verbatim: "\(Int(fraction * 100)) %")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
                                 } else {
                                     ProgressView()
+                                    Text("размер неизвестен")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                             .padding(10)
@@ -1370,6 +1402,12 @@ struct ImagesView: View {
                 }
             }
         }
+    }
+
+    /// Время скачивания как `0:35`: секунды на глазах растут, а «35 с» в
+    /// баннере читается как «осталось».
+    private static func clock(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     private func shortReference(_ tag: String) -> String {

@@ -35,25 +35,25 @@ struct RootView: View {
             NavigationStack {
                 ContainersView()
             }
-            .tabItem { Image(systemName: "shippingbox") }
+            .tabItem { Label("Контейнеры", systemImage: "shippingbox") }
             .tag(Tab.containers)
 
             NavigationStack {
                 ImagesView()
             }
-            .tabItem { Image(systemName: "square.stack.3d.up") }
+            .tabItem { Label("Образы", systemImage: "square.stack.3d.up") }
             .tag(Tab.images)
 
             NavigationStack {
                 VolumesView()
             }
-            .tabItem { Image(systemName: "externaldrive") }
+            .tabItem { Label("Тома", systemImage: "externaldrive") }
             .tag(Tab.volumes)
 
             NavigationStack {
                 SettingsView()
             }
-            .tabItem { Image(systemName: "gearshape") }
+            .tabItem { Label("Настройки", systemImage: "gearshape") }
             .tag(Tab.settings)
         }
         .task {

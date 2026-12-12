@@ -1078,10 +1078,16 @@ final class AppModel {
     }
 
     struct Download: Equatable {
+        /// Название сервиса, который начал скачивание. Пусто — скачали кнопкой.
         var serviceTitle: String
         var started: Date
         /// Доля скачанного, если Docker уже сообщил размеры слоёв.
         var progress: Double?
+
+        /// Кто начал скачивание: словами, а не служебным «вручную».
+        var sourceLabel: String {
+            serviceTitle.isEmpty ? "по запросу" : "для «\(serviceTitle)»"
+        }
     }
 
     private(set) var downloading: [String: Download] = [:]
@@ -1255,7 +1261,7 @@ final class AppModel {
         let reference = server.isEmpty ? image : "\(server)/\(image)"
         guard downloadTasks[reference] == nil else { return }
 
-        downloading[reference] = Download(serviceTitle: "вручную", started: Date())
+        downloading[reference] = Download(serviceTitle: "", started: Date())
         if !images.contains(where: { $0.repoTags.contains(reference) }) {
             images.insert(
                 ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
