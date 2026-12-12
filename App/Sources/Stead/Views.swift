@@ -457,8 +457,13 @@ struct ImagesView: View {
         }
         .navigationTitle("Образы")
         .refreshable { await model.refreshEngineState() }
-        .task { await model.refreshEngineState() }
-        .onAppear { Task { await model.refreshEngineState() } }
+        .task {
+            // Размеры приходят из демона с задержкой: опрос обновляет их сам.
+            while !Task.isCancelled {
+                await model.refreshEngineState()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
         .confirmationDialog(
             "Удалить образ?",
             isPresented: Binding(
@@ -496,7 +501,9 @@ struct ImagesView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Удалить образ")
             }
-            Text(ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file))
+            Text(image.sizeBytes > 0
+                 ? ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)
+                 : "? Б")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
