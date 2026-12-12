@@ -65,6 +65,11 @@ struct ContainersView: View {
                 }
             },
             onResetData: { pendingReset = card },
+            onRemove: {
+                if let id = card.containerID {
+                    Task { await model.removeContainer(id: id) }
+                }
+            },
             onDelete: { pendingDelete = card }
         )
     }
@@ -226,6 +231,7 @@ struct ServiceCardView: View {
     let onEdit: () -> Void
     let onClone: () -> Void
     let onResetData: () -> Void
+    let onRemove: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
@@ -260,7 +266,18 @@ struct ServiceCardView: View {
             HStack(spacing: 8) {
                 // Пока идёт запуск, кнопка тоже «остановить»: пользователь
                 // может передумать, пока качается образ или создаётся контейнер.
-                if card.isRunning || busy {
+                if card.service == nil, card.containerID != nil {
+                    // Контейнер без сервиса: остаётся только убрать его.
+                    Button {
+                        onRemove()
+                    } label: {
+                        Image(systemName: "trash.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.red)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Удалить контейнер")
+                } else if card.isRunning || busy {
                     Button(action: onStop) {
                         Image(systemName: busy ? "xmark.circle.fill" : "stop.circle.fill")
                             .font(.title3)
@@ -336,6 +353,7 @@ struct ServiceCardView: View {
     }
 
     private var statusText: String {
+        if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if !card.engineReady { return "среда загружается…" }
@@ -965,11 +983,6 @@ struct SettingsView: View {
                 NavigationLink("Состояние и логи") { DiagnosticsHubView() }
             }
 
-            Section {
-                Text("Контейнеры без сервиса приложение убирает само.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
         }
         .navigationTitle("Настройки")
     }

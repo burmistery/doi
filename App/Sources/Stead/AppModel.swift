@@ -155,7 +155,6 @@ final class AppModel {
             if let version = await probeDocker() {
                 enginePhase = nil
                 note("docker: \(version)")
-                await cleanupLegacyContainers()
                 return
             }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -366,6 +365,30 @@ final class AppModel {
                 )
             )
         }
+        // Контейнеры, у которых нет записи сервиса, тоже показываем: они живут
+        // и ими нужно управлять, иначе они становятся невидимыми.
+        let knownIDs = Set(allServices.map { $0.id })
+        let knownNames = Set(allServices.map { $0.resolvedName })
+        for container in containers
+        where !(container.labels["stead.service"].map { knownIDs.contains($0) } ?? false)
+            && !knownNames.contains(container.displayName) {
+            result.append(
+                ServiceCard(
+                    id: container.id,
+                    title: container.displayName,
+                    subtitle: container.image,
+                    service: nil,
+                    containerID: container.id,
+                    state: container.state,
+                    url: nil,
+                    hostPort: nil,
+                    name: container.displayName,
+                    engineReady: engineState == .ready,
+                    reachable: true,
+                    stopping: false
+                )
+            )
+        }
         return result.sorted { lhs, rhs in
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
             return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
@@ -437,14 +460,12 @@ final class AppModel {
         await refreshEngineState()
     }
 
-    /// Удаляет образ из гостя вместе с контейнерами из него.
+    /// Удаляет образ из гостя.
     ///
-    /// Интерфейс меняется сразу: под эмуляцией `DELETE /images` идёт минутами, и
-    /// ожидание с неизменным списком выглядело как «ничего не происходит».
-    /// Если демон всё же откажет, список вернётся к прежнему состоянию.
+    /// Контейнеры из этого образа остаются жить: docker позволяет снять образ
+    /// силой, а работающий контейнер продолжает работать на уже распакованных
+    /// слоях. Так «удалить образ» не убивает сервис неожиданно.
     func deleteImage(_ image: ImageSummary) async {
-        // Образ, которого ещё нет в госте (только что скачанный нами же):
-        // удалять нечего, просто убираем из списка.
         guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else {
             images.removeAll { $0.id == image.id }
             saveCachedImages()
@@ -452,35 +473,13 @@ final class AppModel {
         }
 
         let imagesBefore = images
-        let containersBefore = containers
         let tags = Set(image.repoTags)
         deletingImageIDs.insert(image.id)
         tags.forEach { deletingImageIDs.insert("tag:\($0)") }
-
         images.removeAll { $0.id == image.id }
         saveCachedImages()
 
-        let used = containers.filter { container in
-            tags.contains(container.image) || container.image == image.id
-        }
-        containers.removeAll { container in used.contains { $0.id == container.id } }
-        for container in used {
-            if let service = allServices.first(where: { matches(container, service: $0) }) {
-                running.removeAll { $0.id == service.id }
-            }
-        }
-
         var failed: Error?
-        for container in used {
-            if let service = allServices.first(where: { matches(container, service: $0) }) {
-                record("удаляю контейнер \(container.displayName) перед образом", for: service.id)
-            }
-            do {
-                try await host.removeService(containerID: container.id, dropVolumes: true)
-            } catch {
-                failed = error
-            }
-        }
         do {
             try await host.removeImage(id: image.id)
             note("образ \(tags.first ?? image.id): удалён")
@@ -494,9 +493,8 @@ final class AppModel {
         if let failed {
             note("образ не удалился — \(failed)")
             images = imagesBefore
-            containers = containersBefore
             saveCachedImages()
-            saveCachedContainers()
+            failureMessage = "Не удалось удалить образ: \(Self.short(failed))"
             return
         }
         await refreshEngineState()
@@ -574,7 +572,6 @@ final class AppModel {
         running.removeAll { item in
             !alive.contains(item.containerID) && !stoppingServiceIDs.contains(item.id)
         }
-        await pruneContainersWithoutService()
         refreshReachability()
     }
 
@@ -584,26 +581,6 @@ final class AppModel {
     /// (его удалили или он не сохранился), контейнер — мусор, и приложение
     /// убирает его само. Ограничение обязательное: трогаем только контейнеры с
     /// нашей меткой или историческим именем `stead-*`.
-    func pruneContainersWithoutService() async {
-
-        let knownIDs = Set(allServices.map { $0.id })
-        let victims = containers.filter { container in
-            if let owner = container.labels["stead.service"] {
-                return !knownIDs.contains(owner)
-            }
-            return container.displayName.hasPrefix("stead-")
-        }
-        for container in victims
-        where !stoppingServiceIDs.contains(container.id) && !pruningIDs.contains(container.id) {
-            pruningIDs.insert(container.id)
-            note("контейнер \(container.displayName): сервиса нет — удаляю")
-            try? await host.removeService(containerID: container.id, dropVolumes: true)
-            pruningIDs.remove(container.id)
-        }
-        if !victims.isEmpty {
-            containers.removeAll { container in victims.contains { $0.id == container.id } }
-        }
-    }
     /// Последняя ошибка запуска — показывается на экране сервиса.
     var serviceError: String?
     /// Всплывающее уведомление о неудачном запуске: короткий текст ошибки.
@@ -1206,19 +1183,6 @@ final class AppModel {
     /// Нужно после удаления каталожного nginx: его контейнер `stead-nginx`
     /// остался в госте и держал порт. Трогаем только имена с префиксом `stead-`,
     /// остальное в госте — не наше.
-    func cleanupLegacyContainers() async {
-        guard let containers = try? await host.containers() else { return }
-        let knownIDs = Set(allServices.map { $0.id })
-        let knownNames = Set(allServices.map { $0.resolvedName })
-        for container in containers
-        where container.displayName.hasPrefix("stead-")
-            || container.labels["stead.service"] != nil {
-            let owned = container.labels["stead.service"].map { knownIDs.contains($0) } ?? false
-            guard !owned, !knownNames.contains(container.displayName) else { continue }
-            try? await host.removeService(containerID: container.id, dropVolumes: true)
-            note("удалён контейнер без сервиса: \(container.displayName)")
-        }
-    }
 
     /// Подтягивает хвост лога Docker API (файл пишет `LoggingDockerTransport`).
     func refreshDockerLog() {
