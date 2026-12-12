@@ -60,6 +60,15 @@ if [ "$install_rc" != "0" ]; then
     exit 6
 fi
 
+# Запуск по умолчанию НЕ делаем: приложение открывается на телефоне и мешает
+# пользователю. Установка считается успешной, когда xtool сообщил об успехе и
+# бандл виден устройству. Запускать — только для тестирования:
+#   STEAD_LAUNCH=1 ./scripts/deploy-signed.sh
+if [ "${STEAD_LAUNCH:-0}" != "1" ]; then
+    echo "==> установлено; не запускаю (запуск: STEAD_LAUNCH=1 $0 или ./scripts/ios.sh launch)"
+    exit 0
+fi
+
 echo "==> запуск"
 sleep 1
 "$PMD3" developer dvt launch "$BUNDLE" 2>&1 | grep -v "Trying again" | tail -1

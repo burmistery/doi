@@ -6,7 +6,8 @@
 #   ./scripts/ios.sh doctor          что готово, а что нет
 #   ./scripts/ios.sh build           debug .app
 #   ./scripts/ios.sh ipa             подписанный .ipa в dist/
-#   ./scripts/ios.sh deploy          собрать, установить, запустить
+#   ./scripts/ios.sh deploy          собрать и установить (без запуска)
+#   ./scripts/ios.sh launch          запустить установленное приложение
 #   ./scripts/ios.sh logs            поток логов приложения
 #   ./scripts/ios.sh crashes         крэш-репорты приложения
 #   ./scripts/ios.sh devices         какие устройства видны
@@ -20,6 +21,7 @@
 #   IOS_UDID       какое устройство брать (иначе все найденные)
 #   IOS_TRANSPORT  usb | network | all (по умолчанию all)
 #   IOS_CONFIG     debug | release (по умолчанию debug)
+#   IOS_LAUNCH     1 — запустить приложение после установки (по умолчанию 0)
 #   XTOOL          путь к xtool
 #   PMD3           venv pymobiledevice3 (по умолчанию ~/.local/pymd3)
 set -euo pipefail
@@ -307,27 +309,20 @@ PY
     fi
 }
 
+# Установка без запуска: приложение на телефоне не должно открываться само.
+# Запуск — только когда идёт тестирование (IOS_LAUNCH=1).
+# Сборку и установку делает deploy-signed.sh: xtool подписывает только основной
+# бандл, а QEMU лежит отдельными dylib'ами, и без рекурсивной подписи iOS
+# убивает приложение без крэш-репорта.
 cmd_deploy() {
     require_tool
     usbmuxd_alive || { hint_usbmuxd; exit 1; }
-    local flags=()
-    while IFS= read -r f; do flags+=("$f"); done < <(udid_flags)
-    info "сборка, установка и запуск ($CONFIG, ${flags[*]})"
-    cd "$APP"
-    run "$XTOOL" dev run -c "$CONFIG" "${flags[@]}" "$@"
-    local pid
-    pid="$(running_pid || true)"
-    if [ -z "$pid" ] || [ "$pid" = "0" ]; then
-        info "xtool установил, но не запустил (debugserver на iOS 27 отвечает ошибкой) — запускаю через DVT"
-        launch_via_dvt || die "не удалось запустить приложение"
-        sleep 2
-        pid="$(running_pid || true)"
-    fi
-    if [ -n "$pid" ] && [ "$pid" != "0" ]; then
-        info "запущено: $(installed_bundle_id) (pid $pid)"
+    if [ "${IOS_LAUNCH:-0}" = "1" ]; then
+        info "сборка, подпись, установка и запуск ($CONFIG)"
     else
-        die "приложение установлено, но не запустилось — посмотри ./scripts/ios.sh crashes"
+        info "сборка, подпись, установка без запуска ($CONFIG)"
     fi
+    STEAD_LAUNCH="${IOS_LAUNCH:-0}" "$ROOT/scripts/deploy-signed.sh"
 }
 
 cmd_install() {
