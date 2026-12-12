@@ -327,7 +327,7 @@ def cmd_api(args: list[str]) -> int:
             f"http://127.0.0.1:{port}{path}", method=method, data=body,
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.urlopen(request, timeout=float(os.environ.get("STEAD_API_TIMEOUT", "30"))) as response:
             data = response.read().decode("utf-8", "replace")
     finally:
         forward.terminate()
