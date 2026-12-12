@@ -150,6 +150,17 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         memoryMB: Int
     ) async throws -> String {
         let client = try await connectedClient()
+
+        // `docker create` не тянет образ сам — он отвечает 404. Проверяем список
+        // и скачиваем только если образа нет: повторный pull на каждой кнопке
+        // «Запустить» зря дёргал бы реестр через эмуляцию.
+        let images = (try? await client.listImages()) ?? []
+        let hasImage = images.contains { summary in
+            summary.repoTags.contains(image) || summary.repoTags.contains("\(image):latest")
+        }
+        if !hasImage {
+            try await client.pullImage(reference: image)
+        }
         var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
         var exposed: [String: [String: String]] = [:]
         for mapping in ports where mapping.proto == .tcp {

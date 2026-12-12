@@ -87,6 +87,51 @@ public struct DockerClient: Sendable {
         return try decode([ImageSummary].self, from: response)
     }
 
+    /// Скачивает образ, если его нет. `docker create` сам этого не делает: он
+    /// отвечает 404 на отсутствующий образ, в отличие от CLI.
+    ///
+    /// Прогресс приходит потоком JSON-строк; здесь он читается целиком — на
+    /// телефоне образ в десятки мегабайт идёт секунды-минуты, а разбирать
+    /// поток по кадрам ради индикатора пока не нужно.
+    public func pullImage(reference: String) async throws {
+        let parts = ImageReference.split(reference)
+        let response = try await transport.send(
+            DockerRequest(
+                method: "POST",
+                path: "/images/create",
+                query: [
+                    "fromImage": parts.repository,
+                    "tag": parts.tag
+                ]
+            )
+        )
+        guard (200..<300).contains(response.status) else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(decoding: response.body, as: UTF8.self)
+            )
+        }
+        if let text = String(data: response.body, encoding: .utf8),
+           text.contains("\"error\"") {
+            throw DockerClientError.unexpectedStatus(code: response.status, message: text)
+        }
+    }
+
+    /// Разбирает `nginx:alpine` на репозиторий и тег.
+    public enum ImageReference {
+        public static func split(_ reference: String) -> (repository: String, tag: String) {
+            // Тег — после последнего двоеточия, но только если оно правее
+            // последнего слэша: `registry:5000/app` — это репозиторий без тега.
+            let slash = reference.lastIndex(of: "/") ?? reference.startIndex
+            if let colon = reference.lastIndex(of: ":"), colon > slash {
+                let repository = String(reference[..<colon])
+                let tag = String(reference[reference.index(after: colon)...])
+                return (repository, tag.isEmpty ? "latest" : tag)
+            }
+            return (reference, "latest")
+        }
+    }
+
     public func createContainer(_ request: CreateContainerRequest, name: String? = nil) async throws -> String {
         var query: [String: String] = [:]
         if let name { query["name"] = name }
@@ -227,9 +272,19 @@ public struct LoopbackDockerTransport: DockerTransport {
     private let baseURL: URL
     private let session: URLSession
 
-    public init(port: Int, session: URLSession = .shared) {
+    public init(port: Int, session: URLSession = LoopbackDockerTransport.makeSession()) {
         self.baseURL = URL(string: "http://127.0.0.1:\(port)")!
         self.session = session
+    }
+
+    /// Таймауты под эмуляцию: `docker create` тянет образ, а гость под TCI
+    /// отвечает десятками секунд. Дефолтные 60 с обрывали запуск сервиса.
+    public static func makeSession() -> URLSession {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 300
+        configuration.timeoutIntervalForResource = 1800
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
     }
 
     public func send(_ request: DockerRequest) async throws -> DockerResponse {
