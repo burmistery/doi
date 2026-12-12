@@ -22,17 +22,58 @@ struct ContainersView: View {
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var cloneError: String?
+    @State private var searchText = ""
+    @State private var filter: CardFilter = .all
+    @State private var sort: CardSort = .running
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)]
 
+    enum CardFilter: String, CaseIterable {
+        case all = "Все"
+        case running = "Работают"
+        case stopped = "Остановлены"
+    }
+
+    enum CardSort: String, CaseIterable {
+        case name = "По имени"
+        case running = "Сначала запущенные"
+    }
+
+    /// Что показываем: поиск по имени и образу, фильтр по состоянию, сортировка.
+    private var visibleCards: [AppModel.ServiceCard] {
+        let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        var cards = model.cards
+        if !needle.isEmpty {
+            cards = cards.filter {
+                $0.title.lowercased().contains(needle)
+                    || $0.name.lowercased().contains(needle)
+                    || $0.subtitle.lowercased().contains(needle)
+            }
+        }
+        switch filter {
+        case .all: break
+        case .running: cards = cards.filter { $0.isRunning }
+        case .stopped: cards = cards.filter { !$0.isRunning }
+        }
+        switch sort {
+        case .name:
+            return cards.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .running:
+            return cards.sorted { lhs, rhs in
+                if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+        }
+    }
+
     private var runningCards: [AppModel.ServiceCard] {
-        model.cards.filter { $0.isRunning }
+        visibleCards.filter { $0.isRunning }
     }
 
     private var stoppedCards: [AppModel.ServiceCard] {
-        model.cards.filter { !$0.isRunning }
+        visibleCards.filter { !$0.isRunning }
     }
 
     private func deleteCards(_ cards: [AppModel.ServiceCard]) async {
@@ -143,6 +184,7 @@ struct ContainersView: View {
             }
         }
         .navigationTitle("Контейнеры")
+        .searchable(text: $searchText, prompt: "Имя или образ")
         .task {
             // Опрос, пока вкладка открыта: контейнер может упасть сам, и без
             // этого карточка продолжала показывать «работает» и ссылку.
@@ -161,6 +203,15 @@ struct ContainersView: View {
                 .accessibilityLabel("Добавить сервис")
             }
             if selecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(selected.count == model.cards.count ? "Снять все" : "Выбрать все") {
+                        if selected.count == model.cards.count {
+                            selected.removeAll()
+                        } else {
+                            selected = Set(model.cards.map { $0.id })
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         let cards = model.cards.filter { selected.contains($0.id) }
@@ -191,6 +242,13 @@ struct ContainersView: View {
                         selecting = true
                     } label: {
                         Label("Выбрать несколько", systemImage: "checkmark.circle")
+                    }
+                    Divider()
+                    Picker("Показывать", selection: $filter) {
+                        ForEach(CardFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Сортировка", selection: $sort) {
+                        ForEach(CardSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     Button(role: .destructive) {
                         showingOrphanCleanup = true
@@ -261,17 +319,6 @@ struct ContainersView: View {
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { card in
             Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
-        }
-        .alert(
-            "Не удалось запустить",
-            isPresented: Binding(
-                get: { model.failureMessage != nil },
-                set: { if !$0 { model.failureMessage = nil } }
-            )
-        ) {
-            Button("Понятно", role: .cancel) { model.failureMessage = nil }
-        } message: {
-            Text(model.failureMessage ?? "")
         }
         .confirmationDialog(
             "Сбросить данные?",
@@ -727,6 +774,51 @@ struct ImagesView: View {
     @State private var showingUnusedCleanup = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
+    @State private var searchText = ""
+    @State private var filter: ImageFilter = .all
+    @State private var sort: ImageSort = .name
+
+    enum ImageFilter: String, CaseIterable {
+        case all = "Все"
+        case used = "Нужны сервисам"
+        case unused = "Не используются"
+    }
+
+    enum ImageSort: String, CaseIterable {
+        case name = "По имени"
+        case size = "По размеру"
+    }
+
+    private var visibleImages: [ImageSummary] {
+        let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        let wanted = Set(model.allServices.map { $0.imageReference })
+        let inUse = Set(model.containers.map { $0.image })
+        var items = model.images
+        if !needle.isEmpty {
+            items = items.filter { image in
+                image.repoTags.contains { $0.lowercased().contains(needle) }
+                    || image.id.lowercased().contains(needle)
+            }
+        }
+        switch filter {
+        case .all:
+            break
+        case .used:
+            items = items.filter { image in
+                !Set(image.repoTags).isDisjoint(with: wanted) || !Set(image.repoTags).isDisjoint(with: inUse)
+            }
+        case .unused:
+            items = items.filter { image in
+                Set(image.repoTags).isDisjoint(with: wanted) && Set(image.repoTags).isDisjoint(with: inUse)
+            }
+        }
+        switch sort {
+        case .name:
+            return items.sorted { ($0.repoTags.first ?? "").localizedCaseInsensitiveCompare($1.repoTags.first ?? "") == .orderedAscending }
+        case .size:
+            return items.sorted { $0.sizeBytes > $1.sizeBytes }
+        }
+    }
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
@@ -826,7 +918,7 @@ struct ImagesView: View {
                 .padding(.horizontal, 32)
             } else {
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(model.images, id: \.id) { image in
+                    ForEach(visibleImages, id: \.id) { image in
                         imageCard(image)
                     }
                 }
@@ -834,6 +926,7 @@ struct ImagesView: View {
             }
         }
         .navigationTitle("Образы")
+        .searchable(text: $searchText, prompt: "Имя образа")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -845,6 +938,15 @@ struct ImagesView: View {
                 .accessibilityLabel("Скачать образ")
             }
             if selecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(selected.count == model.images.count ? "Снять все" : "Выбрать все") {
+                        if selected.count == model.images.count {
+                            selected.removeAll()
+                        } else {
+                            selected = Set(model.images.map { $0.id })
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await deleteSelected() }
@@ -873,11 +975,12 @@ struct ImagesView: View {
                         } label: {
                             Label("Выбрать несколько", systemImage: "checkmark.circle")
                         }
-                        Button {
-                            selected = Set(model.images.map { $0.id })
-                            selecting = true
-                        } label: {
-                            Label("Удалить все", systemImage: "trash")
+                        Divider()
+                        Picker("Показывать", selection: $filter) {
+                            ForEach(ImageFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        Picker("Сортировка", selection: $sort) {
+                            ForEach(ImageSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         Button(role: .destructive) {
                             showingUnusedCleanup = true
@@ -1058,10 +1161,54 @@ struct DownloadImageView: View {
 /// Тома: именованное хранилище для данных, которые должны пережить контейнер.
 struct VolumesView: View {
     @Environment(AppModel.self) private var model
+    @State private var searchText = ""
+    @State private var filter: VolumeFilter = .all
+    @State private var sort: VolumeSort = .name
     @State private var showingCreate = false
     @State private var newName = ""
     @State private var pendingDelete: VolumeSummary?
     @State private var showingUnusedCleanup = false
+
+    enum VolumeFilter: String, CaseIterable {
+        case all = "Все"
+        case used = "Нужны сервисам"
+        case unused = "Не используются"
+    }
+
+    enum VolumeSort: String, CaseIterable {
+        case name = "По имени"
+        case created = "Сначала новые"
+    }
+
+    private var usedNames: Set<String> {
+        var used = Set<String>()
+        for service in model.allServices {
+            for raw in service.volumes {
+                let name = raw.split(separator: ":").first.map(String.init) ?? raw
+                if !name.isEmpty { used.insert(name) }
+            }
+        }
+        return used
+    }
+
+    private var visibleVolumes: [VolumeSummary] {
+        let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        var items = model.volumes
+        if !needle.isEmpty {
+            items = items.filter { $0.name.lowercased().contains(needle) }
+        }
+        switch filter {
+        case .all: break
+        case .used: items = items.filter { usedNames.contains($0.name) }
+        case .unused: items = items.filter { !usedNames.contains($0.name) }
+        }
+        switch sort {
+        case .name:
+            return items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .created:
+            return items.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+        }
+    }
 
     var body: some View {
         List {
@@ -1072,7 +1219,7 @@ struct VolumesView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            ForEach(model.volumes) { volume in
+            ForEach(visibleVolumes) { volume in
                 Text(volume.name)
                     .font(.callout.monospaced())
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -1085,6 +1232,7 @@ struct VolumesView: View {
             }
         }
         .navigationTitle("Тома")
+        .searchable(text: $searchText, prompt: "Имя тома")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -1106,6 +1254,13 @@ struct VolumesView: View {
                         showingUnusedCleanup = true
                     } label: {
                         Label("Убрать неиспользуемые тома", systemImage: "trash")
+                    }
+                    Divider()
+                    Picker("Показывать", selection: $filter) {
+                        ForEach(VolumeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Сортировка", selection: $sort) {
+                        ForEach(VolumeSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")

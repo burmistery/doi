@@ -59,6 +59,17 @@ struct RootView: View {
             model.runDiagnostics()
             await model.startIfNeeded()
         }
+        .alert(
+            "Ошибка",
+            isPresented: Binding(
+                get: { model.failureMessage != nil },
+                set: { if !$0 { model.failureMessage = nil } }
+            )
+        ) {
+            Button("Понятно", role: .cancel) { model.failureMessage = nil }
+        } message: {
+            Text(model.failureMessage ?? "")
+        }
         .onChange(of: model.engineState) { _, state in
             // Среда догрузилась уже после открытия вкладок: без этого списки
             // оставались пустыми до ручного потягивания вниз.
