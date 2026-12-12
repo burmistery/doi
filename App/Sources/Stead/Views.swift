@@ -416,18 +416,28 @@ struct ImagesView: View {
             if !model.downloading.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(model.downloading.keys.sorted()), id: \.self) { reference in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(shortReference(reference))
-                                .font(.caption.monospaced())
-                                .lineLimit(1)
-                            Text("скачивается… \(model.downloading[reference] ?? "")")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            ProgressView()
+                        if let download = model.downloading[reference] {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.down.circle")
+                                        .font(.footnote)
+                                        .foregroundStyle(.tint)
+                                    Text(shortReference(reference))
+                                        .font(.caption.monospaced())
+                                        .lineLimit(1)
+                                }
+                                TimelineView(.periodic(from: download.started, by: 1)) { context in
+                                    let seconds = Int(context.date.timeIntervalSince(download.started))
+                                    Text("скачивается… \(seconds) с · \(download.serviceTitle)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                ProgressView()
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
                 .padding([.horizontal, .top], 12)
@@ -501,11 +511,17 @@ struct ImagesView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Удалить образ")
             }
-            Text(image.sizeBytes > 0
-                 ? ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)
-                 : "? Б")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            if image.id.hasPrefix("downloading-") {
+                Text("скачивается…")
+                    .font(.caption2)
+                    .foregroundStyle(.tint)
+            } else {
+                Text(image.sizeBytes > 0
+                     ? ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)
+                     : "? Б")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                 .font(.caption2.monospaced())
                 .foregroundStyle(.tertiary)

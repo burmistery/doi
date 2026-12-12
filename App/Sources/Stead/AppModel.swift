@@ -401,7 +401,7 @@ final class AppModel {
     func deleteImage(_ image: ImageSummary) async {
         // Образ, которого ещё нет в госте (только что скачанный нами же):
         // удалять нечего, просто убираем из списка.
-        guard !image.id.hasPrefix("pending-") else {
+        guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else {
             images.removeAll { $0.id == image.id }
             saveCachedImages()
             return
@@ -625,22 +625,33 @@ final class AppModel {
                 // Скачивание тянется минутами под эмуляцией: без отдельной фазы
                 // карточка выглядела «ничего не происходит».
                 servicePhases[service.id] = "скачивание образа…"
-                downloading[reference] = service.title
-                defer { downloading[reference] = nil }
+                downloading[reference] = Download(serviceTitle: service.title, started: Date())
+                // Плашку в списке образов ставим до скачивания: демон под
+                // эмуляцией отвечает долго, и без неё вкладка «Образы» всё это
+                // время пустая.
+                if !images.contains(where: { $0.repoTags.contains(reference) }) {
+                    images.insert(
+                        ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
+                        at: 0
+                    )
+                }
+                defer {
+                    downloading[reference] = nil
+                    images.removeAll { $0.id == "downloading-\(reference)" }
+                }
                 record("скачиваю образ \(reference)", for: service.id)
                 note("сервис \(service.title): скачиваю \(reference)")
                 try Task.checkCancellation()
                 try await host.pullImage(reference: reference)
                 knownImages.insert(reference)
-                // Список образов из демона под эмуляцией отвечает секунд через
-                // пятнадцать. Только что скачанный образ показываем сразу, а
-                // настоящее чтение заменит его через refreshEngineState.
+                // Размер демон сообщит позже; показываем образ сразу, чтобы он
+                // был в списке, даже если вкладка закрыта.
                 if !images.contains(where: { $0.repoTags.contains(reference) }) {
                     images.append(
                         ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
                     )
-                    saveCachedImages()
                 }
+                saveCachedImages()
             }
             try Task.checkCancellation()
             servicePhases[service.id] = "создаю контейнер…"
@@ -700,7 +711,12 @@ final class AppModel {
 
     /// Образы, которые скачиваются прямо сейчас: имя образа → название сервиса.
     /// Показываются во вкладке «Образы» до того, как появятся в госте.
-    private(set) var downloading: [String: String] = [:]
+    struct Download: Equatable {
+        var serviceTitle: String
+        var started: Date
+    }
+
+    private(set) var downloading: [String: Download] = [:]
 
     /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
     /// при чтении списка и сразу после скачивания: без этого каждый запуск
