@@ -59,7 +59,7 @@ struct RootView: View {
         .task {
             // Диагностика при старте: цифры попадают в syslog, поэтому
             // проблему видно, даже если до экрана не дошли.
-            model.runDiagnostics()
+            await model.runDiagnostics()
             await model.startIfNeeded()
         }
         .overlay(alignment: .bottom) {

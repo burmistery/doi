@@ -157,6 +157,13 @@ static int qmp_command(int monitor_port, const char *command_json)
         return -1;
     }
 
+    // Ответ монитора обязан прийти за секунды. Без этого подвисший QEMU
+    // держал бы очередь движка вечно: пауза в фоне и остановка среды
+    // вызываются оттуда, а не из UI-потока.
+    struct timeval timeout = { 5, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
     struct sockaddr_in address;
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
@@ -394,6 +401,24 @@ int stead_qemu_savevm(stead_qemu *instance)
     return qmp_command(instance->monitor_port,
                        "{\"execute\":\"human-monitor-command\",\"arguments\":"
                        "{\"command-line\":\"savevm stead\"}}\n");
+}
+
+int stead_qemu_pause(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        set_error("движок не запущен");
+        return -1;
+    }
+    return qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n");
+}
+
+int stead_qemu_resume(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        set_error("движок не запущен");
+        return -1;
+    }
+    return qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
 }
 
 void stead_qemu_stop(stead_qemu *instance)

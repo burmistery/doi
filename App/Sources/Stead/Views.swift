@@ -1816,7 +1816,7 @@ struct DiagnosticsView: View {
             }
 
             Section {
-                Button("Собрать заново") { model.runDiagnostics() }
+                Button("Собрать заново") { Task { await model.runDiagnostics() } }
                 Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
             } footer: {
                 Text("Удаление заставляет приложение распаковать образ среды с нуля — это и есть повторная попытка.")
@@ -1867,7 +1867,7 @@ struct DiagnosticsView: View {
         }
         .navigationTitle("Диагностика")
         .onAppear {
-            model.runDiagnostics()
+            Task { await model.runDiagnostics() }
             model.refreshDockerLog()
         }
     }

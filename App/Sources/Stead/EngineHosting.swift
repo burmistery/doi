@@ -14,6 +14,12 @@ import SteadCore
 protocol EngineHosting: Sendable {
     func start(budget: SectionBudget) async throws
     func stop() async throws
+    /// Ставит гостя на паузу: VCPU стоят, память и контейнеры живы.
+    /// Приложение уходит в фон — иначе эмулятор жжёт CPU, телефон троттлит,
+    /// а сторож сцен iOS убивает приложение за неотрисованный кадр.
+    func pause() async throws
+    /// Снимает паузу: возврат из фона не требует холодной загрузки.
+    func resume() async throws
     func restart(budget: SectionBudget, cpus: Int) async throws
     func containers() async throws -> [ContainerSummary]
 
@@ -71,6 +77,8 @@ protocol EngineHosting: Sendable {
 struct StubEngineHost: EngineHosting {
     func start(budget: SectionBudget) async throws {}
     func stop() async throws {}
+    func pause() async throws {}
+    func resume() async throws {}
     func restart(budget: SectionBudget, cpus: Int) async throws {}
     func containers() async throws -> [ContainerSummary] { [] }
     func startService(

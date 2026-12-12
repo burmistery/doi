@@ -41,6 +41,17 @@ int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule);
 /// Saves the machine state (QEMU `savevm`) and pauses.
 int stead_qemu_savevm(stead_qemu *instance);
 
+/// Останавливает VCPU гостя: память остаётся занятой, работа не идёт.
+///
+/// Это нужно для фона: пока процесс жив, эмулятор с двумя ядрами жжёт CPU,
+/// телефон греется и троттлит, а сторожа сцен iOS убивает приложение за то,
+/// что оно не успело отрисовать кадр (`0x8BADF00D`). `resume` возвращает
+/// гостя к работе без холодной загрузки.
+int stead_qemu_pause(stead_qemu *instance);
+
+/// Снимает паузу, поставленную `stead_qemu_pause`.
+int stead_qemu_resume(stead_qemu *instance);
+
 /// Stops the guest and releases resources.
 void stead_qemu_stop(stead_qemu *instance);
 

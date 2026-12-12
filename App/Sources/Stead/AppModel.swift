@@ -115,12 +115,21 @@ final class AppModel {
         note("движок: запуск…")
         do {
             try await host.start(budget: budget)
+            // Пока среда распаковывалась, приложение могли свернуть. Тогда
+            // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
+            if isSuspended {
+                try? await host.pause()
+                parkedInBackground = .paused
+                engineState = .paused
+                note("движок: гость на паузе — приложение в фоне")
+                return
+            }
             // Гость загружен, но `dockerd` ещё стартует. «Готова» до ответа
             // демона — ложь: в прогоне так набегало 112 секунд из 127, и
             // «Запустить» было доступно при неготовой среде.
             engineState = .booting
             note("движок: гость загружен, жду docker")
-            await checkDocker()
+            waitForDocker()
         } catch {
             engineState = .failed
             loadError = "\(error)"
@@ -132,8 +141,17 @@ final class AppModel {
     /// Повторный прогон запуска после ошибки.
     func restart() async {
         if let log = engineLogURL { try? FileManager.default.removeItem(at: log) }
+        // Прежний экземпляр мог остаться живым (пауза, зависшая загрузка), а
+        // `host.start` при живом экземпляре возвращается сразу — без остановки
+        // «Перезапустить» не запускал ничего, и среда оставалась мёртвой.
+        stopDockerWait()
+        try? await host.stop()
+        parkedInBackground = .none
         launchStarted = false
         engineState = .stopped
+        dockerVersion = nil
+        enginePhase = nil
+        engineWaitingSeconds = nil
         launchLog.removeAll()
         await startIfNeeded()
     }
@@ -153,25 +171,64 @@ final class AppModel {
 
     /// Строка карточки, пока среда не готова к работе.
     var engineLoadingLabel: String {
+        if engineState == .failed { return "среда не поднялась" }
+        if engineState == .paused { return "среда на паузе" }
         guard let seconds = engineWaitingSeconds else { return "среда загружается" }
         return "среда загружается · \(seconds) с"
     }
 
     /// Сколько ждём `dockerd`. Гость идёт под интерпретатором TCI: загрузка
     /// ядра и initramfs, монтирование образа, openrc и инициализация dockerd
-    /// (правила, тома, снапшоттер) занимают десятки минут — на медленном
-    /// устройстве до часа. Экран показывает строку из консоли гостя, поэтому
-    /// долгое ожидание видно, а не выглядит зависанием.
-    private let dockerWaitTimeout: TimeInterval = 3600
+    /// занимают около двух минут (замеры: 110 с и 127 с), на медленном
+    /// устройстве — заметно больше. Предел ожидания и признак вставшей
+    /// загрузки считает ``BootWatch``: экран не крутит секунды бесконечно.
+    private let bootWatchLimits = BootWatch.Limits()
+
+    /// Задача ожидания демона. Держим её, чтобы уход в фон её отменял:
+    /// брошенный цикл застывает в запросе и оставляет на экране
+    /// «среда загружается · 0 с» навсегда.
+    private var dockerWaitTask: Task<Void, Never>?
+
+    /// Что сделали с гостем, пока приложение было в фоне. Возврат решает по
+    /// этому: снять паузу, поднять среду заново или ничего не делать.
+    private enum BackgroundPark {
+        case none
+        case paused
+        case unloaded
+    }
+
+    private var parkedInBackground: BackgroundPark = .none
+
+    /// Запускает ожидание демона одной задачей, не задерживая вызывающего:
+    /// `startIfNeeded` больше не висит десятки минут в ожидании ответа.
+    private func waitForDocker() {
+        stopDockerWait()
+        dockerWaitTask = Task { [weak self] in
+            await self?.checkDocker()
+        }
+    }
+
+    private func stopDockerWait() {
+        dockerWaitTask?.cancel()
+        dockerWaitTask = nil
+    }
 
     /// Спрашивает у гостя версию Docker API, пока она не ответит.
     /// Пока ждём, крутится индикатор: иначе экран выглядит зависшим.
     func checkDocker() async {
-        let started = Date()
+        var watch = BootWatch(started: Date(), limits: bootWatchLimits)
         var attempts = 0
-        while Date().timeIntervalSince(started) < dockerWaitTimeout {
+        while true {
+            if Task.isCancelled {
+                // Приложение ушло в фон: секунды не должны замирать на экране.
+                enginePhase = nil
+                engineWaitingSeconds = nil
+                return
+            }
             attempts += 1
-            let seconds = Int(Date().timeIntervalSince(started))
+            let now = Date()
+            watch.observeConsole(size: consoleLogSize(), at: now)
+            let seconds = watch.elapsed(at: now)
             // Одна строка на все экраны: бейдж, карточка, диагностика.
             engineWaitingSeconds = seconds
             enginePhase = "загрузка · \(seconds) с (попытка \(attempts))"
@@ -187,27 +244,46 @@ final class AppModel {
                 note("docker: \(version)")
                 return
             }
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if case .failed(let reason) = watch.verdict(at: Date()) {
+                enginePhase = nil
+                engineWaitingSeconds = nil
+                dockerVersion = nil
+                engineState = .failed
+                loadError = reason
+                note("docker: \(reason)")
+                appendEngineLog()
+                return
+            }
+            do {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+            } catch {
+                // Отмена — это уход в фон, а не ошибка.
+                enginePhase = nil
+                engineWaitingSeconds = nil
+                return
+            }
         }
-        enginePhase = nil
-        engineWaitingSeconds = nil
-        dockerVersion = nil
-        engineState = .failed
-        loadError = "Среда загрузилась, но Docker не ответил за \(Int(dockerWaitTimeout)) с."
-        note("docker: не ответил за \(Int(dockerWaitTimeout)) с")
-        appendEngineLog()
+    }
+
+    /// Размер `console.log` гостя: по нему видно, что загрузка идёт, а не
+    /// встала. `nil` — файла нет, и о молчании судить не по чему.
+    private func consoleLogSize() -> UInt64? {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("console.log"),
+              let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let size = values.fileSize, size >= 0 else { return nil }
+        return UInt64(size)
     }
 
     /// Один запрос к Docker API.
     ///
-    /// Таймаут большой намеренно: под интерпретатором TCI гость отвечает на
-    /// `/version` десятками секунд (проверено: запрос с таймаутом 5 с
-    /// отменялся, с 90 с — вернул версию). Короткий таймаут означал бы «docker
-    /// не отвечает» при живом демоне.
+    /// Таймаут короткий: под интерпретатором TCI гость отвечает медленно, но
+    /// запрос, который не вернулся за минуты, держит строку «среда
+    /// загружается · N с» на одном числе — снаружи это выглядит зависанием.
+    /// Неудачный запрос ничего не ломает: следующий пойдёт через 5 с.
     private func probeDocker() async -> String? {
         guard let url = URL(string: "http://127.0.0.1:\(dockerPort)/version") else { return nil }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 120
+        request.timeoutInterval = 15
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             let text = String(decoding: data, as: UTF8.self)
@@ -1209,8 +1285,13 @@ final class AppModel {
         }
     }
 
-    /// Приложение ушло в фон: iOS приостановит и приложение, и гостя, поэтому
-    /// дальше не обещаем работу сервисов и освобождаем страницы.
+    /// Приложение ушло в фон: гостя ставим на паузу.
+    ///
+    /// iOS вправе усыпить приложение, но пока процесс жив, эмулятор жжёт CPU —
+    /// в прогоне 13.12 процесс сжёг 40,7 с (67 %) в фоне, телефон дошёл до
+    /// `Thermal State: serious`, а сторожа сцен убили приложение за
+    /// неотрисованный за 10 с кадр (`0x8BADF00D`). Поэтому пауза — часть
+    /// ухода в фон, а не надежда на систему.
     func didEnterBackground() {
         guard !isSuspended else { return }
         isSuspended = true
@@ -1220,15 +1301,82 @@ final class AppModel {
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
         note("фон: среда приостановлена, работающих сервисов: \(working)")
+        // У системы есть секунды на завершение работы, а не минуты: пауза —
+        // это один запрос в QMP.
+        Task { await pauseForBackground() }
     }
 
-    /// Вернулись из фона: что показывать, решает ответ демона, а не догадка.
+    /// Останавливает VCPU гостя, пока приложение в фоне.
+    private func pauseForBackground() async {
+        // Ожидание демона в фоне не двигается, и строка «среда загружается ·
+        // N с» замирает на числе, на котором приложение ушло в фон.
+        stopDockerWait()
+        switch engineState {
+        case .ready, .booting:
+            break
+        default:
+            return
+        }
+        do {
+            try await host.pause()
+            parkedInBackground = .paused
+            // «Готова» в фоне — неправда: VCPU стоят, и демон не отвечает.
+            engineState = .paused
+            enginePhase = nil
+            engineWaitingSeconds = nil
+            note("фон: гость на паузе")
+        } catch {
+            // Пауза не удалась — гостя выгружаем: жечь CPU в фоне хуже, чем
+            // потерять запущенные контейнеры.
+            try? await host.stop()
+            parkedInBackground = .unloaded
+            engineState = .stopped
+            dockerVersion = nil
+            enginePhase = nil
+            engineWaitingSeconds = nil
+            note("фон: пауза не удалась (\(error)) — среда выгружена")
+        }
+    }
+
+    /// Вернулись из фона: сначала снимаем паузу, потом спрашиваем демон.
+    /// Что показывать, решает ответ демона, а не догадка.
     func didReturnToForeground() async {
         PauseNotifier.clear()
         guard isSuspended else { return }
+        isSuspended = false
+
+        if parkedInBackground == .paused {
+            parkedInBackground = .none
+            do {
+                try await host.resume()
+                // Гость ожил, но демону нужно ответить, прежде чем карточки
+                // снова станут «работает». Если не ответит — сработает
+                // ``BootWatch`` и экран честно позовёт перезапустить среду.
+                engineState = .booting
+                dockerVersion = nil
+                note("возврат: гость снят с паузы")
+                waitForDocker()
+                return
+            } catch {
+                note("возврат: пауза не пережила фон (\(error)) — поднимаю среду заново")
+                engineState = .stopped
+                await restart()
+                return
+            }
+        }
+
+        if parkedInBackground == .unloaded {
+            parkedInBackground = .none
+            // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
+            // среда осталась бы остановленной без объяснения почему.
+            note("возврат: среда была выгружена в фоне — поднимаю заново")
+            await restart()
+            return
+        }
+
         guard engineState == .ready else {
-            // Среда ещё не готова — карточки и так пишут «среда загружается».
-            isSuspended = false
+            // Среда ещё не готова — карточки и так пишут «среда загружается»,
+            // а ожидание демона само закончится честной ошибкой.
             return
         }
         await refreshEngineState()
@@ -1870,7 +2018,16 @@ final class AppModel {
 
     /// Собирает цифры о том, что реально лежит в бандле и на диске,
     /// и проверяет декодер на первых мегабайтах образа.
-    func runDiagnostics() {
+    ///
+    /// Проба декодера читает мегабайты: на главном потоке это заметный
+    /// простой интерфейса в первые секунды после запуска.
+    func runDiagnostics() async {
+        let lines = await Task.detached(priority: .utility) { Self.collectDiagnostics() }.value
+        diagnostics = lines
+        for line in lines { guestLog.notice("\(line, privacy: .public)") }
+    }
+
+    private nonisolated static func collectDiagnostics() -> [String] {
         var lines: [String] = []
         lines.append("— бандл —")
         for name in [GuestImage.kernelAsset, GuestImage.compressedAsset,
@@ -1909,9 +2066,7 @@ final class AppModel {
 
         lines.append("— каталог среды —")
         lines.append(contentsOf: GuestImage.describeContents())
-
-        diagnostics = lines
-        for line in lines { guestLog.notice("\(line, privacy: .public)") }
+        return lines
     }
 
     /// Сброс: удаляет распакованное, чтобы распаковка прошла заново.
@@ -1920,51 +2075,64 @@ final class AppModel {
         try? FileManager.default.removeItem(at: directory)
         guestStatus = "сброшена"
         guestLog.notice("каталог среды удалён")
-        runDiagnostics()
+        Task { await runDiagnostics() }
     }
 
     /// Разворачивает гостевой образ в Application Support и сообщает,
     /// сколько это заняло. Полезно и без движка: проверяет, что артефакты
     /// в бандле целы и что распаковка укладывается во время и место.
+    ///
+    /// Распаковка идёт вне главного потока: это минуты работы с диском, и на
+    /// главном потоке она держала бы интерфейс — вкладки не переключались бы,
+    /// а iOS убивал бы приложение за неотрисованный кадр.
     func prepareGuest() async {
         guard !isPreparingGuest else { return }
         isPreparingGuest = true
         guestStatus = "подготовка…"
         guestLog.notice("подготовка среды начата")
         let started = Date()
-        do {
-            _ = try GuestImage.kernelURL()
-            let system = try GuestImage.diskURL()
-            let data = try GuestImage.dataDiskURL()
-            let systemMB = Double((try? FileManager.default.attributesOfItem(atPath: system.path)[.size] as? NSNumber)??.int64Value ?? 0) / 1_000_000
-            let dataMB = Double((try? data.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize) ?? 0) / 1_000_000
-            let seconds = Date().timeIntervalSince(started)
-            guestStatus = String(
-                format: "готова за %.1f с: система %.0f МБ, данные %.0f МБ",
-                seconds, systemMB, dataMB
-            )
-        } catch {
-            guestStatus = "\(error)"
-        }
-        guestLog.notice("среда: \(self.guestStatus, privacy: .public)")
+        let status = await Task.detached(priority: .userInitiated) { () -> String in
+            do {
+                _ = try GuestImage.kernelURL()
+                let system = try GuestImage.diskURL()
+                let data = try GuestImage.dataDiskURL()
+                let systemMB = Double((try? FileManager.default.attributesOfItem(atPath: system.path)[.size] as? NSNumber)??.int64Value ?? 0) / 1_000_000
+                let dataMB = Double((try? data.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize) ?? 0) / 1_000_000
+                let seconds = Date().timeIntervalSince(started)
+                return String(
+                    format: "готова за %.1f с: система %.0f МБ, данные %.0f МБ",
+                    seconds, systemMB, dataMB
+                )
+            } catch {
+                return "\(error)"
+            }
+        }.value
+        guestStatus = status
+        guestLog.notice("среда: \(status, privacy: .public)")
         isPreparingGuest = false
     }
 
     func stop() async {
+        stopDockerWait()
         try? await host.stop()
+        parkedInBackground = .none
         engineState = .stopped
+        dockerVersion = nil
+        enginePhase = nil
+        engineWaitingSeconds = nil
     }
 
     func changeResources(memoryMB: Int, cpus: Int) {
         budget = SectionBudget(guestMemoryMB: memoryMB)
         engineState = .preparing
         dockerVersion = nil
+        stopDockerWait()
         Task {
             try? await host.restart(budget: budget, cpus: cpus)
             // Та же дорога, что и при первом запуске: «готова» — только после
             // ответа демона.
             engineState = .booting
-            await checkDocker()
+            waitForDocker()
         }
     }
 }

@@ -111,6 +111,32 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await start(budget: budget)
     }
 
+    /// Останавливает VCPU гостя через QMP (`stop`). Память, диски и
+    /// запущенные контейнеры остаются как были — `resume` продолжит с того же
+    /// места, без холодной загрузки.
+    func pause() async throws {
+        try await runBlocking { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { throw HostError.engineMissing }
+            if stead_qemu_pause(instance) != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+            }
+        }
+    }
+
+    /// Снимает паузу (`cont`).
+    func resume() async throws {
+        try await runBlocking { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { throw HostError.engineMissing }
+            if stead_qemu_resume(instance) != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+            }
+        }
+    }
+
     func containers() async throws -> [ContainerSummary] {
         let current: DockerClient? = await withCheckedContinuation { continuation in
             queue.async { [self] in
