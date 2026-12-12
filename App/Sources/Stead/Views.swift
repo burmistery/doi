@@ -246,6 +246,10 @@ struct ContainersView: View {
 
 /// Карточка контейнера: статус, образ, адрес и иконки действий без текста.
 struct ServiceCardView: View {
+    /// Одна высота на все карточки — и контейнеры, и образы: сетки выглядят
+    /// ровно, даже когда содержимого разное.
+    static let cardHeight: CGFloat = 120
+
     let card: AppModel.ServiceCard
     let busy: Bool
     let phase: String?
@@ -331,7 +335,7 @@ struct ServiceCardView: View {
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: Self.cardHeight, alignment: .topLeading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { onOpen() }
@@ -829,7 +833,7 @@ struct ImagesView: View {
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: ServiceCardView.cardHeight, alignment: .topLeading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 
