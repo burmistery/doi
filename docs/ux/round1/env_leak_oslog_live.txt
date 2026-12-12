@@ -1,0 +1,1 @@
+2026-12-12 21:25:18.126676 Stead{Stead}[2963] <NOTICE>: → POST /containers/create?name=nginx-8e11dc {"HostConfig":{"Memory":256000000,"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"PortBindings":{},"Binds":[]},"Labels":{"stead.service":"custom-4e8e11dc"},"Env":["STEAD_PROBE=probe123"],"Image":"nginx:alpine","ExposedPorts":{}}
