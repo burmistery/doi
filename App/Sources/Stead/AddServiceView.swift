@@ -20,7 +20,6 @@ struct ServiceFormView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var image: String
-    @State private var title: String
     @State private var registry: String
     @State private var containerName: String
     @State private var ports: [String]
@@ -34,7 +33,6 @@ struct ServiceFormView: View {
         self.editing = editing
         let service = editing
         _image = State(initialValue: service?.image ?? "")
-        _title = State(initialValue: service?.title ?? "")
         _registry = State(initialValue: service?.registry ?? "")
         _containerName = State(initialValue: service?.containerName ?? "")
         _ports = State(initialValue: Self.initialList(service?.ports))
@@ -55,8 +53,7 @@ struct ServiceFormView: View {
                     TextField("nginx:alpine", text: $image)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("Название (необязательно)", text: $title)
-                    TextField("Имя контейнера: nginx (необязательно)", text: $containerName)
+                    TextField("Имя контейнера (необязательно)", text: $containerName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
@@ -134,15 +131,17 @@ struct ServiceFormView: View {
 
     private func save() {
         error = nil
+        let name = containerName.trimmingCharacters(in: .whitespaces)
         let draft = ServiceDraft(
             image: image,
-            title: title,
             registry: registry,
             ports: cleaned(ports),
             volumes: cleaned(volumes),
             environment: cleaned(environment),
             memoryMB: memoryMB,
-            containerName: containerName.trimmingCharacters(in: .whitespaces)
+            // Имя и есть название: держать два поля, где одно — «как звать в
+            // списке», а другое — «как звать в docker», бессмысленно.
+            containerName: name
         )
         do {
             if let editing {

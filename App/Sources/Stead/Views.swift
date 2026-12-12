@@ -121,16 +121,11 @@ struct ServiceCardView: View {
                 Circle()
                     .fill(statusColor)
                     .frame(width: 8, height: 8)
-                Text(card.title)
+                Text(card.name)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-
-            Text(card.name)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
 
             Text(card.subtitle)
                 .font(.caption2.monospaced())
