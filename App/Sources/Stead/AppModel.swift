@@ -264,6 +264,12 @@ final class AppModel {
         activity[serviceID] = Array(lines.suffix(300))
     }
 
+    /// Демон ответил, что образа нет: только тогда имеет смысл его качать.
+    private static func isMissingImage(_ error: Error) -> Bool {
+        let text = "\(error)".lowercased()
+        return text.contains("no such image") || text.contains("не скачан")
+    }
+
     /// Короткий текст ошибки для уведомления: первая строка, не больше 200 знаков.
     private static func short(_ error: Error) -> String {
         let text = "\(error)".split(whereSeparator: \.isNewline).first.map(String.init) ?? "\(error)"
@@ -746,49 +752,57 @@ final class AppModel {
             }
 
             try Task.checkCancellation()
-            servicePhases[service.id] = "проверяю образ…"
-            record("образ \(reference): проверяю наличие", for: service.id)
-
-            // Образ мог не скачиваться: тянем его сами, чтобы не заставлять
-            // пользователя ходить во вкладку «Образы». Неудача не фатальна —
-            // образ может уже лежать в госте, и тогда `docker create` сработает.
-            if !knownImages.contains(reference),
-               !images.contains(where: { $0.repoTags.contains(reference) }) {
-                servicePhases[service.id] = "скачивание образа…"
-                downloading[reference] = Download(serviceTitle: service.title, started: Date())
-                if !images.contains(where: { $0.repoTags.contains(reference) }) {
-                    images.insert(
-                        ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
-                        at: 0
-                    )
-                }
-                record("скачиваю образ \(reference)", for: service.id)
-                do {
-                    try await host.pullImage(reference: reference)
-                    knownImages.insert(reference)
-                    record("образ скачан", for: service.id)
-                } catch {
-                    record("скачать не удалось, пробую локальную копию: \(error)", for: service.id)
-                }
-                downloading[reference] = nil
-                images.removeAll { $0.id == "downloading-\(reference)" }
-                servicePhases[service.id] = "проверяю образ…"
-            }
-
-            try Task.checkCancellation()
             servicePhases[service.id] = "создаю контейнер…"
             record("создаю контейнер \(name) из \(reference)", for: service.id)
             note("сервис \(service.title): создаю контейнер \(reference)")
-            let containerID = try await host.startService(
-                image: reference,
-                name: name,
-                ports: ports,
-                volumes: service.volumes,
-                environment: service.environment,
-                memoryMB: service.memoryLimitMB,
-                serviceID: service.id,
-                imagePresent: true
-            )
+
+            // Сначала просто создаём: образ может уже лежать в госте, и тогда в
+            // сеть не идём вовсе. Если демон ответил «нет образа» — скачиваем и
+            // повторяем. Кэш образов для этого решения не используется: он
+            // бывает устаревшим и приводил к «образ не скачан» при живом образе.
+            var containerID: String
+            do {
+                containerID = try await host.startService(
+                    image: reference,
+                    name: name,
+                    ports: ports,
+                    volumes: service.volumes,
+                    environment: service.environment,
+                    memoryMB: service.memoryLimitMB,
+                    serviceID: service.id,
+                    imagePresent: true
+                )
+            } catch {
+                guard Self.isMissingImage(error) else { throw error }
+                servicePhases[service.id] = "скачивание образа…"
+                downloading[reference] = Download(serviceTitle: service.title, started: Date())
+                images.insert(
+                    ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
+                    at: 0
+                )
+                record("образа нет в госте — скачиваю \(reference)", for: service.id)
+                do {
+                    try await host.pullImage(reference: reference)
+                } catch {
+                    downloading[reference] = nil
+                    images.removeAll { $0.id == "downloading-\(reference)" }
+                    throw error
+                }
+                knownImages.insert(reference)
+                downloading[reference] = nil
+                images.removeAll { $0.id == "downloading-\(reference)" }
+                servicePhases[service.id] = "создаю контейнер…"
+                containerID = try await host.startService(
+                    image: reference,
+                    name: name,
+                    ports: ports,
+                    volumes: service.volumes,
+                    environment: service.environment,
+                    memoryMB: service.memoryLimitMB,
+                    serviceID: service.id,
+                    imagePresent: true
+                )
+            }
             record("контейнер \(String(containerID.prefix(12))) запущен", for: service.id)
             note("сервис \(service.title): контейнер \(String(containerID.prefix(12))) запущен")
 
