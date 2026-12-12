@@ -311,6 +311,8 @@ final class AppModel {
     private(set) var containers: [ContainerSummary] = []
     /// Образы, уже скачанные в гостя.
     private(set) var images: [ImageSummary] = []
+    /// Тома гостя.
+    private(set) var volumes: [VolumeSummary] = []
 
     /// Одна карточка на главном экране: сервис и его контейнер вместе.
     ///
@@ -408,6 +410,31 @@ final class AppModel {
 
     private static var imagesCacheURL: URL? {
         GuestImage.guestDirectory()?.appendingPathComponent("images.cache.json")
+    }
+
+    /// Создаёт том. Тома живут в госте и переживают контейнеры: сюда кладут
+    /// данные, которые должны остаться после пересоздания.
+    func createVolume(name raw: String) async {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            _ = try await host.createVolume(name: name)
+            note("том \(name): создан")
+        } catch {
+            failureMessage = "Не удалось создать том \(name): \(Self.short(error))"
+        }
+        await refreshEngineState()
+    }
+
+    /// Удаляет том. Данные внутри него пропадают навсегда.
+    func deleteVolume(_ volume: VolumeSummary) async {
+        do {
+            try await host.removeVolume(name: volume.name)
+            note("том \(volume.name): удалён")
+        } catch {
+            failureMessage = "Не удалось удалить том \(volume.name): \(Self.short(error))"
+        }
+        await refreshEngineState()
     }
 
     /// Удаляет образ из гостя вместе с контейнерами из него.
@@ -526,6 +553,9 @@ final class AppModel {
         guard let fetched = try? await host.containers() else { return }
         containers = fetched
         saveCachedContainers()
+        if let fetchedVolumes = try? await host.volumes() {
+            volumes = fetchedVolumes.sorted { $0.name < $1.name }
+        }
         if let fetchedImages = try? await host.images() {
             images = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)

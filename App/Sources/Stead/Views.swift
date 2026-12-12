@@ -823,6 +823,109 @@ struct DownloadImageView: View {
     }
 }
 
+/// Тома: именованное хранилище для данных, которые должны пережить контейнер.
+struct VolumesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showingCreate = false
+    @State private var newName = ""
+    @State private var pendingDelete: VolumeSummary?
+
+    var body: some View {
+        List {
+            if model.volumes.isEmpty {
+                Section {
+                    Text("Томов нет. Создай том и укажи его в настройках контейнера как `имя:/путь` — данные останутся, даже если контейнер пересоздать.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            ForEach(model.volumes) { volume in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(volume.name)
+                        .font(.callout.monospaced())
+                    if let mountpoint = volume.mountpoint {
+                        Text(mountpoint)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        pendingDelete = volume
+                    } label: {
+                        Label("Удалить", systemImage: "trash")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Тома")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    newName = ""
+                    showingCreate = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Создать том")
+            }
+        }
+        .refreshable { await model.refreshEngineState() }
+        .task {
+            while !Task.isCancelled {
+                await model.refreshEngineState()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+        .sheet(isPresented: $showingCreate) {
+            NavigationStack {
+                Form {
+                    Section("Имя тома") {
+                        TextField("data", text: $newName)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
+                    }
+                }
+                .navigationTitle("Новый том")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Отмена") { showingCreate = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Создать") {
+                            let name = newName
+                            showingCreate = false
+                            Task { await model.createVolume(name: name) }
+                        }
+                        .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Удалить том?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { volume in
+            Button("Удалить", role: .destructive) {
+                let target = volume
+                pendingDelete = nil
+                Task { await model.deleteVolume(target) }
+            }
+            Button("Отмена", role: .cancel) { pendingDelete = nil }
+        } message: { volume in
+            Text("Данные в томе \(volume.name) будут удалены навсегда.")
+        }
+    }
+}
+
 /// Настройки приложения: среда, логи, диагностика, очистка — по разделам.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model

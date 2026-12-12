@@ -163,6 +163,33 @@ public struct DockerClient: Sendable {
         )
     }
 
+    /// Список томов демона.
+    public func listVolumes() async throws -> [VolumeSummary] {
+        let response = try await transport.send(DockerRequest(method: "GET", path: "/volumes"))
+        return try decode(VolumeListResponse.self, from: response).volumes
+    }
+
+    /// Создаёт том.
+    public func createVolume(name: String) async throws -> VolumeSummary {
+        let body = try JSONEncoder().encode(["Name": name])
+        let response = try await transport.send(
+            DockerRequest(method: "POST", path: "/volumes/create", body: body)
+        )
+        return try decode(VolumeSummary.self, from: response)
+    }
+
+    /// Удаляет том. `force` позволяет снять его, даже если он ещё числится
+    /// занятым: docker иногда держит ссылку после остановки контейнера.
+    public func removeVolume(name: String, force: Bool = true) async throws {
+        try await expectNoContent(
+            DockerRequest(
+                method: "DELETE",
+                path: "/volumes/\(name)",
+                query: ["force": force ? "1" : "0"]
+            )
+        )
+    }
+
     /// Убивает контейнер сразу (SIGKILL), без ожидания завершения процессов.
     public func killContainer(id: String) async throws {
         try await expectNoContent(

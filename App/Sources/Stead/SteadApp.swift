@@ -23,6 +23,7 @@ struct RootView: View {
     enum Tab: Hashable {
         case containers
         case images
+        case volumes
         case settings
     }
 
@@ -39,6 +40,12 @@ struct RootView: View {
             }
             .tabItem { Image(systemName: "square.stack.3d.up") }
             .tag(Tab.images)
+
+            NavigationStack {
+                VolumesView()
+            }
+            .tabItem { Image(systemName: "externaldrive") }
+            .tag(Tab.volumes)
 
             NavigationStack {
                 SettingsView()

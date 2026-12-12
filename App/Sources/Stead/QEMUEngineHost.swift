@@ -291,6 +291,22 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
     }
 
+    /// Тома гостя.
+    func volumes() async throws -> [VolumeSummary] {
+        let client = try await connectedClient()
+        return try await retrying { try await client.listVolumes() }
+    }
+
+    func createVolume(name: String) async throws -> VolumeSummary {
+        let client = try await connectedClient()
+        return try await retrying { try await client.createVolume(name: name) }
+    }
+
+    func removeVolume(name: String) async throws {
+        let client = try await connectedClient()
+        try await retrying { try await client.removeVolume(name: name, force: true) }
+    }
+
     /// Образы, уже лежащие в госте.
     func images() async throws -> [ImageSummary] {
         let client = try await connectedClient()
