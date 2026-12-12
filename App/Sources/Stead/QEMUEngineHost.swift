@@ -218,7 +218,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     /// Повторяет операцию, если связь с демоном оборвалась. hostfwd под
     /// эмуляцией рвёт соединение на ровном месте, и одна попытка — лотерея.
-    private func retrying<T>(_ attempts: Int = 3, _ body: () async throws -> T) async throws -> T {
+    private func retrying<T>(_ attempts: Int = 5, _ body: () async throws -> T) async throws -> T {
         var last: Error?
         for attempt in 1...attempts {
             do {
@@ -226,7 +226,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             } catch {
                 last = error
                 guard Self.isConnectionLost(error), attempt < attempts else { throw error }
-                try? await Task.sleep(for: .seconds(Double(attempt) * 2))
+                // Пауза растёт: под эмуляцией демон занят восстановлением
+                // контейнеров, и частые повторы бесполезны.
+                try? await Task.sleep(for: .seconds(3))
             }
         }
         throw last ?? HostError.startFailed("неизвестная ошибка")
