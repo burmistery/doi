@@ -126,7 +126,6 @@ struct ContainersView: View {
             }
         }
         .navigationTitle("Контейнеры")
-        .refreshable { await model.refreshEngineState() }
         .task {
             // Опрос, пока вкладка открыта: контейнер может упасть сам, и без
             // этого карточка продолжала показывать «работает» и ссылку.
@@ -146,6 +145,11 @@ struct ContainersView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button {
+                        Task { await model.refreshEngineState() }
+                    } label: {
+                        Label("Обновить", systemImage: "arrow.clockwise")
+                    }
                     Button(role: .destructive) {
                         showingOrphanCleanup = true
                     } label: {
