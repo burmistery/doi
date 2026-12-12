@@ -626,12 +626,16 @@ final class AppModel {
     /// Консоль гостя: то, как загружается ядро, initramfs, openrc и dockerd.
     /// Пишет сам QEMU в `console.log` рядом с образами.
     func guestConsoleTail(lines: Int = 200) -> [String] {
-        Self.tail(of: GuestImage.guestDirectory()?.appendingPathComponent("console.log"), lines: lines)
+        Self.tail(
+            of: GuestImage.guestDirectory()?.appendingPathComponent("console.log"),
+            lines: lines,
+            from: logCuts()["console"] ?? 0
+        )
     }
 
     /// Собственный вывод QEMU (stderr движка), отдельно от консоли гостя.
     func engineLogTail(lines: Int = 100) -> [String] {
-        Self.tail(of: engineLogURL, lines: lines)
+        Self.tail(of: engineLogURL, lines: lines, from: logCuts()["qemu"] ?? 0)
     }
 
     /// Хвост dockerd изнутри гостя: его пишет `stead-status` в консоль, поэтому
@@ -670,15 +674,64 @@ final class AppModel {
         }
     }
 
-    private static func tail(of url: URL?, lines: Int) -> [String] {
-        guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    /// Хвост файла, начиная с отметки «очищено» (смещение в байтах).
+    ///
+    /// Файлы логов пишет не приложение: консоль и stderr — QEMU, журнал
+    /// запросов — транспорт. Обрезать их на ходу нельзя (у писателя остаётся
+    /// свой offset, и файл поедет дырками), поэтому «очистка» — это отметка
+    /// смещения: в интерфейсе остаются только строки после неё.
+    private static func tail(of url: URL?, lines: Int, from offset: UInt64 = 0) -> [String] {
+        guard let url, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return [] }
+        let start = min(offset, size)
+        let window: UInt64 = 128 * 1024
+        let readStart = size > window ? max(start, size - window) : start
+        try? handle.seek(toOffset: readStart)
+        guard let data = try? handle.readToEnd(),
+              let text = String(data: data, encoding: .utf8) else { return [] }
         return text
             .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\u{0}", with: "")
             .split(separator: "\n")
             .map(String.init)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .suffix(lines)
             .map { $0 }
+    }
+
+    /// Отметки «очищено» по файлам логов: консоль, stderr QEMU, журнал API.
+    private func logCuts() -> [String: UInt64] {
+        guard let url = Self.logCutsURL,
+              let data = try? Data(contentsOf: url),
+              let cuts = try? JSONDecoder().decode([String: UInt64].self, from: data) else { return [:] }
+        return cuts
+    }
+
+    private static var logCutsURL: URL? {
+        GuestImage.guestDirectory()?.appendingPathComponent("logs.cut.json")
+    }
+
+    /// Очищает логи в интерфейсе: запоминает текущие размеры файлов и
+    /// выбрасывает накопленное в памяти.
+    func clearLogs() {
+        var cuts = logCuts()
+        let files = [
+            ("console", "console.log"),
+            ("qemu", "qemu.log"),
+            ("api", "docker-api.log")
+        ]
+        for (key, name) in files {
+            guard let url = GuestImage.guestDirectory()?.appendingPathComponent(name) else { continue }
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            cuts[key] = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        }
+        if let url = Self.logCutsURL, let data = try? JSONEncoder().encode(cuts) {
+            try? data.write(to: url, options: .atomic)
+        }
+        launchLog.removeAll()
+        dockerAPILog = []
+        note("логи очищены")
     }
 
     /// Собирает цифры о том, что реально лежит в бандле и на диске,

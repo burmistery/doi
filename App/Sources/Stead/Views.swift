@@ -667,6 +667,15 @@ struct LogsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    model.clearLogs()
+                    refresh()
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .accessibilityLabel("Очистить логи")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
                     refresh()
                 } label: {
                     Image(systemName: "arrow.clockwise")
