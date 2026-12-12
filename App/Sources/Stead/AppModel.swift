@@ -449,6 +449,64 @@ final class AppModel {
         await refreshEngineState()
     }
 
+    /// Убирает контейнеры, у которых нет записи сервиса. Действие по кнопке:
+    /// сами по себе такие контейнеры живут, пока пользователь их не уберёт.
+    func removeContainersWithoutService() async {
+        let knownIDs = Set(allServices.map { $0.id })
+        let knownNames = Set(allServices.map { $0.resolvedName })
+        let victims = containers.filter { container in
+            let owned = container.labels["stead.service"].map { knownIDs.contains($0) } ?? false
+            return !owned && !knownNames.contains(container.displayName)
+        }
+        guard !victims.isEmpty else {
+            note("контейнеров без сервиса нет")
+            return
+        }
+        for container in victims {
+            try? await host.removeService(containerID: container.id, dropVolumes: false)
+            note("убран контейнер без сервиса: \(container.displayName)")
+        }
+        containers.removeAll { container in victims.contains { $0.id == container.id } }
+        await refreshEngineState()
+    }
+
+    /// Убирает образы, которые не нужны ни одному сервису и не используются
+    /// контейнерами.
+    func removeUnusedImages() async {
+        let wanted = Set(allServices.map { $0.imageReference })
+        let inUse = Set(containers.map { $0.image })
+        let victims = images.filter { image in
+            guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else { return false }
+            let tags = Set(image.repoTags)
+            if !tags.isDisjoint(with: wanted) { return false }
+            if !tags.isDisjoint(with: inUse) { return false }
+            if inUse.contains(image.id) { return false }
+            return true
+        }
+        guard !victims.isEmpty else {
+            note("неиспользуемых образов нет")
+            return
+        }
+        let before = images
+        images.removeAll { image in victims.contains { $0.id == image.id } }
+        saveCachedImages()
+        var failed: Error?
+        for image in victims {
+            do {
+                try await host.removeImage(id: image.id)
+                note("убран неиспользуемый образ: \(image.repoTags.first ?? image.id)")
+            } catch {
+                failed = error
+            }
+        }
+        if let failed {
+            images = before
+            saveCachedImages()
+            failureMessage = "Не удалось убрать образ: \(Self.short(failed))"
+        }
+        await refreshEngineState()
+    }
+
     /// Удаляет том. Данные внутри него пропадают навсегда.
     func deleteVolume(_ volume: VolumeSummary) async {
         do {

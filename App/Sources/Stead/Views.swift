@@ -17,6 +17,7 @@ struct ContainersView: View {
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
+    @State private var showingOrphanCleanup = false
     @State private var cloneError: String?
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
@@ -146,6 +147,30 @@ struct ContainersView: View {
                 }
                 .accessibilityLabel("Добавить сервис")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button(role: .destructive) {
+                        showingOrphanCleanup = true
+                    } label: {
+                        Label("Убрать контейнеры без сервиса", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Настройки контейнеров")
+            }
+        }
+        .confirmationDialog(
+            "Убрать контейнеры без сервиса?",
+            isPresented: $showingOrphanCleanup,
+            titleVisibility: .visible
+        ) {
+            Button("Убрать", role: .destructive) {
+                Task { await model.removeContainersWithoutService() }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Останутся только контейнеры, у которых есть запись сервиса. Данные в томах не трогаем.")
         }
         .sheet(isPresented: $showingAdd) {
             ServiceFormView()
@@ -603,6 +628,7 @@ struct ImagesView: View {
     @State private var pendingDelete: ImageSummary?
     @State private var showingDownload = false
     @State private var referenceToDownload = ""
+    @State private var showingUnusedCleanup = false
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
@@ -716,6 +742,30 @@ struct ImagesView: View {
                 }
                 .accessibilityLabel("Скачать образ")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button(role: .destructive) {
+                        showingUnusedCleanup = true
+                    } label: {
+                        Label("Убрать неиспользуемые образы", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Настройки образов")
+            }
+        }
+        .confirmationDialog(
+            "Убрать неиспользуемые образы?",
+            isPresented: $showingUnusedCleanup,
+            titleVisibility: .visible
+        ) {
+            Button("Убрать", role: .destructive) {
+                Task { await model.removeUnusedImages() }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Будут удалены образы, которые не нужны ни одному сервису и не используются контейнерами.")
         }
         .sheet(isPresented: $showingDownload) {
             DownloadImageView()
