@@ -263,6 +263,8 @@ final class AppModel {
         let state: ContainerStatus?
         let url: URL?
         let hostPort: Int?
+        /// Имя контейнера в docker — то, что видно в `docker ps`.
+        let name: String
 
         var isRunning: Bool { state?.isRunning ?? false }
         var isOrphan: Bool { service == nil }
@@ -272,7 +274,7 @@ final class AppModel {
     var cards: [ServiceCard] {
         var result: [ServiceCard] = []
         for service in allServices {
-            let container = containers.first { $0.displayName == "stead-\(service.id)" }
+            let container = containers.first { matches($0, service: service) }
             result.append(
                 ServiceCard(
                     id: service.id,
@@ -282,22 +284,8 @@ final class AppModel {
                     containerID: container?.id,
                     state: container?.state,
                     url: runningService(for: service)?.url,
-                    hostPort: runningService(for: service)?.hostPort
-                )
-            )
-        }
-        let knownNames = Set(allServices.map { "stead-\($0.id)" })
-        for container in containers where !knownNames.contains(container.displayName) {
-            result.append(
-                ServiceCard(
-                    id: container.id,
-                    title: container.displayName,
-                    subtitle: container.image ?? "без сервиса",
-                    service: nil,
-                    containerID: container.id,
-                    state: container.state,
-                    url: nil,
-                    hostPort: nil
+                    hostPort: runningService(for: service)?.hostPort,
+                    name: container?.displayName ?? service.resolvedName
                 )
             )
         }
@@ -307,8 +295,23 @@ final class AppModel {
         }
     }
 
-    /// Удаляет образ из гостя.
+    /// Удаляет образ из гостя вместе с контейнерами из него.
+    ///
+    /// docker не даст удалить образ, пока на нём висят контейнеры, поэтому
+    /// сначала убираем их — иначе пользователь получает отказ и не понимает,
+    /// что ему делать.
     func deleteImage(_ image: ImageSummary) async {
+        let tags = Set(image.repoTags)
+        let used = containers.filter { container in
+            tags.contains(container.image) || container.image == image.id
+        }
+        for container in used {
+            note("контейнер \(container.displayName): удаляю перед образом")
+            try? await host.removeService(containerID: container.id)
+            if let service = allServices.first(where: { matches(container, service: $0) }) {
+                running.removeAll { $0.id == service.id }
+            }
+        }
         do {
             try await host.removeImage(id: image.id)
             note("образ \(image.repoTags.first ?? image.id): удалён")
@@ -339,8 +342,23 @@ final class AppModel {
 
     /// Сервис занят: стартует, останавливается или уже существует контейнер.
     func isRunning(serviceID: String) -> Bool {
-        running.contains { $0.id == serviceID }
-            || containers.contains { $0.displayName == "stead-\(serviceID)" }
+        if running.contains(where: { $0.id == serviceID }) { return true }
+        guard let service = allServices.first(where: { $0.id == serviceID }) else { return false }
+        return containers.contains { matches($0, service: service) }
+    }
+
+    /// Один контейнер принадлежит сервису, если совпала метка, имя или
+    /// историческое имя `stead-<id>` (так назывались контейнеры до появления
+    /// пользовательских имён).
+    func matches(_ container: ContainerSummary, service: CatalogService) -> Bool {
+        if container.labels["stead.service"] == service.id { return true }
+        if container.displayName == service.resolvedName { return true }
+        return container.displayName == "stead-\(service.id)"
+    }
+
+    /// Контейнер сервиса, если он есть в госте.
+    func containerID(for service: CatalogService) -> String? {
+        containers.first { matches($0, service: service) }?.id
     }
 
     func isStopping(serviceID: String) -> Bool {
@@ -358,6 +376,30 @@ final class AppModel {
         // Записи о запущенном держим только пока контейнер существует.
         running.removeAll { item in
             !alive.contains(item.containerID) && !stoppingServiceIDs.contains(item.id)
+        }
+        await pruneContainersWithoutService()
+    }
+
+    /// Удаляет контейнеры, которым больше не соответствует ни один сервис.
+    ///
+    /// Ручного удаления таких контейнеров в интерфейсе нет: если сервиса нет
+    /// (его удалили или он не сохранился), контейнер — мусор, и приложение
+    /// убирает его само. Ограничение обязательное: трогаем только контейнеры с
+    /// нашей меткой или историческим именем `stead-*`.
+    func pruneContainersWithoutService() async {
+        let knownIDs = Set(allServices.map { $0.id })
+        let victims = containers.filter { container in
+            if let owner = container.labels["stead.service"] {
+                return !knownIDs.contains(owner)
+            }
+            return container.displayName.hasPrefix("stead-")
+        }
+        for container in victims where !stoppingServiceIDs.contains(container.id) {
+            note("контейнер \(container.displayName): сервиса нет — удаляю")
+            try? await host.removeService(containerID: container.id)
+        }
+        if !victims.isEmpty {
+            containers.removeAll { container in victims.contains { $0.id == container.id } }
         }
     }
     /// Последняя ошибка запуска — показывается на экране сервиса.
@@ -380,7 +422,7 @@ final class AppModel {
 
         do {
             let ports = try service.ports.map { try PortMapping.parse($0) }
-            let name = "stead-\(service.id)"
+            let name = service.resolvedName
             let reference = service.imageReference
             note("сервис \(service.title): создаю контейнер \(reference)")
             let containerID = try await host.startService(
@@ -389,7 +431,8 @@ final class AppModel {
                 ports: ports,
                 volumes: service.volumes,
                 environment: service.environment,
-                memoryMB: service.memoryLimitMB
+                memoryMB: service.memoryLimitMB,
+                serviceID: service.id
             )
             note("сервис \(service.title): контейнер \(String(containerID.prefix(12))) запущен")
 
@@ -430,7 +473,7 @@ final class AppModel {
     func stopService(_ service: CatalogService) async {
         guard !stoppingServiceIDs.contains(service.id) else { return }
         let containerID = runningService(for: service)?.containerID
-            ?? containers.first { $0.displayName == "stead-\(service.id)" }?.id
+            ?? containerID(for: service)
         guard let containerID else { return }
 
         serviceError = nil
@@ -506,9 +549,13 @@ final class AppModel {
     /// остальное в госте — не наше.
     func cleanupLegacyContainers() async {
         guard let containers = try? await host.containers() else { return }
-        let known = Set(allServices.map { "stead-\($0.id)" })
-        for container in containers where container.displayName.hasPrefix("stead-") {
-            guard !known.contains(container.displayName) else { continue }
+        let knownIDs = Set(allServices.map { $0.id })
+        let knownNames = Set(allServices.map { $0.resolvedName })
+        for container in containers
+        where container.displayName.hasPrefix("stead-")
+            || container.labels["stead.service"] != nil {
+            let owned = container.labels["stead.service"].map { knownIDs.contains($0) } ?? false
+            guard !owned, !knownNames.contains(container.displayName) else { continue }
             try? await host.removeService(containerID: container.id)
             note("удалён контейнер без сервиса: \(container.displayName)")
         }
@@ -552,12 +599,10 @@ final class AppModel {
 
     /// Логи контейнера сервиса: stdout+stderr из Docker API.
     func loadServiceLogs(for service: CatalogService, tail: Int = 200) async -> String {
-        let name = "stead-\(service.id)"
-        let containerID: String?
-        if let known = runningService(for: service)?.containerID {
-            containerID = known
-        } else {
-            containerID = (try? await host.containers())?.first { $0.displayName == name }?.id
+        var containerID = runningService(for: service)?.containerID ?? containerID(for: service)
+        if containerID == nil {
+            let fresh = try? await host.containers()
+            containerID = fresh?.first { matches($0, service: service) }?.id
         }
         guard let containerID else {
             return "контейнер не найден: сервис не запущен"

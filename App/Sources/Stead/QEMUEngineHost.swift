@@ -156,7 +156,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         ports: [PortMapping],
         volumes: [String],
         environment: [String: String],
-        memoryMB: Int
+        memoryMB: Int,
+        serviceID: String
     ) async throws -> String {
         let client = try await connectedClient()
 
@@ -194,7 +195,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 portBindings: bindings,
                 binds: volumes
             ),
-            labels: ["stead.service": name]
+            labels: ["stead.service": serviceID]
         )
         // Контейнер с тем же именем от прошлой попытки (или от прошлой сборки)
         // заставит docker ответить 409. Убираем его, чтобы «Запустить» работало
@@ -263,8 +264,17 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// Останавливает и удаляет контейнер сервиса.
     func removeService(containerID: String) async throws {
         let client = try await connectedClient()
-        try await client.stopContainer(id: containerID)
-        try await client.removeContainer(id: containerID, force: true)
+        // Остановка может ответить 304 (уже стоит) или 409 (идёт удаление) —
+        // это не повод не удалять. Раньше `try` на stop обрывал всю операцию, и
+        // контейнеры без сервиса оставались жить.
+        try? await client.stopContainer(id: containerID)
+        do {
+            try await client.removeContainer(id: containerID, force: true)
+        } catch {
+            // 409/500 «removal already in progress» — дать демону секунду и повторить.
+            try? await Task.sleep(for: .seconds(2))
+            try await client.removeContainer(id: containerID, force: true)
+        }
     }
 
     /// Образы, уже лежащие в госте.

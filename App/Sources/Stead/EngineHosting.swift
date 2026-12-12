@@ -24,7 +24,8 @@ protocol EngineHosting: Sendable {
         ports: [PortMapping],
         volumes: [String],
         environment: [String: String],
-        memoryMB: Int
+        memoryMB: Int,
+        serviceID: String
     ) async throws -> String
 
     /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
@@ -55,7 +56,8 @@ struct StubEngineHost: EngineHosting {
         ports: [PortMapping],
         volumes: [String],
         environment: [String: String],
-        memoryMB: Int
+        memoryMB: Int,
+        serviceID: String
     ) async throws -> String {
         "stub-\(name)"
     }

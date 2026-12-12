@@ -54,6 +54,26 @@ final class ServiceDraftTests: XCTestCase {
         XCTAssertThrowsError(try ServiceDraft(image: "nginx", environment: ["NOEQUALS"]).makeService(id: "x"))
     }
 
+    func testContainerNameIsTakenAsIs() throws {
+        let service = try ServiceDraft(image: "nginx:alpine", containerName: " my-nginx ")
+            .makeService(id: "custom-1")
+        XCTAssertEqual(service.resolvedName, "my-nginx")
+    }
+
+    func testDefaultContainerNameIsReadable() throws {
+        let service = try ServiceDraft(image: "nginx:alpine").makeService(id: "custom-7d2addb4")
+        XCTAssertEqual(service.resolvedName, "nginx-2addb4")
+        XCTAssertFalse(service.resolvedName.hasPrefix("stead-"))
+    }
+
+    func testContainerNameIsValidated() {
+        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "My Nginx").makeService(id: "x"))
+        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "nginx;rm -rf").makeService(id: "x"))
+        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "-nginx").makeService(id: "x"))
+        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "nginx_верх").makeService(id: "x"))
+        XCTAssertNoThrow(try ServiceDraft(image: "nginx", containerName: "nginx_1.0").makeService(id: "x"))
+    }
+
     func testTitleFromImageWithRegistryAndPort() {
         XCTAssertEqual(ServiceDraft.title(from: "ghcr.io/org/app:1.2"), "app")
         XCTAssertEqual(ServiceDraft.title(from: "redis"), "redis")

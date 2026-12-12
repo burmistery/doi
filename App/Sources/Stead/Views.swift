@@ -47,8 +47,6 @@ struct ContainersView: View {
                                 Task {
                                     if let service = card.service {
                                         await model.stopService(service)
-                                    } else if let id = card.containerID {
-                                        await model.removeContainer(id: id)
                                     }
                                 }
                             },
@@ -97,16 +95,12 @@ struct ContainersView: View {
             Button("Удалить", role: .destructive) {
                 if let service = card.service {
                     model.deleteCustomService(id: service.id)
-                } else if let id = card.containerID {
-                    Task { await model.removeContainer(id: id) }
                 }
                 pendingDelete = nil
             }
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { card in
-            Text(card.service == nil
-                 ? "Контейнер \(card.title) будет остановлен и удалён."
-                 : "\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
+            Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
         }
     }
 }
@@ -131,36 +125,16 @@ struct ServiceCardView: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                Menu {
-                    if card.service != nil {
-                        Button {
-                            onEdit()
-                        } label: {
-                            Label("Изменить", systemImage: "square.and.pencil")
-                        }
-                        .disabled(card.isRunning)
-                    }
-                    Button {
-                        onLogs()
-                    } label: {
-                        Label("Логи", systemImage: "doc.text.magnifyingglass")
-                    }
-                    Button(role: .destructive) {
-                        onDelete()
-                    } label: {
-                        Label("Удалить", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                }
             }
+
+            Text(card.name)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             Text(card.subtitle)
                 .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.tertiary)
                 .lineLimit(1)
 
             Text(statusText)
@@ -188,7 +162,6 @@ struct ServiceCardView: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Запустить")
-                    .disabled(card.service == nil)
                 }
 
                 Button(action: onLogs) {
@@ -213,10 +186,29 @@ struct ServiceCardView: View {
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .contextMenu {
+            if card.service != nil {
+                Button {
+                    onEdit()
+                } label: {
+                    Label("Изменить", systemImage: "square.and.pencil")
+                }
+                .disabled(card.isRunning)
+            }
+            Button {
+                onLogs()
+            } label: {
+                Label("Логи", systemImage: "doc.text.magnifyingglass")
+            }
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("Удалить", systemImage: "trash")
+            }
+        }
     }
 
     private var statusText: String {
-        if card.isOrphan { return "без сервиса — можно удалить" }
         guard let state = card.state else { return "не запущен" }
         switch state {
         case .running: return card.hostPort.map { "\($0) · работает" } ?? "работает"
@@ -394,16 +386,9 @@ struct SettingsView: View {
             }
 
             Section {
-                Button("Убрать контейнеры без сервиса") {
-                    Task {
-                        await model.cleanupLegacyContainers()
-                        await model.refreshEngineState()
-                    }
-                }
-            } header: {
-                Text("Очистка")
-            } footer: {
-                Text("Удаляются только контейнеры с именами stead-*, у которых больше нет сервиса в списке. Образы удаляются на вкладке «Образы».")
+                Text("Контейнеры без сервиса приложение убирает само.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Настройки")

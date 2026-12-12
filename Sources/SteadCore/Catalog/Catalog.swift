@@ -36,6 +36,26 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var origin: Origin
     /// Реестр-префикс: если задан, образ собирается как `<registry>/<image>`.
     public var registry: String?
+    /// Имя контейнера, если пользователь его задал. nil — имя по умолчанию.
+    public var containerName: String?
+
+    /// Имя контейнера в docker.
+    ///
+    /// Пользовательское, если задано. Иначе — из названия и короткого хвоста id
+    /// (`nginx-d2addb`): читаемо и не сталкивается с другим сервисом того же
+    /// образа. Префикса `stead-` больше нет: искать «свои» контейнеры теперь
+    /// помогают метки, а не имя.
+    public var resolvedName: String {
+        if let containerName {
+            let trimmed = containerName.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
+        let base = title.lowercased().filter { allowed.contains($0) }
+        let suffix = String(id.suffix(6)).lowercased()
+        let head = base.isEmpty ? "service" : base
+        return "\(head)-\(suffix)"
+    }
 
     /// Итоговая ссылка на образ с учётом реестра.
     public var imageReference: String {
@@ -57,7 +77,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         memoryLimitMB: Int,
         architectures: [String] = ["linux/arm64"],
         origin: Origin = .catalog,
-        registry: String? = nil
+        registry: String? = nil,
+        containerName: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -71,6 +92,7 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.architectures = architectures
         self.origin = origin
         self.registry = registry
+        self.containerName = containerName
     }
 }
 

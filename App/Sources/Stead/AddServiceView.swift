@@ -20,6 +20,7 @@ struct ServiceFormView: View {
     @State private var image: String
     @State private var title: String
     @State private var registry: String
+    @State private var containerName: String
     @State private var ports: [String]
     @State private var volumes: [String]
     @State private var environment: [String]
@@ -33,6 +34,7 @@ struct ServiceFormView: View {
         _image = State(initialValue: service?.image ?? "")
         _title = State(initialValue: service?.title ?? "")
         _registry = State(initialValue: service?.registry ?? "")
+        _containerName = State(initialValue: service?.containerName ?? "")
         _ports = State(initialValue: Self.initialList(service?.ports))
         _volumes = State(initialValue: Self.initialList(service?.volumes))
         _environment = State(
@@ -52,6 +54,9 @@ struct ServiceFormView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("Название (необязательно)", text: $title)
+                    TextField("Имя контейнера: nginx (необязательно)", text: $containerName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
 
                 Section {
@@ -136,7 +141,8 @@ struct ServiceFormView: View {
             ports: cleaned(ports),
             volumes: cleaned(volumes),
             environment: cleaned(environment),
-            memoryMB: memoryMB
+            memoryMB: memoryMB,
+            containerName: containerName.trimmingCharacters(in: .whitespaces)
         )
         do {
             if let editing {

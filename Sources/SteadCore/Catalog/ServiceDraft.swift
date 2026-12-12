@@ -16,6 +16,8 @@ public struct ServiceDraft: Equatable, Sendable {
     public var volumes: [String]
     public var environment: [String]
     public var memoryMB: Int
+    /// Имя контейнера в docker; пусто — приложение придумает само.
+    public var containerName: String
 
     public init(
         image: String = "",
@@ -24,7 +26,8 @@ public struct ServiceDraft: Equatable, Sendable {
         ports: [String] = [],
         volumes: [String] = [],
         environment: [String] = [],
-        memoryMB: Int = 256
+        memoryMB: Int = 256,
+        containerName: String = ""
     ) {
         self.image = image
         self.title = title
@@ -33,6 +36,7 @@ public struct ServiceDraft: Equatable, Sendable {
         self.volumes = volumes
         self.environment = environment
         self.memoryMB = memoryMB
+        self.containerName = containerName
     }
 }
 
@@ -42,6 +46,7 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     case badVolume(String)
     case badEnvironment(String)
     case unsafeValue(String)
+    case badName(String)
 
     public var description: String {
         switch self {
@@ -53,6 +58,8 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "том «\(value)»: нужен вид имя:/путь внутри контейнера"
         case .badEnvironment(let value):
             return "переменная «\(value)»: нужен вид КЛЮЧ=значение"
+        case .badName(let value):
+            return "имя «\(value)»: только строчные латинские буквы, цифры и - _ . ; начинаться должно с буквы или цифры"
         case .unsafeValue(let value):
             return "значение «\(value)» содержит символы оболочки ($(...), обратные кавычки, ;, |, &&, <, >). Они не нужны: контейнер получает строку как есть"
         }
@@ -101,6 +108,11 @@ extension ServiceDraft {
         guard Self.isSafe(registry), Self.isSafe(trimmedImage) else {
             throw ServiceDraftError.unsafeValue(registry.isEmpty ? trimmedImage : registry)
         }
+        let nameText = containerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !nameText.isEmpty {
+            guard Self.isValidName(nameText) else { throw ServiceDraftError.badName(nameText) }
+        }
+
         let titleText = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return CatalogService(
             id: id,
@@ -114,7 +126,8 @@ extension ServiceDraft {
             memoryLimitMB: max(memoryMB, 16),
             architectures: ["linux/arm64"],
             origin: .custom,
-            registry: registry.isEmpty ? nil : registry
+            registry: registry.isEmpty ? nil : registry,
+            containerName: nameText.isEmpty ? nil : nameText
         )
     }
 
@@ -140,6 +153,15 @@ extension ServiceDraft {
         let forbidden = ["$(", "`", ";", "|", "&&", "<", ">", "\n", "\r", "$(( "]
         if forbidden.contains(where: { raw.contains($0) }) { return false }
         return true
+    }
+
+    /// Имя контейнера по правилам docker: `[a-z0-9][a-z0-9_.-]*`, до 63 символов.
+    static func isValidName(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.count <= 63 else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789_.-")
+        guard raw.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return false }
+        guard let first = raw.unicodeScalars.first else { return false }
+        return CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789").contains(first)
     }
 
     /// Том в виде `имя:/путь` или `/хост:/путь`; обе части непустые.
