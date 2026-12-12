@@ -54,6 +54,18 @@ final class ServiceDraftTests: XCTestCase {
         XCTAssertThrowsError(try ServiceDraft(image: "nginx", environment: ["NOEQUALS"]).makeService(id: "x"))
     }
 
+    func testShellCharactersAreTakenLiterally() throws {
+        // Docker получает значения массивом строк и ничего не подставляет:
+        // `$(whoami)` в переменной — это просто текст, а не команда.
+        let service = try ServiceDraft(
+            image: "nginx",
+            ports: ["8082:80"],
+            environment: ["PASSWORD=$(whoami)", "QUOTED=`date`"]
+        ).makeService(id: "x")
+        XCTAssertEqual(service.environment["PASSWORD"], "$(whoami)")
+        XCTAssertEqual(service.environment["QUOTED"], "`date`")
+    }
+
     func testContainerNameIsTakenAsIs() throws {
         let service = try ServiceDraft(image: "nginx:alpine", containerName: " my-nginx ")
             .makeService(id: "custom-1")
