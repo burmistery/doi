@@ -273,7 +273,23 @@ final class AppModel {
     }
 
     /// Короткий текст ошибки для уведомления: первая строка, не больше 200 знаков.
+    /// Ошибки передачи переводим на язык действия: `-1001 request timed out`
+    /// пользователю ничего не говорит.
     private static func short(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorTimedOut:
+                return "сеть не отвечала слишком долго. Крупный образ качается минутами; "
+                    + "уже скачанные слои при повторе не качаются — попробуйте ещё раз"
+            case NSURLErrorNetworkConnectionLost:
+                return "связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите"
+            case NSURLErrorNotConnectedToInternet:
+                return "нет доступа в интернет. Проверьте сеть на телефоне"
+            default:
+                break
+            }
+        }
         let text = "\(error)".split(whereSeparator: \.isNewline).first.map(String.init) ?? "\(error)"
         return text.count > 200 ? String(text.prefix(200)) + "…" : text
     }

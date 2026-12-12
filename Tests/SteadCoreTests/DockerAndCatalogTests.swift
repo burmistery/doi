@@ -201,3 +201,80 @@ final class PortMappingTests: XCTestCase {
         XCTAssertEqual(mapping.description, "127.0.0.1:8080:80")
     }
 }
+
+/// Транспорт, который сначала рвёт передачу, а потом отдаёт ответ: так ведёт
+/// себя hostfwd под эмуляцией на крупных образах.
+private final class FlakyTransport: DockerTransport, @unchecked Sendable {
+    private let failures: [Error]
+    private let success: DockerResponse
+    private(set) var calls = 0
+
+    init(failures: [Error], success: DockerResponse) {
+        self.failures = failures
+        self.success = success
+    }
+
+    func send(_ request: DockerRequest) async throws -> DockerResponse {
+        calls += 1
+        if calls <= failures.count { throw failures[calls - 1] }
+        return success
+    }
+
+    func stream(
+        _ request: DockerRequest,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
+        calls += 1
+        if calls <= failures.count { throw failures[calls - 1] }
+        onChunk(success.body)
+        return success
+    }
+}
+
+final class PullRetryTests: XCTestCase {
+    func testPullRetriesAfterTimeout() async throws {
+        let transport = FlakyTransport(
+            failures: [URLError(.timedOut), URLError(.networkConnectionLost)],
+            success: DockerResponse(status: 200, body: Data("{\"status\":\"done\"}".utf8))
+        )
+        let client = DockerClient(transport: transport)
+        try await client.pullImage(reference: "ubuntu:latest")
+        XCTAssertEqual(transport.calls, 3, "два обрыва должны быть пережиты повтором")
+    }
+
+    func testPullGivesUpAfterThreeAttempts() async {
+        let transport = FlakyTransport(
+            failures: [URLError(.timedOut), URLError(.timedOut), URLError(.timedOut)],
+            success: DockerResponse(status: 200, body: Data())
+        )
+        let client = DockerClient(transport: transport)
+        do {
+            try await client.pullImage(reference: "ubuntu:latest")
+            XCTFail("третий таймаут должен остаться ошибкой")
+        } catch {
+            XCTAssertEqual(transport.calls, 3)
+            XCTAssertTrue(DockerClient.isInterruptedTransfer(error))
+        }
+    }
+
+    func testPullDoesNotRetryRefusal() async {
+        let transport = FlakyTransport(
+            failures: [URLError(.cancelled)],
+            success: DockerResponse(status: 200, body: Data())
+        )
+        let client = DockerClient(transport: transport)
+        do {
+            try await client.pullImage(reference: "ubuntu:latest")
+            XCTFail("отмена не должна превращаться в успех")
+        } catch {
+            XCTAssertEqual(transport.calls, 1, "отмену пользователя повторять нельзя")
+        }
+    }
+
+    func testInterruptedTransferRecognisesTimeoutOnly() {
+        XCTAssertTrue(DockerClient.isInterruptedTransfer(URLError(.timedOut)))
+        XCTAssertTrue(DockerClient.isInterruptedTransfer(URLError(.networkConnectionLost)))
+        XCTAssertFalse(DockerClient.isInterruptedTransfer(URLError(.cancelled)))
+        XCTAssertFalse(DockerClient.isInterruptedTransfer(DockerClientError.emptyResponse))
+    }
+}

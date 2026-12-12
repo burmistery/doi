@@ -117,6 +117,39 @@ public struct DockerClient: Sendable {
         reference: String,
         progress: (@Sendable (Double?) -> Void)? = nil
     ) async throws {
+        // Образ в десятки мегабайт под эмуляцией идёт минутами, и hostfwd
+        // обрывает поток раньше, чем демон закончит. Повтор дешевле, чем
+        // «скачивание не удалось»: уже распакованные слои демон не качает
+        // заново, так что каждый следующий заход ближе к финишу.
+        var lastError: Error?
+        for attempt in 1...3 {
+            do {
+                try await pullOnce(reference: reference, progress: progress)
+                return
+            } catch {
+                guard Self.isInterruptedTransfer(error), attempt < 3 else { throw error }
+                lastError = error
+                progress?(nil)
+                try? await Task.sleep(for: .seconds(attempt * 2))
+            }
+        }
+        throw lastError ?? DockerClientError.emptyResponse
+    }
+
+    /// Оборвалась передача, а не пришёл отказ: таймаут или потеря связи.
+    /// Отмену пользователем и ошибки демона не повторяем.
+    static func isInterruptedTransfer(_ error: Error) -> Bool {
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        return ns.code == NSURLErrorTimedOut
+            || ns.code == NSURLErrorNetworkConnectionLost
+            || ns.code == NSURLErrorCannotConnectToHost
+    }
+
+    private func pullOnce(
+        reference: String,
+        progress: (@Sendable (Double?) -> Void)?
+    ) async throws {
         let parts = ImageReference.split(reference)
         let tracker = PullProgressTracker()
         let response: DockerResponse
@@ -395,10 +428,12 @@ public struct LoopbackDockerTransport: DockerTransport {
 
     /// Таймауты под эмуляцию: `docker create` тянет образ, а гость под TCI
     /// отвечает десятками секунд. Дефолтные 60 с обрывали запуск сервиса.
+    /// Десять минут на запрос — потолок для скачивания крупного образа
+    /// (`ubuntu`, `debian`) без ложного таймаута; час на всю операцию.
     public static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 300
-        configuration.timeoutIntervalForResource = 1800
+        configuration.timeoutIntervalForRequest = 600
+        configuration.timeoutIntervalForResource = 3600
         configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
     }
