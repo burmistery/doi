@@ -703,7 +703,11 @@ final class AppModel {
             for raw in service.ports {
                 var mapping = try PortMapping.parse(raw)
                 if !raw.contains(":") {
-                    mapping.hostPort = await freeHostPort(excluding: allocated, serviceID: service.id)
+                    mapping.hostPort = await freeHostPort(
+                        excluding: allocated,
+                        serviceID: service.id,
+                        preferring: mapping.hostPort
+                    )
                 }
                 allocated.insert(mapping.hostPort)
                 ports.append(mapping)
@@ -866,24 +870,27 @@ final class AppModel {
 
     private(set) var bindings: [String: ContainerBinding] = [:]
 
-    /// Свободный порт на телефоне.
+    /// Порт на телефоне для сервиса.
     ///
-    /// Берём то, что реально занято: опубликованные порты работающих
-    /// контейнеров (демон отдаёт их в `Ports`), запомненные порты сервисов и
-    /// порты, уже введённые в форме. Никаких зашитых «12345»: первый свободный
-    /// начиная с 8000.
-    func freeHostPort(excluding taken: Set<Int>, serviceID: String? = nil) async -> Int {
+    /// Сначала пробуем тот же номер, что внутри контейнера (`80` → `80:80`):
+    /// так адрес предсказуем. Если он занят — берём случайный свободный из пула
+    /// 8000–9999, чтобы не упираться в соседние сервисы.
+    func freeHostPort(excluding taken: Set<Int>, serviceID: String? = nil, preferring preferred: Int? = nil) async -> Int {
         var used = taken
         used.formUnion(servicePorts.filter { $0.key != (serviceID ?? "") }.values)
         if let live = try? await host.containers() {
             used.formUnion(live.flatMap { $0.publicPorts })
         }
-        // Свой прежний порт не считаем занятым: иначе адрес менялся бы на ровном
-        // месте при каждом запуске.
-        if let serviceID, let previous = servicePorts[serviceID], !used.contains(previous) {
-            return previous
+
+        let candidate = preferred ?? serviceID.flatMap { servicePorts[$0] }
+        if let candidate, !used.contains(candidate) {
+            return candidate
         }
-        var port = 8000
+
+        for port in (8000...9999).shuffled() where !used.contains(port) {
+            return port
+        }
+        var port = 10_000
         while used.contains(port) && port < 60_000 { port += 1 }
         return port
     }
@@ -1029,8 +1036,12 @@ final class AppModel {
     }
 
     /// Подсказывает свободный порт на телефоне для формы настроек.
-    func suggestHostPort(for serviceID: String?, avoiding taken: Set<Int> = []) async -> Int {
-        await freeHostPort(excluding: taken, serviceID: serviceID)
+    func suggestHostPort(
+        for serviceID: String?,
+        preferring preferred: Int,
+        avoiding taken: Set<Int> = []
+    ) async -> Int {
+        await freeHostPort(excluding: taken, serviceID: serviceID, preferring: preferred)
     }
 
 

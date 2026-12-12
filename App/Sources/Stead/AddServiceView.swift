@@ -169,7 +169,13 @@ struct ServiceFormView: View {
             return try? PortMapping.parse(raw).hostPort
         })
         Task {
-            let hostPort = await model.suggestHostPort(for: editing?.id, avoiding: taken)
+            // Сначала тот же номер, что внутри: «80» → «80:80». Если занят —
+            // свободный из пула.
+            let hostPort = await model.suggestHostPort(
+                for: editing?.id,
+                preferring: containerPort,
+                avoiding: taken
+            )
             guard ports.indices.contains(index) else { return }
             ports[index] = "\(hostPort):\(containerPort)"
         }
