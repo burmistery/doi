@@ -247,6 +247,9 @@ final class AppModel {
     private(set) var busyServiceIDs: Set<String> = []
 
     func isBusy(serviceID: String) -> Bool { busyServiceIDs.contains(serviceID) }
+    /// Запуски, которые идут прямо сейчас: по ним работает кнопка «отменить».
+    private var startTasks: [String: Task<Void, Never>] = [:]
+
     /// Что именно происходит с сервисом: «скачивание образа…», «создаю контейнер…».
     private(set) var servicePhases: [String: String] = [:]
     /// Что приложение делало с сервисом: скачивание, создание, старт, остановка.
@@ -544,6 +547,34 @@ final class AppModel {
         running.first { $0.id == service.id }
     }
 
+    /// Запускает сервис в отдельной задаче, чтобы запуск можно было отменить.
+    func start(_ service: CatalogService) {
+        guard !busyServiceIDs.contains(service.id) else { return }
+        startTasks[service.id] = Task { [weak self] in
+            await self?.startService(service)
+            await MainActor.run { self?.startTasks[service.id] = nil }
+        }
+    }
+
+    /// Отменяет запуск: пользователь передумал, пока шло скачивание или создание.
+    ///
+    /// Задача отменяется, а контейнер, если он успел появиться, убирается — иначе
+    /// «передумал» оставлял в госте живой контейнер, которого нет в интерфейсе.
+    func cancelStart(_ service: CatalogService) {
+        startTasks[service.id]?.cancel()
+        startTasks[service.id] = nil
+        servicePhases[service.id] = nil
+        busyServiceIDs.remove(service.id)
+        record("запуск отменён", for: service.id)
+        note("сервис \(service.title): запуск отменён")
+        Task {
+            if let id = containerID(for: service) {
+                try? await host.removeService(containerID: id)
+            }
+            await refreshEngineState()
+        }
+    }
+
     /// Запускает сервис: контейнер в госте и проброс порта в loopback.
     ///
     /// Два шага обязательны оба: docker публикует порт внутри гостя (`-p`),
@@ -562,6 +593,7 @@ final class AppModel {
             let name = service.resolvedName
             let reference = service.imageReference
 
+            try Task.checkCancellation()
             record("проверяю образ \(reference)", for: service.id)
             if !(await hasImage(reference)) {
                 // Скачивание тянется минутами под эмуляцией: без отдельной фазы
@@ -569,6 +601,7 @@ final class AppModel {
                 servicePhases[service.id] = "скачивание образа…"
                 record("скачиваю образ \(reference)", for: service.id)
                 note("сервис \(service.title): скачиваю \(reference)")
+                try Task.checkCancellation()
                 try await host.pullImage(reference: reference)
                 knownImages.insert(reference)
                 // Список образов из демона под эмуляцией отвечает секунд через
@@ -581,6 +614,7 @@ final class AppModel {
                     saveCachedImages()
                 }
             }
+            try Task.checkCancellation()
             servicePhases[service.id] = "создаю контейнер…"
             record("создаю контейнер \(name) из \(reference)", for: service.id)
             note("сервис \(service.title): создаю контейнер \(reference)")
@@ -625,6 +659,8 @@ final class AppModel {
                 )
             )
             await refreshEngineState()
+        } catch is CancellationError {
+            note("сервис \(service.title): запуск отменён")
         } catch {
             serviceError = "\(service.title): \(error)"
             record("ошибка: \(error)", for: service.id)

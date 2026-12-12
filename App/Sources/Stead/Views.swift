@@ -43,12 +43,16 @@ struct ContainersView: View {
                             card: card,
                             busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
                             phase: model.phase(for: card.id) ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
-                            onStart: { Task { if let service = card.service { await model.startService(service) } } },
+                            onStart: {
+                                if let service = card.service { model.start(service) }
+                            },
                             onStop: {
-                                Task {
-                                    if let service = card.service {
-                                        await model.stopService(service)
-                                    }
+                                guard let service = card.service else { return }
+                                // Пока идёт запуск, «остановить» = отменить его.
+                                if model.isBusy(serviceID: service.id) {
+                                    model.cancelStart(service)
+                                } else {
+                                    Task { await model.stopService(service) }
                                 }
                             },
                             onLogs: { logsFor = card },
@@ -171,24 +175,20 @@ struct ServiceCardView: View {
                     .textSelection(.enabled)
             }
 
-            Text(statusText)
-                .font(.caption2)
-                .foregroundStyle(card.isRunning ? Color.green : Color.secondary)
-
             Spacer(minLength: 0)
 
-            HStack(spacing: 10) {
-                if busy {
-                    ProgressView().controlSize(.small)
-                } else if card.isRunning {
+            HStack(spacing: 8) {
+                // Пока идёт запуск, кнопка тоже «остановить»: пользователь
+                // может передумать, пока качается образ или создаётся контейнер.
+                if card.isRunning || busy {
                     Button(action: onStop) {
-                        Image(systemName: "stop.circle.fill")
+                        Image(systemName: busy ? "xmark.circle.fill" : "stop.circle.fill")
                             .font(.title3)
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.borderless)
-                    .disabled(!card.engineReady)
-                    .accessibilityLabel("Остановить")
+                    .disabled(!card.engineReady && !busy)
+                    .accessibilityLabel(busy ? "Отменить запуск" : "Остановить")
                 } else {
                     Button(action: onStart) {
                         Image(systemName: "play.circle.fill")
@@ -199,6 +199,12 @@ struct ServiceCardView: View {
                     .disabled(!card.engineReady || card.service == nil)
                     .accessibilityLabel("Запустить")
                 }
+
+                Text(statusText)
+                    .font(.caption2)
+                    .foregroundStyle(statusColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
 
                 Spacer(minLength: 0)
 
@@ -250,12 +256,12 @@ struct ServiceCardView: View {
     private var statusText: String {
         if let phase { return phase }
         if !card.engineReady { return "среда загружается…" }
-        guard let state = card.state else { return "не запущен" }
+        guard let state = card.state else { return "остановлен" }
         switch state {
         case .running: return card.hostPort.map { "\($0) · работает" } ?? "работает"
         case .restarting: return "перезапускается"
         case .paused: return "на паузе"
-        case .created: return "создан"
+        case .created: return "остановлен"
         case .exited: return "остановлен"
         case .removing: return "удаляется"
         case .dead: return "упал"
@@ -583,7 +589,7 @@ struct ServiceDetailView: View {
                     .disabled(model.isStopping(serviceID: service.id))
                 } else {
                     Button {
-                        Task { await model.startService(service) }
+                        model.start(service)
                     } label: {
                         HStack(spacing: 8) {
                             Text("Запустить")
