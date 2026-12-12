@@ -72,7 +72,7 @@ struct ServiceFormView: View {
                 Section {
                     DisclosureGroup("Настройки", isExpanded: $advanced) {
                         rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
-                        rows(title: "Тома", placeholder: "имя:/путь", values: $volumes)
+                        volumeRows(values: $volumes)
                         rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
 
                         Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
@@ -158,6 +158,59 @@ struct ServiceFormView: View {
 
     /// «80» значит «любой свободный порт снаружи»: подставляем его сразу, чтобы
     /// пользователь видел, куда на самом деле попадёт сервис.
+    /// Тома с выбором из уже созданных: имя тома и путь внутри контейнера.
+    @ViewBuilder
+    private func volumeRows(values: Binding<[String]>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Тома")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(values.wrappedValue.indices, id: \.self) { index in
+                HStack(spacing: 8) {
+                    TextField("имя:/путь", text: values[index])
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                    if !model.volumes.isEmpty {
+                        Menu {
+                            ForEach(model.volumes) { volume in
+                                Button(volume.name) {
+                                    let path = values.wrappedValue[index]
+                                        .split(separator: ":", maxSplits: 1)
+                                        .dropFirst().first.map(String.init) ?? "/"
+                                    values.wrappedValue[index] = "\(volume.name):\(path)"
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "list.bullet")
+                                .foregroundStyle(.tint)
+                        }
+                        .accessibilityLabel("Выбрать том")
+                    }
+                    if values.wrappedValue.count > 1 {
+                        Button {
+                            values.wrappedValue.remove(at: index)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Убрать значение")
+                    }
+                }
+            }
+            Button {
+                values.wrappedValue.append("")
+            } label: {
+                Label("Добавить", systemImage: "plus.circle")
+                    .font(.callout)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+        }
+        .padding(.vertical, 2)
+    }
+
     private func normalizePort(at index: Int) {
         guard ports.indices.contains(index) else { return }
         let value = ports[index].trimmingCharacters(in: .whitespaces)

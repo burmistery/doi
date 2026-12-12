@@ -515,6 +515,28 @@ final class AppModel {
         await refreshEngineState()
     }
 
+    /// Убирает тома, которые не указаны ни в одном сервисе.
+    func removeUnusedVolumes() async {
+        var used = Set<String>()
+        for service in allServices {
+            for raw in service.volumes {
+                let name = raw.split(separator: ":").first.map(String.init) ?? raw
+                if !name.isEmpty { used.insert(name) }
+            }
+        }
+        let victims = volumes.filter { !used.contains($0.name) }
+        guard !victims.isEmpty else {
+            note("неиспользуемых томов нет")
+            return
+        }
+        for volume in victims {
+            try? await host.removeVolume(name: volume.name)
+            note("убран неиспользуемый том: \(volume.name)")
+        }
+        volumes.removeAll { volume in victims.contains { $0.name == volume.name } }
+        await refreshEngineState()
+    }
+
     /// Удаляет том. Данные внутри него пропадают навсегда.
     func deleteVolume(_ volume: VolumeSummary) async {
         do {

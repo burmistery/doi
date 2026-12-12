@@ -932,6 +932,7 @@ struct VolumesView: View {
     @State private var showingCreate = false
     @State private var newName = ""
     @State private var pendingDelete: VolumeSummary?
+    @State private var showingUnusedCleanup = false
 
     var body: some View {
         List {
@@ -943,16 +944,8 @@ struct VolumesView: View {
                 }
             }
             ForEach(model.volumes) { volume in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(volume.name)
-                        .font(.callout.monospaced())
-                    if let mountpoint = volume.mountpoint {
-                        Text(mountpoint)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-                }
+                Text(volume.name)
+                    .font(.callout.monospaced())
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
                         pendingDelete = volume
@@ -973,6 +966,35 @@ struct VolumesView: View {
                 }
                 .accessibilityLabel("Создать том")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        Task { await model.refreshEngineState() }
+                    } label: {
+                        Label("Обновить", systemImage: "arrow.clockwise")
+                    }
+                    Button(role: .destructive) {
+                        showingUnusedCleanup = true
+                    } label: {
+                        Label("Убрать неиспользуемые тома", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Настройки томов")
+            }
+        }
+        .confirmationDialog(
+            "Убрать неиспользуемые тома?",
+            isPresented: $showingUnusedCleanup,
+            titleVisibility: .visible
+        ) {
+            Button("Убрать", role: .destructive) {
+                Task { await model.removeUnusedVolumes() }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Будут удалены тома, которые не указаны ни в одном сервисе. Данные в них пропадут.")
         }
         .refreshable { await model.refreshEngineState() }
         .task {
