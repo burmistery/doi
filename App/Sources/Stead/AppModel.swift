@@ -619,6 +619,8 @@ final class AppModel {
                 // Скачивание тянется минутами под эмуляцией: без отдельной фазы
                 // карточка выглядела «ничего не происходит».
                 servicePhases[service.id] = "скачивание образа…"
+                downloading[reference] = service.title
+                defer { downloading[reference] = nil }
                 record("скачиваю образ \(reference)", for: service.id)
                 note("сервис \(service.title): скачиваю \(reference)")
                 try Task.checkCancellation()
@@ -689,6 +691,10 @@ final class AppModel {
         }
         servicePhases[service.id] = nil
     }
+
+    /// Образы, которые скачиваются прямо сейчас: имя образа → название сервиса.
+    /// Показываются во вкладке «Образы» до того, как появятся в госте.
+    private(set) var downloading: [String: String] = [:]
 
     /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
     /// при чтении списка и сразу после скачивания: без этого каждый запуск

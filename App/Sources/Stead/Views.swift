@@ -369,6 +369,26 @@ struct ImagesView: View {
 
     var body: some View {
         ScrollView {
+            if !model.downloading.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(model.downloading.keys.sorted()), id: \.self) { reference in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(shortReference(reference))
+                                .font(.caption.monospaced())
+                                .lineLimit(1)
+                            Text("скачивается… \(model.downloading[reference] ?? "")")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            ProgressView()
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                .padding([.horizontal, .top], 12)
+            }
+
             if model.images.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.stack.3d.up")
