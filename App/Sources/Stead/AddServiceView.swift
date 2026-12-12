@@ -27,6 +27,7 @@ struct ServiceFormView: View {
     @State private var environment: [String]
     @State private var memoryMB: Int
     @State private var advanced: Bool
+    @FocusState private var focusedPort: Int?
     @State private var error: String?
 
     init(editing: CatalogService? = nil) {
@@ -70,7 +71,7 @@ struct ServiceFormView: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
 
-                        rows(title: "Порты", placeholder: "8082:80", values: $ports)
+                        rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
                         rows(title: "Тома", placeholder: "имя:/путь", values: $volumes)
                         rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
 
@@ -95,6 +96,9 @@ struct ServiceFormView: View {
                 }
             }
             .navigationTitle(editing == nil ? "Новый контейнер" : "Настройки контейнера")
+            .onChange(of: focusedPort) { previous, _ in
+                if let previous { normalizePort(at: previous) }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { dismiss() }
@@ -108,7 +112,12 @@ struct ServiceFormView: View {
     }
 
     @ViewBuilder
-    private func rows(title: String, placeholder: String, values: Binding<[String]>) -> some View {
+    private func rows(
+        title: String,
+        placeholder: String,
+        values: Binding<[String]>,
+        portsField: Bool = false
+    ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.caption)
@@ -119,6 +128,8 @@ struct ServiceFormView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
+                        .keyboardType(portsField ? .numbersAndPunctuation : .default)
+                        .focused($focusedPort, equals: portsField ? index : -1)
                     if values.wrappedValue.count > 1 {
                         Button {
                             values.wrappedValue.remove(at: index)
@@ -143,8 +154,24 @@ struct ServiceFormView: View {
         .padding(.vertical, 2)
     }
 
+    /// «80» значит «любой свободный порт снаружи»: подставляем его сразу, чтобы
+    /// пользователь видел, куда на самом деле попадёт сервис.
+    private func normalizePort(at index: Int) {
+        guard ports.indices.contains(index) else { return }
+        let value = ports[index].trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else { return }
+        // Порты, уже введённые в этой же форме, тоже заняты.
+        let taken = Set(ports.enumerated().compactMap { offset, raw -> Int? in
+            guard offset != index else { return nil }
+            return try? PortMapping.parse(raw).hostPort
+        })
+        let hostPort = model.suggestHostPort(for: editing?.id, avoiding: taken)
+        ports[index] = "\(hostPort):\(containerPort)"
+    }
+
     private func save() {
         error = nil
+        for index in ports.indices { normalizePort(at: index) }
         let name = containerName.trimmingCharacters(in: .whitespaces)
         let draft = ServiceDraft(
             image: image,

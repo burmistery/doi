@@ -742,6 +742,11 @@ final class AppModel {
         return port
     }
 
+    /// Подсказывает свободный порт на телефоне для формы настроек.
+    func suggestHostPort(for serviceID: String?, avoiding taken: Set<Int> = []) -> Int {
+        freeHostPort(excluding: taken, serviceID: serviceID ?? "")
+    }
+
     /// Есть ли образ в госте уже сейчас.
     private func hasImage(_ reference: String) async -> Bool {
         if knownImages.contains(reference) || knownImages.contains("\(reference):latest") {
