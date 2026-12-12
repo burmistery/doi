@@ -638,7 +638,7 @@ final class AppModel {
             for raw in service.ports {
                 var mapping = try PortMapping.parse(raw)
                 if !raw.contains(":") {
-                    mapping.hostPort = freeHostPort(excluding: allocated, serviceID: service.id)
+                    mapping.hostPort = await freeHostPort(excluding: allocated, serviceID: service.id)
                 }
                 allocated.insert(mapping.hostPort)
                 ports.append(mapping)
@@ -794,6 +794,28 @@ final class AppModel {
 
     private(set) var bindings: [String: ContainerBinding] = [:]
 
+    /// Свободный порт на телефоне.
+    ///
+    /// Берём то, что реально занято: опубликованные порты работающих
+    /// контейнеров (демон отдаёт их в `Ports`), запомненные порты сервисов и
+    /// порты, уже введённые в форме. Никаких зашитых «12345»: первый свободный
+    /// начиная с 8000.
+    func freeHostPort(excluding taken: Set<Int>, serviceID: String? = nil) async -> Int {
+        var used = taken
+        used.formUnion(servicePorts.filter { $0.key != (serviceID ?? "") }.values)
+        if let live = try? await host.containers() {
+            used.formUnion(live.flatMap { $0.publicPorts })
+        }
+        // Свой прежний порт не считаем занятым: иначе адрес менялся бы на ровном
+        // месте при каждом запуске.
+        if let serviceID, let previous = servicePorts[serviceID], !used.contains(previous) {
+            return previous
+        }
+        var port = 8000
+        while used.contains(port) && port < 60_000 { port += 1 }
+        return port
+    }
+
     /// Отпечаток настроек: если он изменился, контейнер придётся пересоздать.
     private func fingerprint(_ service: CatalogService) -> String {
         [
@@ -841,20 +863,6 @@ final class AppModel {
               let data = try? Data(contentsOf: url),
               let stored = try? JSONDecoder().decode([String: Int].self, from: data) else { return }
         servicePorts = stored
-    }
-
-    /// Свободный порт на телефоне: занятыми считаем те, что уже опубликованы.
-    private func freeHostPort(excluding taken: Set<Int>, serviceID: String) -> Int {
-        var used = taken
-        // Свой прежний порт не считаем занятым: иначе каждый запуск выбирал бы
-        // новый адрес и ссылка менялась бы на ровном месте.
-        used.formUnion(servicePorts.filter { $0.key != serviceID }.values)
-        if let previous = servicePorts[serviceID], !used.contains(previous) {
-            return previous
-        }
-        var port = 8080
-        while used.contains(port) && port < 65_000 { port += 1 }
-        return port
     }
 
     /// Задания скачивания образов: по ним работает кнопка «отменить».
@@ -930,8 +938,8 @@ final class AppModel {
     }
 
     /// Подсказывает свободный порт на телефоне для формы настроек.
-    func suggestHostPort(for serviceID: String?, avoiding taken: Set<Int> = []) -> Int {
-        freeHostPort(excluding: taken, serviceID: serviceID ?? "")
+    func suggestHostPort(for serviceID: String?, avoiding taken: Set<Int> = []) async -> Int {
+        await freeHostPort(excluding: taken, serviceID: serviceID)
     }
 
 

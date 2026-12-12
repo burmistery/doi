@@ -168,8 +168,11 @@ struct ServiceFormView: View {
             guard offset != index else { return nil }
             return try? PortMapping.parse(raw).hostPort
         })
-        let hostPort = model.suggestHostPort(for: editing?.id, avoiding: taken)
-        ports[index] = "\(hostPort):\(containerPort)"
+        Task {
+            let hostPort = await model.suggestHostPort(for: editing?.id, avoiding: taken)
+            guard ports.indices.contains(index) else { return }
+            ports[index] = "\(hostPort):\(containerPort)"
+        }
     }
 
     private func save() {

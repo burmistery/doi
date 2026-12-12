@@ -22,6 +22,9 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
     public var state: ContainerStatus
     public var status: String?
     public var labels: [String: String]
+    /// Порты на стороне хоста, которые занял контейнер: по ним выбирается
+    /// свободный порт для нового сервиса.
+    public var publicPorts: [Int]
 
     public init(
         id: String,
@@ -29,7 +32,8 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         image: String,
         state: ContainerStatus,
         status: String? = nil,
-        labels: [String: String] = [:]
+        labels: [String: String] = [:],
+        publicPorts: [Int] = []
     ) {
         self.id = id
         self.names = names
@@ -37,6 +41,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         self.state = state
         self.status = status
         self.labels = labels
+        self.publicPorts = publicPorts
     }
 
     public var displayName: String {
@@ -50,6 +55,42 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         case state = "State"
         case status = "Status"
         case labels = "Labels"
+        case ports = "Ports"
+    }
+
+    /// `Ports` приходит массивом объектов вида
+    /// `{"PrivatePort":80,"PublicPort":8080,"Type":"tcp"}`.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        names = try container.decodeIfPresent([String].self, forKey: .names) ?? []
+        image = try container.decodeIfPresent(String.self, forKey: .image) ?? ""
+        state = try container.decode(ContainerStatus.self, forKey: .state)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        let entries = try container.decodeIfPresent([PortEntry].self, forKey: .ports) ?? []
+        publicPorts = entries.compactMap { $0.publicPort }
+    }
+
+    /// Кодируем те же поля, что и читаем: кэш списка контейнеров на диске.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(names, forKey: .names)
+        try container.encode(image, forKey: .image)
+        try container.encode(state, forKey: .state)
+        try container.encodeIfPresent(status, forKey: .status)
+        try container.encode(labels, forKey: .labels)
+        let entries = publicPorts.map { PortEntry(publicPort: $0) }
+        try container.encode(entries, forKey: .ports)
+    }
+
+    private struct PortEntry: Codable {
+        var publicPort: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case publicPort = "PublicPort"
+        }
     }
 }
 
