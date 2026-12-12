@@ -38,6 +38,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var registry: String?
     /// Имя контейнера, если пользователь его задал. nil — имя по умолчанию.
     public var containerName: String?
+    /// Контейнер с оболочкой: для него имеет смысл окно терминала.
+    public var interactive: Bool
 
     /// Имя контейнера в docker.
     ///
@@ -78,7 +80,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         architectures: [String] = ["linux/arm64"],
         origin: Origin = .catalog,
         registry: String? = nil,
-        containerName: String? = nil
+        containerName: String? = nil,
+        interactive: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -93,6 +96,7 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.origin = origin
         self.registry = registry
         self.containerName = containerName
+        self.interactive = interactive
     }
 }
 

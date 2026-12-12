@@ -18,6 +18,8 @@ public struct ServiceDraft: Equatable, Sendable {
     public var memoryMB: Int
     /// Имя контейнера в docker; пусто — приложение придумает само.
     public var containerName: String
+    /// У контейнера есть оболочка — покажем окно терминала.
+    public var interactive: Bool
 
     public init(
         image: String = "",
@@ -27,7 +29,8 @@ public struct ServiceDraft: Equatable, Sendable {
         volumes: [String] = [],
         environment: [String] = [],
         memoryMB: Int = 256,
-        containerName: String = ""
+        containerName: String = "",
+        interactive: Bool = false
     ) {
         self.image = image
         self.title = title
@@ -37,6 +40,7 @@ public struct ServiceDraft: Equatable, Sendable {
         self.environment = environment
         self.memoryMB = memoryMB
         self.containerName = containerName
+        self.interactive = interactive
     }
 }
 
@@ -118,7 +122,8 @@ extension ServiceDraft {
             architectures: ["linux/arm64"],
             origin: .custom,
             registry: registry.isEmpty ? nil : registry,
-            containerName: nameText.isEmpty ? nil : nameText
+            containerName: nameText.isEmpty ? nil : nameText,
+            interactive: interactive
         )
     }
 

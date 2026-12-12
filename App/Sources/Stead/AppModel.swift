@@ -410,6 +410,8 @@ final class AppModel {
         let imagesBefore = images
         let containersBefore = containers
         let tags = Set(image.repoTags)
+        deletingImageIDs.insert(image.id)
+        tags.forEach { deletingImageIDs.insert("tag:\($0)") }
 
         images.removeAll { $0.id == image.id }
         saveCachedImages()
@@ -441,6 +443,9 @@ final class AppModel {
         } catch {
             failed = error
         }
+
+        deletingImageIDs.remove(image.id)
+        tags.forEach { deletingImageIDs.remove("tag:\($0)") }
 
         if let failed {
             note("образ не удалился — \(failed)")
@@ -505,7 +510,12 @@ final class AppModel {
         containers = fetched
         saveCachedContainers()
         if let fetchedImages = try? await host.images() {
-            images = fetchedImages
+            images = fetchedImages.filter { image in
+                !deletingImageIDs.contains(image.id)
+                    && !image.repoTags.contains(where: { tag in
+                        deletingImageIDs.contains("tag:\(tag)")
+                    })
+            }
             knownImages.formUnion(fetchedImages.flatMap { $0.repoTags })
             saveCachedImages()
         } else if let retry = try? await host.images() {
@@ -718,6 +728,9 @@ final class AppModel {
     /// начинался с сетевого запроса, и его таймаут превращался в «образ не
     /// скачался».
     private var knownImages: Set<String> = []
+    /// Образы, которые удаляются прямо сейчас: демон отвечает секундами, и
+    /// без этого списка обновление возвращало карточку («моргнула и вернулась»).
+    private var deletingImageIDs: Set<String> = []
 
     /// Адрес сервиса в loopback, если порт уже опубликован.
     func url(for service: CatalogService) -> URL? {
@@ -796,6 +809,23 @@ final class AppModel {
             self.images.removeAll { $0.id == "downloading-\(reference)" }
             self.downloadTasks[reference] = nil
             await self.refreshEngineState()
+        }
+    }
+
+    /// Выполняет команду в контейнере: `/bin/sh -c <команда>`.
+    func runCommand(containerID: String, command: String) async -> String {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        do {
+            let result = try await host.exec(containerID: containerID, command: ["/bin/sh", "-c", trimmed])
+            var text = result.output
+            if result.exitCode != 0 {
+                text += text.isEmpty ? "" : "\n"
+                text += "[код возврата \(result.exitCode)]"
+            }
+            return text
+        } catch {
+            return "ошибка: \(error)"
         }
     }
 

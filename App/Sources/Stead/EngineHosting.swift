@@ -44,6 +44,9 @@ protocol EngineHosting: Sendable {
     /// Удаляет образ из гостя.
     func removeImage(id: String) async throws
 
+    /// Выполняет команду в контейнере.
+    func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
+
     /// Скачивает образ, если его нет. Отдельным шагом, чтобы интерфейс мог
     /// показать «скачивание», пока реестр отдаёт слои.
     func pullImage(reference: String) async throws
@@ -73,4 +76,7 @@ struct StubEngineHost: EngineHosting {
     func images() async throws -> [ImageSummary] { [] }
     func removeImage(id: String) async throws {}
     func pullImage(reference: String) async throws {}
+    func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
+        ("", 0)
+    }
 }

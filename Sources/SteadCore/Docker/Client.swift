@@ -173,6 +173,40 @@ public struct DockerClient: Sendable {
         )
     }
 
+    /// Выполняет команду в работающем контейнере и возвращает её вывод.
+    ///
+    /// Без TTY: полноценный интерактивный шелл требует hijack-соединения
+    /// (`Upgrade: tcp`), а наш транспорт — обычный HTTP. Одна команда, её
+    /// stdout+stderr и код возврата — этого достаточно, чтобы посмотреть, что
+    /// внутри, и что-то поправить.
+    public func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
+        let created = try await transport.send(
+            DockerRequest(
+                method: "POST",
+                path: "/containers/\(containerID)/exec",
+                body: try JSONEncoder().encode(
+                    ExecCreateRequest(cmd: command, attachStdout: true, attachStderr: true)
+                )
+            )
+        )
+        let execID = try decode(ExecCreated.self, from: created).id
+
+        let started = try await transport.send(
+            DockerRequest(
+                method: "POST",
+                path: "/exec/\(execID)/start",
+                body: try JSONEncoder().encode(ExecStartRequest(detach: false, tty: false))
+            )
+        )
+        let output = Self.demultiplexLogs(started.body)
+
+        let inspected = try await transport.send(
+            DockerRequest(method: "GET", path: "/exec/\(execID)/json")
+        )
+        let exitCode = (try? decode(ExecInspect.self, from: inspected))?.exitCode ?? 0
+        return (output, exitCode)
+    }
+
     /// Удаляет образ. `force` снимает зависимость от контейнеров, созданных из него.
     public func removeImage(id: String, force: Bool = true) async throws {
         try await expectNoContent(

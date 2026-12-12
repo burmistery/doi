@@ -13,6 +13,7 @@ struct ContainersView: View {
     @Environment(AppModel.self) private var model
     @State private var showingAdd = false
     @State private var editing: CatalogService?
+    @State private var opened: AppModel.ServiceCard?
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
     @State private var cloneError: String?
@@ -50,6 +51,7 @@ struct ContainersView: View {
                 }
             },
             onLogs: { logsFor = card },
+            onOpen: { opened = card },
             onEdit: {
                 if let service = card.service { editing = service }
             },
@@ -144,8 +146,8 @@ struct ContainersView: View {
         .sheet(item: $editing) { service in
             ServiceFormView(editing: service)
         }
-        .sheet(item: $logsFor) { card in
-            ContainerLogsSheet(card: card)
+        .sheet(item: $opened) { card in
+            ContainerDetailView(card: card)
         }
         .confirmationDialog(
             "Удалить?",
@@ -199,6 +201,7 @@ struct ServiceCardView: View {
     let onStart: () -> Void
     let onStop: () -> Void
     let onLogs: () -> Void
+    let onOpen: () -> Void
     let onEdit: () -> Void
     let onClone: () -> Void
     let onDelete: () -> Void
@@ -276,9 +279,7 @@ struct ServiceCardView: View {
         .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
-        .onTapGesture {
-            if card.service != nil { onEdit() }
-        }
+        .onTapGesture { onOpen() }
         .contextMenu {
             if card.service != nil {
                 Button {
@@ -324,6 +325,158 @@ struct ServiceCardView: View {
         case .exited: return "остановлен"
         case .removing: return "удаляется"
         case .dead: return "упал"
+        }
+    }
+}
+
+/// Экран контейнера: логи и, если контейнер интерактивный, терминал.
+///
+/// Терминал — не полноценный TTY: транспорт Docker у нас обычный HTTP, а
+/// интерактивный шелл требует hijack-соединения. Поэтому одна команда за раз
+/// через `/bin/sh -c`, с выводом и кодом возврата.
+struct ContainerDetailView: View {
+    let card: AppModel.ServiceCard
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var tab: Tab
+    @State private var output = "загружаю…"
+    @State private var events: [String] = []
+    @State private var dockerLines: [String] = []
+    @State private var command = ""
+    @State private var terminal = ""
+    @State private var running = false
+
+    enum Tab: String, CaseIterable {
+        case logs = "Логи"
+        case terminal = "Терминал"
+    }
+
+    init(card: AppModel.ServiceCard) {
+        self.card = card
+        _tab = State(initialValue: card.service?.interactive == true ? .terminal : .logs)
+    }
+
+    private var supportsTerminal: Bool { card.service?.interactive == true }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if supportsTerminal {
+                    Picker("Раздел", selection: $tab) {
+                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                }
+
+                if tab == .logs || !supportsTerminal {
+                    logsList
+                } else {
+                    terminalView
+                }
+            }
+            .navigationTitle(card.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        reload()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Обновить")
+                }
+            }
+            .task { reload() }
+        }
+    }
+
+    private var logsList: some View {
+        List {
+            Section("События") {
+                if events.isEmpty {
+                    Text("пока ничего не происходило").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(events.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2.monospaced()).textSelection(.enabled)
+                    }
+                }
+            }
+            Section("Запросы к Docker") {
+                if dockerLines.isEmpty {
+                    Text("нет подходящих записей").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(dockerLines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2.monospaced()).textSelection(.enabled)
+                    }
+                }
+            }
+            Section("Вывод контейнера") {
+                Text(output).font(.caption2.monospaced()).textSelection(.enabled)
+            }
+        }
+    }
+
+    private var terminalView: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                Text(terminal.isEmpty ? "команды выполняются в контейнере: /bin/sh -c <команда>" : terminal)
+                    .font(.caption2.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            Divider()
+            HStack(spacing: 8) {
+                TextField("ls /", text: $command)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+                    .onSubmit { send() }
+                Button {
+                    send()
+                } label: {
+                    if running {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill").font(.title2)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(running || command.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityLabel("Выполнить")
+            }
+            .padding(12)
+        }
+    }
+
+    private func send() {
+        let line = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty, let id = card.containerID else { return }
+        command = ""
+        running = true
+        let prompt = "$ \(line)\n"
+        Task {
+            let result = await model.runCommand(containerID: id, command: line)
+            terminal += prompt + result + "\n"
+            running = false
+        }
+    }
+
+    private func reload() {
+        events = card.service.flatMap { model.activity[$0.id] } ?? []
+        dockerLines = model.dockerActivity(for: card.containerID, name: card.name)
+        Task {
+            guard let id = card.containerID else {
+                output = "контейнера нет — сервис не запущен"
+                return
+            }
+            output = await model.loadLogs(containerID: id)
         }
     }
 }

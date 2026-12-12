@@ -278,6 +278,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return try await client.listImages()
     }
 
+    /// Выполняет команду в контейнере (без TTY).
+    func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
+        let client = try await connectedClient()
+        return try await retrying { try await client.exec(containerID: containerID, command: command) }
+    }
+
     /// Скачивает образ в гостя.
     func pullImage(reference: String) async throws {
         let client = try await connectedClient()
