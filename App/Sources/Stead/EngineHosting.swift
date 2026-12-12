@@ -42,6 +42,10 @@ protocol EngineHosting: Sendable {
 
     /// Удаляет образ из гостя.
     func removeImage(id: String) async throws
+
+    /// Скачивает образ, если его нет. Отдельным шагом, чтобы интерфейс мог
+    /// показать «скачивание», пока реестр отдаёт слои.
+    func pullImage(reference: String) async throws
 }
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
@@ -66,4 +70,5 @@ struct StubEngineHost: EngineHosting {
     func logs(containerID: String, tail: Int) async throws -> String { "" }
     func images() async throws -> [ImageSummary] { [] }
     func removeImage(id: String) async throws {}
+    func pullImage(reference: String) async throws {}
 }

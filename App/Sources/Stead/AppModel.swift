@@ -49,6 +49,7 @@ final class AppModel {
         self.customServices = CustomServiceStore.load()
         loadCachedImages()
         loadCachedContainers()
+        loadPorts()
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -243,7 +244,19 @@ final class AppModel {
     /// Что сейчас запущено из каталога.
     private(set) var running: [RunningService] = []
     /// id сервиса, который стартует прямо сейчас (кнопка показывает спиннер).
-    var busyServiceID: String?
+    private(set) var busyServiceIDs: Set<String> = []
+
+    func isBusy(serviceID: String) -> Bool { busyServiceIDs.contains(serviceID) }
+    /// Что именно происходит с сервисом: «скачивание образа…», «создаю контейнер…».
+    private(set) var servicePhases: [String: String] = [:]
+    /// Порт на телефоне по id сервиса. Хранится на диске: список контейнеров
+    /// приходит асинхронно, и привязывать адрес к нему — терять ссылку при
+    /// каждом обновлении.
+    private(set) var servicePorts: [String: Int] = [:]
+
+    func phase(for serviceID: String) -> String? {
+        servicePhases[serviceID]
+    }
     /// id сервисов, которые останавливаются прямо сейчас.
     var stoppingServiceIDs: Set<String> = []
     /// Контейнеры, которые уже убираются как «без сервиса»: не трогаем повторно.
@@ -289,8 +302,8 @@ final class AppModel {
                     service: service,
                     containerID: container?.id,
                     state: container?.state,
-                    url: runningService(for: service)?.url,
-                    hostPort: runningService(for: service)?.hostPort,
+                    url: runningService(for: service)?.url ?? self.url(for: service),
+                    hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
                     name: container?.displayName ?? service.resolvedName,
                     engineReady: engineState == .ready
                 )
@@ -470,15 +483,26 @@ final class AppModel {
     /// QEMU — на телефоне (`hostfwd`). Пока не сделан второй, `http://127.0.0.1`
     /// отвечает отказом, поэтому адрес появляется только после публикации.
     func startService(_ service: CatalogService) async {
-        guard busyServiceID == nil else { return }
+        // Запусков может быть несколько сразу: каждый контейнер — своя
+        // последовательность запросов к демону, и ждать чужой pull бессмысленно.
+        guard !busyServiceIDs.contains(service.id) else { return }
         serviceError = nil
-        busyServiceID = service.id
-        defer { busyServiceID = nil }
+        busyServiceIDs.insert(service.id)
+        defer { busyServiceIDs.remove(service.id) }
 
         do {
             let ports = try service.ports.map { try PortMapping.parse($0) }
             let name = service.resolvedName
             let reference = service.imageReference
+
+            if !(await hasImage(reference)) {
+                // Скачивание тянется минутами под эмуляцией: без отдельной фазы
+                // карточка выглядела «ничего не происходит».
+                servicePhases[service.id] = "скачивание образа…"
+                note("сервис \(service.title): скачиваю \(reference)")
+                try await host.pullImage(reference: reference)
+            }
+            servicePhases[service.id] = "создаю контейнер…"
             note("сервис \(service.title): создаю контейнер \(reference)")
             let containerID = try await host.startService(
                 image: reference,
@@ -499,6 +523,7 @@ final class AppModel {
                 try await host.publish(localPort: mapping.hostPort, guestPort: mapping.hostPort)
                 hostPort = mapping.hostPort
                 url = URL(string: "http://127.0.0.1:\(mapping.hostPort)")
+                storePort(mapping.hostPort, for: service.id)
                 note("сервис \(service.title): порт \(mapping.hostPort) → гость :\(mapping.hostPort)")
             }
 
@@ -516,6 +541,36 @@ final class AppModel {
         } catch {
             serviceError = "\(service.title): \(error)"
             note("сервис \(service.title): ошибка — \(error)")
+        }
+        servicePhases[service.id] = nil
+    }
+
+    /// Адрес сервиса в loopback, если порт уже опубликован.
+    func url(for service: CatalogService) -> URL? {
+        guard let port = servicePorts[service.id] else { return nil }
+        return URL(string: "http://127.0.0.1:\(port)")
+    }
+
+    private func storePort(_ port: Int, for serviceID: String) {
+        servicePorts[serviceID] = port
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("ports.json"),
+              let data = try? JSONEncoder().encode(servicePorts) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func loadPorts() {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("ports.json"),
+              let data = try? Data(contentsOf: url),
+              let stored = try? JSONDecoder().decode([String: Int].self, from: data) else { return }
+        servicePorts = stored
+    }
+
+    /// Есть ли образ в госте уже сейчас.
+    private func hasImage(_ reference: String) async -> Bool {
+        guard let list = try? await host.images() else { return true }
+        return list.contains { image in
+            image.repoTags.contains(reference)
+                || image.repoTags.contains("\(reference):latest")
         }
     }
 
@@ -593,6 +648,7 @@ final class AppModel {
             running.removeAll { $0.id == id }
         }
         customServices.removeAll { $0.id == id }
+        servicePorts[id] = nil
         _ = CustomServiceStore.save(customServices)
         note("сервис \(service.title): удалён из списка")
     }

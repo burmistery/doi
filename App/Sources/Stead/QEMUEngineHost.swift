@@ -283,6 +283,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return try await client.listImages()
     }
 
+    /// Скачивает образ в гостя.
+    func pullImage(reference: String) async throws {
+        let client = try await connectedClient()
+        try await client.pullImage(reference: reference)
+    }
+
     /// Удаляет образ из гостя.
     func removeImage(id: String) async throws {
         let client = try await connectedClient()

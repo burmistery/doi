@@ -41,7 +41,8 @@ struct ContainersView: View {
                     ForEach(model.cards) { card in
                         ServiceCardView(
                             card: card,
-                            busy: model.busyServiceID == card.id || model.isStopping(serviceID: card.id),
+                            busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
+                            phase: model.phase(for: card.id) ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
                             onStart: { Task { if let service = card.service { await model.startService(service) } } },
                             onStop: {
                                 Task {
@@ -109,6 +110,7 @@ struct ContainersView: View {
 struct ServiceCardView: View {
     let card: AppModel.ServiceCard
     let busy: Bool
+    let phase: String?
     let onStart: () -> Void
     let onStop: () -> Void
     let onLogs: () -> Void
@@ -198,11 +200,13 @@ struct ServiceCardView: View {
     }
 
     private var statusColor: Color {
+        if phase != nil { return .orange }
         if !card.engineReady { return .orange }
         return card.isRunning ? .green : Color.secondary.opacity(0.35)
     }
 
     private var statusText: String {
+        if let phase { return phase }
         if !card.engineReady { return "среда загружается…" }
         guard let state = card.state else { return "не запущен" }
         switch state {
@@ -494,12 +498,12 @@ struct ServiceDetailView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Text("Запустить")
-                            if model.busyServiceID == service.id {
+                            if model.isBusy(serviceID: service.id) {
                                 ProgressView()
                             }
                         }
                     }
-                    .disabled(model.busyServiceID != nil || model.isStopping(serviceID: service.id) || model.engineState != .ready)
+                    .disabled(model.isBusy(serviceID: service.id) || model.isStopping(serviceID: service.id) || model.engineState != .ready)
                 }
 
                 if let error = model.serviceError {
