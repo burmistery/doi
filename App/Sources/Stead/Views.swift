@@ -14,6 +14,9 @@ struct ContainersView: View {
     @State private var showingAdd = false
     @State private var editing: CatalogService?
     @State private var opened: AppModel.ServiceCard?
+    /// Сервис, открытый во встроенном браузере: среда при этом не теряет
+    /// страницу и продолжает работать.
+    @State private var browsing: BrowserTarget?
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
@@ -24,7 +27,11 @@ struct ContainersView: View {
     @State private var cloneError: String?
     @State private var searchText = ""
     @State private var filter: CardFilter = .all
-    @State private var sort: CardSort = .running
+    @State private var showingGroupPicker = false
+    @State private var renamingGroup: ServiceGroup?
+    @State private var renameText = ""
+    @State private var deletingGroup: ServiceGroup?
+    @State private var groupError: String?
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
@@ -36,12 +43,9 @@ struct ContainersView: View {
         case stopped = "Остановлены"
     }
 
-    enum CardSort: String, CaseIterable {
-        case name = "По имени"
-        case running = "Сначала запущенные"
-    }
-
-    /// Что показываем: поиск по имени и образу, фильтр по состоянию, сортировка.
+    /// Что показываем: поиск по имени и образу плюс фильтр по состоянию.
+    /// Порядок фиксирован: работающие сверху, внутри — по имени. Меню
+    /// сортировки у контейнеров нет: у карточки важнее состояние, чем алфавит.
     private var visibleCards: [AppModel.ServiceCard] {
         let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         var cards = model.cards
@@ -57,23 +61,38 @@ struct ContainersView: View {
         case .running: cards = cards.filter { $0.isRunning }
         case .stopped: cards = cards.filter { !$0.isRunning }
         }
-        switch sort {
-        case .name:
-            return cards.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        case .running:
-            return cards.sorted { lhs, rhs in
-                if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
-                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-            }
+        return cards.sorted { lhs, rhs in
+            if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
 
-    private var runningCards: [AppModel.ServiceCard] {
-        visibleCards.filter { $0.isRunning }
+    /// Карточки, не входящие ни в одну группу: они и образуют общий список.
+    private var ungroupedCards: [AppModel.ServiceCard] {
+        visibleCards.filter { $0.groupID == nil }
     }
 
-    private var stoppedCards: [AppModel.ServiceCard] {
-        visibleCards.filter { !$0.isRunning }
+    /// Участники группы в порядке добавления, прошедшие поиск и фильтр.
+    private func groupCards(_ group: ServiceGroup) -> [AppModel.ServiceCard] {
+        let byID = Dictionary(visibleCards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return group.memberIDs.compactMap { byID[$0] }
+    }
+
+    /// Группа показывается, только если после поиска и фильтра у неё есть хоть
+    /// один участник: пустое облачко в списке — шум.
+    private var visibleGroups: [ServiceGroup] {
+        model.groups.filter { !groupCards($0).isEmpty }
+    }
+
+    /// Отмеченные карточки: и сервисы, и контейнеры без сервиса.
+    private var selectedCards: [AppModel.ServiceCard] {
+        model.cards.filter { selected.contains($0.id) }
+    }
+
+    /// Отмеченные сервисы: в группу попадают только они — у контейнера без
+    /// сервиса нет стабильного id, и участник исчезал бы при пересоздании.
+    private var selectedServices: [CatalogService] {
+        selectedCards.compactMap { $0.service }
     }
 
     private func deleteCards(_ cards: [AppModel.ServiceCard]) async {
@@ -109,6 +128,7 @@ struct ContainersView: View {
             },
             onLogs: { logsFor = card },
             onOpen: { opened = card },
+            onOpenBrowser: { browsing = model.browserTarget(for: card) },
             onEdit: {
                 if let service = card.service { editing = service }
             },
@@ -147,35 +167,31 @@ struct ContainersView: View {
                 .padding(.horizontal, 32)
             } else {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Работающие — в отдельной выделенной зоне сверху: они
-                    // переезжают сюда при старте и возвращаются вниз, когда
-                    // контейнер остановился.
-                    if !runningCards.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Работают", systemImage: "bolt.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.green)
-                                .padding(.horizontal, 4)
-                            LazyVGrid(columns: columns, spacing: 12) {
-                                ForEach(runningCards) { card in
-                                    cardView(card)
-                                }
-                            }
-                        }
-                        .padding(10)
-                        .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                    // Группы — облачка над общим списком: у набора своя рамка,
+                    // поэтому состояние участников видно и без заголовков зон.
+                    ForEach(visibleGroups) { group in
+                        GroupBlockView(
+                            group: group,
+                            cards: groupCards(group),
+                            engineReady: model.engineState == .ready,
+                            onStart: { model.startGroup(group) },
+                            onRename: {
+                                renameText = group.name
+                                renamingGroup = group
+                            },
+                            onColor: { model.setColor($0, forGroup: group.id) },
+                            onDelete: { deletingGroup = group },
+                            card: { cardView($0) }
+                        )
                     }
 
-                    if !stoppedCards.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Остановленные")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-                            LazyVGrid(columns: columns, spacing: 12) {
-                                ForEach(stoppedCards) { card in
-                                    cardView(card)
-                                }
+                    // Общий список: работающие карточки стоят первыми и
+                    // переезжают сами — заголовков «Работают»/«Остановленные»
+                    // больше нет.
+                    if !ungroupedCards.isEmpty {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(ungroupedCards) { card in
+                                cardView(card)
                             }
                         }
                     }
@@ -216,15 +232,11 @@ struct ContainersView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        let cards = model.cards.filter { selected.contains($0.id) }
-                        selected.removeAll()
-                        selecting = false
-                        Task { await deleteCards(cards) }
+                        showingOrphanCleanup = true
                     } label: {
-                        Image(systemName: "trash")
+                        Image(systemName: "line.3.horizontal.decrease.circle")
                     }
-                    .disabled(selected.isEmpty)
-                    .accessibilityLabel("Удалить выбранные")
+                    .accessibilityLabel("Убрать контейнеры без сервиса")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Готово") {
@@ -233,36 +245,124 @@ struct ContainersView: View {
                     }
                 }
             } else {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        Task { await model.refreshEngineState() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            Task { await model.refreshEngineState() }
+                        } label: {
+                            Label("Обновить", systemImage: "arrow.clockwise")
+                        }
+                        Button {
+                            selecting = true
+                        } label: {
+                            Label("Выбрать несколько", systemImage: "checkmark.circle")
+                        }
+                        Divider()
+                        Picker("Показывать", selection: $filter) {
+                            ForEach(CardFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
                     } label: {
-                        Label("Обновить", systemImage: "arrow.clockwise")
+                        Image(systemName: "ellipsis.circle")
                     }
-                    Button {
-                        selecting = true
-                    } label: {
-                        Label("Выбрать несколько", systemImage: "checkmark.circle")
-                    }
-                    Divider()
-                    Picker("Показывать", selection: $filter) {
-                        ForEach(CardFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    Picker("Сортировка", selection: $sort) {
-                        ForEach(CardSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    Button(role: .destructive) {
-                        showingOrphanCleanup = true
-                    } label: {
-                        Label("Убрать контейнеры без сервиса", systemImage: "line.3.horizontal.decrease.circle")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("Настройки контейнеров")
                 }
-                .accessibilityLabel("Настройки контейнеров")
             }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                HStack(spacing: 8) {
+                    Button {
+                        model.startBatch(selectedServices)
+                    } label: {
+                        Label("Запустить выбранное", systemImage: "play.fill")
+                    }
+                    .disabled(selected.isEmpty)
+                    .accessibilityLabel("Запустить выбранное")
+
+                    Button {
+                        showingGroupPicker = true
+                    } label: {
+                        Label("В группу", systemImage: "rectangle.3.group")
+                    }
+                    .disabled(selected.isEmpty)
+                    .accessibilityLabel("Добавить выбранные в группу")
+
+                    Button(role: .destructive) {
+                        let cards = selectedCards
+                        selected.removeAll()
+                        selecting = false
+                        Task { await deleteCards(cards) }
+                    } label: {
+                        Label("Удалить", systemImage: "trash")
+                    }
+                    .disabled(selected.isEmpty)
+                    .accessibilityLabel("Удалить выбранные")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
             }
+        }
+        .sheet(isPresented: $showingGroupPicker) {
+            GroupPickerView(
+                serviceIDs: selectedServices.map { $0.id },
+                skippedCount: selectedCards.count - selectedServices.count
+            ) {
+                selected.removeAll()
+                selecting = false
+            }
+        }
+        .alert(
+            "Переименовать группу",
+            isPresented: Binding(
+                get: { renamingGroup != nil },
+                set: { if !$0 { renamingGroup = nil } }
+            ),
+            presenting: renamingGroup
+        ) { group in
+            TextField("Название", text: $renameText)
+            Button("Сохранить") {
+                do {
+                    try model.renameGroup(group.id, to: renameText)
+                } catch {
+                    groupError = "\(error)"
+                }
+                renamingGroup = nil
+            }
+            Button("Отмена", role: .cancel) { renamingGroup = nil }
+        } message: { group in
+            Text("Новое имя для группы «\(group.name)»")
+        }
+        .alert(
+            "Не удалось изменить группу",
+            isPresented: Binding(
+                get: { groupError != nil },
+                set: { if !$0 { groupError = nil } }
+            )
+        ) {
+            Button("Понятно", role: .cancel) { groupError = nil }
+        } message: {
+            Text(groupError ?? "")
+        }
+        .confirmationDialog(
+            "Удалить группу?",
+            isPresented: Binding(
+                get: { deletingGroup != nil },
+                set: { if !$0 { deletingGroup = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: deletingGroup
+        ) { group in
+            Button("Удалить группу", role: .destructive) {
+                model.deleteGroup(group.id)
+                deletingGroup = nil
+            }
+            Button("Отмена", role: .cancel) { deletingGroup = nil }
+        } message: { group in
+            Text("Контейнеры группы «\(group.name)» продолжат работать и вернутся в общий список.")
         }
         .confirmationDialog(
             "Удалить контейнер?",
@@ -302,6 +402,9 @@ struct ContainersView: View {
         }
         .sheet(item: $opened) { card in
             ContainerDetailView(card: card)
+        }
+        .fullScreenCover(item: $browsing) { target in
+            BrowserView(target: target)
         }
         .confirmationDialog(
             "Удалить?",
@@ -368,6 +471,9 @@ struct ServiceCardView: View {
     let onStop: () -> Void
     let onLogs: () -> Void
     let onOpen: () -> Void
+    /// Открыть сервис во встроенном браузере: приложение остаётся на переднем
+    /// плане, поэтому среда продолжает работать.
+    let onOpenBrowser: () -> Void
     let onEdit: () -> Void
     let onClone: () -> Void
     let onResetData: () -> Void
@@ -451,12 +557,17 @@ struct ServiceCardView: View {
 
                 Spacer(minLength: 0)
 
-                if card.isServing, let url = card.url {
-                    Link(destination: url) {
-                        Image(systemName: "safari")
+                // Открытие идёт внутри приложения: системный браузер свернул бы
+                // Stead, а вместе с ним остановился бы и сервис.
+                if card.isServing {
+                    Button {
+                        onOpenBrowser()
+                    } label: {
+                        Image(systemName: "globe")
                             .font(.footnote)
                     }
-                    .accessibilityLabel("Открыть \(url.absoluteString)")
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Открыть сервис в приложении")
                 }
             }
         }
@@ -464,6 +575,10 @@ struct ServiceCardView: View {
         .frame(maxWidth: .infinity, minHeight: Self.cardHeight, alignment: .topLeading)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(stateFrameColor, lineWidth: 2)
+        )
         .overlay(alignment: .topTrailing) {
             if let tick = selectionTick {
                 Image(systemName: tick ? "checkmark.circle.fill" : "circle")
@@ -489,6 +604,14 @@ struct ServiceCardView: View {
                     Label("Клонировать", systemImage: "doc.on.doc")
                 }
                 if card.isServing, let url = card.url {
+                    Button {
+                        onOpenBrowser()
+                    } label: {
+                        Label("Открыть в приложении", systemImage: "globe")
+                    }
+                    Link(destination: url) {
+                        Label("Открыть в Safari", systemImage: "safari")
+                    }
                     ShareLink(item: url) {
                         Label("Поделиться", systemImage: "square.and.arrow.up")
                     }
@@ -508,10 +631,18 @@ struct ServiceCardView: View {
         return card.isRunning ? .green : Color.secondary.opacity(0.35)
     }
 
+    /// Рамка состояния: зелёная у работающего, оранжевая, пока идёт запуск или
+    /// остановка. Остановленный — без рамки: точку и текст уже видно.
+    private var stateFrameColor: Color {
+        if phase != nil || busy || card.stopping { return .orange }
+        return card.isRunning ? .green : .clear
+    }
+
     private var statusText: String {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.stopping { return "останавливаю… ещё раз — добить" }
         if let phase { return phase }
+        if card.suspended { return "среда на паузе" }
         if !card.engineReady { return "среда загружается…" }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
@@ -773,12 +904,14 @@ struct ImagesView: View {
     @State private var pendingDelete: ImageSummary?
     @State private var showingDownload = false
     @State private var referenceToDownload = ""
+    @State private var showingCreateContainer = false
+    @State private var createContainerImage = ""
     @State private var showingUnusedCleanup = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var searchText = ""
     @State private var filter: ImageFilter = .all
-    @State private var sort: ImageSort = .name
+    @State private var sortKey = ImageSort.name
 
     enum ImageFilter: String, CaseIterable {
         case all = "Все"
@@ -786,9 +919,27 @@ struct ImagesView: View {
         case unused = "Не используются"
     }
 
-    enum ImageSort: String, CaseIterable {
-        case name = "По имени"
-        case size = "По размеру"
+    /// Ключ сортировки образов: подпись и сравнение.
+    ///
+    /// Таблица, а не `switch` по всему экрану: новый ключ (дата скачивания,
+    /// использование, размер в слоях) — одна запись здесь, остальной экран не
+    /// трогается.
+    struct ImageSort: Identifiable, Hashable {
+        let id: String
+        let title: String
+        let compare: @Sendable (ImageSummary, ImageSummary) -> Bool
+
+        static let name = ImageSort(id: "name", title: "По имени") { lhs, rhs in
+            (lhs.repoTags.first ?? "").localizedCaseInsensitiveCompare(rhs.repoTags.first ?? "") == .orderedAscending
+        }
+        static let size = ImageSort(id: "size", title: "По размеру") { lhs, rhs in
+            lhs.sizeBytes > rhs.sizeBytes
+        }
+
+        static let all: [ImageSort] = [.name, .size]
+
+        static func == (lhs: ImageSort, rhs: ImageSort) -> Bool { lhs.id == rhs.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
     private var visibleImages: [ImageSummary] {
@@ -814,12 +965,7 @@ struct ImagesView: View {
                 Set(image.repoTags).isDisjoint(with: wanted) && Set(image.repoTags).isDisjoint(with: inUse)
             }
         }
-        switch sort {
-        case .name:
-            return items.sorted { ($0.repoTags.first ?? "").localizedCaseInsensitiveCompare($1.repoTags.first ?? "") == .orderedAscending }
-        case .size:
-            return items.sorted { $0.sizeBytes > $1.sizeBytes }
-        }
+        return items.sorted(by: sortKey.compare)
     }
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
@@ -880,26 +1026,7 @@ struct ImagesView: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
                     ForEach(model.missingImages) { missing in
-                        HStack(spacing: 10) {
-                            Image(systemName: "arrow.down.circle")
-                                .foregroundStyle(.tint)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(shortReference(missing.reference))
-                                    .font(.caption.monospaced())
-                                    .lineLimit(1)
-                                Text(missing.serviceTitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                            Button("Скачать") {
-                                model.downloadImage(image: missing.reference)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                        .padding(10)
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                        missingImageRow(missing)
                     }
                 }
                 .padding([.horizontal, .top], 12)
@@ -961,6 +1088,14 @@ struct ImagesView: View {
                     .accessibilityLabel("Удалить выбранные")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingUnusedCleanup = true
+                    } label: {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                    }
+                    .accessibilityLabel("Убрать неиспользуемые")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Готово") {
                         selecting = false
                         selected.removeAll()
@@ -983,13 +1118,10 @@ struct ImagesView: View {
                         Picker("Показывать", selection: $filter) {
                             ForEach(ImageFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
-                        Picker("Сортировка", selection: $sort) {
-                            ForEach(ImageSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        Button(role: .destructive) {
-                            showingUnusedCleanup = true
-                        } label: {
-                            Label("Убрать неиспользуемые", systemImage: "line.3.horizontal.decrease.circle")
+                        Picker("Сортировка", selection: $sortKey) {
+                            ForEach(ImageSort.all) { key in
+                                Text(key.title).tag(key)
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -1012,6 +1144,9 @@ struct ImagesView: View {
         }
         .sheet(isPresented: $showingDownload) {
             DownloadImageView()
+        }
+        .sheet(isPresented: $showingCreateContainer) {
+            ServiceFormView(initialImage: createContainerImage)
         }
         .task {
             // Размеры приходят из демона с задержкой: опрос обновляет их сам.
@@ -1099,6 +1234,14 @@ struct ImagesView: View {
         }
         .contextMenu {
             if !selecting {
+                // «Создать контейнер» из образа: имя уже известно, набирать его
+                // руками незачем.
+                Button {
+                    createContainerImage = image.repoTags.first.map(shortReference) ?? image.id
+                    showingCreateContainer = true
+                } label: {
+                    Label("Создать контейнер", systemImage: "shippingbox")
+                }
                 Button(role: .destructive) {
                     pendingDelete = image
                 } label: {
@@ -1112,6 +1255,32 @@ struct ImagesView: View {
         tag
             .replacingOccurrences(of: "docker.io/library/", with: "")
             .replacingOccurrences(of: "docker.io/", with: "")
+    }
+
+    /// Строка «Нужно скачать»: вынесена из `body`, иначе проверка типов на
+    /// большом теле экрана упирается в таймаут компилятора.
+    @ViewBuilder
+    private func missingImageRow(_ missing: AppModel.MissingImage) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle")
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(shortReference(missing.reference))
+                    .font(.caption.monospaced())
+                    .lineLimit(1)
+                Text(missing.serviceTitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button("Скачать") {
+                model.downloadImage(image: missing.reference)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -1167,11 +1336,13 @@ struct VolumesView: View {
     @Environment(AppModel.self) private var model
     @State private var searchText = ""
     @State private var filter: VolumeFilter = .all
-    @State private var sort: VolumeSort = .name
     @State private var showingCreate = false
     @State private var newName = ""
     @State private var pendingDelete: VolumeSummary?
+    @State private var pendingReset: VolumeSummary?
     @State private var showingUnusedCleanup = false
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
 
     enum VolumeFilter: String, CaseIterable {
         case all = "Все"
@@ -1179,21 +1350,24 @@ struct VolumesView: View {
         case unused = "Не используются"
     }
 
-    enum VolumeSort: String, CaseIterable {
-        case name = "По имени"
-        case created = "Сначала новые"
-    }
+    /// Сетка подстраивается под ширину — та же, что у контейнеров и образов.
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)]
 
-    private var usedNames: Set<String> {
-        var used = Set<String>()
+    /// Сколько сервисов ссылается на каждый том. Считаем один раз на отрисовку:
+    /// тома и сервисы меняются только при обновлении состояния.
+    private var usage: [String: Int] {
+        var counts: [String: Int] = [:]
         for service in model.allServices {
             for raw in service.volumes {
-                let name = raw.split(separator: ":").first.map(String.init) ?? raw
-                if !name.isEmpty { used.insert(name) }
+                let name = raw.split(separator: ":", maxSplits: 1).first.map(String.init) ?? raw
+                guard !name.isEmpty else { continue }
+                counts[name, default: 0] += 1
             }
         }
-        return used
+        return counts
     }
+
+    private var usedNames: Set<String> { Set(usage.keys) }
 
     private var visibleVolumes: [VolumeSummary] {
         let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
@@ -1206,70 +1380,114 @@ struct VolumesView: View {
         case .used: items = items.filter { usedNames.contains($0.name) }
         case .unused: items = items.filter { !usedNames.contains($0.name) }
         }
-        switch sort {
-        case .name:
-            return items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        case .created:
-            return items.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
-        }
+        // Тома идут по имени: единственный ключ, по которому их ищут, — имя,
+        // и отдельное меню сортировки было лишним нажатием.
+        return items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     var body: some View {
-        List {
+        ScrollView {
             if model.volumes.isEmpty {
-                Section {
-                    Text("Томов нет. Создай том и укажи его в настройках контейнера как `имя:/путь` — данные останутся, даже если контейнер пересоздать.")
+                VStack(spacing: 8) {
+                    Image(systemName: "externaldrive")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("Томов нет. Нажми «+» и создай том — данные в нём останутся, даже если контейнер пересоздать.")
                         .font(.footnote)
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                 }
-            }
-            ForEach(visibleVolumes) { volume in
-                Text(volume.name)
-                    .font(.callout.monospaced())
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
-                        pendingDelete = volume
-                    } label: {
-                        Label("Удалить", systemImage: "trash")
+                .frame(maxWidth: .infinity)
+                .padding(.top, 60)
+                .padding(.horizontal, 32)
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(visibleVolumes) { volume in
+                        volumeCard(volume)
                     }
                 }
+                .padding(12)
             }
         }
         .navigationTitle("Тома")
         .searchable(text: $searchText, prompt: "Имя тома")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    newName = ""
-                    showingCreate = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel("Создать том")
+        .refreshable { await model.refreshEngineState() }
+        .task {
+            while !Task.isCancelled {
+                await model.refreshEngineState()
+                try? await Task.sleep(for: .seconds(15))
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+        }
+        .toolbar {
+            if !selecting {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task { await model.refreshEngineState() }
+                        newName = ""
+                        showingCreate = true
                     } label: {
-                        Label("Обновить", systemImage: "arrow.clockwise")
+                        Image(systemName: "plus")
                     }
-                    Button(role: .destructive) {
+                    .accessibilityLabel("Создать том")
+                }
+            }
+            if selecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(selected.count == model.volumes.count ? "Снять все" : "Выбрать все") {
+                        if selected.count == model.volumes.count {
+                            selected.removeAll()
+                        } else {
+                            selected = Set(model.volumes.map { $0.id })
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        let names = model.volumes.filter { selected.contains($0.id) }.map { $0.name }
+                        selected.removeAll()
+                        selecting = false
+                        Task { await model.deleteVolumes(names: names) }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .disabled(selected.isEmpty)
+                    .accessibilityLabel("Удалить выбранные")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
                         showingUnusedCleanup = true
                     } label: {
-                        Label("Убрать неиспользуемые тома", systemImage: "trash")
+                        Image(systemName: "line.3.horizontal.decrease.circle")
                     }
-                    Divider()
-                    Picker("Показывать", selection: $filter) {
-                        ForEach(VolumeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    Picker("Сортировка", selection: $sort) {
-                        ForEach(VolumeSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("Убрать неиспользуемые")
                 }
-                .accessibilityLabel("Настройки томов")
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Готово") {
+                        selecting = false
+                        selected.removeAll()
+                    }
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            Task { await model.refreshEngineState() }
+                        } label: {
+                            Label("Обновить", systemImage: "arrow.clockwise")
+                        }
+                        Button {
+                            selecting = true
+                        } label: {
+                            Label("Выбрать несколько", systemImage: "checkmark.circle")
+                        }
+                        Divider()
+                        Picker("Показывать", selection: $filter) {
+                            ForEach(VolumeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Настройки томов")
+                }
             }
         }
         .confirmationDialog(
@@ -1283,13 +1501,6 @@ struct VolumesView: View {
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Будут удалены тома, которые не указаны ни в одном сервисе. Данные в них пропадут.")
-        }
-        .refreshable { await model.refreshEngineState() }
-        .task {
-            while !Task.isCancelled {
-                await model.refreshEngineState()
-                try? await Task.sleep(for: .seconds(15))
-            }
         }
         .sheet(isPresented: $showingCreate) {
             NavigationStack {
@@ -1336,6 +1547,81 @@ struct VolumesView: View {
         } message: { volume in
             Text("Данные в томе \(volume.name) будут удалены навсегда.")
         }
+        .confirmationDialog(
+            "Сбросить данные?",
+            isPresented: Binding(
+                get: { pendingReset != nil },
+                set: { if !$0 { pendingReset = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingReset
+        ) { volume in
+            Button("Сбросить", role: .destructive) {
+                let name = volume.name
+                pendingReset = nil
+                Task { await model.resetVolume(name: name) }
+            }
+            Button("Отмена", role: .cancel) { pendingReset = nil }
+        } message: { volume in
+            Text("Том \(volume.name) будет удалён и создан пустым. Данные внутри пропадут.")
+        }
+    }
+
+    private func toggleSelection(_ volume: VolumeSummary) {
+        if selected.contains(volume.id) {
+            selected.remove(volume.id)
+        } else {
+            selected.insert(volume.id)
+        }
+    }
+
+    /// «не используется» или «используется в 2 сервисах» — тома занимают место,
+    /// и видно, чем именно: так понятно, что попадёт под чистку.
+    private func usageLabel(_ volume: VolumeSummary) -> String {
+        let count = usage[volume.name] ?? 0
+        guard count > 0 else { return "не используется" }
+        return "используется в \(count) сервисах"
+    }
+
+    private func volumeCard(_ volume: VolumeSummary) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(volume.name)
+                .font(.caption.monospaced())
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Text(usageLabel(volume))
+                .font(.caption2)
+                .foregroundStyle(usedNames.contains(volume.name) ? .secondary : .tertiary)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: ServiceCardView.cardHeight, alignment: .topLeading)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(alignment: .topTrailing) {
+            if selecting {
+                Image(systemName: selected.contains(volume.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.footnote)
+                    .foregroundStyle(selected.contains(volume.id) ? Color.accentColor : Color.secondary)
+                    .padding(6)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture {
+            if selecting { toggleSelection(volume) }
+        }
+        .contextMenu {
+            if !selecting {
+                Button {
+                    pendingReset = volume
+                } label: {
+                    Label("Сбросить данные", systemImage: "arrow.counterclockwise")
+                }
+                Button(role: .destructive) {
+                    pendingDelete = volume
+                } label: {
+                    Label("Удалить", systemImage: "trash")
+                }
+            }
+        }
     }
 }
 
@@ -1343,6 +1629,7 @@ struct VolumesView: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var address = LocalNetwork.address()
+    @State private var notifyOnPause = PauseNotifier.isEnabled
 
     var body: some View {
         List {
@@ -1372,6 +1659,21 @@ struct SettingsView: View {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
+            }
+
+            Section("Фон") {
+                // Прямо говорим, что среда не переживает сворачивание: обещать
+                // фоновую работу нельзя, iOS приостановит приложение.
+                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе со средой, поэтому открывай сервисы в самом Stead, а не в Safari.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Toggle("Уведомлять о приостановке", isOn: $notifyOnPause)
+                    .onChange(of: notifyOnPause) { _, value in
+                        Task {
+                            await model.setNotifyOnPause(value)
+                            notifyOnPause = model.notifyOnPause
+                        }
+                    }
             }
 
             Section("Диагностика") {
@@ -1451,10 +1753,11 @@ struct DiagnosticsView: View {
 struct ServiceDetailView: View {
     let service: CatalogService
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var showingDelete = false
     @State private var showingEdit = false
+    @State private var browsing: BrowserTarget?
+    @State private var confirmingSafari = false
 
     var body: some View {
         List {
@@ -1467,11 +1770,20 @@ struct ServiceDetailView: View {
             Section("Запуск") {
                 if let running = model.runningService(for: service) {
                     LabeledContent("Контейнер", value: running.shortContainerID)
+                    // Открываем внутри приложения: Safari свернул бы Stead и
+                    // остановил бы среду вместе с сервисом.
+                    if let target = model.browserTarget(for: service) {
+                        Button {
+                            browsing = target
+                        } label: {
+                            Label("Открыть в приложении", systemImage: "globe")
+                        }
+                    }
                     if let url = running.url {
                         Button {
-                            openURL(url)
+                            confirmingSafari = true
                         } label: {
-                            Label("Открыть \(url.absoluteString)", systemImage: "safari")
+                            Label("Открыть в Safari", systemImage: "safari")
                         }
                     }
                     Button(role: .destructive) {
@@ -1560,6 +1872,23 @@ struct ServiceDetailView: View {
         }
         .sheet(isPresented: $showingEdit) {
             ServiceFormView(editing: service)
+        }
+        .fullScreenCover(item: $browsing) { target in
+            BrowserView(target: target)
+        }
+        .confirmationDialog(
+            "Открыть в Safari?",
+            isPresented: $confirmingSafari,
+            titleVisibility: .visible
+        ) {
+            Button("Открыть в Safari") {
+                if let url = model.url(for: service) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button("Остаться", role: .cancel) {}
+        } message: {
+            Text("Safari вытеснит приложение из памяти: сервис остановится, пока ты не вернёшься.")
         }
     }
 

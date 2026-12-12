@@ -18,6 +18,7 @@ struct SteadApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection = Tab.containers
 
     enum Tab: Hashable {
@@ -63,14 +64,14 @@ struct RootView: View {
             "Нет образа",
             isPresented: Binding(
                 get: { model.downloadOffer != nil },
-                set: { if !$0 { model.downloadOffer = nil } }
+                set: { if !$0 { model.dismissDownloadOffer() } }
             ),
             presenting: model.downloadOffer
         ) { offer in
             Button("Скачать") {
                 Task { await model.confirmDownloadAndStart(offer) }
             }
-            Button("Отмена", role: .cancel) { model.downloadOffer = nil }
+            Button("Отмена", role: .cancel) { model.dismissDownloadOffer() }
         } message: { offer in
             Text("Образ \(offer.reference) не скачан в госте. Скачать его и запустить \(offer.serviceTitle)?")
         }
@@ -90,6 +91,19 @@ struct RootView: View {
             // оставались пустыми до ручного потягивания вниз.
             guard state == .ready else { return }
             Task { await model.refreshEngineState() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Уход в фон — это остановка для пользователя: iOS приостановит и
+            // приложение, и гостя. Возврат — повод спросить демон, а не поверить
+            // прошлому состоянию.
+            switch phase {
+            case .background:
+                model.didEnterBackground()
+            case .active:
+                Task { await model.didReturnToForeground() }
+            default:
+                break
+            }
         }
     }
 }

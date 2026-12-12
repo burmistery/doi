@@ -162,7 +162,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         environment: [String: String],
         memoryMB: Int,
         serviceID: String,
-        imagePresent: Bool
+        imagePresent: Bool,
+        replaceContainerID: String?
     ) async throws -> String {
         let client = try await connectedClient()
 
@@ -188,10 +189,13 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             ),
             labels: ["stead.service": serviceID]
         )
-        // Контейнер с тем же именем от прошлой попытки (или от прошлой сборки)
-        // заставит docker ответить 409. Убираем его, чтобы «Запустить» работало
-        // повторно, а не только с первого раза.
-        if let existing = (try? await client.listContainers())?.first(where: { $0.displayName == name }) {
+        // Контейнер с тем же именем от прошлой попытки заставит docker ответить
+        // 409, поэтому его надо убрать — но только свой. Чей это контейнер,
+        // решает приложение: у хоста нет списка сервисов, и поиск по имени
+        // удалял чужой контейнер, если имя успели занять.
+        if let replaceContainerID,
+           let existing = (try? await client.listContainers())?.first(where: { $0.id == replaceContainerID }),
+           existing.labels["stead.service"] == serviceID {
             try? await client.stopContainer(id: existing.id)
             try? await client.removeContainer(id: existing.id, force: true)
         }

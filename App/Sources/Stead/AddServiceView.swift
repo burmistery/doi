@@ -15,6 +15,9 @@ import SteadCore
 /// docker неизменяема.
 struct ServiceFormView: View {
     let editing: CatalogService?
+    /// Образ, с которым форма открывается: «Создать контейнер» на карточке
+    /// образа подставляет сюда имя, чтобы его не набирали руками.
+    let initialImage: String?
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -32,11 +35,18 @@ struct ServiceFormView: View {
     @State private var advanced: Bool
     @FocusState private var focusedPort: Int?
     @State private var error: String?
+    /// Сохранение идёт: кнопка ждёт, второе нажатие не создаёт второй сервис.
+    @State private var saving = false
+    /// Подсказка «как будет опубликован порт» под полем, пока в нём только
+    /// номер внутри контейнера. Само поле не переписываем, чтобы не мешать вводу.
+    @State private var portHints: [Int: String] = [:]
+    @State private var portHintTask: Task<Void, Never>?
 
-    init(editing: CatalogService? = nil) {
+    init(editing: CatalogService? = nil, initialImage: String? = nil) {
         self.editing = editing
+        self.initialImage = initialImage
         let service = editing
-        _image = State(initialValue: service?.image ?? "")
+        _image = State(initialValue: service?.image ?? initialImage ?? "")
         _registry = State(initialValue: service?.registry ?? "")
         _containerName = State(initialValue: service?.containerName ?? "")
         _interactive = State(initialValue: service?.interactive ?? false)
@@ -59,16 +69,47 @@ struct ServiceFormView: View {
         return model.isRunning(serviceID: editing.id)
     }
 
+    /// Сервис, который уже носит введённое имя контейнера. Пока он есть,
+    /// сохранение заблокировано: два сервиса с одним именем сносили контейнер
+    /// друг друга при запуске.
+    private var nameOwner: CatalogService? {
+        ContainerName.conflictingService(
+            for: containerName,
+            among: model.allServices,
+            ignoringID: editing?.id
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("Образ") {
-                    TextField("nginx:alpine", text: $image)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    HStack(spacing: 8) {
+                        TextField("nginx:alpine", text: $image)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !availableImages.isEmpty {
+                            Menu {
+                                ForEach(availableImages, id: \.self) { reference in
+                                    Button(reference) { image = reference }
+                                }
+                            } label: {
+                                Image(systemName: "list.bullet")
+                                    .foregroundStyle(.tint)
+                            }
+                            .accessibilityLabel("Выбрать скачанный образ")
+                        }
+                    }
                     TextField("Имя контейнера (необязательно)", text: $containerName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    // Занятое имя — ошибка под полем, а не молчаливое
+                    // переименование: пользователь ввёл именно это имя.
+                    if let nameOwner {
+                        Text("Имя уже занято сервисом «\(nameOwner.title)». Выбери другое.")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                 }
 
                 Section {
@@ -107,15 +148,25 @@ struct ServiceFormView: View {
             }
             .navigationTitle(editing == nil ? "Новый контейнер" : "Настройки контейнера")
             .onChange(of: focusedPort) { previous, _ in
-                if let previous { normalizePort(at: previous) }
+                if let previous { Task { await normalizePort(at: previous) } }
+            }
+            .onChange(of: ports) { _, values in
+                updatePortHint(for: values)
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") { save() }
-                        .disabled(image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isLocked)
+                    Button("Сохранить") {
+                        Task { await save() }
+                    }
+                    .disabled(
+                        image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || isLocked
+                            || saving
+                            || nameOwner != nil
+                    )
                 }
             }
         }
@@ -150,6 +201,11 @@ struct ServiceFormView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Убрать значение")
                     }
+                }
+                if portsField, let hint = portHints[index] {
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
             Button {
@@ -220,11 +276,19 @@ struct ServiceFormView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.tint)
+            if !missingVolumes.isEmpty {
+                Text("Тома «\(missingVolumes.joined(separator: "», «"))» нет — создам его при сохранении.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 2)
     }
 
-    private func normalizePort(at index: Int) {
+    /// Подставляет свободный порт снаружи, если в поле только номер внутри
+    /// контейнера. Асинхронно, потому что занятость портов спрашивается у движка;
+    /// `save()` ждёт эту функцию, иначе сохранялся бы голый `80`.
+    private func normalizePort(at index: Int) async {
         guard ports.indices.contains(index) else { return }
         let value = ports[index].trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else { return }
@@ -233,22 +297,67 @@ struct ServiceFormView: View {
             guard offset != index else { return nil }
             return try? PortMapping.parse(raw).hostPort
         })
-        Task {
-            // Сначала тот же номер, что внутри: «80» → «80:80». Если занят —
-            // свободный из пула.
+        // Сначала тот же номер, что внутри: «80» → «80:80». Если занят —
+        // свободный из пула.
+        let hostPort = await model.suggestHostPort(
+            for: editing?.id,
+            preferring: containerPort,
+            avoiding: taken
+        )
+        guard ports.indices.contains(index) else { return }
+        ports[index] = "\(hostPort):\(containerPort)"
+        portHints[index] = nil
+    }
+
+    /// Пока в поле только номер внутри контейнера, показываем, с каким портом
+    /// снаружи он будет опубликован. Это ответ на «предлагать порт при
+    /// создании», не переписывая поле под курсором.
+    private func updatePortHint(for values: [String]) {
+        portHintTask?.cancel()
+        guard let index = focusedPort, values.indices.contains(index) else {
+            portHints = [:]
+            return
+        }
+        let value = values[index].trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else {
+            portHints = [:]
+            return
+        }
+        portHintTask = Task {
+            // Пауза в наборе: на каждой цифре порт у движка не спрашиваем.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            let taken = Set(ports.enumerated().compactMap { offset, raw -> Int? in
+                guard offset != index else { return nil }
+                return try? PortMapping.parse(raw).hostPort
+            })
             let hostPort = await model.suggestHostPort(
                 for: editing?.id,
                 preferring: containerPort,
                 avoiding: taken
             )
-            guard ports.indices.contains(index) else { return }
-            ports[index] = "\(hostPort):\(containerPort)"
+            guard !Task.isCancelled, ports.indices.contains(index) else { return }
+            portHints = [index: "снаружи будет \(hostPort):\(containerPort)"]
         }
     }
 
-    private func save() {
+    private func save() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
         error = nil
-        for index in ports.indices { normalizePort(at: index) }
+        for index in ports.indices { await normalizePort(at: index) }
+
+        // Тома, которых в госте нет, создаём до сохранения: иначе контейнер
+        // упадёт на `docker create` с «no such volume» уже после потери формы.
+        for name in missingVolumes {
+            await model.createVolume(name: name)
+            if !model.volumes.contains(where: { $0.name == name }) {
+                error = "Не удалось создать том \(name). Проверь движок и попробуй снова."
+                return
+            }
+        }
+
         let name = containerName.trimmingCharacters(in: .whitespaces)
         let draft = ServiceDraft(
             image: image,
@@ -274,6 +383,41 @@ struct ServiceFormView: View {
         } catch {
             self.error = "\(error)"
         }
+    }
+
+    /// Имена образов, которые уже лежат в госте: подсказка у поля образа.
+    /// Служебные записи («скачивается…», «жду ответа») в список не попадают.
+    private var availableImages: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for image in model.images {
+            guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else { continue }
+            for tag in image.repoTags {
+                let short = Self.shortReference(tag)
+                guard !short.isEmpty, !short.hasPrefix("<none>"), !seen.contains(short) else { continue }
+                seen.insert(short)
+                result.append(short)
+            }
+        }
+        return result.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// Тома из формы, которых в госте нет: их создаём перед сохранением.
+    private var missingVolumes: [String] {
+        let existing = Set(model.volumes.map { $0.name })
+        var found: [String] = []
+        for raw in cleaned(volumes) {
+            let name = raw.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
+            guard !name.isEmpty, !existing.contains(name), !found.contains(name) else { continue }
+            found.append(name)
+        }
+        return found
+    }
+
+    private static func shortReference(_ tag: String) -> String {
+        tag
+            .replacingOccurrences(of: "docker.io/library/", with: "")
+            .replacingOccurrences(of: "docker.io/", with: "")
     }
 
     private func cleaned(_ values: [String]) -> [String] {

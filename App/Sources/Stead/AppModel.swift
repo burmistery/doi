@@ -23,6 +23,9 @@ final class AppModel {
     /// Сервисы, добавленные пользователем: хранятся на диске, переживают
     /// перезапуск и запускаются тем же путём, что и каталожные.
     var customServices: [CatalogService] = []
+    /// Группы контейнеров: имя, цвет и состав. Хранятся на диске рядом с
+    /// пользовательскими сервисами и переживают перезапуск.
+    var groups: [ServiceGroup] = []
     /// Состояние подготовки гостевой среды (распаковка образа).
     var guestStatus: String = "не подготовлена"
     var isPreparingGuest = false
@@ -37,6 +40,12 @@ final class AppModel {
     var budget: SectionBudget
     var device: DeviceProfile
     private let host: EngineHosting
+    /// Открытые страницы сервисов: живут дольше окна просмотра.
+    let browser = BrowserSessionStore()
+    /// Среда приостановлена системой: приложение побывало в фоне, и запрос к
+    /// демону ещё не подтвердил, что он жив. Пока это так, карточки не пишут
+    /// «работает» — приложение этого не знает.
+    private(set) var isSuspended = false
 
     init(host: EngineHosting = QEMUEngineHost(), device: DeviceProfile = .current) {
         self.host = host
@@ -47,6 +56,7 @@ final class AppModel {
         // пользователь на экране ресурсов.
         self.budget = SectionBudget(guestMemoryMB: 1024)
         self.customServices = CustomServiceStore.load()
+        self.groups = ServiceGroupStore.load()
         loadCachedImages()
         loadCachedContainers()
         loadPorts()
@@ -61,6 +71,7 @@ final class AppModel {
         do {
             catalog = try Catalog.bundled()
             loadError = nil
+            pruneGroups()
         } catch {
             loadError = "\(error)"
         }
@@ -362,18 +373,29 @@ final class AppModel {
         let reachable: Bool
         /// Контейнер останавливается прямо сейчас.
         let stopping: Bool
+        /// Среда была приостановлена системой, и это ещё не опровергнуто
+        /// запросом к демону: «работает» показывать нельзя.
+        let suspended: Bool
+        /// Группа, в которую входит сервис. nil — карточка в общем списке.
+        let groupID: String?
 
         var isRunning: Bool { !stopping && (state?.isRunning ?? false) }
         /// Работает и уже отвечает на запросы.
-        var isServing: Bool { isRunning && reachable }
+        var isServing: Bool { isRunning && reachable && !suspended }
         var isOrphan: Bool { service == nil }
     }
 
     /// Карточки: все сервисы плюс контейнеры, у которых сервиса нет.
     var cards: [ServiceCard] {
+        // Один разбор на весь список: контейнер достаётся ровно одному сервису,
+        // и карточка второго сервиса с тем же образом больше не показывает
+        // чужой контейнер.
+        let owners = ownership
         var result: [ServiceCard] = []
         for service in allServices {
-            let container = containers.first { matches($0, service: service) }
+            let container = owners.containerByService[service.id].flatMap { id in
+                containers.first { $0.id == id }
+            }
             result.append(
                 ServiceCard(
                     id: service.id,
@@ -388,14 +410,15 @@ final class AppModel {
                     engineReady: engineState == .ready,
                     reachable: reachableServiceIDs.contains(service.id)
                         || servicePorts[service.id] == nil,
-                    stopping: stoppingServiceIDs.contains(service.id)
+                    stopping: stoppingServiceIDs.contains(service.id),
+                    suspended: isSuspended,
+                    groupID: groupID(for: service.id)
                 )
             )
         }
         // Контейнеры, у которых нет записи сервиса, тоже показываем: они живут
         // и ими нужно управлять, иначе они становятся невидимыми.
-        for container in containers
-        where !allServices.contains(where: { matches(container, service: $0) }) {
+        for container in containers where owners.serviceByContainer[container.id] == nil {
             result.append(
                 ServiceCard(
                     id: container.id,
@@ -409,7 +432,9 @@ final class AppModel {
                     name: container.displayName,
                     engineReady: engineState == .ready,
                     reachable: true,
-                    stopping: false
+                    stopping: false,
+                    suspended: isSuspended,
+                    groupID: nil
                 )
             )
         }
@@ -475,13 +500,12 @@ final class AppModel {
 
     /// Убирает контейнеры, у которых нет записи сервиса. Действие по кнопке:
     /// сами по себе такие контейнеры живут, пока пользователь их не уберёт.
+    ///
+    /// Владелец считается теми же правилами, что и на карточках: контейнер
+    /// прошлой сборки, который разбор отдал сервису по образу, остаётся.
     func removeContainersWithoutService() async {
-        let knownIDs = Set(allServices.map { $0.id })
-        let knownNames = Set(allServices.map { $0.resolvedName })
-        let victims = containers.filter { container in
-            let owned = container.labels["stead.service"].map { knownIDs.contains($0) } ?? false
-            return !owned && !knownNames.contains(container.displayName)
-        }
+        let owners = ownership
+        let victims = containers.filter { owners.serviceByContainer[$0.id] == nil }
         guard !victims.isEmpty else {
             note("контейнеров без сервиса нет")
             return
@@ -572,6 +596,26 @@ final class AppModel {
         await refreshEngineState()
     }
 
+    /// Удаляет набор томов — режим выбора на вкладке томов. Ошибка одного тома
+    /// не останавливает остальные: иначе один занятый том оставлял бы выбранными
+    /// все, и пользователю пришлось бы удалять их по одному.
+    func deleteVolumes(names: [String]) async {
+        guard !names.isEmpty else { return }
+        var failed: (name: String, error: Error)?
+        for name in names {
+            do {
+                try await host.removeVolume(name: name)
+                note("том \(name): удалён")
+            } catch {
+                if failed == nil { failed = (name, error) }
+            }
+        }
+        if let failed {
+            failureMessage = "Не удалось удалить том \(failed.name): \(Self.short(failed.error))"
+        }
+        await refreshEngineState()
+    }
+
     /// Удаляет образ из гостя.
     ///
     /// Контейнеры из этого образа остаются жить: docker позволяет снять образ
@@ -634,26 +678,23 @@ final class AppModel {
     /// Сервис занят: стартует, останавливается или уже существует контейнер.
     func isRunning(serviceID: String) -> Bool {
         if running.contains(where: { $0.id == serviceID }) { return true }
-        guard let service = allServices.first(where: { $0.id == serviceID }) else { return false }
-        return containers.contains { matches($0, service: service) }
+        return ownership.containerByService[serviceID] != nil
     }
 
-    /// Один контейнер принадлежит сервису, если совпала метка, имя или
-    /// историческое имя `stead-<id>` (так назывались контейнеры до появления
-    /// пользовательских имён).
-    func matches(_ container: ContainerSummary, service: CatalogService) -> Bool {
-        if container.labels["stead.service"] == service.id { return true }
-        if container.displayName == service.resolvedName { return true }
-        if container.displayName == "stead-\(service.id)" { return true }
-        // Контейнеры прошлых сборок помечены именем, а не id, и их имя успело
-        // измениться. Если совпал образ — это точно контейнер сервиса, а не
-        // чужой: иначе он попадал в «без сервиса» и удалялся по недосмотру.
-        return container.image == service.imageReference || container.image == service.image
+    /// Кто чей контейнер: разбор текущего снимка гостя (правила — в
+    /// `ContainerOwnership`). Считается на месте, а не хранится: иначе карта
+    /// расходилась бы с `containers` после каждого обновления.
+    private var ownership: ContainerOwnership.Resolution {
+        ContainerOwnership.resolve(
+            services: allServices,
+            containers: containers,
+            bindings: bindings.mapValues { $0.containerID }
+        )
     }
 
     /// Контейнер сервиса, если он есть в госте.
     func containerID(for service: CatalogService) -> String? {
-        containers.first { matches($0, service: service) }?.id
+        ownership.containerByService[service.id]
     }
 
     func isStopping(serviceID: String) -> Bool {
@@ -666,6 +707,8 @@ final class AppModel {
         guard engineState == .ready else { return }
         guard let fetched = try? await host.containers() else { return }
         containers = fetched
+        // Демон ответил — значит среда жива, и «на паузе» больше не правда.
+        isSuspended = false
         saveCachedContainers()
         if let fetchedVolumes = try? await host.volumes() {
             volumes = fetchedVolumes.sorted { $0.name < $1.name }
@@ -709,7 +752,27 @@ final class AppModel {
         var id: String { "\(serviceID)|\(reference)" }
     }
 
-    var downloadOffer: DownloadOffer?
+    /// Очередь предложений скачать отсутствующий образ.
+    ///
+    /// Очередь, а не одно поле: пакетный запуск упирается в несколько образов
+    /// сразу, и одиночное поле молча теряло все предложения, кроме последнего —
+    /// так же, как при двух быстрых нажатиях на разные карточки.
+    private(set) var downloadOffers: [DownloadOffer] = []
+
+    /// Первое предложение — то, что показывает алерт.
+    var downloadOffer: DownloadOffer? { downloadOffers.first }
+
+    /// Ставит предложение в конец очереди, без дублей.
+    func offerDownload(_ offer: DownloadOffer) {
+        guard !downloadOffers.contains(where: { $0.id == offer.id }) else { return }
+        downloadOffers.append(offer)
+    }
+
+    /// Закрывает текущее предложение; следующее покажется само.
+    func dismissDownloadOffer() {
+        guard !downloadOffers.isEmpty else { return }
+        downloadOffers.removeFirst()
+    }
 
     func runningService(for service: CatalogService) -> RunningService? {
         running.first { $0.id == service.id }
@@ -729,6 +792,12 @@ final class AppModel {
     /// Задача отменяется, а контейнер, если он успел появиться, убирается — иначе
     /// «передумал» оставлял в госте живой контейнер, которого нет в интерфейсе.
     func cancelStart(_ service: CatalogService) {
+        // Участник ещё в очереди пакетного запуска: убираем его до старта,
+        // освобождать слот не нужно — он его не занимал.
+        if let queued = batchQueue.firstIndex(of: service.id) {
+            batchQueue.remove(at: queued)
+            batchServices[service.id] = nil
+        }
         startTasks[service.id]?.cancel()
         startTasks[service.id] = nil
         servicePhases[service.id] = nil
@@ -779,7 +848,30 @@ final class AppModel {
                 allocated.insert(mapping.hostPort)
                 ports.append(mapping)
             }
-            let name = service.resolvedName
+            // Свежий снимок гостя: имя могли занять между сохранением сервиса и
+            // запуском, и кэш `containers` тут не годится.
+            let live = (try? await host.containers()) ?? containers
+            let owners = ContainerOwnership.resolve(
+                services: allServices,
+                containers: live,
+                bindings: bindings.mapValues { $0.containerID }
+            )
+            let ownContainer = owners.containerByService[service.id].flatMap { id in
+                live.first { $0.id == id }
+            }
+            // Чужие имена заняты: контейнер другого сервиса переименовывать или
+            // удалять нельзя, поэтому сервис получает свободное имя.
+            var taken = Set(allServices.filter { $0.id != service.id }.map { $0.resolvedName })
+            for container in live where owners.serviceByContainer[container.id] != service.id {
+                taken.insert(container.displayName)
+            }
+            // Своё прежнее имя сохраняем, если оно ни с кем не конфликтует:
+            // иначе в `docker ps` заводился бы новый контейнер, а старый повисал
+            // сиротой.
+            let name = (ownContainer?.displayName).flatMap { taken.contains($0) ? nil : $0 }
+                ?? ContainerName.unique(service.resolvedName, taken: taken)
+            // Пересоздаём только свой контейнер: чужой с этим именем не трогаем.
+            let replaceContainerID = ownContainer?.id
             let reference = service.imageReference
             let print = fingerprint(service)
 
@@ -831,18 +923,19 @@ final class AppModel {
                     environment: service.environment,
                     memoryMB: service.memoryLimitMB,
                     serviceID: service.id,
-                    imagePresent: true
+                    imagePresent: true,
+                    replaceContainerID: replaceContainerID
                 )
             } catch {
                 guard Self.isMissingImage(error) else { throw error }
                 // Образа нет: не качаем молча, а спрашиваем. Пользователь мог
                 // ошибиться в имени — тогда скачивание только добавит мусор.
                 record("образа \(reference) нет в госте — спрашиваю про скачивание", for: service.id)
-                downloadOffer = DownloadOffer(
+                offerDownload(DownloadOffer(
                     reference: reference,
                     serviceID: service.id,
                     serviceTitle: service.title
-                )
+                ))
                 servicePhases[service.id] = nil
                 return
             }
@@ -976,10 +1069,77 @@ final class AppModel {
     /// без этого списка обновление возвращало карточку («моргнула и вернулась»).
     private var deletingImageIDs: Set<String> = []
 
-    /// Адрес сервиса в loopback, если порт уже опубликован.
+    /// Адрес сервиса в локальной сети, если порт уже опубликован.
+    ///
+    /// Это адрес для другого устройства и для системного браузера. Внутри
+    /// приложения используется loopback — см. ``browserTarget(for:)``.
     func url(for service: CatalogService) -> URL? {
         guard let port = servicePorts[service.id] else { return nil }
-        return URL(string: LocalNetwork.serviceURL(port: port) ?? "http://127.0.0.1:\(port)")
+        return URL(string: LocalNetwork.serviceURL(port: port) ?? ServiceAddress.loopback(port: port))
+    }
+
+    /// Окно просмотра для карточки: страница открывается по loopback, а для
+    /// «Поделиться» остаётся адрес телефона в локальной сети, если он есть.
+    func browserTarget(for card: ServiceCard) -> BrowserTarget? {
+        guard let port = card.hostPort else { return nil }
+        return browserTarget(id: card.id, title: card.title, port: port)
+    }
+
+    /// То же для экрана сервиса, где карточки под рукой нет.
+    func browserTarget(for service: CatalogService) -> BrowserTarget? {
+        guard let port = servicePorts[service.id] else { return nil }
+        return browserTarget(id: service.id, title: service.title, port: port)
+    }
+
+    private func browserTarget(id: String, title: String, port: Int) -> BrowserTarget? {
+        guard let loopback = URL(string: ServiceAddress.loopback(port: port)) else { return nil }
+        let host = LocalNetwork.address()
+        let external = ServiceAddress.hasExternalHost(host)
+            ? URL(string: ServiceAddress.external(port: port, host: host))
+            : nil
+        return BrowserTarget(id: id, title: title, url: loopback, externalURL: external)
+    }
+
+    /// Уведомления о приостановке: по умолчанию выключены — молчание лучше
+    /// сообщения, которое пользователь не просил.
+    var notifyOnPause: Bool { PauseNotifier.isEnabled }
+
+    func setNotifyOnPause(_ enabled: Bool) async {
+        guard enabled else {
+            PauseNotifier.isEnabled = false
+            PauseNotifier.clear()
+            return
+        }
+        let granted = await PauseNotifier.requestAuthorization()
+        if !granted {
+            PauseNotifier.isEnabled = false
+            failureMessage = "Уведомления запрещены в настройках iOS. Разреши их для Stead и попробуй снова."
+        }
+    }
+
+    /// Приложение ушло в фон: iOS приостановит и приложение, и гостя, поэтому
+    /// дальше не обещаем работу сервисов и освобождаем страницы.
+    func didEnterBackground() {
+        guard !isSuspended else { return }
+        isSuspended = true
+        saveCachedContainers()
+        saveCachedImages()
+        browser.releaseAll()
+        let working = cards.filter { $0.isRunning }.count
+        PauseNotifier.notifyPaused(serviceCount: working)
+        note("фон: среда приостановлена, работающих сервисов: \(working)")
+    }
+
+    /// Вернулись из фона: что показывать, решает ответ демона, а не догадка.
+    func didReturnToForeground() async {
+        PauseNotifier.clear()
+        guard isSuspended else { return }
+        guard engineState == .ready else {
+            // Среда ещё не готова — карточки и так пишут «среда загружается».
+            isSuspended = false
+            return
+        }
+        await refreshEngineState()
     }
 
     private func storePort(_ port: Int, for serviceID: String) {
@@ -1066,7 +1226,7 @@ final class AppModel {
 
     /// Пользователь согласился скачать образ: качаем и повторяем запуск.
     func confirmDownloadAndStart(_ offer: DownloadOffer) async {
-        downloadOffer = nil
+        dismissDownloadOffer()
         guard let service = allServices.first(where: { $0.id == offer.serviceID }) else { return }
 
         servicePhases[service.id] = "скачивание образа…"
@@ -1181,12 +1341,26 @@ final class AppModel {
     /// Ошибки проверки возвращаются текстом — форма показывает их под полем.
     func addCustomService(_ draft: ServiceDraft) throws {
         let service = try draft.makeService(id: "custom-\(UUID().uuidString.prefix(8).lowercased())")
+        try validateName(of: service, ignoringID: nil)
         customServices.append(service)
         if !CustomServiceStore.save(customServices) {
             customServices.removeLast()
             throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
         }
         note("сервис \(service.title): добавлен пользователем")
+    }
+
+    /// Имя контейнера не должно совпадать с именем другого сервиса.
+    ///
+    /// Два сервиса с одним именем — не косметика: запуск второго сносил
+    /// контейнер первого, и карточки показывали один контейнер дважды.
+    private func validateName(of service: CatalogService, ignoringID: String?) throws {
+        guard let owner = ContainerName.conflictingService(
+            for: service.resolvedName,
+            among: allServices,
+            ignoringID: ignoringID
+        ) else { return }
+        throw ServiceDraftError.nameTaken(service.resolvedName, owner.title)
     }
 
     /// Клонирует сервис: тот же образ и настройки, но своё имя и свои порты.
@@ -1196,14 +1370,15 @@ final class AppModel {
     /// второго контейнера.
     @discardableResult
     func cloneService(_ service: CatalogService) throws -> CatalogService {
-        let usedNames = Set(allServices.map { $0.resolvedName })
-        let base = service.containerName ?? Self.slug(service.title)
-        var name = "\(base)-copy"
-        var index = 2
-        while usedNames.contains(name) {
-            name = "\(base)-\(index)"
-            index += 1
+        // Имя копии свободно: занятыми считаются имена сервисов и имена
+        // контейнеров, которые принадлежат другим сервисам.
+        let owners = ownership
+        var taken = Set(allServices.map { $0.resolvedName })
+        for container in containers where owners.serviceByContainer[container.id] != service.id {
+            taken.insert(container.displayName)
         }
+        let base = service.containerName ?? Self.slug(service.title)
+        let name = ContainerName.clone(of: base, taken: taken)
 
         let usedPorts = Set(
             allServices.flatMap { $0.ports.compactMap { try? PortMapping.parse($0) }.map { $0.hostPort } }
@@ -1307,6 +1482,7 @@ final class AppModel {
             throw ServiceDraftError.badEnvironment("сначала останови контейнер")
         }
         let updated = try draft.makeService(id: id)
+        try validateName(of: updated, ignoringID: id)
         let previous = customServices[index]
         customServices[index] = updated
         guard CustomServiceStore.save(customServices) else {
@@ -1331,6 +1507,7 @@ final class AppModel {
         bindings[id] = nil
         saveBindings()
         _ = CustomServiceStore.save(customServices)
+        pruneGroups()
         note("сервис \(service.title): удалён из списка")
     }
 
@@ -1343,6 +1520,132 @@ final class AppModel {
     /// Подтягивает хвост лога Docker API (файл пишет `LoggingDockerTransport`).
     func refreshDockerLog() {
         dockerAPILog = LoggingDockerTransport.tail(lines: 60)
+    }
+
+    // MARK: - Группы
+
+    /// Группа, в которой состоит сервис. nil — карточка в общем списке.
+    func groupID(for serviceID: String) -> String? {
+        groups.first { $0.memberIDs.contains(serviceID) }?.id
+    }
+
+    /// Создаёт группу из отмеченных сервисов; цвет — первый свободный.
+    @discardableResult
+    func createGroup(name: String, serviceIDs: [String]) throws -> ServiceGroup {
+        let valid = try ServiceGroupRules.validateName(name, groups: groups)
+        let group = ServiceGroup(
+            id: "group-\(UUID().uuidString.prefix(8).lowercased())",
+            name: valid,
+            color: GroupColor.next(taken: groups.map { $0.color })
+        )
+        groups = try ServiceGroupRules.adding(serviceIDs, to: group.id, in: groups + [group])
+        saveGroups()
+        note("группа \(valid): создана, участников \(serviceIDs.count)")
+        return groups.first { $0.id == group.id } ?? group
+    }
+
+    func add(_ serviceIDs: [String], toGroup groupID: String) throws {
+        groups = try ServiceGroupRules.adding(serviceIDs, to: groupID, in: groups)
+        saveGroups()
+    }
+
+    func renameGroup(_ groupID: String, to name: String) throws {
+        let valid = try ServiceGroupRules.validateName(name, groups: groups, ignoringID: groupID)
+        guard let index = groups.firstIndex(where: { $0.id == groupID }) else {
+            throw ServiceGroupError.groupNotFound
+        }
+        groups[index].name = valid
+        saveGroups()
+    }
+
+    func setColor(_ color: GroupColor, forGroup groupID: String) {
+        guard let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        groups[index].color = color
+        saveGroups()
+    }
+
+    /// Удаляет группу: контейнеры и сервисы остаются как были.
+    func deleteGroup(_ groupID: String) {
+        guard let group = groups.first(where: { $0.id == groupID }) else { return }
+        groups.removeAll { $0.id == groupID }
+        saveGroups()
+        note("группа \(group.name): удалена")
+    }
+
+    /// Запускает всех остановленных участников группы.
+    func startGroup(_ group: ServiceGroup) {
+        let services = group.memberIDs.compactMap { id in allServices.first { $0.id == id } }
+        startBatch(services)
+    }
+
+    private func saveGroups() {
+        _ = ServiceGroupStore.save(groups)
+    }
+
+    /// Убирает из групп удалённые сервисы: счётчик не должен врать, а пустая
+    /// группа остаётся — пользователь мог удалить все сервисы и добавить новые.
+    private func pruneGroups() {
+        let existing = Set(allServices.map { $0.id })
+        let pruned = ServiceGroupRules.pruned(groups, existingServiceIDs: existing)
+        guard pruned != groups else { return }
+        groups = pruned
+        saveGroups()
+    }
+
+    // MARK: - Пакетный запуск
+
+    /// Не больше двух одновременных запусков: гостевая память по умолчанию
+    /// 1 ГБ, контейнерам остаётся около 768 МБ, и пять параллельных стартов её
+    /// переполняют и роняют демон.
+    static let batchLimit = 2
+    private var batchQueue: [String] = []
+    private var batchServices: [String: CatalogService] = [:]
+    private var batchRunning = 0
+
+    /// Запускает набор сервисов через очередь: вся группа или «Запустить
+    /// выбранное». Пропускаются только те, что уже работают или запускаются:
+    /// остановленный сервис с сохранившимся контейнером запускается как обычно.
+    func startBatch(_ services: [CatalogService]) {
+        for service in services {
+            guard !busyServiceIDs.contains(service.id),
+                  !hasLiveContainer(service.id),
+                  !batchQueue.contains(service.id) else { continue }
+            batchQueue.append(service.id)
+            batchServices[service.id] = service
+            servicePhases[service.id] = "в очереди"
+        }
+        pumpBatch()
+    }
+
+    /// Контейнер сервиса жив прямо сейчас. `isRunning(serviceID:)` отвечает на
+    /// другой вопрос — «есть ли у сервиса контейнер», и остановленный тоже
+    /// считается, поэтому для очереди запуска он не годится.
+    private func hasLiveContainer(_ serviceID: String) -> Bool {
+        if running.contains(where: { $0.id == serviceID }) { return true }
+        if stoppingServiceIDs.contains(serviceID) { return true }
+        guard let containerID = ownership.containerByService[serviceID],
+              let container = containers.first(where: { $0.id == containerID }) else {
+            return false
+        }
+        return container.state.isRunning
+    }
+
+    private func pumpBatch() {
+        while batchRunning < Self.batchLimit, !batchQueue.isEmpty {
+            let id = batchQueue.removeFirst()
+            guard let service = batchServices.removeValue(forKey: id) else { continue }
+            batchRunning += 1
+            servicePhases[service.id] = nil
+            startTasks[service.id] = Task { [weak self] in
+                await self?.startService(service)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.batchRunning = max(0, self.batchRunning - 1)
+                    self.startTasks[service.id] = nil
+                    self.pumpBatch()
+                }
+            }
+        }
     }
 
     // MARK: - Логи
@@ -1383,9 +1686,15 @@ final class AppModel {
     /// Логи контейнера сервиса: stdout+stderr из Docker API.
     func loadServiceLogs(for service: CatalogService, tail: Int = 200) async -> String {
         var containerID = runningService(for: service)?.containerID ?? containerID(for: service)
-        if containerID == nil {
-            let fresh = try? await host.containers()
-            containerID = fresh?.first { matches($0, service: service) }?.id
+        if containerID == nil, let fresh = try? await host.containers() {
+            // Свежий снимок может отличаться от последнего: разбираем его по тем
+            // же правилам, а не по совпадению образа.
+            let owners = ContainerOwnership.resolve(
+                services: allServices,
+                containers: fresh,
+                bindings: bindings.mapValues { $0.containerID }
+            )
+            containerID = owners.containerByService[service.id]
         }
         guard let containerID else {
             return "контейнер не найден: сервис не запущен"
