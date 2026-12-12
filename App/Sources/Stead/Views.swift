@@ -460,7 +460,7 @@ struct ServiceCardView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: Self.cardHeight, alignment: .topLeading)
-        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if let tick = selectionTick {
@@ -864,7 +864,7 @@ struct ImagesView: View {
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                            .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                         }
                     }
                 }
@@ -897,7 +897,7 @@ struct ImagesView: View {
                             .controlSize(.small)
                         }
                         .padding(10)
-                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
                 .padding([.horizontal, .top], 12)
@@ -1080,7 +1080,7 @@ struct ImagesView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: ServiceCardView.cardHeight, alignment: .topLeading)
-        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if selecting {
                 Image(systemName: selected.contains(image.id) ? "checkmark.circle.fill" : "circle")
