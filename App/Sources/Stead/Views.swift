@@ -19,6 +19,7 @@ struct ContainersView: View {
     @State private var browsing: BrowserTarget?
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
+    @State private var pendingBatchDelete: [AppModel.ServiceCard] = []
     @State private var pendingCancelStart: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
@@ -296,10 +297,9 @@ struct ContainersView: View {
                     .accessibilityLabel("Добавить выбранные в группу")
 
                     Button(role: .destructive) {
-                        let cards = selectedCards
-                        selected.removeAll()
-                        selecting = false
-                        Task { await deleteCards(cards) }
+                        // Массовое удаление — только через подтверждение с
+                        // числом и списком: отмена ничего не удаляет.
+                        pendingBatchDelete = selectedCards
                     } label: {
                         Label("Удалить", systemImage: "trash")
                     }
@@ -432,6 +432,25 @@ struct ContainersView: View {
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { card in
             Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
+        }
+        .confirmationDialog(
+            "Удалить \(pendingBatchDelete.count) \(RussianPlural.form(pendingBatchDelete.count, one: "контейнер", few: "контейнера", many: "контейнеров"))?",
+            isPresented: Binding(
+                get: { !pendingBatchDelete.isEmpty },
+                set: { if !$0 { pendingBatchDelete = [] } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Удалить", role: .destructive) {
+                let cards = pendingBatchDelete
+                pendingBatchDelete = []
+                selected.removeAll()
+                selecting = false
+                Task { await deleteCards(cards) }
+            }
+            Button("Отмена", role: .cancel) { pendingBatchDelete = [] }
+        } message: {
+            Text("Будут остановлены и удалены: \(pendingBatchDelete.map(\.name).joined(separator: ", ")). Данные в томах останутся в госте.")
         }
         .confirmationDialog(
             "Отменить запуск?",
@@ -935,6 +954,7 @@ struct ImagesView: View {
     @State private var showingUnusedCleanup = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
+    @State private var pendingBatchImages: [ImageSummary] = []
     @State private var searchText = ""
     @State private var filter: ImageFilter = .all
     @State private var sortKey = ImageSort.name
@@ -1111,7 +1131,8 @@ struct ImagesView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task { await deleteSelected() }
+                        // Число и список — в подтверждении, а не после удаления.
+                        pendingBatchImages = model.images.filter { selected.contains($0.id) }
                     } label: {
                         Image(systemName: "trash")
                     }
@@ -1172,6 +1193,23 @@ struct ImagesView: View {
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Будут удалены образы, которые не нужны ни одному сервису и не используются контейнерами.")
+        }
+        .confirmationDialog(
+            "Удалить \(pendingBatchImages.count) \(RussianPlural.form(pendingBatchImages.count, one: "образ", few: "образа", many: "образов"))?",
+            isPresented: Binding(
+                get: { !pendingBatchImages.isEmpty },
+                set: { if !$0 { pendingBatchImages = [] } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Удалить", role: .destructive) {
+                let targets = pendingBatchImages
+                pendingBatchImages = []
+                Task { await deleteSelected(targets) }
+            }
+            Button("Отмена", role: .cancel) { pendingBatchImages = [] }
+        } message: {
+            Text("Образы исчезнут из гостя. Контейнеры на них доработают до перезапуска.")
         }
         .sheet(isPresented: $showingDownload) {
             DownloadImageView()
@@ -1236,8 +1274,7 @@ struct ImagesView: View {
         }
     }
 
-    private func deleteSelected() async {
-        let targets = model.images.filter { selected.contains($0.id) }
+    private func deleteSelected(_ targets: [ImageSummary]) async {
         selected.removeAll()
         selecting = false
         for image in targets {
@@ -1396,6 +1433,7 @@ struct VolumesView: View {
     @State private var showingUnusedCleanup = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
+    @State private var pendingBatchVolumes: [String] = []
 
     enum VolumeFilter: String, CaseIterable {
         case all = "Все"
@@ -1500,10 +1538,11 @@ struct VolumesView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        let names = model.volumes.filter { selected.contains($0.id) }.map { $0.name }
-                        selected.removeAll()
-                        selecting = false
-                        Task { await model.deleteVolumes(names: names) }
+                        // Данные в томах пропадают навсегда: сначала число и
+                        // список, потом удаление.
+                        pendingBatchVolumes = model.volumes
+                            .filter { selected.contains($0.id) }
+                            .map { $0.name }
                     } label: {
                         Image(systemName: "trash")
                     }
@@ -1559,6 +1598,25 @@ struct VolumesView: View {
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Будут удалены тома, которые не указаны ни в одном сервисе. Данные в них пропадут.")
+        }
+        .confirmationDialog(
+            "Удалить \(pendingBatchVolumes.count) \(RussianPlural.form(pendingBatchVolumes.count, one: "том", few: "тома", many: "томов"))?",
+            isPresented: Binding(
+                get: { !pendingBatchVolumes.isEmpty },
+                set: { if !$0 { pendingBatchVolumes = [] } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Удалить", role: .destructive) {
+                let names = pendingBatchVolumes
+                pendingBatchVolumes = []
+                selected.removeAll()
+                selecting = false
+                Task { await model.deleteVolumes(names: names) }
+            }
+            Button("Отмена", role: .cancel) { pendingBatchVolumes = [] }
+        } message: {
+            Text("Данные в томах будут удалены навсегда. Контейнеры, которые их используют, потеряют файлы: \(pendingBatchVolumes.joined(separator: ", ")).")
         }
         .sheet(isPresented: $showingCreate) {
             NavigationStack {
@@ -2030,6 +2088,7 @@ struct LogsView: View {
     @State private var dockerLines: [String] = []
     @State private var guestDockerLines: [String] = []
     @State private var apiLines: [String] = []
+    @State private var showingClearConfirmation = false
 
     enum Tab: String, CaseIterable {
         case engine = "Движок"
@@ -2062,21 +2121,40 @@ struct LogsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    model.clearLogs()
-                    refresh()
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .accessibilityLabel("Очистить логи")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
                     refresh()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .accessibilityLabel("Обновить")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                // Очистка журнала — в меню, а не иконкой рядом с «Обновить»:
+                // одно случайное нажатие стирало журнал, по которому разбираются
+                // с остальными проблемами.
+                Menu {
+                    Button(role: .destructive) {
+                        showingClearConfirmation = true
+                    } label: {
+                        Label("Очистить логи…", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Ещё")
+            }
+        }
+        .confirmationDialog(
+            "Очистить логи?",
+            isPresented: $showingClearConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Очистить", role: .destructive) {
+                model.clearLogs()
+                refresh()
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Журнал QEMU, консоли гостя и запросов к Docker будет стёрт. Восстановить его нельзя.")
         }
         .task { refresh() }
     }
