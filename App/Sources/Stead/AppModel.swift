@@ -443,7 +443,7 @@ final class AppModel {
                 ServiceCard(
                     id: container.id,
                     title: container.displayName,
-                    subtitle: container.image,
+                    subtitle: Self.imageTitle(container.image),
                     service: nil,
                     containerID: container.id,
                     state: container.state,
@@ -674,6 +674,24 @@ final class AppModel {
             return
         }
         await refreshEngineState()
+    }
+
+    /// Контейнеры, которые живут из этого образа (по тегу или по id).
+    ///
+    /// Нужно перед удалением образа: docker снимает образ даже под живыми
+    /// контейнерами, и молчать об этом нельзя — перезапустить их без образа
+    /// не получится.
+    func containerNames(using image: ImageSummary) -> [String] {
+        let tags = Set(image.repoTags)
+        return containers
+            .filter { tags.contains($0.image) || $0.image == image.id }
+            .map(\.displayName)
+    }
+
+    /// Подпись образа на карточке: сырой `sha256:…` ничего не говорит, и это
+    /// признак того, что образа в госте больше нет.
+    static func imageTitle(_ reference: String) -> String {
+        reference.hasPrefix("sha256:") ? "образ удалён" : reference
     }
 
     /// Останавливает и удаляет контейнер, у которого нет сервиса.

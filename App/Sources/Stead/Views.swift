@@ -168,6 +168,11 @@ struct ContainersView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 60)
                 .padding(.horizontal, 32)
+            } else if visibleCards.isEmpty {
+                SearchEmptyView(query: searchText, filter: filter.rawValue) {
+                    searchText = ""
+                    filter = .all
+                }
             } else {
                 VStack(alignment: .leading, spacing: 16) {
                     // Группы — облачка над общим списком: у набора своя рамка,
@@ -1066,6 +1071,11 @@ struct ImagesView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 60)
                 .padding(.horizontal, 32)
+            } else if visibleImages.isEmpty {
+                SearchEmptyView(query: searchText, filter: filter.rawValue) {
+                    searchText = ""
+                    filter = .all
+                }
             } else {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(visibleImages, id: \.id) { image in
@@ -1177,7 +1187,7 @@ struct ImagesView: View {
             }
         }
         .confirmationDialog(
-            "Удалить образ?",
+            deleteTitle,
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
@@ -1185,15 +1195,37 @@ struct ImagesView: View {
             titleVisibility: .visible,
             presenting: pendingDelete
         ) { image in
-            Button("Удалить", role: .destructive) {
+            Button(deleteConfirmTitle(for: image), role: .destructive) {
                 let target = image
                 pendingDelete = nil
                 Task { await model.deleteImage(target) }
             }
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { image in
-            Text("\(image.repoTags.first ?? image.id) будет удалён из гостя. Понадобится — скачается заново.")
+            Text(deleteMessage(for: image))
         }
+    }
+
+    /// Заголовок диалога удаления: занятость образа — в заголовке, а не в
+    /// мелком тексте, иначе её не видно.
+    private var deleteTitle: String {
+        guard let image = pendingDelete else { return "Удалить образ?" }
+        let used = model.containerNames(using: image).count
+        guard used > 0 else { return "Удалить образ?" }
+        return "Образ используют \(used) \(RussianPlural.form(used, one: "контейнер", few: "контейнера", many: "контейнеров"))"
+    }
+
+    private func deleteConfirmTitle(for image: ImageSummary) -> String {
+        model.containerNames(using: image).isEmpty ? "Удалить" : "Всё равно удалить"
+    }
+
+    private func deleteMessage(for image: ImageSummary) -> String {
+        let names = model.containerNames(using: image)
+        let reference = image.repoTags.first.map(shortReference) ?? image.id
+        guard !names.isEmpty else {
+            return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
+        }
+        return "\(names.joined(separator: ", ")). Они продолжат работать, но перезапустить их без образа не получится — образ скачается заново."
     }
 
     private func toggleSelection(_ image: ImageSummary) {
@@ -1421,6 +1453,11 @@ struct VolumesView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 60)
                 .padding(.horizontal, 32)
+            } else if visibleVolumes.isEmpty {
+                SearchEmptyView(query: searchText, filter: filter.rawValue) {
+                    searchText = ""
+                    filter = .all
+                }
             } else {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(visibleVolumes) { volume in
@@ -2128,5 +2165,43 @@ struct ErrorDetailsView: View {
                 }
             }
         }
+    }
+}
+
+/// «Ничего не найдено»: поиск или фильтр скрыли всё содержимое.
+///
+/// Раньше ветка была только для «объектов нет вообще», и на пустом результате
+/// поиска под строкой оставался чёрный экран без выхода.
+struct SearchEmptyView: View {
+    let query: String
+    let filter: String
+    let onReset: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text("Ничего не найдено")
+                .font(.footnote)
+                .foregroundStyle(.primary)
+            Text(message)
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Button("Сбросить поиск", action: onReset)
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+        .padding(.horizontal, 32)
+    }
+
+    private var message: String {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty {
+            return "По запросу «\(trimmed)» ничего нет."
+        }
+        return "В фильтре «\(filter)» пусто."
     }
 }
