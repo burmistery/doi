@@ -4,270 +4,409 @@
 import SwiftUI
 import SteadCore
 
-struct CatalogView: View {
+/// Главный экран: карточки контейнеров, по две в ряд.
+///
+/// Одна карточка = один сервис и его контейнер. Отдельного списка «мои сервисы»
+/// больше нет: это был тот же объект, показанный дважды, и понять, что где,
+/// было нельзя.
+struct ContainersView: View {
     @Environment(AppModel.self) private var model
-    @State private var showingAddService = false
+    @State private var showingAdd = false
     @State private var editing: CatalogService?
-    @State private var pendingDelete: CatalogService?
+    @State private var logsFor: AppModel.ServiceCard?
+    @State private var pendingDelete: AppModel.ServiceCard?
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
 
     var body: some View {
-        List {
-            containersSection
-            imagesSection
-
-            if !model.customServices.isEmpty {
-                Section("Мои сервисы") {
-                    ForEach(model.customServices) { service in
-                        HStack(spacing: 8) {
-                            NavigationLink {
-                                ServiceDetailView(service: service)
-                            } label: {
-                                row(for: service)
-                            }
-                            controls(for: service)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                pendingDelete = service
-                            } label: {
-                                Label("Удалить", systemImage: "trash")
-                            }
-                            Button {
-                                editing = service
-                            } label: {
-                                Label("Изменить", systemImage: "square.and.pencil")
-                            }
-                            .tint(.blue)
-                            .disabled(model.isRunning(serviceID: service.id))
-                        }
-                    }
-                }
-            } else if model.allServices.isEmpty {
-                Section {
-                    Text("Сервисов пока нет. Нажми «+», чтобы добавить свой: достаточно имени образа.")
+        ScrollView {
+            if model.cards.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "shippingbox")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("Пока пусто. Нажми «+» и введи имя образа — например nginx:alpine.")
                         .font(.footnote)
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                 }
-            }
-
-            if let error = model.loadError {
-                Section {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-            }
-
-            ForEach(CatalogService.Category.allCases, id: \.self) { category in
-                let services = model.catalog.services.filter { $0.category == category }
-                if !services.isEmpty {
-                    Section(category.title) {
-                        ForEach(services) { service in
-                            HStack(spacing: 8) {
-                                NavigationLink {
-                                    ServiceDetailView(service: service)
-                                } label: {
-                                    row(for: service)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 60)
+                .padding(.horizontal, 32)
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(model.cards) { card in
+                        ServiceCardView(
+                            card: card,
+                            busy: model.busyServiceID == card.id || model.isStopping(serviceID: card.id),
+                            onStart: { Task { if let service = card.service { await model.startService(service) } } },
+                            onStop: {
+                                Task {
+                                    if let service = card.service {
+                                        await model.stopService(service)
+                                    } else if let id = card.containerID {
+                                        await model.removeContainer(id: id)
+                                    }
                                 }
-                                controls(for: service)
-                            }
-                        }
+                            },
+                            onLogs: { logsFor = card },
+                            onEdit: {
+                                if let service = card.service { editing = service }
+                            },
+                            onDelete: { pendingDelete = card }
+                        )
                     }
                 }
-            }
-
-            if let phase = model.enginePhase, model.engineState != .ready {
-                Section {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text(phase)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                .padding(12)
             }
         }
+        .navigationTitle("Контейнеры")
         .refreshable { await model.refreshEngineState() }
         .task { await model.refreshEngineState() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    showingAddService = true
+                    showingAdd = true
                 } label: {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel("Добавить сервис")
             }
         }
-        .sheet(isPresented: $showingAddService) {
+        .sheet(isPresented: $showingAdd) {
             ServiceFormView()
         }
         .sheet(item: $editing) { service in
             ServiceFormView(editing: service)
         }
+        .sheet(item: $logsFor) { card in
+            ContainerLogsSheet(card: card)
+        }
         .confirmationDialog(
-            "Удалить сервис?",
+            "Удалить?",
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
             ),
             titleVisibility: .visible,
             presenting: pendingDelete
-        ) { service in
+        ) { card in
             Button("Удалить", role: .destructive) {
-                model.deleteCustomService(id: service.id)
+                if let service = card.service {
+                    model.deleteCustomService(id: service.id)
+                } else if let id = card.containerID {
+                    Task { await model.removeContainer(id: id) }
+                }
                 pendingDelete = nil
             }
             Button("Отмена", role: .cancel) { pendingDelete = nil }
-        } message: { service in
-            Text("\(service.title) исчезнет из списка. Данные в томах останутся в госте.")
+        } message: { card in
+            Text(card.service == nil
+                 ? "Контейнер \(card.title) будет остановлен и удалён."
+                 : "\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
         }
     }
+}
 
-    // MARK: - Верх списка: что реально работает
+/// Карточка контейнера: статус, образ, адрес и иконки действий без текста.
+struct ServiceCardView: View {
+    let card: AppModel.ServiceCard
+    let busy: Bool
+    let onStart: () -> Void
+    let onStop: () -> Void
+    let onLogs: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
 
-    private var containersSection: some View {
-        Section("Контейнеры") {
-            if model.sortedContainers.isEmpty {
-                Text("Ни одного контейнера")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(model.sortedContainers, id: \.id) { container in
-                if let service = model.allServices.first(where: { "stead-\($0.id)" == container.displayName }) {
-                    NavigationLink {
-                        ServiceDetailView(service: service)
-                    } label: {
-                        containerRow(container)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(card.isRunning ? Color.green : Color.secondary.opacity(0.35))
+                    .frame(width: 8, height: 8)
+                Text(card.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Menu {
+                    if card.service != nil {
+                        Button {
+                            onEdit()
+                        } label: {
+                            Label("Изменить", systemImage: "square.and.pencil")
+                        }
+                        .disabled(card.isRunning)
                     }
+                    Button {
+                        onLogs()
+                    } label: {
+                        Label("Логи", systemImage: "doc.text.magnifyingglass")
+                    }
+                    Button(role: .destructive) {
+                        onDelete()
+                    } label: {
+                        Label("Удалить", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                }
+            }
+
+            Text(card.subtitle)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Text(statusText)
+                .font(.caption2)
+                .foregroundStyle(card.isRunning ? Color.green : Color.secondary)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 10) {
+                if busy {
+                    ProgressView().controlSize(.small)
+                } else if card.isRunning {
+                    Button(action: onStop) {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.red)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Остановить")
                 } else {
-                    containerRow(container)
+                    Button(action: onStart) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.green)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Запустить")
+                    .disabled(card.service == nil)
+                }
+
+                Button(action: onLogs) {
+                    Image(systemName: "doc.text")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Логи")
+
+                Spacer(minLength: 0)
+
+                if let url = card.url {
+                    Link(destination: url) {
+                        Image(systemName: "safari")
+                            .font(.footnote)
+                    }
+                    .accessibilityLabel("Открыть \(url.absoluteString)")
                 }
             }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func containerRow(_ container: ContainerSummary) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(container.state.isRunning ? Color.green : Color.secondary.opacity(0.35))
-                .frame(width: 9, height: 9)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(container.displayName)
-                    .font(.body.weight(.medium))
-                Text(container.status ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(container.state.isRunning ? Color.green : Color.secondary)
+    private var statusText: String {
+        if card.isOrphan { return "без сервиса — можно удалить" }
+        guard let state = card.state else { return "не запущен" }
+        switch state {
+        case .running: return card.hostPort.map { "\($0) · работает" } ?? "работает"
+        case .restarting: return "перезапускается"
+        case .paused: return "на паузе"
+        case .created: return "создан"
+        case .exited: return "остановлен"
+        case .removing: return "удаляется"
+        case .dead: return "упал"
+        }
+    }
+}
+
+/// Логи контейнера в листе — открывается с карточки.
+struct ContainerLogsSheet: View {
+    let card: AppModel.ServiceCard
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = "загружаю…"
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.caption2.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
             }
-            Spacer()
-            Text(String(container.id.prefix(8)))
+            .navigationTitle(card.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .task { await reload() }
+        }
+    }
+
+    private func reload() async {
+        guard let id = card.containerID else {
+            text = "контейнера нет — сервис не запущен"
+            return
+        }
+        text = await model.loadLogs(containerID: id)
+    }
+}
+
+/// Образы: что скачано, сколько занимает, можно удалить.
+struct ImagesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var pendingDelete: ImageSummary?
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    var body: some View {
+        ScrollView {
+            if model.images.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "square.stack.3d.up")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("Образов нет. Они появятся после первого запуска сервиса.")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 60)
+                .padding(.horizontal, 32)
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(model.images, id: \.id) { image in
+                        imageCard(image)
+                    }
+                }
+                .padding(12)
+            }
+        }
+        .navigationTitle("Образы")
+        .refreshable { await model.refreshEngineState() }
+        .task { await model.refreshEngineState() }
+        .confirmationDialog(
+            "Удалить образ?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { image in
+            Button("Удалить", role: .destructive) {
+                let target = image
+                pendingDelete = nil
+                Task { await model.deleteImage(target) }
+            }
+            Button("Отмена", role: .cancel) { pendingDelete = nil }
+        } message: { image in
+            Text("\(image.repoTags.first ?? image.id) будет удалён из гостя. Понадобится — скачается заново.")
+        }
+    }
+
+    private func imageCard(_ image: ImageSummary) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(image.repoTags.first.map(shortReference) ?? "<none>")
+                    .font(.caption.monospaced())
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button {
+                    pendingDelete = image
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Удалить образ")
+            }
+            Text(ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                 .font(.caption2.monospaced())
                 .foregroundStyle(.tertiary)
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var imagesSection: some View {
-        Section("Образы") {
-            if model.images.isEmpty {
-                Text("Образов нет — они появятся после первого запуска")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(model.images, id: \.id) { image in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(image.repoTags.first.map(shortReference) ?? "<none>")
-                        .font(.callout.monospaced())
-                        .lineLimit(1)
-                    Text(ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    /// `docker.io/library/nginx:alpine` → `nginx:alpine`; полное имя остаётся
-    /// в подсказке, чтобы реестр не терялся.
     private func shortReference(_ tag: String) -> String {
         tag
             .replacingOccurrences(of: "docker.io/library/", with: "")
             .replacingOccurrences(of: "docker.io/", with: "")
     }
-
-    /// Кнопка запуска/остановки прямо в строке сервиса, без текста.
-    @ViewBuilder
-    private func controls(for service: CatalogService) -> some View {
-        if model.isStopping(serviceID: service.id) || model.busyServiceID == service.id {
-            ProgressView()
-                .controlSize(.small)
-                .frame(width: 28)
-        } else if model.isRunning(serviceID: service.id) {
-            Button {
-                Task { await model.stopService(service) }
-            } label: {
-                Image(systemName: "stop.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.red)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Остановить \(service.title)")
-        } else {
-            Button {
-                Task { await model.startService(service) }
-            } label: {
-                Image(systemName: "play.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.green)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Запустить \(service.title)")
-            .disabled(model.busyServiceID != nil || model.isStopping(serviceID: service.id) || model.engineState != .ready)
-        }
-    }
-
-    private func row(for service: CatalogService) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(service.title)
-                    .font(.body.weight(.medium))
-                if model.isRunning(serviceID: service.id) {
-                    Circle().fill(.green).frame(width: 7, height: 7)
-                }
-                if model.isStopping(serviceID: service.id) {
-                    ProgressView().controlSize(.mini)
-                }
-            }
-            Text(service.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            if service.origin == .custom {
-                Text("свой")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tint)
-            }
-            HStack(spacing: 12) {
-                Label("\(service.memoryLimitMB) МБ", systemImage: "memorychip")
-                if let port = service.ports.first {
-                    Label(port, systemImage: "network")
-                }
-            }
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 2)
-    }
 }
 
-extension CatalogService.Category {
-    var title: String {
-        switch self {
-        case .diagnostics: return "Диагностика"
-        case .files: return "Файлы"
-        case .data: return "Данные"
-        case .web: return "Веб"
-        case .app: return "Приложения"
+/// Настройки приложения: среда, логи, диагностика, очистка — по разделам.
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            Section("Среда") {
+                HStack {
+                    Text("Движок")
+                    Spacer()
+                    EngineBadge(state: model.engineState)
+                }
+                NavigationLink("Ресурсы") { ResourcesView() }
+                Button("Перезапустить движок") {
+                    Task { await model.restart() }
+                }
+                .disabled(model.isPreparingGuest)
+            }
+
+            Section("Логи") {
+                NavigationLink("Движок и Docker") { LogsView() }
+            }
+
+            Section("Проверка") {
+                NavigationLink("Диагностика") { DiagnosticsView() }
+            }
+
+            Section {
+                Button("Убрать контейнеры без сервиса") {
+                    Task {
+                        await model.cleanupLegacyContainers()
+                        await model.refreshEngineState()
+                    }
+                }
+            } header: {
+                Text("Очистка")
+            } footer: {
+                Text("Удаляются только контейнеры с именами stead-*, у которых больше нет сервиса в списке. Образы удаляются на вкладке «Образы».")
+            }
         }
+        .navigationTitle("Настройки")
     }
 }
 

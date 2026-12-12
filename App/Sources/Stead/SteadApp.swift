@@ -18,30 +18,33 @@ struct SteadApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @State private var selection = Tab.containers
+
+    enum Tab: Hashable {
+        case containers
+        case images
+        case settings
+    }
 
     var body: some View {
-        NavigationStack {
-            CatalogView()
-                .navigationTitle("Сервисы")
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        EngineBadge(state: model.engineState)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        NavigationLink {
-                            ResourcesView()
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        NavigationLink {
-                            DiagnosticsView()
-                        } label: {
-                            Image(systemName: "stethoscope")
-                        }
-                    }
-                }
+        TabView(selection: $selection) {
+            NavigationStack {
+                ContainersView()
+            }
+            .tabItem { Image(systemName: "shippingbox") }
+            .tag(Tab.containers)
+
+            NavigationStack {
+                ImagesView()
+            }
+            .tabItem { Image(systemName: "square.stack.3d.up") }
+            .tag(Tab.images)
+
+            NavigationStack {
+                SettingsView()
+            }
+            .tabItem { Image(systemName: "gearshape") }
+            .tag(Tab.settings)
         }
         .task {
             // Диагностика при старте: цифры попадают в syslog, поэтому

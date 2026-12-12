@@ -249,6 +249,86 @@ final class AppModel {
     /// Образы, уже скачанные в гостя.
     private(set) var images: [ImageSummary] = []
 
+    /// Одна карточка на главном экране: сервис и его контейнер вместе.
+    ///
+    /// Раньше это были два разных списка, и один и тот же nginx выглядел как
+    /// «свой сервис» и как «контейнер». Карточка отвечает на вопрос «что у меня
+    /// есть и работает ли оно» один раз.
+    struct ServiceCard: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let service: CatalogService?
+        let containerID: String?
+        let state: ContainerStatus?
+        let url: URL?
+        let hostPort: Int?
+
+        var isRunning: Bool { state?.isRunning ?? false }
+        var isOrphan: Bool { service == nil }
+    }
+
+    /// Карточки: все сервисы плюс контейнеры, у которых сервиса нет.
+    var cards: [ServiceCard] {
+        var result: [ServiceCard] = []
+        for service in allServices {
+            let container = containers.first { $0.displayName == "stead-\(service.id)" }
+            result.append(
+                ServiceCard(
+                    id: service.id,
+                    title: service.title,
+                    subtitle: service.imageReference,
+                    service: service,
+                    containerID: container?.id,
+                    state: container?.state,
+                    url: runningService(for: service)?.url,
+                    hostPort: runningService(for: service)?.hostPort
+                )
+            )
+        }
+        let knownNames = Set(allServices.map { "stead-\($0.id)" })
+        for container in containers where !knownNames.contains(container.displayName) {
+            result.append(
+                ServiceCard(
+                    id: container.id,
+                    title: container.displayName,
+                    subtitle: container.image ?? "без сервиса",
+                    service: nil,
+                    containerID: container.id,
+                    state: container.state,
+                    url: nil,
+                    hostPort: nil
+                )
+            )
+        }
+        return result.sorted { lhs, rhs in
+            if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    /// Удаляет образ из гостя.
+    func deleteImage(_ image: ImageSummary) async {
+        do {
+            try await host.removeImage(id: image.id)
+            note("образ \(image.repoTags.first ?? image.id): удалён")
+        } catch {
+            note("образ не удалился — \(error)")
+        }
+        await refreshEngineState()
+    }
+
+    /// Останавливает и удаляет контейнер, у которого нет сервиса.
+    func removeContainer(id: String) async {
+        do {
+            try await host.removeService(containerID: id)
+            note("контейнер \(String(id.prefix(12))): удалён")
+        } catch {
+            note("контейнер не удалился — \(error)")
+        }
+        await refreshEngineState()
+    }
+
     /// Запущенные контейнеры сверху, остальные — по имени.
     var sortedContainers: [ContainerSummary] {
         containers.sorted { lhs, rhs in
@@ -408,10 +488,11 @@ final class AppModel {
     /// рецепт, а не данные.
     func deleteCustomService(id: String) {
         guard let service = customServices.first(where: { $0.id == id }) else { return }
-        if let item = runningService(for: service) {
+        // Контейнер мог пережить перезапуск приложения: тогда записи в `running`
+        // нет, и удалять надо по имени контейнера, иначе он останется жить.
+        if isRunning(serviceID: id) {
             Task { await stopService(service) }
             running.removeAll { $0.id == id }
-            _ = item
         }
         customServices.removeAll { $0.id == id }
         _ = CustomServiceStore.save(customServices)
@@ -457,6 +538,16 @@ final class AppModel {
         guestConsoleTail(lines: 400).filter {
             $0.contains("level=") || $0.contains("dockerd") || $0.contains("containerd")
         }.suffix(lines).map { $0 }
+    }
+
+    /// Логи по идентификатору контейнера — для контейнеров без сервиса.
+    func loadLogs(containerID: String, tail: Int = 200) async -> String {
+        do {
+            let text = try await host.logs(containerID: containerID, tail: tail)
+            return text.isEmpty ? "контейнер пока ничего не печатал" : text
+        } catch {
+            return "не удалось получить логи: \(error)"
+        }
     }
 
     /// Логи контейнера сервиса: stdout+stderr из Docker API.

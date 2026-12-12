@@ -205,15 +205,46 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
         let id: String
         do {
-            id = try await client.createContainer(config, name: name)
+            id = try await createWithRetry(client: client, config: config, name: name)
         } catch {
             if let pullError {
                 throw HostError.startFailed("образ \(image) не скачался: \(pullError)")
             }
             throw error
         }
-        try await client.startContainer(id: id)
+        do {
+            try await client.startContainer(id: id)
+        } catch {
+            if Self.isConnectionLost(error) {
+                try? await Task.sleep(for: .seconds(3))
+                try await client.startContainer(id: id)
+            } else {
+                throw error
+            }
+        }
         return id
+    }
+
+    /// `-1005 network connection was lost` — нормальный ответ QEMU, пока гость
+    /// ещё поднимает агента: hostfwd принимает TCP и сразу рвёт. Повторяем один
+    /// раз, а не показываем пользователю ошибку сети.
+    private static func isConnectionLost(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorNetworkConnectionLost
+    }
+
+    private func createWithRetry(
+        client: DockerClient,
+        config: CreateContainerRequest,
+        name: String
+    ) async throws -> String {
+        do {
+            return try await client.createContainer(config, name: name)
+        } catch {
+            guard Self.isConnectionLost(error) else { throw error }
+            try? await Task.sleep(for: .seconds(3))
+            return try await client.createContainer(config, name: name)
+        }
     }
 
     private func connectedClient() async throws -> DockerClient {
@@ -240,6 +271,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     func images() async throws -> [ImageSummary] {
         let client = try await connectedClient()
         return try await client.listImages()
+    }
+
+    /// Удаляет образ из гостя.
+    func removeImage(id: String) async throws {
+        let client = try await connectedClient()
+        try await client.removeImage(id: id)
     }
 
     /// Логи контейнера: то, что сервис печатает в stdout/stderr.

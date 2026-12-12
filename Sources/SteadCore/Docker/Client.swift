@@ -173,6 +173,17 @@ public struct DockerClient: Sendable {
         )
     }
 
+    /// Удаляет образ. `force` снимает зависимость от контейнеров, созданных из него.
+    public func removeImage(id: String, force: Bool = true) async throws {
+        try await expectNoContent(
+            DockerRequest(
+                method: "DELETE",
+                path: "/images/\(id)",
+                query: ["force": force ? "1" : "0"]
+            )
+        )
+    }
+
     public func stats(id: String) async throws -> ContainerStats {
         let response = try await transport.send(
             DockerRequest(
