@@ -1,4 +1,9 @@
 #!/sbin/openrc-run
+# Переводит корневую ФС в режим только для чтения.
+#
+# Это упрочнение, а не условие работы: если какой-то процесс держит файл на
+# запись, remount честно падает с «mount point is busy», и валить из-за этого
+# весь runlevel бессмысленно — гость уже поднялся и работает.
 description="Lock the root filesystem"
 
 depend() {
@@ -9,6 +14,11 @@ start() {
     mountpoint -q /var/log || mount -t tmpfs -o size=16m tmpfs /var/log
     mountpoint -q /tmp || mount -t tmpfs -o size=64m tmpfs /tmp
     ebegin "перевожу корневую ФС в режим только для чтения"
-    mount -o remount,ro /
-    eend $?
+    if mount -o remount,ro / 2>/dev/null; then
+        eend 0
+        return 0
+    fi
+    eend 1
+    ewarn "корень остался на запись: кто-то держит файл открытым на запись"
+    return 0
 }

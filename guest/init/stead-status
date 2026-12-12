@@ -28,7 +28,7 @@ dump_state() {
     else
         echo "dockerd: не запущен"
     fi
-    docker version 2>&1 | tail -6
+    timeout 30 docker version 2>&1 | tail -6
     echo "--- /var/log/docker.log ---"
     tail -n 30 /var/log/docker.log 2>/dev/null
     echo "=== конец ==="
@@ -39,15 +39,22 @@ start() {
         exec >>/dev/console 2>&1
         sleep 5
         dump_state "сразу после openrc"
-        waited=0
-        while [ "$waited" -lt 600 ]; do
-            if [ -S /run/docker.sock ] && docker version >/dev/null 2>&1; then
+
+        # Раз в минуту печатаем короткую строку: по ней видно, что процесс
+        # жив и на какой стадии стоит. `docker version` под эмуляцией может
+        # висеть, поэтому он под timeout.
+        beat=0
+        while [ "$beat" -lt 20 ]; do
+            beat=$((beat + 1))
+            if timeout 30 docker version >/dev/null 2>&1; then
+                echo "stead: docker отвечает на ${beat}-й минуте"
                 dump_state "docker отвечает"
                 return 0
             fi
-            sleep 30
-            waited=$((waited + 30))
+            echo "stead: ~${beat} мин — containerd=$(pidof containerd || echo нет) dockerd=$(pidof dockerd || echo нет) сокет=$([ -S /run/docker.sock ] && echo есть || echo нет), API молчит"
+            sleep 60
         done
-        dump_state "docker не ответил за 600 с"
+
+        dump_state "docker не ответил за 20 минут"
     ) &
 }

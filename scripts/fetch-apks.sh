@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${APK_CACHE:-$ROOT/dist/apks}"
 ALPINE_VERSION="${ALPINE_VERSION:-3.25}"
 CLI="${CONTAINER_CLI:-docker}"
-PACKAGES="docker docker-cli-compose openrc socat zstd util-linux e2fsprogs linux-virt mkinitfs"
+PACKAGES="docker docker-cli-compose openrc socat zstd util-linux e2fsprogs linux-virt mkinitfs nftables"
 
 mkdir -p "$DEST"
 chmod 0777 "$DEST"

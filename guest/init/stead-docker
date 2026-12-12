@@ -7,18 +7,52 @@
 # «failed to start containerd: timeout waiting for containerd to start»,
 # причём каждый повтор убивает уже начавший грузиться containerd.
 #
-# Здесь containerd поднимается один раз и без ограничения по времени, а
-# dockerd перезапускается, пока не откроет /run/docker.sock.
+# Поэтому: containerd поднимается один раз, затем ждём готовности его сокета и
+# только потом запускаем dockerd, повторяя попытки, пока не появится
+# /run/docker.sock.
 description="Docker daemon (containerd поднимается отдельно)"
 
-# Сколько секунд ждать между попытками и сколько попыток делать.
-stead_docker_attempts="${STEAD_DOCKER_ATTEMPTS:-20}"
-stead_docker_delay="${STEAD_DOCKER_DELAY:-20}"
+stead_docker_attempts="${STEAD_DOCKER_ATTEMPTS:-30}"
+stead_docker_delay="${STEAD_DOCKER_DELAY:-60}"
+stead_docker_warmup="${STEAD_DOCKER_WARMUP:-900}"
+diag=/var/lib/docker/stead-diag.txt
 
 depend() {
     need localmount
     need networking
     need stead-data
+}
+
+socket_ready() {
+    # socat возвращает 0, если соединение с unix-сокетом установилось.
+    socat /dev/null "UNIX-CONNECT:$1" >/dev/null 2>&1
+}
+
+wait_for_containerd() {
+    local waited=0
+    while [ "$waited" -lt "$stead_docker_warmup" ]; do
+        if [ -S /run/containerd/containerd.sock ] && socket_ready /run/containerd/containerd.sock; then
+            einfo "containerd готов ($waited с)"
+            return 0
+        fi
+        sleep 10
+        waited=$((waited + 10))
+    done
+    eerror "containerd не поднялся за $stead_docker_warmup с"
+    return 1
+}
+
+dump_diag() {
+    {
+        echo "=== $(date) попытка $1 ==="
+        echo "containerd: $(pidof containerd || echo нет), dockerd: $(pidof dockerd || echo нет)"
+        ls -l /run/containerd/containerd.sock /run/docker.sock 2>&1
+        echo "--- docker.log ---"
+        tail -n 20 /var/log/docker.log 2>/dev/null
+        echo "--- containerd.log ---"
+        tail -n 10 /var/log/containerd.log 2>/dev/null
+        echo
+    } >>"$diag" 2>&1
 }
 
 start() {
@@ -27,32 +61,38 @@ start() {
         /usr/bin/containerd >>/var/log/containerd.log 2>&1 &
         eend 0
     fi
+    wait_for_containerd || { dump_diag "нет containerd"; return 1; }
 
     attempt=1
     while [ "$attempt" -le "$stead_docker_attempts" ]; do
-        if [ -S /run/docker.sock ] && pidof dockerd >/dev/null 2>&1; then
-            einfo "docker уже отвечает"
-            return 0
-        fi
-        ebegin "dockerd (попытка $attempt из $stead_docker_attempts)"
-        /usr/bin/dockerd \
-            --containerd /run/containerd/containerd.sock \
-            --pidfile /run/docker.pid \
-            >>/var/log/docker.log 2>&1 &
-        pid=$!
-        sleep "$stead_docker_delay"
-        if [ -S /run/docker.sock ] && pidof dockerd >/dev/null 2>&1; then
+        # Живой dockerd не трогаем: под эмуляцией он грузит правила и образы
+        # минутами, и убийство по таймеру отбрасывает прогресс назад.
+        if ! pidof dockerd >/dev/null 2>&1; then
+            ebegin "dockerd (запуск, попытка $attempt из $stead_docker_attempts)"
+            /usr/bin/dockerd \
+                --containerd /run/containerd/containerd.sock \
+                --pidfile /run/docker.pid \
+                >>/var/log/docker.log 2>&1 &
+            sleep 5
             eend 0
-            return 0
         fi
-        eend 1
-        kill "$pid" 2>/dev/null
-        wait "$pid" 2>/dev/null
-        # Ошибка dockerd видна только в консоли (лог лежит на tmpfs): без
-        # этого на телефоне не отличить медленный старт от внятной ошибки.
-        echo "--- dockerd, хвост /var/log/docker.log ---" >>/dev/console 2>&1
-        tail -n 12 /var/log/docker.log >>/dev/console 2>&1
-        echo "--- конец ---" >>/dev/console 2>&1
+
+        waited=0
+        while [ "$waited" -lt "$stead_docker_delay" ]; do
+            # timeout обязателен: если сокет уже есть, но API ещё не отвечает,
+            # docker CLI висит без ограничения и цикл замирает навсегда.
+            if timeout 30 docker version >/dev/null 2>&1; then
+                einfo "docker отвечает"
+                return 0
+            fi
+            if ! pidof dockerd >/dev/null 2>&1; then
+                break
+            fi
+            sleep 10
+            waited=$((waited + 10))
+        done
+
+        dump_diag "$attempt"
         attempt=$((attempt + 1))
     done
 

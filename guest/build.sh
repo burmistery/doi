@@ -44,7 +44,7 @@ fi
             apk add --no-network --allow-untrusted /apks/*.apk
         else
             apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs \
-                linux-virt mkinitfs
+                linux-virt mkinitfs nftables
         fi
         # Штатный сервис docker в runlevel не ставим: dockerd поднимает
         # guest/init/stead-docker (см. причину в его комментарии).
@@ -95,7 +95,7 @@ name="stead-agent"
 command="/usr/local/bin/stead-agent"
 command_background=true
 pidfile="/run/stead-agent.pid"
-depend() { after docker stead-docker networking; }
+depend() { after networking stead-data; }
 INIT
         chmod +x /etc/init.d/stead-agent
         rc-update add stead-agent default

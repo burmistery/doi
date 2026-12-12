@@ -36,10 +36,11 @@ final class AppModel {
     init(host: EngineHosting = QEMUEngineHost(), device: DeviceProfile = .current) {
         self.host = host
         self.device = device
-        // Пока движок не проверен на устройстве, гостевая память держится
-        // маленькой: QEMU выделяет её сразу, и при 1,5 ГБ iOS убивает процесс
-        // по jetsam ещё до первого вывода в консоль.
-        self.budget = SectionBudget(guestMemoryMB: 512)
+        // Гостевая память: dockerd с containerd под эмуляцией съедает
+        // несколько сотен мегабайт, на 512 МБ демон стартует крайне медленно и
+        // упирается в OOM. 1 ГБ — проверенный минимум; больше выставляет
+        // пользователь на экране ресурсов.
+        self.budget = SectionBudget(guestMemoryMB: 1024)
     }
 
     func loadCatalog() {
@@ -116,9 +117,11 @@ final class AppModel {
     var enginePhase: String?
 
     /// Сколько ждём `dockerd`. Гость идёт под интерпретатором TCI: загрузка
-    /// ядра и initramfs, монтирование образа и старт openrc занимают десятки
-    /// минут, поэтому 10 минут — гарантированный ложный отказ.
-    private let dockerWaitTimeout: TimeInterval = 2400
+    /// ядра и initramfs, монтирование образа, openrc и инициализация dockerd
+    /// (правила, тома, снапшоттер) занимают десятки минут — на медленном
+    /// устройстве до часа. Экран показывает строку из консоли гостя, поэтому
+    /// долгое ожидание видно, а не выглядит зависанием.
+    private let dockerWaitTimeout: TimeInterval = 3600
 
     /// Спрашивает у гостя версию Docker API, пока она не ответит.
     /// Пока ждём, крутится индикатор: иначе экран выглядит зависшим.
