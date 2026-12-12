@@ -222,7 +222,7 @@ struct ServiceCardView: View {
 
             if let port = card.hostPort, card.isRunning,
                let address = LocalNetwork.address() {
-                Text("http://\(address):\(port)")
+                Text(verbatim: "http://\(address):\(port)")
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -431,7 +431,7 @@ struct ImagesView: View {
                                 HStack(spacing: 8) {
                                     TimelineView(.periodic(from: download.started, by: 1)) { context in
                                         let seconds = Int(context.date.timeIntervalSince(download.started))
-                                        Text("скачивается… \(seconds) с · \(download.serviceTitle)")
+                                        Text(verbatim: "скачивается… \(seconds) с · \(download.serviceTitle)")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
