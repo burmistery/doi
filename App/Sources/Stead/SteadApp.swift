@@ -52,6 +52,12 @@ struct RootView: View {
             model.runDiagnostics()
             await model.startIfNeeded()
         }
+        .onChange(of: model.engineState) { _, state in
+            // Среда догрузилась уже после открытия вкладок: без этого списки
+            // оставались пустыми до ручного потягивания вниз.
+            guard state == .ready else { return }
+            Task { await model.refreshEngineState() }
+        }
     }
 }
 

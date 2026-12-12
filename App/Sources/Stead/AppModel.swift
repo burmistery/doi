@@ -47,6 +47,7 @@ final class AppModel {
         // пользователь на экране ресурсов.
         self.budget = SectionBudget(guestMemoryMB: 1024)
         self.customServices = CustomServiceStore.load()
+        loadCachedImages()
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -244,6 +245,8 @@ final class AppModel {
     var busyServiceID: String?
     /// id сервисов, которые останавливаются прямо сейчас.
     var stoppingServiceIDs: Set<String> = []
+    /// Контейнеры, которые уже убираются как «без сервиса»: не трогаем повторно.
+    private var pruningIDs: Set<String> = []
     /// Контейнеры в госте — так, как их видит демон.
     private(set) var containers: [ContainerSummary] = []
     /// Образы, уже скачанные в гостя.
@@ -293,6 +296,26 @@ final class AppModel {
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
             return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
         }
+    }
+
+    /// Снимок списка образов на диске: пока гость грузится, вкладка показывает
+    /// прошлый список, а не «образов нет». Сами образы живут в госте — здесь
+    /// только их имена и размеры.
+    func loadCachedImages() {
+        guard let url = Self.imagesCacheURL,
+              let data = try? Data(contentsOf: url),
+              let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) else { return }
+        if images.isEmpty { images = cached }
+    }
+
+    private func saveCachedImages() {
+        guard let url = Self.imagesCacheURL,
+              let data = try? JSONEncoder().encode(images) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static var imagesCacheURL: URL? {
+        GuestImage.guestDirectory()?.appendingPathComponent("images.cache.json")
     }
 
     /// Удаляет образ из гостя вместе с контейнерами из него.
@@ -371,7 +394,10 @@ final class AppModel {
         guard engineState == .ready else { return }
         guard let fetched = try? await host.containers() else { return }
         containers = fetched
-        images = (try? await host.images()) ?? images
+        if let fetchedImages = try? await host.images() {
+            images = fetchedImages
+            saveCachedImages()
+        }
         let alive = Set(fetched.map { $0.id })
         // Записи о запущенном держим только пока контейнер существует.
         running.removeAll { item in
@@ -387,6 +413,7 @@ final class AppModel {
     /// убирает его само. Ограничение обязательное: трогаем только контейнеры с
     /// нашей меткой или историческим именем `stead-*`.
     func pruneContainersWithoutService() async {
+
         let knownIDs = Set(allServices.map { $0.id })
         let victims = containers.filter { container in
             if let owner = container.labels["stead.service"] {
@@ -394,9 +421,12 @@ final class AppModel {
             }
             return container.displayName.hasPrefix("stead-")
         }
-        for container in victims where !stoppingServiceIDs.contains(container.id) {
+        for container in victims
+        where !stoppingServiceIDs.contains(container.id) && !pruningIDs.contains(container.id) {
+            pruningIDs.insert(container.id)
             note("контейнер \(container.displayName): сервиса нет — удаляю")
             try? await host.removeService(containerID: container.id)
+            pruningIDs.remove(container.id)
         }
         if !victims.isEmpty {
             containers.removeAll { container in victims.contains { $0.id == container.id } }
