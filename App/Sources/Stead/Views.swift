@@ -276,15 +276,6 @@ struct ServiceCardView: View {
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
 
-            if let port = card.hostPort, card.isServing,
-               let address = LocalNetwork.address() {
-                Text(verbatim: "http://\(address):\(port)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .textSelection(.enabled)
-            }
 
             Spacer(minLength: 0)
 
@@ -356,6 +347,11 @@ struct ServiceCardView: View {
                     onClone()
                 } label: {
                     Label("Клонировать", systemImage: "doc.on.doc")
+                }
+                if card.isServing, let url = card.url {
+                    ShareLink(item: url) {
+                        Label("Поделиться", systemImage: "square.and.arrow.up")
+                    }
                 }
                 Button {
                     onResetData()
