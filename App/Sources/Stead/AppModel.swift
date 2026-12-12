@@ -375,11 +375,8 @@ final class AppModel {
         }
         // Контейнеры, у которых нет записи сервиса, тоже показываем: они живут
         // и ими нужно управлять, иначе они становятся невидимыми.
-        let knownIDs = Set(allServices.map { $0.id })
-        let knownNames = Set(allServices.map { $0.resolvedName })
         for container in containers
-        where !(container.labels["stead.service"].map { knownIDs.contains($0) } ?? false)
-            && !knownNames.contains(container.displayName) {
+        where !allServices.contains(where: { matches(container, service: $0) }) {
             result.append(
                 ServiceCard(
                     id: container.id,
@@ -598,7 +595,11 @@ final class AppModel {
     func matches(_ container: ContainerSummary, service: CatalogService) -> Bool {
         if container.labels["stead.service"] == service.id { return true }
         if container.displayName == service.resolvedName { return true }
-        return container.displayName == "stead-\(service.id)"
+        if container.displayName == "stead-\(service.id)" { return true }
+        // Контейнеры прошлых сборок помечены именем, а не id, и их имя успело
+        // измениться. Если совпал образ — это точно контейнер сервиса, а не
+        // чужой: иначе он попадал в «без сервиса» и удалялся по недосмотру.
+        return container.image == service.imageReference || container.image == service.image
     }
 
     /// Контейнер сервиса, если он есть в госте.

@@ -18,6 +18,7 @@ struct ContainersView: View {
     @State private var pendingDelete: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
+    @State private var pendingRemove: AppModel.ServiceCard?
     @State private var cloneError: String?
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
@@ -66,11 +67,7 @@ struct ContainersView: View {
                 }
             },
             onResetData: { pendingReset = card },
-            onRemove: {
-                if let id = card.containerID {
-                    Task { await model.removeContainer(id: id) }
-                }
-            },
+            onRemove: { pendingRemove = card },
             onDelete: { pendingDelete = card }
         )
     }
@@ -159,6 +156,24 @@ struct ContainersView: View {
                 }
                 .accessibilityLabel("Настройки контейнеров")
             }
+        }
+        .confirmationDialog(
+            "Удалить контейнер?",
+            isPresented: Binding(
+                get: { pendingRemove != nil },
+                set: { if !$0 { pendingRemove = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingRemove
+        ) { card in
+            Button("Удалить", role: .destructive) {
+                let id = card.containerID
+                pendingRemove = nil
+                if let id { Task { await model.removeContainer(id: id) } }
+            }
+            Button("Отмена", role: .cancel) { pendingRemove = nil }
+        } message: { card in
+            Text("Контейнер \(card.name) будет остановлен и удалён. Данные внутри него пропадут.")
         }
         .confirmationDialog(
             "Убрать контейнеры без сервиса?",
