@@ -164,22 +164,17 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     ) async throws -> String {
         let client = try await connectedClient()
 
-        // `docker create` не тянет образ сам — он отвечает 404. Скачиваем только
-        // если приложение не знает, что образ уже лежит в госте: лишний pull на
-        // каждой кнопке «Запустить» зря дёргает реестр через эмуляцию, а его
-        // сетевые ошибки выглядят как «не удалось скачать образ».
-        var pullError: Error?
+        // Запуск не ходит в сеть: `docker create` работает с образами, которые
+        // уже лежат в госте. Скачивание — отдельное действие во вкладке «Образы»,
+        // иначе любая сетевая помеха превращалась в «не удалось запустить».
         if !imagePresent {
+            // Образа может не быть: сообщаем это, но не пытаемся его дотянуть.
             let images = (try? await client.listImages()) ?? []
             let hasImage = images.contains { summary in
                 summary.repoTags.contains(image) || summary.repoTags.contains("\(image):latest")
             }
             if !hasImage {
-                do {
-                    try await client.pullImage(reference: image)
-                } catch {
-                    pullError = error
-                }
+                throw HostError.startFailed("образ \(image) не скачан — скачайте его во вкладке «Образы»")
             }
         }
         var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
@@ -209,24 +204,41 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
         let id: String
         do {
-            id = try await createWithRetry(client: client, config: config, name: name)
+            id = try await retrying { try await client.createContainer(config, name: name) }
         } catch {
-            if let pullError {
-                throw HostError.startFailed("образ \(image) не скачался: \(pullError)")
-            }
-            throw error
+            throw Self.friendly(error, image: image)
         }
-        do {
-            try await client.startContainer(id: id)
-        } catch {
-            if Self.isConnectionLost(error) {
-                try? await Task.sleep(for: .seconds(3))
-                try await client.startContainer(id: id)
-            } else {
-                throw error
-            }
-        }
+        try await retrying { try await client.startContainer(id: id) }
         return id
+    }
+
+    /// Понятный текст вместо сырого NSURLError: пользователю нужен ответ
+    /// «что делать», а не домен ошибки CFNetwork.
+    private static func friendly(_ error: Error, image: String) -> Error {
+        if isConnectionLost(error) {
+            return HostError.startFailed("связь с демоном Docker пропала — попробуйте ещё раз")
+        }
+        let text = "\(error)"
+        if text.contains("No such image") {
+            return HostError.startFailed("образ \(image) не скачан — скачайте его во вкладке «Образы»")
+        }
+        return error
+    }
+
+    /// Повторяет операцию, если связь с демоном оборвалась. hostfwd под
+    /// эмуляцией рвёт соединение на ровном месте, и одна попытка — лотерея.
+    private func retrying<T>(_ attempts: Int = 3, _ body: () async throws -> T) async throws -> T {
+        var last: Error?
+        for attempt in 1...attempts {
+            do {
+                return try await body()
+            } catch {
+                last = error
+                guard Self.isConnectionLost(error), attempt < attempts else { throw error }
+                try? await Task.sleep(for: .seconds(Double(attempt) * 2))
+            }
+        }
+        throw last ?? HostError.startFailed("неизвестная ошибка")
     }
 
     /// `-1005 network connection was lost` — нормальный ответ QEMU, пока гость
@@ -237,19 +249,6 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorNetworkConnectionLost
     }
 
-    private func createWithRetry(
-        client: DockerClient,
-        config: CreateContainerRequest,
-        name: String
-    ) async throws -> String {
-        do {
-            return try await client.createContainer(config, name: name)
-        } catch {
-            guard Self.isConnectionLost(error) else { throw error }
-            try? await Task.sleep(for: .seconds(3))
-            return try await client.createContainer(config, name: name)
-        }
-    }
 
     private func connectedClient() async throws -> DockerClient {
         let value: DockerClient? = await withCheckedContinuation { continuation in
@@ -270,9 +269,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         // Остановка может ответить 304 (уже стоит) или 409 (идёт удаление) —
         // это не повод не удалять. Раньше `try` на stop обрывал всю операцию, и
         // контейнеры без сервиса оставались жить.
-        try? await client.stopContainer(id: containerID)
+        try? await retrying { try await client.stopContainer(id: containerID) }
         do {
-            try await client.removeContainer(id: containerID, force: true)
+            try await retrying { try await client.removeContainer(id: containerID, force: true) }
         } catch {
             // 409/500 «removal already in progress» — дать демону секунду и повторить.
             try? await Task.sleep(for: .seconds(2))

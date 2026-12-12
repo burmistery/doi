@@ -620,39 +620,8 @@ final class AppModel {
 
             try Task.checkCancellation()
             servicePhases[service.id] = "проверяю образ…"
-            record("проверяю образ \(reference)", for: service.id)
-            if !(await hasImage(reference)) {
-                // Скачивание тянется минутами под эмуляцией: без отдельной фазы
-                // карточка выглядела «ничего не происходит».
-                servicePhases[service.id] = "скачивание образа…"
-                downloading[reference] = Download(serviceTitle: service.title, started: Date())
-                // Плашку в списке образов ставим до скачивания: демон под
-                // эмуляцией отвечает долго, и без неё вкладка «Образы» всё это
-                // время пустая.
-                if !images.contains(where: { $0.repoTags.contains(reference) }) {
-                    images.insert(
-                        ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
-                        at: 0
-                    )
-                }
-                defer {
-                    downloading[reference] = nil
-                    images.removeAll { $0.id == "downloading-\(reference)" }
-                }
-                record("скачиваю образ \(reference)", for: service.id)
-                note("сервис \(service.title): скачиваю \(reference)")
-                try Task.checkCancellation()
-                try await host.pullImage(reference: reference)
-                knownImages.insert(reference)
-                // Размер демон сообщит позже; показываем образ сразу, чтобы он
-                // был в списке, даже если вкладка закрыта.
-                if !images.contains(where: { $0.repoTags.contains(reference) }) {
-                    images.append(
-                        ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
-                    )
-                }
-                saveCachedImages()
-            }
+            record("образ \(reference): беру локальную копию", for: service.id)
+
             try Task.checkCancellation()
             servicePhases[service.id] = "создаю контейнер…"
             record("создаю контейнер \(name) из \(reference)", for: service.id)
@@ -758,27 +727,47 @@ final class AppModel {
         return port
     }
 
+    /// Скачивает образ по имени. Отдельное действие: запуск контейнера работает
+    /// с тем, что уже лежит в госте, и в сеть не ходит вовсе.
+    func downloadImage(reference raw: String) async {
+        let reference = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reference.isEmpty else { return }
+        guard !downloading.keys.contains(reference) else { return }
+
+        downloading[reference] = Download(serviceTitle: "вручную", started: Date())
+        if !images.contains(where: { $0.repoTags.contains(reference) }) {
+            images.insert(
+                ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
+                at: 0
+            )
+        }
+        defer {
+            downloading[reference] = nil
+            images.removeAll { $0.id == "downloading-\(reference)" }
+        }
+
+        do {
+            try await host.pullImage(reference: reference)
+            knownImages.insert(reference)
+            if !images.contains(where: { $0.repoTags.contains(reference) }) {
+                images.append(
+                    ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
+                )
+            }
+            saveCachedImages()
+            note("образ \(reference): скачан")
+        } catch {
+            note("образ \(reference): не скачался — \(error)")
+            failureMessage = "Не удалось скачать \(reference): \(Self.short(error))"
+        }
+        await refreshEngineState()
+    }
+
     /// Подсказывает свободный порт на телефоне для формы настроек.
     func suggestHostPort(for serviceID: String?, avoiding taken: Set<Int> = []) -> Int {
         freeHostPort(excluding: taken, serviceID: serviceID ?? "")
     }
 
-    /// Есть ли образ в госте уже сейчас.
-    private func hasImage(_ reference: String) async -> Bool {
-        if knownImages.contains(reference) || knownImages.contains("\(reference):latest") {
-            return true
-        }
-        guard let list = try? await host.images() else {
-            // Список не ответил — считаем, что образ есть: `docker create` сам
-            // скажет, если его правда нет. Иначе таймаут списка приводил к
-            // попытке скачивания уже скачанного образа.
-            return true
-        }
-        knownImages.formUnion(list.flatMap { $0.repoTags })
-        return list.contains { image in
-            image.repoTags.contains(reference) || image.repoTags.contains("\(reference):latest")
-        }
-    }
 
     /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.
     ///

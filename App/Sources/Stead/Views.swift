@@ -406,6 +406,8 @@ struct ContainerLogsSheet: View {
 struct ImagesView: View {
     @Environment(AppModel.self) private var model
     @State private var pendingDelete: ImageSummary?
+    @State private var showingDownload = false
+    @State private var referenceToDownload = ""
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
@@ -466,6 +468,29 @@ struct ImagesView: View {
             }
         }
         .navigationTitle("Образы")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    referenceToDownload = ""
+                    showingDownload = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Скачать образ")
+            }
+        }
+        .alert("Скачать образ", isPresented: $showingDownload) {
+            TextField("nginx:alpine", text: $referenceToDownload)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Скачать") {
+                let reference = referenceToDownload
+                Task { await model.downloadImage(reference: reference) }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Образ скачается в гостя. Запуск контейнеров работает и без сети, если образ уже есть.")
+        }
         .refreshable { await model.refreshEngineState() }
         .task {
             // Размеры приходят из демона с задержкой: опрос обновляет их сам.
