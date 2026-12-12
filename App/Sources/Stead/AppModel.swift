@@ -386,26 +386,60 @@ final class AppModel {
 
     /// Удаляет образ из гостя вместе с контейнерами из него.
     ///
-    /// docker не даст удалить образ, пока на нём висят контейнеры, поэтому
-    /// сначала убираем их — иначе пользователь получает отказ и не понимает,
-    /// что ему делать.
+    /// Интерфейс меняется сразу: под эмуляцией `DELETE /images` идёт минутами, и
+    /// ожидание с неизменным списком выглядело как «ничего не происходит».
+    /// Если демон всё же откажет, список вернётся к прежнему состоянию.
     func deleteImage(_ image: ImageSummary) async {
+        // Образ, которого ещё нет в госте (только что скачанный нами же):
+        // удалять нечего, просто убираем из списка.
+        guard !image.id.hasPrefix("pending-") else {
+            images.removeAll { $0.id == image.id }
+            saveCachedImages()
+            return
+        }
+
+        let imagesBefore = images
+        let containersBefore = containers
         let tags = Set(image.repoTags)
+
+        images.removeAll { $0.id == image.id }
+        saveCachedImages()
+
         let used = containers.filter { container in
             tags.contains(container.image) || container.image == image.id
         }
+        containers.removeAll { container in used.contains { $0.id == container.id } }
         for container in used {
-            note("контейнер \(container.displayName): удаляю перед образом")
-            try? await host.removeService(containerID: container.id)
             if let service = allServices.first(where: { matches(container, service: $0) }) {
                 running.removeAll { $0.id == service.id }
             }
         }
+
+        var failed: Error?
+        for container in used {
+            if let service = allServices.first(where: { matches(container, service: $0) }) {
+                record("удаляю контейнер \(container.displayName) перед образом", for: service.id)
+            }
+            do {
+                try await host.removeService(containerID: container.id)
+            } catch {
+                failed = error
+            }
+        }
         do {
             try await host.removeImage(id: image.id)
-            note("образ \(image.repoTags.first ?? image.id): удалён")
+            note("образ \(tags.first ?? image.id): удалён")
         } catch {
-            note("образ не удалился — \(error)")
+            failed = error
+        }
+
+        if let failed {
+            note("образ не удалился — \(failed)")
+            images = imagesBefore
+            containers = containersBefore
+            saveCachedImages()
+            saveCachedContainers()
+            return
         }
         await refreshEngineState()
     }
