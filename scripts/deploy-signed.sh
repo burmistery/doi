@@ -38,7 +38,27 @@ mkdir -p "$ROOT/dist"
 (cd /tmp/stead-pkg && zip -qry "$ROOT/dist/Stead.ipa" Payload)
 
 echo "==> установка"
-"$XTOOL" install --usb "$ROOT/dist/Stead.ipa" 2>&1 | tail -1
+# xtool install без устройства виснет навсегда: нет таймаута и нет ошибки.
+# Проверяем, что телефон вообще виден по USB, и ограничиваем установку.
+if ! "$PMD3" usbmux list 2>/dev/null | grep -q usb; then
+    echo "ОШИБКА: телефон не виден по USB. Разблокируй его, подключи кабель," >&2
+    echo "проверь: $PMD3 usbmux list   (и: systemctl start usbmuxd)" >&2
+    exit 4
+fi
+INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-1200}"
+set +e
+timeout "$INSTALL_TIMEOUT" "$XTOOL" install --usb "$ROOT/dist/Stead.ipa" 2>&1 | tail -1
+install_rc="${PIPESTATUS[0]}"
+set -e
+if [ "$install_rc" = "124" ]; then
+    echo "ОШИБКА: установка не завершилась за $INSTALL_TIMEOUT с." >&2
+    echo "Обычно это заблокированный экран: разблокируй телефон и повтори." >&2
+    exit 5
+fi
+if [ "$install_rc" != "0" ]; then
+    echo "ОШИБКА: xtool install вернул код $install_rc" >&2
+    exit 6
+fi
 
 echo "==> запуск"
 sleep 1
