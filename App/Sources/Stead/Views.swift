@@ -21,6 +21,50 @@ struct ContainersView: View {
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)]
 
+    private var runningCards: [AppModel.ServiceCard] {
+        model.cards.filter { $0.isRunning }
+    }
+
+    private var stoppedCards: [AppModel.ServiceCard] {
+        model.cards.filter { !$0.isRunning }
+    }
+
+    @ViewBuilder
+    private func cardView(_ card: AppModel.ServiceCard) -> some View {
+        ServiceCardView(
+            card: card,
+            busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
+            phase: model.phase(for: card.id)
+                ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
+                ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
+            onStart: {
+                if let service = card.service { model.start(service) }
+            },
+            onStop: {
+                guard let service = card.service else { return }
+                // Пока идёт запуск, «остановить» = отменить его.
+                if model.isBusy(serviceID: service.id) {
+                    model.cancelStart(service)
+                } else {
+                    Task { await model.stopService(service) }
+                }
+            },
+            onLogs: { logsFor = card },
+            onEdit: {
+                if let service = card.service { editing = service }
+            },
+            onClone: {
+                guard let service = card.service else { return }
+                do {
+                    try model.cloneService(service)
+                } catch {
+                    cloneError = "\(error)"
+                }
+            },
+            onDelete: { pendingDelete = card }
+        )
+    }
+
     var body: some View {
         ScrollView {
             if model.cards.isEmpty {
@@ -37,40 +81,38 @@ struct ContainersView: View {
                 .padding(.top, 60)
                 .padding(.horizontal, 32)
             } else {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(model.cards) { card in
-                        ServiceCardView(
-                            card: card,
-                            busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
-                            phase: model.phase(for: card.id)
-                                ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
-                                ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
-                            onStart: {
-                                if let service = card.service { model.start(service) }
-                            },
-                            onStop: {
-                                guard let service = card.service else { return }
-                                // Пока идёт запуск, «остановить» = отменить его.
-                                if model.isBusy(serviceID: service.id) {
-                                    model.cancelStart(service)
-                                } else {
-                                    Task { await model.stopService(service) }
+                VStack(alignment: .leading, spacing: 16) {
+                    // Работающие — в отдельной выделенной зоне сверху: они
+                    // переезжают сюда при старте и возвращаются вниз, когда
+                    // контейнер остановился.
+                    if !runningCards.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Работают", systemImage: "bolt.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 4)
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                ForEach(runningCards) { card in
+                                    cardView(card)
                                 }
-                            },
-                            onLogs: { logsFor = card },
-                            onEdit: {
-                                if let service = card.service { editing = service }
-                            },
-                            onClone: {
-                                guard let service = card.service else { return }
-                                do {
-                                    try model.cloneService(service)
-                                } catch {
-                                    cloneError = "\(error)"
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                    }
+
+                    if !stoppedCards.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Остановленные")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                ForEach(stoppedCards) { card in
+                                    cardView(card)
                                 }
-                            },
-                            onDelete: { pendingDelete = card }
-                        )
+                            }
+                        }
                     }
                 }
                 .padding(12)
