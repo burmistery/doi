@@ -108,6 +108,21 @@ def shot(path: Path) -> None:
         raw.unlink(missing_ok=True)
 
 
+def app_pid() -> str:
+    """Живой pid приложения. Ноль — приложение не запущено, и любое дерево
+    доступности после этого может быть устаревшим: проверять по нему нельзя."""
+    try:
+        return DC.current_pid().strip()
+    except Exception:  # noqa: BLE001 — устройство отвалилось, это тоже «не запущено»
+        return "0"
+
+
+def require_alive(what: str) -> None:
+    if app_pid() in ("", "0"):
+        raise RuntimeError(f"приложение не запущено (pid 0) — {what}; "
+                           "STEAD_LAUNCH=1 ./scripts/deploy-signed.sh")
+
+
 def a11y_lines() -> list[str]:
     proc = DC.pmd3("developer", "accessibility", "list-items", check=False)
     raw = proc.stdout.strip()
@@ -229,6 +244,7 @@ def run_route(route: Path, name: str | None, want_shots: bool, want_sheet: bool)
             elif cmd in ("expect", "expect-not"):
                 if not args:
                     raise RuntimeError(f"{cmd} без подстроки")
+                require_alive("проверять дерево доступности нельзя")
                 needle = args[0]
                 deadline = t0 + (float(args[1]) if len(args) > 1 else EXPECT_WAIT)
                 tree: list[str] = []
@@ -251,6 +267,7 @@ def run_route(route: Path, name: str | None, want_shots: bool, want_sheet: bool)
                 DC.cmd_key(args)
             elif cmd == "launch":
                 DC.cmd_launch([])
+                require_alive("запуск не дал живого процесса")
             elif cmd == "sleep":
                 time.sleep(float(args[0]) if args else 1.0)
             elif cmd in ("api", "api?"):

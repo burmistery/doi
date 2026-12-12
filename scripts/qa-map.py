@@ -53,10 +53,18 @@ def vault_path() -> Path:
     return Path(env) if env else Path.home() / "Documents/Obsidian Vault"
 
 
-def latest_run() -> Path:
+def latest_run(clean_only: bool = True) -> Path:
+    """Последний прогон, а по умолчанию — последний без провалов: карта из
+    прогона, где проверки падали, описывает не приложение, а его состояние."""
     runs = sorted((p for p in QA_DIR.glob("*") if (p / "run.json").exists()), reverse=True)
     if not runs:
         die("нет ни одного прогона с run.json: сначала ./scripts/qa-walk.py run <маршрут>")
+    if clean_only:
+        for run in runs:
+            if json.loads((run / "run.json").read_text(encoding="utf-8")).get("провалов", 0) == 0:
+                return run
+        die("нет ни одного прогона без провалов — карта не строится из упавшего "
+            "прохода; почини телефон и повтори, либо укажи --run явно")
     return runs[0]
 
 
@@ -284,6 +292,7 @@ def main() -> int:
     args = ap.parse_args()
 
     run_dir = args.run or latest_run()
+    print(f"источник карты: {run_dir.name}")
     if not (run_dir / "run.json").exists():
         die(f"в {run_dir} нет run.json: нужен прогон qa-walk, а не пустой каталог")
     if args.cmd == "build":
