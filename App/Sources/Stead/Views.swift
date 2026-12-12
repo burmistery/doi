@@ -372,12 +372,8 @@ struct SettingsView: View {
                 .disabled(model.isPreparingGuest)
             }
 
-            Section("Логи") {
-                NavigationLink("Движок и Docker") { LogsView() }
-            }
-
-            Section("Проверка") {
-                NavigationLink("Диагностика") { DiagnosticsView() }
+            Section("Диагностика") {
+                NavigationLink("Состояние и логи") { DiagnosticsHubView() }
             }
 
             Section {
@@ -406,10 +402,6 @@ struct DiagnosticsView: View {
                             .textSelection(.enabled)
                     }
                 }
-            }
-
-            Section("Логи") {
-                NavigationLink("Движок и Docker") { LogsView() }
             }
 
             Section {
@@ -620,6 +612,25 @@ struct ResourcesView: View {
     }
 }
 
+/// Подменю «Диагностика»: состояние среды и логи рядом, но не в одной куче.
+struct DiagnosticsHubView: View {
+    var body: some View {
+        List {
+            NavigationLink {
+                DiagnosticsView()
+            } label: {
+                Label("Состояние", systemImage: "gauge.with.dots.needle.bottom.50percent")
+            }
+            NavigationLink {
+                LogsView()
+            } label: {
+                Label("Логи", systemImage: "doc.text.magnifyingglass")
+            }
+        }
+        .navigationTitle("Диагностика")
+    }
+}
+
 /// Логи движка и Docker — отдельный экран, а не главный список.
 ///
 /// Разделены намеренно: «Движок» отвечает на вопрос «как загружаются QEMU,
@@ -681,10 +692,6 @@ struct LogsView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .accessibilityLabel("Обновить")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Повторить запуск") { Task { await model.restart(); refresh() } }
-                    .disabled(model.isPreparingGuest)
             }
         }
         .task { refresh() }
