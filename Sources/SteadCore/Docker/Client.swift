@@ -241,7 +241,12 @@ public struct DockerClient: Sendable {
     public func createVolume(name: String) async throws -> VolumeSummary {
         let body = try JSONEncoder().encode(["Name": name])
         let response = try await transport.send(
-            DockerRequest(method: "POST", path: "/volumes/create", body: body)
+            DockerRequest(
+                method: "POST",
+                path: "/volumes/create",
+                body: body,
+                headers: ["Content-Type": "application/json"]
+            )
         )
         return try decode(VolumeSummary.self, from: response)
     }

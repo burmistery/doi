@@ -87,6 +87,25 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(policy["Name"] as? String, "unless-stopped")
     }
 
+    func testCreateVolumeSendsJSONContentType() async throws {
+        // Демон отвечает `400 unsupported Content-Type header ... must be
+        // application/json`, если тело уходит без заголовка. Транспорт в тесте
+        // отвечает только на запрос с точным набором заголовков, поэтому
+        // сравнение запроса и есть проверка заголовка.
+        let expected = DockerRequest(
+            method: "POST",
+            path: "/volumes/create",
+            body: Data(#"{"Name":"data"}"#.utf8),
+            headers: ["Content-Type": "application/json"]
+        )
+        let transport = FakeTransport(
+            responses: [expected: DockerResponse(status: 201, body: Data(#"{"Name":"data"}"#.utf8))]
+        )
+        let client = DockerClient(transport: transport)
+        let volume = try await client.createVolume(name: "data")
+        XCTAssertEqual(volume.name, "data")
+    }
+
     func testPingFailureSurfacesStatus() async {
         let transport = FakeTransport(responses: [:])
         let client = DockerClient(transport: transport)
