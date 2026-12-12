@@ -283,26 +283,46 @@ final class AppModel {
         return text.contains("no such image") || text.contains("не скачал")
     }
 
-    /// Короткий текст ошибки для уведомления: первая строка, не больше 200 знаков.
-    /// Ошибки передачи переводим на язык действия: `-1001 request timed out`
-    /// пользователю ничего не говорит.
-    private static func short(_ error: Error) -> String {
+    /// Человеческий текст ошибки: что не вышло, почему и что делать.
+    ///
+    /// Сырой текст (`NSURLErrorDomain Code=-999`, адрес демона, `UserInfo=`)
+    /// пользователю ничего не говорит — он уходит в `failureDetails`, то есть на
+    /// экран «Подробности». Здесь только слова.
+    static func reason(for error: Error) -> String {
+        if isCancellation(error) { return "Действие отменено." }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut:
-                return "сеть не отвечала слишком долго. Крупный образ качается минутами; "
-                    + "уже скачанные слои при повторе не качаются — попробуйте ещё раз"
-            case NSURLErrorNetworkConnectionLost:
-                return "связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите"
+                return "Среда не отвечает. Крупный образ качается минутами — при повторе "
+                    + "уже скачанные слои не качаются."
+            case NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost:
+                return "Связь со средой пропала. Проверь, что Stead на экране, и попробуй снова."
             case NSURLErrorNotConnectedToInternet:
-                return "нет доступа в интернет. Проверьте сеть на телефоне"
+                return "Нет доступа в интернет. Проверь мобильную сеть."
+            case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted:
+                return "Реестр образов не принял соединение. Попробуй ещё раз позже."
             default:
                 break
             }
         }
-        let text = "\(error)".split(whereSeparator: \.isNewline).first.map(String.init) ?? "\(error)"
-        return text.count > 200 ? String(text.prefix(200)) + "…" : text
+        if isMissingImage(error) {
+            return "В реестре нет такого образа. Проверь имя и тег."
+        }
+        return "Среда не смогла выполнить действие. Попробуй ещё раз или открой «Подробности»."
+    }
+
+    /// Своя отмена приходит и как `CancellationError`, и как `-999` от URLSession.
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
+    }
+
+    /// Показывает ошибку словами, а сырой текст кладёт в «Подробности».
+    private func fail(_ message: String, error: Error) {
+        failureMessage = message
+        failureDetails = "\(error)"
     }
 
     private static let clock: DateFormatter = {
@@ -493,7 +513,7 @@ final class AppModel {
             _ = try await host.createVolume(name: name)
             note("том \(name): создан")
         } catch {
-            failureMessage = "Не удалось создать том \(name): \(Self.short(error))"
+            fail("Не удалось создать том \(name): \(Self.reason(for: error))", error: error)
         }
         await refreshEngineState()
     }
@@ -550,7 +570,7 @@ final class AppModel {
         if let failed {
             images = before
             saveCachedImages()
-            failureMessage = "Не удалось убрать образ: \(Self.short(failed))"
+            fail("Не удалось убрать образ: \(Self.reason(for: failed))", error: failed)
         }
         await refreshEngineState()
     }
@@ -591,7 +611,7 @@ final class AppModel {
             try await host.removeVolume(name: volume.name)
             note("том \(volume.name): удалён")
         } catch {
-            failureMessage = "Не удалось удалить том \(volume.name): \(Self.short(error))"
+            fail("Не удалось удалить том \(volume.name): \(Self.reason(for: error))", error: error)
         }
         await refreshEngineState()
     }
@@ -611,7 +631,7 @@ final class AppModel {
             }
         }
         if let failed {
-            failureMessage = "Не удалось удалить том \(failed.name): \(Self.short(failed.error))"
+            fail("Не удалось удалить том \(failed.name): \(Self.reason(for: failed.error))", error: failed.error)
         }
         await refreshEngineState()
     }
@@ -650,7 +670,7 @@ final class AppModel {
             note("образ не удалился — \(failed)")
             images = imagesBefore
             saveCachedImages()
-            failureMessage = "Не удалось удалить образ: \(Self.short(failed))"
+            fail("Не удалось удалить образ: \(Self.reason(for: failed))", error: failed)
             return
         }
         await refreshEngineState()
@@ -988,10 +1008,16 @@ final class AppModel {
         } catch is CancellationError {
             note("сервис \(service.title): запуск отменён")
         } catch {
-            serviceError = "\(service.title): \(error)"
+            // Отмена своей же операции — не ошибка: молчим, тост покажет вызывающий.
+            guard !Self.isCancellation(error) else {
+                note("сервис \(service.title): запуск отменён")
+                servicePhases[service.id] = nil
+                return
+            }
+            serviceError = "\(service.title): \(Self.reason(for: error))"
             record("ошибка: \(error)", for: service.id)
             note("сервис \(service.title): ошибка — \(error)")
-            failureMessage = "\(service.title): \(Self.short(error))"
+            fail("\(service.title): \(Self.reason(for: error))", error: error)
         }
         servicePhases[service.id] = nil
     }
@@ -1211,8 +1237,15 @@ final class AppModel {
             } catch is CancellationError {
                 self.note("образ \(reference): скачивание отменено")
             } catch {
+                guard !Self.isCancellation(error) else {
+                    self.note("образ \(reference): скачивание отменено")
+                    self.downloading[reference] = nil
+                    self.images.removeAll { $0.id == "downloading-\(reference)" }
+                    self.downloadTasks[reference] = nil
+                    return
+                }
                 self.note("образ \(reference): не скачался — \(error)")
-                self.failureMessage = "Не удалось скачать \(reference): \(Self.short(error))"
+                self.fail("Не удалось скачать \(reference): \(Self.reason(for: error))", error: error)
             }
             self.downloading[reference] = nil
             self.images.removeAll { $0.id == "downloading-\(reference)" }
@@ -1261,7 +1294,7 @@ final class AppModel {
             downloading[offer.reference] = nil
             images.removeAll { $0.id == "downloading-\(offer.reference)" }
             servicePhases[service.id] = nil
-            failureMessage = "Не удалось скачать \(offer.reference): \(Self.short(error))"
+            fail("Не удалось скачать \(offer.reference): \(Self.reason(for: error))", error: error)
             return
         }
         downloading[offer.reference] = nil
@@ -1278,6 +1311,8 @@ final class AppModel {
         downloading[reference] = nil
         images.removeAll { $0.id == "downloading-\(reference)" }
         note("образ \(reference): скачивание отменено")
+        // Отмена без подтверждения и без алерта: человек только что нажал сам.
+        flash("Скачивание отменено")
     }
 
     /// Образы, которые нужны сервисам, но ещё не скачаны: во вкладке «Образы»

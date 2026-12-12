@@ -20,6 +20,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection = Tab.containers
+    /// Сырой текст ошибки для экрана «Подробности»: домен, код, адрес демона.
+    @State private var detailsText: String?
 
     enum Tab: Hashable {
         case containers
@@ -90,15 +92,26 @@ struct RootView: View {
             Text("Образ \(offer.reference) не скачан в госте. Скачать его и запустить \(offer.serviceTitle)?")
         }
         .alert(
-            "Ошибка",
+            "Не удалось выполнить действие",
             isPresented: Binding(
                 get: { model.failureMessage != nil },
                 set: { if !$0 { model.failureMessage = nil } }
             )
         ) {
-            Button("Понятно", role: .cancel) { model.failureMessage = nil }
+            if model.failureDetails != nil {
+                Button("Подробности") { detailsText = model.failureDetails }
+            }
+            Button("Закрыть", role: .cancel) { model.failureMessage = nil }
         } message: {
             Text(model.failureMessage ?? "")
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { detailsText != nil },
+                set: { if !$0 { detailsText = nil } }
+            )
+        ) {
+            ErrorDetailsView(text: detailsText ?? "")
         }
         .onChange(of: model.engineState) { _, state in
             // Среда догрузилась уже после открытия вкладок: без этого списки

@@ -2103,3 +2103,30 @@ struct ServiceLogsView: View {
         text = await model.loadServiceLogs(for: service)
     }
 }
+/// Сырой текст ошибки: домен, код, адрес демона.
+///
+/// Отдельный экран, а не текст в алерте: в алерте важен ответ «что делать», а
+/// код нужен редко и мешает. Здесь его можно выделить и скопировать.
+struct ErrorDetailsView: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.caption2.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Подробности")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
+        }
+    }
+}
