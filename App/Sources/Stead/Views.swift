@@ -15,6 +15,7 @@ struct ContainersView: View {
     @State private var editing: CatalogService?
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
+    @State private var cloneError: String?
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -54,6 +55,14 @@ struct ContainersView: View {
                             onLogs: { logsFor = card },
                             onEdit: {
                                 if let service = card.service { editing = service }
+                            },
+                            onClone: {
+                                guard let service = card.service else { return }
+                                do {
+                                    try model.cloneService(service)
+                                } catch {
+                                    cloneError = "\(error)"
+                                }
                             },
                             onDelete: { pendingDelete = card }
                         )
@@ -110,6 +119,17 @@ struct ContainersView: View {
         } message: { card in
             Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
         }
+        .alert(
+            "Не удалось клонировать",
+            isPresented: Binding(
+                get: { cloneError != nil },
+                set: { if !$0 { cloneError = nil } }
+            )
+        ) {
+            Button("Понятно", role: .cancel) { cloneError = nil }
+        } message: {
+            Text(cloneError ?? "")
+        }
     }
 }
 
@@ -122,6 +142,7 @@ struct ServiceCardView: View {
     let onStop: () -> Void
     let onLogs: () -> Void
     let onEdit: () -> Void
+    let onClone: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
@@ -201,6 +222,11 @@ struct ServiceCardView: View {
                     Label("Изменить", systemImage: "square.and.pencil")
                 }
                 .disabled(card.isRunning)
+                Button {
+                    onClone()
+                } label: {
+                    Label("Клонировать", systemImage: "doc.on.doc")
+                }
             }
             Button {
                 onLogs()

@@ -702,6 +702,58 @@ final class AppModel {
         note("сервис \(service.title): добавлен пользователем")
     }
 
+    /// Клонирует сервис: тот же образ и настройки, но своё имя и свои порты.
+    ///
+    /// Порты сдвигаются на первый свободный: копия с тем же host-портом упадёт на
+    /// «address already in use», и пользователь получит непонятную ошибку вместо
+    /// второго контейнера.
+    @discardableResult
+    func cloneService(_ service: CatalogService) throws -> CatalogService {
+        let usedNames = Set(allServices.map { $0.resolvedName })
+        let base = service.containerName ?? Self.slug(service.title)
+        var name = "\(base)-copy"
+        var index = 2
+        while usedNames.contains(name) {
+            name = "\(base)-\(index)"
+            index += 1
+        }
+
+        let usedPorts = Set(
+            allServices.flatMap { $0.ports.compactMap { try? PortMapping.parse($0) }.map { $0.hostPort } }
+        )
+        var ports: [String] = []
+        for raw in service.ports {
+            guard let mapping = try? PortMapping.parse(raw) else { continue }
+            var port = mapping.hostPort + 1
+            while usedPorts.contains(port) || ports.contains(where: { $0.hasPrefix("\(port):") }) {
+                port += 1
+            }
+            let proto = mapping.proto == .tcp ? "" : "/udp"
+            ports.append("\(port):\(mapping.containerPort)\(proto)")
+        }
+
+        let draft = ServiceDraft(
+            image: service.image,
+            registry: service.registry ?? "",
+            ports: ports,
+            volumes: service.volumes,
+            environment: service.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
+            memoryMB: service.memoryLimitMB,
+            containerName: name
+        )
+        try addCustomService(draft)
+        guard let created = customServices.last else { throw ServiceDraftError.badName(name) }
+        note("сервис \(service.title): клонирован как \(name)")
+        return created
+    }
+
+    /// Имя-основа для клона: только допустимые docker символы.
+    private static func slug(_ text: String) -> String {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
+        let slug = text.lowercased().filter { allowed.contains($0) }
+        return slug.isEmpty ? "container" : slug
+    }
+
     /// Обновляет пользовательский сервис.
     ///
     /// Править можно только остановленный: конфигурация контейнера в docker
