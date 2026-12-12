@@ -39,6 +39,7 @@ enum GuestImage {
     static let dataMapAsset = "data.img.map.json"
     static let kernelAsset = "vmlinuz"
     static let initramfsAsset = "initramfs-virt"
+    static let stampFileName = "image.stamp"
 
     static func kernelURL() throws -> URL {
         guard let url = Bundle.main.url(forResource: kernelAsset, withExtension: nil) else {
@@ -61,13 +62,25 @@ enum GuestImage {
     /// Готовым считается только образ осмысленного размера: прерванная
     /// распаковка иначе оставляет пустой файл, и следующий запуск решает,
     /// что среда уже есть, — ровно так «готова за 0.0 с: система 0 МБ».
+    ///
+    /// Образ привязан к сборке штампом: после переустановки приложения его
+    /// данные остаются на месте, и без штампа новый код запускал старый
+    /// распакованный rootfs — гость падал в kernel panic, а «лечилось» это
+    /// только ручным удалением каталога Guest.
     static func diskURL() throws -> URL {
         let directory = try workingDirectory()
         let target = directory.appendingPathComponent(diskFileName)
-        if allocatedSize(of: target) > 32 << 20 {
+        let stampURL = directory.appendingPathComponent(stampFileName)
+        let expected = bundleStamp()
+        let stored = (try? String(contentsOf: stampURL, encoding: .utf8)) ?? ""
+        if allocatedSize(of: target) > 32 << 20, stored == expected {
             return target
         }
+        if stored != expected, allocatedSize(of: target) > 0 {
+            imageLog.notice("образ от другой сборки (\(stored, privacy: .public)) — распаковываю заново")
+        }
         try? FileManager.default.removeItem(at: target)
+        try? FileManager.default.removeItem(at: stampURL)
         guard let source = Bundle.main.url(forResource: compressedAsset, withExtension: nil) else {
             throw PrepareError.missingAsset(compressedAsset)
         }
@@ -101,7 +114,23 @@ enum GuestImage {
         }
         try? FileManager.default.removeItem(at: target)
         try FileManager.default.moveItem(at: partial, to: target)
+        try? expected.write(to: stampURL, atomically: true, encoding: .utf8)
         return target
+    }
+
+    /// Отпечаток гостевых артефактов из бандла: размеры сжатого образа,
+    /// initramfs и ядра. Меняется при каждой пересборке гостя.
+    private static func bundleStamp() -> String {
+        [compressedAsset, initramfsAsset, kernelAsset].map { asset in
+            "\(asset):\(fileSize(of: Bundle.main.url(forResource: asset, withExtension: nil)))"
+        }.joined(separator: "|")
+    }
+
+    private static func fileSize(of url: URL?) -> Int {
+        guard let url,
+              let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let size = values.fileSize else { return 0 }
+        return size
     }
 
     /// Каталог среды — для экрана диагностики и сброса.
@@ -124,9 +153,12 @@ enum GuestImage {
         }
     }
 
-    /// Готова ли среда: системный образ осмысленного размера уже на месте.
+    /// Готова ли среда: образ осмысленного размера и распакован из этой сборки.
     static func isPrepared() -> Bool {
         guard let directory = try? workingDirectory() else { return false }
+        let stampURL = directory.appendingPathComponent(stampFileName)
+        let stored = (try? String(contentsOf: stampURL, encoding: .utf8)) ?? ""
+        guard stored == bundleStamp() else { return false }
         return allocatedSize(of: directory.appendingPathComponent(diskFileName)) > 32 << 20
     }
 

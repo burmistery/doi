@@ -2,32 +2,52 @@
 # Печатает состояние гостя в консоль (ttyAMA0).
 #
 # Приложение сохраняет консоль гостя в console.log и показывает на экране
-# диагностики, а без этого сервиса по консоли видно только загрузку openrc:
-# пустой ответ Docker API выглядит одинаково и когда демон не стартовал, и
-# когда не поднялся агент.
+# диагностики. Без этого сервиса пустой ответ Docker API на экране выглядит
+# одинаково при любой причине: демон не стартовал, агент не поднялся, диск не
+# смонтировался. Поэтому печатаем дважды — сразу после openrc и потом, когда
+# сокет демона появится (или не появится).
 description="Состояние Docker на консоли гостя"
 
 depend() {
     after docker stead-docker stead-agent
 }
 
+dump_state() {
+    echo "=== stead: состояние гостя ($1) ==="
+    uname -a
+    cat /etc/hostname
+    ip -brief address 2>/dev/null
+    ls -l /run/docker.sock 2>&1
+    if pidof containerd >/dev/null 2>&1; then
+        echo "containerd: pid $(pidof containerd)"
+    else
+        echo "containerd: не запущен"
+    fi
+    if pidof dockerd >/dev/null 2>&1; then
+        echo "dockerd: pid $(pidof dockerd)"
+    else
+        echo "dockerd: не запущен"
+    fi
+    docker version 2>&1 | tail -6
+    echo "--- /var/log/docker.log ---"
+    tail -n 30 /var/log/docker.log 2>/dev/null
+    echo "=== конец ==="
+}
+
 start() {
     (
-        # Ждём сокет демона; под эмуляцией dockerd поднимается минутами.
-        for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            [ -S /run/docker.sock ] && break
-            sleep 10
+        exec >>/dev/console 2>&1
+        sleep 5
+        dump_state "сразу после openrc"
+        waited=0
+        while [ "$waited" -lt 600 ]; do
+            if [ -S /run/docker.sock ] && docker version >/dev/null 2>&1; then
+                dump_state "docker отвечает"
+                return 0
+            fi
+            sleep 30
+            waited=$((waited + 30))
         done
-        {
-            echo "=== stead: состояние гостя ==="
-            uname -a
-            cat /etc/hostname
-            ip -brief address 2>/dev/null
-            ls -l /run/docker.sock /var/log/docker.log 2>&1
-            docker version 2>&1 | head -20
-            echo "--- /var/log/docker.log ---"
-            tail -n 40 /var/log/docker.log 2>/dev/null
-            echo "=== конец ==="
-        } >> /dev/console 2>&1
+        dump_state "docker не ответил за 600 с"
     ) &
 }

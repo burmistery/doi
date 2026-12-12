@@ -48,6 +48,11 @@ start() {
         eend 1
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
+        # Ошибка dockerd видна только в консоли (лог лежит на tmpfs): без
+        # этого на телефоне не отличить медленный старт от внятной ошибки.
+        echo "--- dockerd, хвост /var/log/docker.log ---" >>/dev/console 2>&1
+        tail -n 12 /var/log/docker.log >>/dev/console 2>&1
+        echo "--- конец ---" >>/dev/console 2>&1
         attempt=$((attempt + 1))
     done
 

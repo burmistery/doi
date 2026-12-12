@@ -19,18 +19,33 @@ mkdir -p "$OUT"
 # Rootless podman maps container root to a subuid; a world-writable output
 # directory is the simplest way to let both steps write their artifacts.
 chmod 0777 "$OUT"
+STARTED_AT="$(date +%s)"
 
 if [ -f "$OUT/rootfs.tar.zst" ] && [ -f "$OUT/vmlinuz" ] && [ -f "$OUT/initramfs-virt" ] \
    && [ "${FORCE:-0}" != "1" ]; then
     echo "==> rootfs и initramfs уже собраны, пропускаю (FORCE=1 чтобы пересобрать)"
 else
 echo "==> rootfs Alpine $ALPINE_VERSION ($GUEST_ARCH) с dockerd"
+# apk внутри arm64-контейнера идёт через эмуляцию и на медленном канале
+# застревает на десятки минут. Если рядом лежит локальный кэш aarch64-пакетов
+# (dist/apks, готовит scripts/fetch-apks.sh), ставим из него без сети.
+APK_CACHE="${APK_CACHE:-$ROOT/dist/apks}"
+MOUNT_CACHE=()
+if ls "$APK_CACHE"/*.apk >/dev/null 2>&1; then
+    echo "    пакеты из кэша: $APK_CACHE"
+    MOUNT_CACHE=(-v "$APK_CACHE:/apks:ro,z")
+fi
 "$CLI" run --rm --privileged --arch "$GUEST_ARCH" \
-    -v "$OUT:/out" \
+    --env GUEST_DEBUG_SHELL="${GUEST_DEBUG_SHELL:-0}" \
+    -v "$OUT:/out" "${MOUNT_CACHE[@]}" \
     "alpine:$ALPINE_VERSION" \
     /bin/sh -euc '
-        apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs \
-            linux-virt mkinitfs
+        if ls /apks/*.apk >/dev/null 2>&1; then
+            apk add --no-network --allow-untrusted /apks/*.apk
+        else
+            apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs \
+                linux-virt mkinitfs
+        fi
         # Штатный сервис docker в runlevel не ставим: dockerd поднимает
         # guest/init/stead-docker (см. причину в его комментарии).
         rc-update add cgroups boot
@@ -44,6 +59,25 @@ echo "==> rootfs Alpine $ALPINE_VERSION ($GUEST_ARCH) с dockerd"
         cp /boot/vmlinuz-virt /out/vmlinuz
         cp /boot/initramfs-virt /out/initramfs-virt
         ls -la /out/vmlinuz /out/initramfs-virt
+
+        # Отладочная консоль: getty на ttyAMA0 и root без пароля. Только для
+        # сборок с GUEST_DEBUG_SHELL=1 — в обычный образ это не попадает.
+        if [ "${GUEST_DEBUG_SHELL:-0}" = "1" ]; then
+            echo "ttyAMA0::respawn:/sbin/getty -L ttyAMA0 115200 vt100" >> /etc/inittab
+            sed -i "s|^root:[^:]*:|root::|" /etc/shadow
+            # getty под qemu-user иногда не доходит до приглашения, поэтому для
+            # отладки дополнительно поднимаем интерактивный root-шелл.
+            cat > /etc/init.d/stead-shell <<"SHELL_SERVICE"
+#!/sbin/openrc-run
+description="root shell on the console (debug build only)"
+start() {
+    setsid sh -i </dev/console >/dev/console 2>&1 &
+}
+SHELL_SERVICE
+            chmod +x /etc/init.d/stead-shell
+            rc-update add stead-shell default
+            echo "отладочная консоль включена"
+        fi
 
         # Гостевой агент: отдаёт Docker API по TCP в сети VM.
         # В slirp-сети этот порт не виден снаружи; наружу он попадает только
@@ -136,8 +170,14 @@ FSTAB
         mkdir -p /var/lib/containerd
 
         tar -C / --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./out \
-            -c . | zstd -19 -T0 > /out/rootfs.tar.zst
+            --exclude=./apks -c . | zstd -19 -T0 > /out/rootfs.tar.zst
     '
+    # Пайплайн «собрал и упаковал» молча оставлял старый rootfs, если
+    # команда внутри контейнера падала: проверяем, что архив действительно новый.
+    if [ ! -f "$OUT/rootfs.tar.zst" ] || [ "$(stat -c %Y "$OUT/rootfs.tar.zst")" -lt "$STARTED_AT" ]; then
+        echo "ОШИБКА: rootfs.tar.zst не пересобран (см. вывод контейнера выше)" >&2
+        exit 1
+    fi
 fi
 
 echo "==> готово: $OUT"
