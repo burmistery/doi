@@ -141,7 +141,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// 80: docker биндит гостевой 8080 и уже оттуда делает DNAT в контейнер.
     /// Проброс на 80 молча не работает — в госте на нём никто не слушает.
     func publish(localPort: Int, guestPort: Int) async throws {
-        try await publish(rule: "tcp:127.0.0.1:\(localPort)-:\(guestPort)")
+        // Слушаем на всех интерфейсах, а не только в loopback: иначе сервис
+        // виден лишь с телефона, и проверить его с ноутбука нельзя.
+        try await publish(rule: "tcp:0.0.0.0:\(localPort)-:\(guestPort)")
     }
 
     /// Создаёт и запускает контейнер с опубликованными портами.

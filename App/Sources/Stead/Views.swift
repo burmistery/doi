@@ -393,9 +393,37 @@ struct ImagesView: View {
 /// Настройки приложения: среда, логи, диагностика, очистка — по разделам.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @State private var address = LocalNetwork.address()
 
     var body: some View {
         List {
+            Section {
+                if let address {
+                    LabeledContent("Адрес телефона") {
+                        Text(address)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    ForEach(model.allServices.filter { model.servicePorts[$0.id] != nil }, id: \.id) { service in
+                        let port = model.servicePorts[service.id] ?? 0
+                        LabeledContent(service.title) {
+                            Text("http://\(address):\(port)")
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                } else {
+                    Text("Нет адреса в локальной сети — телефон не в Wi-Fi")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Обновить адрес") { address = LocalNetwork.address() }
+            } header: {
+                Text("Доступ с других устройств")
+            } footer: {
+                Text("Эти адреса открываются с компьютера в той же сети. Порт публикуется на все интерфейсы телефона.")
+            }
+
             Section("Среда") {
                 HStack {
                     Text("Движок")
