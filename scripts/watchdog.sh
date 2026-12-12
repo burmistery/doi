@@ -18,6 +18,7 @@
 #   ./scripts/watchdog.sh --no-device  не трогать телефон (только keep-awake и доска)
 #   ./scripts/watchdog.sh --force-idle считать, что прогона нет (для проверки сценариев)
 #   ./scripts/watchdog.sh --no-escalate не создавать эскалационные карточки
+#   ./scripts/watchdog.sh --ignore-pause (только с --dry-run) не учитывать паузу человека
 #   ./scripts/watchdog.sh --verbose    подробный вывод (по умолчанию молчит, если всё тихо)
 #
 # Переменные: STEAD_WATCHDOG_SHOT_ACTIVE_MIN (окно «идёт прогон», 5),
@@ -49,6 +50,7 @@ DRY_RUN=0
 FORCE_IDLE=0
 DO_DEVICE=1
 DO_ESCALATE=1
+IGNORE_PAUSE=0
 VERBOSE=0
 
 usage() { awk 'NR > 1 { if ($0 ~ /^set /) exit; sub(/^# ?/, ""); print }' "$0"; }
@@ -60,10 +62,18 @@ while [ $# -gt 0 ]; do
         --force-idle) FORCE_IDLE=1; shift ;;
         --no-device) DO_DEVICE=0; shift ;;
         --no-escalate) DO_ESCALATE=0; shift ;;
+        --ignore-pause) IGNORE_PAUSE=1; VERBOSE=1; shift ;;
         --verbose|-v) VERBOSE=1; shift ;;
         *) usage; echo; echo "неизвестный аргумент: $1 (проигнорирован)"; exit 0 ;;
     esac
 done
+
+# Обходить паузу человека можно только в сухом прогоне: иначе флаг превращается в
+# способ залочить телефон, когда человек им пользуется.
+if [ "$IGNORE_PAUSE" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
+    echo "--ignore-pause работает только вместе с --dry-run: пауза человека — не то, что стоит обходить"
+    exit 0
+fi
 
 now_iso() { date -u +%FT%TZ; }
 
@@ -218,11 +228,15 @@ for t in [x for x in tasks if x.get("status") == "blocked"][:8]:
     last_ts = max((e.get("created_at") or 0 for e in events), default=0)
     # Человек остановил заход «пауза, я сам пользуюсь телефоном» — это тот же
     # запрет трогать устройство, что и файл паузы, только записанный на доске.
+    # Ищем именно эту формулировку: слова «пауза» + упоминание телефона/экрана,
+    # иначе под правило попадают причины вида «крон scrum на паузе».
     for e in reversed(events):
         if e.get("kind") == "blocked":
-            why = str((e.get("payload") or {}).get("reason", ""))
-            if "пауз" in why.lower() and age_min(e.get("created_at")) < 60:
-                print("PAUSE\t%d\t%s" % (age_min(e.get("created_at")), why.replace("\n", " ")[:140]))
+            why = str((e.get("payload") or {}).get("reason", "")).lower()
+            if "пауз" in why and any(w in why for w in ("iphone", "телефон", "снимк", "экран", "пользуется")):
+                if age_min(e.get("created_at")) < 30:
+                    print("PAUSE\t%d\t%s" % (age_min(e.get("created_at")),
+                                             str((e.get("payload") or {}).get("reason", "")).replace("\n", " ")[:140]))
             break
     if not runs:            # карточку создали сразу blocked — это бэклог, не поломка
         continue
@@ -265,20 +279,24 @@ app_in_front() {
     printf '%s' "$t" | grep -qE 'Button, Tab|Имя или образ|Контейнеры, Header'
 }
 
-teardown_device() {  # печатает вердикт: locked|locked-now|no-phone
+teardown_device() {  # печатает в stdout ТОЛЬКО вердикт: locked|locked-now|would-lock|no-phone|unknown
     local size
-    [ -x "$DEVCHECK" ] || [ -f "$DEVCHECK" ] || { say "  нет $DEVCHECK"; echo no-phone; return 0; }
+    [ -x "$DEVCHECK" ] || [ -f "$DEVCHECK" ] || { say "  нет $DEVCHECK" >&2; echo no-phone; return 0; }
     size=$(shot_size "$SHOT_STATE")
     if [ "$size" -eq 0 ]; then
-        say "  телефон не ответил на снимок"
+        say "  телефон не ответил на снимок" >&2
         echo no-phone; return 0
     fi
-    say "  снимок $SHOT_STATE: $((size / 1024)) КБ"
+    say "  снимок $SHOT_STATE: $((size / 1024)) КБ" >&2
     if [ "$size" -lt "$SCREEN_OFF_MAX" ]; then
         echo locked; return 0
     fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        app_in_front && say "  Stead на переднем плане — сначала home" >&2
+        echo would-lock; return 0
+    fi
     if app_in_front; then
-        say "  Stead на переднем плане — сначала home"
+        say "  Stead на переднем плане — сначала home" >&2
         press home
         sleep 1
     fi
@@ -286,13 +304,13 @@ teardown_device() {  # печатает вердикт: locked|locked-now|no-pho
     sleep 2
     local after
     after=$(shot_size "$SHOT_TEARDOWN")
-    say "  после lock: $SHOT_TEARDOWN ($((after / 1024)) КБ)"
+    say "  после lock: $SHOT_TEARDOWN ($((after / 1024)) КБ)" >&2
     if [ "$after" -ge "$SCREEN_OFF_MAX" ]; then
         # Экран мог проснуться от нажатия — жмём ещё раз и проверяем.
         press lock
         sleep 2
         after=$(shot_size "$SHOT_TEARDOWN")
-        say "  после второго lock: ($((after / 1024)) КБ)"
+        say "  после второго lock: ($((after / 1024)) КБ)" >&2
     fi
     if [ "$after" -gt 0 ] && [ "$after" -lt "$SCREEN_OFF_MAX" ]; then
         echo locked-now
@@ -442,11 +460,11 @@ if [ -n "$pids" ]; then
     say "keep-awake: $pids"
 fi
 
-if [ "$DO_DEVICE" -eq 1 ] && [ -f "$PAUSE_FILE" ]; then
+if [ "$DO_DEVICE" -eq 1 ] && [ "$IGNORE_PAUSE" -eq 0 ] && [ -f "$PAUSE_FILE" ]; then
     DO_DEVICE=0
     pause_note="пауза от человека ($PAUSE_FILE): $(head -1 "$PAUSE_FILE" 2>/dev/null | cut -c1-120)"
     ACTIONS+=("телефон не трогал — $pause_note")
-elif [ "$DO_DEVICE" -eq 1 ] && printf '%s' "$dump" | grep -q '^PAUSE'; then
+elif [ "$DO_DEVICE" -eq 1 ] && [ "$IGNORE_PAUSE" -eq 0 ] && printf '%s' "$dump" | grep -q '^PAUSE'; then
     DO_DEVICE=0
     pause_line="$(printf '%s' "$dump" | grep '^PAUSE' | head -1 | cut -f2,3 | tr '\t' ' ')"
     ACTIONS+=("телефон не трогал — на доске пауза ($pause_line)")
@@ -458,6 +476,7 @@ if [ "$DO_DEVICE" -eq 1 ]; then
     case "$verdict" in
         locked)     ACTIONS+=("телефон уже заблокирован — не трогал") ;;
         locked-now) ACTIONS+=("заблокировал брошенный телефон (снимок $SHOT_TEARDOWN)") ;;
+        would-lock) ACTIONS+=("экран активен, Stead на переднем плане — погасил бы home+lock (репетиция)") ;;
         no-phone)   ACTIONS+=("телефон не ответил — состояние не изменил") ;;
         *)          ACTIONS+=("телефон остался активным: снимок $SHOT_TEARDOWN не погас") ;;
     esac

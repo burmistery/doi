@@ -82,6 +82,32 @@ PY
 keep_pids() { proc_pids keep-awake; }
 proc_line() { tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | cut -c1-100; }
 
+# Чужие прогоны: если на доске есть running-карточки (кроме моей), держатели экрана
+# могут принадлежать им — убивать нельзя. Свою карточку считаем по
+# HERMES_KANBAN_TASK, потому что префлайт зовут изнутри захода, и он всегда running.
+others_running() {
+    env -u HERMES_DELEGATED_CHILD_CONTEXT hermes kanban list --status running --json 2>/dev/null \
+    | python3 -c '
+import json, os, sys
+me = os.environ.get("HERMES_KANBAN_TASK", "")
+try:
+    tasks = json.load(sys.stdin)
+except Exception:
+    print(0); sys.exit(0)
+print(len([t for t in tasks if t.get("id") != me]))
+'
+}
+
+# Свежий держатель (моложе 15 минут) может принадлежать идущему прямо сейчас заходу:
+# его префлайт убивать не должен — это не «зависший», а рабочий.
+young_holders() {
+    local p age
+    for p in $(keep_pids); do
+        age=$(ps -o etimes= -p "$p" 2>/dev/null | tr -d ' ')
+        [ -n "$age" ] && [ "$age" -lt 900 ] && echo "$p(возраст ${age}с)"
+    done
+}
+
 # 1. Что с репозиторием. Только чтение: ничего не коммитим, не прячем.
 hdr "репозиторий"
 dirty="$(git -C "$ROOT" status --porcelain 2>/dev/null)"
@@ -119,6 +145,10 @@ elif [ -z "$holders" ]; then
 elif [ -n "$fresh" ]; then
     say "  идёт прогон: свежие снимки за последние ${ACTIVE_MIN} мин, keep-awake не трогаю"
     printf '%s\n' "$fresh" | sed 's/^/    /'
+elif [ "$(others_running)" -gt 0 ]; then
+    say "  идёт чужой прогон ($(others_running) карточек running на доске) — держатели экрана не мои, не трогаю"
+elif [ -n "$(young_holders)" ]; then
+    say "  держатель запущен только что ($(young_holders | tr '\n' ' ')) — возможно, это мой же заход, не трогаю"
 else
     for p in $holders; do kill "$p" 2>/dev/null; done
     sleep 1
