@@ -406,7 +406,7 @@ struct StateFactsView: View {
         List {
             Section("Среда") {
                 LabeledContent("Движок") {
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+                    EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 LabeledContent("Запуск", value: runText)
                 LabeledContent("Гость", value: guestText)

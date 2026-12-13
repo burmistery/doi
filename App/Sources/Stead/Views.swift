@@ -445,8 +445,16 @@ struct ContainersView: View {
                 ProgressView()
                     .controlSize(.small)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.engineLoadingLabel)
-                        .font(.footnote.weight(.semibold))
+                    // Цифра тикает раз в секунду независимо от опроса: подпись
+                    // считает значение от метки на момент кадра, а опрос только
+                    // сдвигает метки. Перерисовывается ровно эта строка.
+                    if let anchor = model.bootTickAnchor {
+                        TickingText(anchor: anchor) { model.engineLoadingLabel(at: $0) }
+                            .font(.footnote.weight(.semibold).monospacedDigit())
+                    } else {
+                        Text(model.engineLoadingLabel(at: Date()))
+                            .font(.footnote.weight(.semibold))
+                    }
                     Text("Можно пользоваться другими разделами: «Образы», «Тома», «Настройки».")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -1479,12 +1487,6 @@ struct ImagesView: View {
         }
     }
 
-    /// Время скачивания как `0:35`: секунды на глазах растут, а «35 с» в
-    /// баннере читается как «осталось».
-    private static func clock(_ seconds: Int) -> String {
-        String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
-
     private func shortReference(_ tag: String) -> String {
         tag
             .replacingOccurrences(of: "docker.io/library/", with: "")
@@ -1917,7 +1919,7 @@ struct SettingsView: View {
                 HStack {
                     Text("Движок")
                     Spacer()
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+                    EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
                 Button("Перезапустить движок") {

@@ -145,6 +145,15 @@ final class StopwatchTests: XCTestCase {
         XCTAssertEqual(ticker.bannerText(at: at(2)), "среда загружается · 2 с")
         XCTAssertEqual(ticker.bannerText(at: at(3)), "среда загружается · 3 с")
         XCTAssertEqual(ticker.bannerText(at: at(40)), "среда загружается · 40 с")
+        XCTAssertEqual(ticker.bannerText(at: at(59)), "среда загружается · 59 с")
+    }
+
+    func testBannerKeepsGrowingPastMinuteWhileProgressGoesOn() {
+        var ticker = self.ticker()
+        // Прогресс есть на исходе минуты: слово остаётся «загружается», а
+        // цифра переходит в минуты без рывка.
+        ticker.progressAt = at(60)
+        XCTAssertEqual(ticker.bannerText(at: at(61)), "среда загружается · 1 мин 01 с")
         XCTAssertEqual(ticker.bannerText(at: at(65)), "среда загружается · 1 мин 05 с")
     }
 
