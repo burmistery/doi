@@ -1850,15 +1850,61 @@ final class AppModel {
         /// Название сервиса, который начал скачивание. Пусто — скачали кнопкой.
         var serviceTitle: String
         var started: Date
-        /// Доля скачанного, если Docker уже сообщил размеры слоёв.
-        var progress: Double?
+        /// Последний снимок прогресса: байты, слои, фаза. Живёт здесь, в модели,
+        /// а не во вьюхе: ушёл с вкладки и вернулся — видишь настоящий прогресс.
+        var snapshot: PullProgress?
+        /// Почему загрузка не удалась. Запись с причиной остаётся на месте:
+        /// ошибка видна, пока человек её не закрыл или не повторил.
+        var failure: String?
         /// Сервис, ради которого идёт загрузка. nil — скачали кнопкой: такую
         /// загрузку удаление контейнера не отменяет, она не его.
         var serviceID: String?
 
+        /// Доля скачанного для индикатора. `nil` — размеры слоёв ещё неизвестны.
+        /// Монотонность держит `apply(_:)`, а не вид.
+        var progress: Double? {
+            guard let snapshot, snapshot.hasBytes else { return nil }
+            return snapshot.fraction
+        }
+
+        /// Идёт ли загрузка прямо сейчас (не закончилась отказом).
+        var isRunning: Bool { failure == nil }
+
         /// Кто начал скачивание: словами, а не служебным «вручную».
         var sourceLabel: String {
             serviceTitle.isEmpty ? "по запросу" : "для «\(serviceTitle)»"
+        }
+
+        /// Принимает новый снимок прогресса.
+        ///
+        /// Проценты никогда не убывают: снимок хранится по максимуму. Рост
+        /// знаменателя (нашли новые слои) не откатывает число — он отмечается
+        /// как «размер уточняется». Новая попытка (`attempt`) — не откат, а
+        /// явно новое состояние: она начинается с нуля честно.
+        mutating func apply(_ next: PullProgress) {
+            guard let current = snapshot else {
+                snapshot = next
+                return
+            }
+            // Снимки разных попыток не смешиваются: у каждой своя шкала отсчёта.
+            // Свежая попытка заменяет состояние целиком (честный ноль, «попытка N»),
+            // а запоздавший снимок прошлой — выбрасывается. Смешать их нельзя:
+            // прошлый поднял бы проценты и байты, а следующий честный снимок новой
+            // попытки уронил бы проценты обратно — тот самый скачок назад, который
+            // эта карточка и убирает (события идут своими задачами и обгоняют друг
+            // друга).
+            guard next.attempt == current.attempt else {
+                if next.attempt > current.attempt { snapshot = next }
+                return
+            }
+            var merged = next
+            merged.fraction = max(current.fraction, next.fraction)
+            merged.downloadedBytes = max(current.downloadedBytes, next.downloadedBytes)
+            merged.totalBytes = max(current.totalBytes, next.totalBytes)
+            merged.layersDone = max(current.layersDone, next.layersDone)
+            merged.layersKnown = max(current.layersKnown, next.layersKnown)
+            merged.sizeRefined = current.sizeRefined || next.sizeRefined
+            snapshot = merged
         }
     }
 
@@ -2231,10 +2277,9 @@ final class AppModel {
                 // Архитектура — до скачивания: `amd64`-образ иначе тянется
                 // целиком и падает на старте сырым текстом Docker.
                 try await self.ensureImageRunsOnPhone(reference: reference)
-                try await self.host.pullImage(reference: reference) { [weak self] fraction in
-                    guard let fraction else { return }
+                try await self.host.pullImage(reference: reference) { [weak self] snapshot in
                     Task { @MainActor [weak self] in
-                        self?.downloading[reference]?.progress = fraction
+                        self?.applyProgress(snapshot, to: reference)
                     }
                 }
                 self.knownImages.insert(reference)
@@ -2256,7 +2301,12 @@ final class AppModel {
                     return
                 }
                 self.note("образ \(reference): не скачался — \(error)")
-                self.fail(Self.downloadFailure(reference: reference, error: error), error: error)
+                // Отказ не прячем: запись с причиной остаётся в модели, и блок
+                // загрузки показывает её на любой вкладке с «Повторить».
+                self.failDownload(reference, message: Self.downloadFailure(reference: reference, error: error))
+                self.downloadTasks[reference] = nil
+                await self.refreshEngineState()
+                return
             }
             self.downloading[reference] = nil
             self.images.removeAll { $0.id == "downloading-\(reference)" }
@@ -2328,24 +2378,28 @@ final class AppModel {
             at: 0
         )
         do {
-            try await host.pullImage(reference: offer.reference) { [weak self] fraction in
-                guard let fraction else { return }
+            try await host.pullImage(reference: offer.reference) { [weak self] snapshot in
                 Task { @MainActor [weak self] in
-                    self?.downloading[offer.reference]?.progress = fraction
+                    self?.applyProgress(snapshot, to: offer.reference)
                 }
             }
             knownImages.insert(offer.reference)
         } catch {
-            downloading[offer.reference] = nil
-            images.removeAll { $0.id == "downloading-\(offer.reference)" }
             servicePhases[offer.serviceID] = nil
             // Отмена — не ошибка: либо человек нажал «отменить», либо сервис
             // удалили, пока шла загрузка. Молчим, объяснять нечего.
             guard !Self.isCancellation(error) else {
                 note("образ \(offer.reference): скачивание отменено")
+                downloading[offer.reference] = nil
+                images.removeAll { $0.id == "downloading-\(offer.reference)" }
                 return
             }
-            fail("Не удалось скачать \(offer.reference): \(Self.reason(for: error))", error: error)
+            // Отказ остаётся в блоке загрузки с причиной: человек увидит, что
+            // не так, и повторит, не разыскивая сообщение в журнале.
+            failDownload(
+                offer.reference,
+                message: "Не удалось скачать \(offer.reference): \(Self.reason(for: error))"
+            )
             return
         }
         downloading[offer.reference] = nil
@@ -2363,6 +2417,39 @@ final class AppModel {
         }
 
         start(service)
+    }
+
+    /// Новый снимок прогресса для записи загрузки.
+    ///
+    /// Снимок кладём через `Download.apply(_:)`: проценты в модели не убывают,
+    /// даже если события пришли не по порядку (каждое идёт своей задачей).
+    private func applyProgress(_ snapshot: PullProgress, to reference: String) {
+        guard var download = downloading[reference] else { return }
+        download.apply(snapshot)
+        downloading[reference] = download
+    }
+
+    /// Загрузка не удалась: запись остаётся, причина — в ней.
+    private func failDownload(_ reference: String, message: String) {
+        guard var download = downloading[reference] else { return }
+        download.failure = message
+        downloading[reference] = download
+        // Недокачанный образ в списке не нужен: место занимает блок загрузки.
+        images.removeAll { $0.id == "downloading-\(reference)" || $0.id == "pending-\(reference)" }
+    }
+
+    /// Повтор после отказа: запись снимаем и начинаем честно с нуля.
+    func retryDownload(_ reference: String) {
+        guard downloading[reference]?.failure != nil else { return }
+        downloading[reference] = nil
+        downloadImage(image: reference)
+    }
+
+    /// Человек прочитал причину и закрыл: запись об отказе убираем.
+    func dismissDownloadFailure(_ reference: String) {
+        guard downloading[reference]?.failure != nil else { return }
+        downloading[reference] = nil
+        images.removeAll { $0.id == "downloading-\(reference)" }
     }
 
     /// Отменяет скачивание образа: пользователь передумал ждать.

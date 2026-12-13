@@ -1142,59 +1142,6 @@ struct ImagesView: View {
 
     var body: some View {
         ScrollView {
-            if !model.downloading.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(model.downloading.keys.sorted()), id: \.self) { reference in
-                        if let download = model.downloading[reference] {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.down.circle")
-                                        .font(.footnote)
-                                        .foregroundStyle(.tint)
-                                    Text(shortReference(reference))
-                                        .font(.caption.monospaced())
-                                        .lineLimit(1)
-                                }
-                                HStack(spacing: 8) {
-                                    // Время — всегда: по нему видно, что скачивание
-                                    // идёт, даже когда размер слоёв ещё неизвестен.
-                                    TimelineView(.periodic(from: download.started, by: 1)) { context in
-                                        let seconds = Int(context.date.timeIntervalSince(download.started))
-                                        Text(verbatim: "скачивается · \(Self.clock(seconds)) · \(download.sourceLabel)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 0)
-                                    Button {
-                                        model.cancelDownload(reference)
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Отменить скачивание")
-                                }
-                                if let fraction = download.progress {
-                                    ProgressView(value: fraction)
-                                    Text(verbatim: "\(Int(fraction * 100)) %")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    ProgressView()
-                                    Text("размер неизвестен")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
-                }
-                .padding([.horizontal, .top], 12)
-            }
-
             if !model.missingImages.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Нужно скачать")

@@ -420,7 +420,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     }
 
     /// Скачивает образ в гостя.
-    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {
+    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {
         let client = try await connectedClient()
         try await client.pullImage(reference: reference, progress: progress)
     }
