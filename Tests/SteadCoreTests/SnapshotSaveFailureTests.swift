@@ -116,7 +116,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
             .savevmNeedsQcow2(disks: ["guest.img"]),
             .engineCannotSave,
             .noStateFile(lastSaveFailure: nil),
-            .partialStateOnly(bytes: 1024),
+            .partialStateOnly(bytes: 1024, lastSaveFailure: "код=timeout; недописан"),
             .emptyStateFile(bytes: 0),
             .stateWithoutManifest,
             .unreadableManifest("bad json"),

@@ -3,6 +3,12 @@
 
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 /// Почему снятие состояния не удалось — одним машинным кодом.
 ///
 /// Владелец ищет причину в журнале запусков, и «сохранение не удалось» без
@@ -92,5 +98,34 @@ public struct SnapshotSaveError: Error, Equatable, Sendable, CustomStringConvert
     public var description: String {
         guard let detail, !detail.isEmpty else { return "\(code): \(failure.technical)" }
         return "\(code): \(failure.technical) (\(detail))"
+    }
+}
+
+/// Атомарная замена готового файла состояния не удалась.
+///
+/// После того как движок дописал `.part`, остаётся одна операция — `rename(2)`.
+/// Ей тоже можно отказать (кончилось место, каталог исчез), и тогда причина
+/// обязана попасть в журнал кодом, а не «unknown»: иначе непонятно, повторять
+/// попытку или разбираться с диском.
+public struct SnapshotCommitError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// `errno` от `rename(2)`.
+    public var errorNumber: Int32
+
+    public init(errorNumber: Int32) {
+        self.errorNumber = errorNumber
+    }
+
+    /// Причина в терминах сохранения: место кончилось — `no-space`, остальное
+    /// (каталога нет, права) — оборванная запись.
+    public var failure: SnapshotSaveFailure {
+        #if canImport(Darwin) || canImport(Glibc)
+        if errorNumber == ENOSPC { return .noSpace }
+        #endif
+        return .writeFailed
+    }
+
+    public var description: String {
+        let reason = String(cString: strerror(errorNumber))
+        return "не удалось заменить файл состояния: \(reason) (errno \(errorNumber))"
     }
 }
