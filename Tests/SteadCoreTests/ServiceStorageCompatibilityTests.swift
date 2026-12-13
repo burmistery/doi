@@ -9,7 +9,7 @@ import XCTest
 /// отдаёт пустой список (`CustomServiceStore.load`).
 final class ServiceStorageCompatibilityTests: XCTestCase {
     /// Реальная форма записи до появления параметров: ни `options`, ни
-    /// `startAfterCreate` в файле нет.
+    /// `startAfterCreate` (это поле убрано вовсе) в файле нет.
     private let oldRecord = """
     [
       {
@@ -37,9 +37,6 @@ final class ServiceStorageCompatibilityTests: XCTestCase {
         XCTAssertEqual(service.id, "custom-abcd1234")
         XCTAssertEqual(service.ports, ["8082:80"])
         XCTAssertNil(service.options)
-        // Старая запись не знала про «запускать сразу» — считаем, что да:
-        // именно так вёл себя прежний каталог.
-        XCTAssertTrue(service.startsAfterCreate)
     }
 
     func testOptionsSurviveWriteAndRead() throws {
