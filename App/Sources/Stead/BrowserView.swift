@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
 // Copyright (C) 2026 Stead contributors
 
+import SafariServices
 import SwiftUI
 import SteadCore
 import WebKit
 
 /// Один текст и одно поведение на все выходы в Safari.
 ///
-/// Системный браузер вытесняет Stead из памяти, а вместе с ним останавливается
+/// Внешний Safari вытесняет Stead из памяти, а вместе с ним останавливается
 /// среда: об этом предупреждают и меню окна просмотра, и меню карточки сервиса.
 /// Текст живёт в одном месте — иначе два предупреждения об одном и том же
 /// постепенно разойдутся в словах.
@@ -31,7 +32,69 @@ struct BrowserTarget: Identifiable, Hashable {
     let externalURL: URL?
 }
 
+/// Системный браузер внутри приложения — тот же, что в Telegram и Почте.
+///
+/// Это `SFSafariViewController`: своя адресная строка, «Готово», «Назад/Вперёд»,
+/// «Поделиться», cookies и autofill от системного Safari. Тема, акцент и шрифты
+/// приходят из системы, поэтому здесь ничего не настраивается. Приложение при
+/// этом не уходит в фон — среда и контейнеры продолжают работать.
+struct SystemBrowserPage: UIViewControllerRepresentable {
+    let url: URL
+    /// «Готово» — вернуться в приложение, ничего не теряя.
+    let onDone: () -> Void
+    /// Первая загрузка не удалась: сеть недоступна или сервис не отвечает.
+    let onLoadFailed: () -> Void
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let configuration = SFSafariViewController.Configuration()
+        // Читалку не навязываем: сервисы — это приложения, а не статьи.
+        configuration.entersReaderIfAvailable = false
+        // Панель прячется при прокрутке, как в Safari: экран отдаётся странице.
+        configuration.barCollapsingEnabled = true
+
+        let controller = SFSafariViewController(url: url, configuration: configuration)
+        controller.delegate = context.coordinator
+        controller.dismissButtonStyle = .done
+        // Акцентный цвет не задаём: контроллер берёт системный, как остальные
+        // приложения.
+        return controller
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(page: self)
+    }
+
+    /// Делегат держит само представление, а не замыкания: так не нужно
+    /// передавать не-Sendable замыкания между контекстами.
+    final class Coordinator: NSObject, SFSafariViewControllerDelegate {
+        private let page: SystemBrowserPage
+
+        init(page: SystemBrowserPage) {
+            self.page = page
+        }
+
+        func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+            page.onDone()
+        }
+
+        func safariViewController(
+            _ controller: SFSafariViewController,
+            didCompleteInitialLoad didLoadSuccessfully: Bool
+        ) {
+            guard !didLoadSuccessfully else { return }
+            page.onLoadFailed()
+        }
+    }
+}
+
 /// Одна открытая страница сервиса: `WKWebView` и его состояние.
+///
+/// Это резервный путь: по умолчанию страница открывается системным браузером
+/// (``SystemBrowserPage``). `WKWebView` нужен там, где системный браузер не
+/// справляется — например, страница с самоподписанным сертификатом, которую
+/// `SFSafariViewController` отвергает.
 ///
 /// Живёт дольше экрана: закрытие окна просмотра не разрушает страницу, поэтому
 /// возврат к тому же сервису показывает её сразу, без новой загрузки. Это и
@@ -109,7 +172,7 @@ final class BrowserSession: NSObject, ObservableObject {
     }
 
     /// Текст ошибки — про действие, без доменов `NSURLError` и префиксов.
-    private static func message(for error: Error) -> String {
+    static func message(for error: Error) -> String {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
@@ -118,13 +181,24 @@ final class BrowserSession: NSObject, ObservableObject {
                  NSURLErrorTimedOut,
                  NSURLErrorNetworkConnectionLost,
                  NSURLErrorNotConnectedToInternet:
-                return "Сервис не отвечает: Docker приостановлен или контейнер остановлен."
+                return BrowserText.serviceUnavailable
             default:
                 break
             }
         }
-        return "Страница не открылась. Проверь, что сервис работает, и повтори."
+        return BrowserText.pageFailed
     }
+}
+
+/// Слова экрана просмотра: одни и те же на обоих путях, чтобы сообщение об
+/// ошибке не разъезжалось в словах.
+enum BrowserText {
+    static let serviceUnavailable = "Сервис не отвечает: Docker приостановлен или контейнер остановлен."
+    static let pageFailed = "Страница не открылась. Проверь, что сервис работает, и повтори."
+    static let systemFailed = "Системный браузер не открыл страницу"
+    static let retry = "Повторить"
+    static let fallback = "Открыть во встроенном (резервном)"
+    static let close = "Закрыть"
 }
 
 extension BrowserSession: WKNavigationDelegate {
@@ -169,18 +243,18 @@ extension BrowserSession: WKNavigationDelegate {
         withError error: Error
     ) {
         isLoading = false
-        errorText = Self.message(for: error)
+        errorText = BrowserSession.message(for: error)
         sync()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         isLoading = false
-        errorText = Self.message(for: error)
+        errorText = BrowserSession.message(for: error)
         sync()
     }
 }
 
-/// Открытые страницы по ключу сервиса.
+/// Открытые страницы резервного пути по ключу сервиса.
 ///
 /// Держим не больше двух: каждая — отдельный процесс WebKit рядом с гостем на
 /// 2 ГБ, и третий уже рискует попасть под jetsam. Лишняя сессия освобождается
@@ -225,30 +299,58 @@ final class BrowserSessionStore {
     }
 }
 
-/// Окно просмотра сервиса: адрес, навигация, ошибка и меню действий.
+/// Экран просмотра сервиса.
+///
+/// По умолчанию — системный браузер: владельцу он знаком по Telegram и Почте, и
+/// настраивать в нём нечего. Своя обвязка на `WKWebView` осталась резервным
+/// путём и открывается только по кнопке с экрана ошибки — там, где системный
+/// браузер не смог (например, самоподписанный сертификат).
 struct BrowserView: View {
     let target: BrowserTarget
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var path: BrowserPath
+    /// Номер попытки: «Повторить» пересоздаёт контроллер, а не переиспользует
+    /// тот, что уже показал ошибку.
+    @State private var attempt = 0
     @State private var session: BrowserSession?
     @State private var confirmingSafari = false
 
+    init(target: BrowserTarget) {
+        self.target = target
+        // Схема, которую системный браузер не принимает, роняет его в рантайме:
+        // такой адрес показываем экраном ошибки, а не контроллером.
+        _path = State(
+            initialValue: ServiceAddress.canOpenInSystemBrowser(target.url)
+                ? .system
+                : .failure(BrowserText.pageFailed)
+        )
+    }
+
     var body: some View {
         Group {
-            if let session {
-                BrowserChrome(
-                    session: session,
-                    onClose: { dismiss() },
-                    onOpenInSafari: { confirmingSafari = true }
+            switch path {
+            case .system:
+                SystemBrowserPage(
+                    url: target.url,
+                    onDone: { dismiss() },
+                    onLoadFailed: { path = .failure(BrowserText.serviceUnavailable) }
                 )
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .onAppear {
-            if session == nil {
-                session = model.browser.session(for: target)
+                .id(attempt)
+            case .fallback:
+                if let session {
+                    BrowserChrome(
+                        session: session,
+                        onClose: { dismiss() },
+                        onOpenInSafari: { confirmingSafari = true },
+                        onOpenSystem: { openSystem() }
+                    )
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case .failure(let text):
+                failureState(text)
             }
         }
         .confirmationDialog(
@@ -267,12 +369,60 @@ struct BrowserView: View {
             Text(SafariExit.message)
         }
     }
+
+    /// Системный браузер сообщил, что первая загрузка не удалась. Здесь не
+    /// пытаемся чинить сами: показываем причину и два выхода — повторить или
+    /// уйти в резервный путь.
+    private func failureState(_ text: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "safari")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text(BrowserText.systemFailed)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            Text(text)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Button(BrowserText.retry) {
+                attempt += 1
+                path = .system
+            }
+            .buttonStyle(.borderedProminent)
+            Button(BrowserText.fallback) { openFallback() }
+                .buttonStyle(.bordered)
+            Button(BrowserText.close) { dismiss() }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
+    }
+
+    private func openFallback() {
+        if session == nil {
+            session = model.browser.session(for: target)
+        }
+        path = .fallback
+    }
+
+    private func openSystem() {
+        attempt += 1
+        path = .system
+    }
 }
 
+/// Резервный путь: своя обвязка над `WKWebView`.
+///
+/// Показывается только по кнопке с экрана ошибки, поэтому панель здесь своя —
+/// иначе страницу с самоподписанным сертификатом не закрыть и не перезагрузить.
 private struct BrowserChrome: View {
     @ObservedObject var session: BrowserSession
     let onClose: () -> Void
     let onOpenInSafari: () -> Void
+    let onOpenSystem: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -300,9 +450,14 @@ private struct BrowserChrome: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
+                            onOpenSystem()
+                        } label: {
+                            Label("Системный браузер", systemImage: "safari")
+                        }
+                        Button {
                             onOpenInSafari()
                         } label: {
-                            Label("Открыть в Safari", systemImage: "safari")
+                            Label(SafariExit.confirm, systemImage: "arrow.up.right.square")
                         }
                         ShareLink(item: session.shareURL) {
                             Label("Поделиться адресом", systemImage: "square.and.arrow.up")
@@ -375,13 +530,25 @@ private struct BrowserChrome: View {
             Text(text)
                 .font(.callout)
                 .multilineTextAlignment(.center)
-            Button("Повторить") { session.retry() }
+            Button(BrowserText.retry) { session.retry() }
                 .buttonStyle(.borderedProminent)
+            Button("Системный браузер") { onOpenSystem() }
+                .buttonStyle(.bordered)
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemBackground))
     }
+}
+
+/// Как открыта страница сервиса.
+private enum BrowserPath {
+    /// Системный браузер — по умолчанию.
+    case system
+    /// Своя обвязка над `WKWebView` — только по кнопке с экрана ошибки.
+    case fallback
+    /// Открыть не удалось: причина и два выхода.
+    case failure(String)
 }
 
 /// `WKWebView` живёт в сессии, а не в представлении: пересоздание окна не

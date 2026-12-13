@@ -800,8 +800,9 @@ struct ServiceCardView: View {
     let onStop: () -> Void
     let onLogs: () -> Void
     let onOpen: () -> Void
-    /// Открыть сервис во встроенном браузере: приложение остаётся на переднем
-    /// плане, поэтому среда продолжает работать.
+    /// Открыть сервис во встроенном браузере: это системный
+    /// `SFSafariViewController` внутри приложения, поэтому Stead остаётся на
+    /// переднем плане и среда продолжает работать.
     let onOpenBrowser: () -> Void
     /// «Открыть на другом устройстве»: адрес, QR-код и имя сервиса в сети.
     let onOpenElsewhere: () -> Void
@@ -971,8 +972,9 @@ struct ServiceCardView: View {
 
                 Spacer(minLength: 0)
 
-                // Открытие идёт внутри приложения: системный браузер свернул бы
-                // Stead, а вместе с ним остановился бы и сервис.
+                // Открытие идёт внутри приложения: системный браузер встроен
+                // (`SFSafariViewController`), поэтому Stead не уходит в фон и
+                // сервис продолжает работать.
                 // Иконка только там, где есть что открывать: контейнер работает
                 // и порт опубликован. Раньше она появлялась у работающего
                 // контейнера без порта — нажатие не делало ничего.
@@ -993,7 +995,7 @@ struct ServiceCardView: View {
                             .font(.footnote)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Открыть сервис в приложении")
+                    .accessibilityLabel("Открыть сервис в браузере")
                 }
             }
         }
@@ -1049,7 +1051,7 @@ struct ServiceCardView: View {
                     Button {
                         onOpenBrowser()
                     } label: {
-                        Label("Открыть в приложении", systemImage: "globe")
+                        Label("Открыть в браузере", systemImage: "globe")
                     }
                     Button {
                         safariOffer = url
