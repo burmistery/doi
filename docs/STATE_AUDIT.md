@@ -294,7 +294,7 @@ arm64 (`file` на бинарнике выше).
 ```
 gh auth status   → Logged in to github.com account burmistery (keyring),
                    protocol ssh, scopes: gist, read:org, repo
-git remote -v    → origin git@github.com:burmistery/doi.git (fetch/push)
+git remote -v    → origin git@github.com:burmistery/stead.git (fetch/push)
 git ls-remote    → отвечает, HEAD aeb2e19   (SSH на чтение работает)
 gh repo view     → name doi, visibility PUBLIC, defaultBranch main,
                    pushedAt 2026-12-11T20:10:56Z

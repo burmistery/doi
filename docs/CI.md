@@ -5,6 +5,26 @@ pull request в `main` и `develop`, плюс ручной запуск) и
 `.github/workflows/release.yml` (только вручную, нужен
 Mac-подписи и секреты — см. ниже). Ветки и правила слияния — `docs/gitflow.md`.
 
+## Адрес репозитория
+
+13.12.2026 репозиторий переименован через `gh repo rename`: прежнее имя продукта
+`doi` заменено на `stead`. Ветки, история, issues, прогоны и настройки Actions
+сохранились; старые URL редиректятся, но все ссылки в документации обновлены на
+новое имя — на редирект ничего не полагается.
+
+| Что | Новый адрес |
+|---|---|
+| Репозиторий | <https://github.com/burmistery/stead> |
+| Клон по SSH | `git@github.com:burmistery/stead.git` |
+| Клон по HTTPS | `https://github.com/burmistery/stead.git` |
+| Прогоны (Actions) | <https://github.com/burmistery/stead/actions> |
+| Скачать артефакт из нового имени | `gh run download <run-id> -n stead-ios-unsigned -R burmistery/stead` |
+
+Старое имя репозитория сохранено намеренно в одном месте —
+`openspec/changes/archive/2026-12-12-rename-to-stead/`: это запись о самом
+переименовании и доказательство соответствия старых и новых идентификаторов.
+Живой код, `docs/`, `README.md`, workflow и скрипты старого адреса не содержат.
+
 ## Что делает CI
 
 | Job | Runner | Что проверяет |

@@ -7,8 +7,8 @@
 
 | Что | Значение |
 |---|---|
-| Зелёный прогон | <https://github.com/burmistery/doi/actions/runs/49050572024> (`CI`, success, оба job'а) |
-| Он же на коммите с этим отчётом | <https://github.com/burmistery/doi/actions/runs/49051589601> (`e3c91e7`, success, оба job'а) |
+| Зелёный прогон | <https://github.com/burmistery/stead/actions/runs/49050572024> (`CI`, success, оба job'а) |
+| Он же на коммите с этим отчётом | <https://github.com/burmistery/stead/actions/runs/49051589601> (`e3c91e7`, success, оба job'а) |
 | Коммит | `ded65a38ecc327be7ff37155a01f5a8f5da1d6a8` |
 | Артефакт | `stead-ios-unsigned` → `Stead-unsigned.ipa`, **1 833 939 байт** |
 | sha256 артефакта | `9d19a5667b11afb34af2048a785a2d98f90e6846f3c7758bf82753e90242fbba` (сверен после скачивания) |
