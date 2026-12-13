@@ -26,8 +26,6 @@ public struct ServiceDraft: Equatable, Sendable {
     public var shell: String
     /// Расширенные параметры `docker run`: DNS, права, лимиты. Пусто — их нет.
     public var options: ContainerOptions?
-    /// Запустить контейнер сразу после сохранения.
-    public var startAfterCreate: Bool
 
     public init(
         image: String = "",
@@ -41,8 +39,7 @@ public struct ServiceDraft: Equatable, Sendable {
         interactive: Bool = false,
         hardStop: Bool = false,
         shell: String = "",
-        options: ContainerOptions? = nil,
-        startAfterCreate: Bool = true
+        options: ContainerOptions? = nil
     ) {
         self.image = image
         self.title = title
@@ -56,7 +53,6 @@ public struct ServiceDraft: Equatable, Sendable {
         self.hardStop = hardStop
         self.shell = shell
         self.options = options
-        self.startAfterCreate = startAfterCreate
     }
 }
 
@@ -177,8 +173,7 @@ extension ServiceDraft {
             shell: shell.trimmingCharacters(in: .whitespaces).isEmpty
                 ? nil
                 : shell.trimmingCharacters(in: .whitespaces),
-            options: validatedOptions,
-            startAfterCreate: startAfterCreate
+            options: validatedOptions
         )
     }
 

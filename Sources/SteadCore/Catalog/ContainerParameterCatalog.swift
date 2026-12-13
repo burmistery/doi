@@ -49,6 +49,16 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
     /// Поле ``ContainerOptions`` для расширенного пункта; nil — базовое поле формы.
     public var key: ContainerOptions.Key?
 
+    /// Текст «?» для расширенного параметра: первая строка — «Обычно не нужно».
+    ///
+    /// Так человек до чтения подробностей видит, что это редкая настройка, и не
+    /// принимает её за обязательную. Собирается из ``help``, чтобы текст не
+    /// разъезжался с документацией.
+    public var helpWithHint: String {
+        guard !isBasic else { return help }
+        return "Обычно не нужно.\n" + help
+    }
+
     public init(
         id: String,
         group: Group,
@@ -76,7 +86,9 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
 /// принимает, того нет и в форме — вместо молчаливого «применилось» человек
 /// получает отказ движка с именем параметра (`QEMUEngineHost.friendly`).
 public enum ContainerParameterCatalog {
-    /// Базовый блок: виден без раскрытия. Шесть полей, которые нужны каждому.
+    /// Базовый блок: виден без раскрытия. Четыре поля, без которых не обойтись:
+    /// имя, образ, порт и папка. Переменные среды и память — в расширенных:
+    /// владелец просил минимальный экран создания.
     public static let basic: [ContainerParameter] = [
         ContainerParameter(
             id: "image",
@@ -108,21 +120,6 @@ public enum ContainerParameterCatalog {
             title: "Тома",
             help: "Постоянные данные: имя тома и путь внутри контейнера.",
             example: "data:/var/lib/data",
-            isBasic: true
-        ),
-        ContainerParameter(
-            id: "environment",
-            group: .basic,
-            title: "Переменные среды",
-            help: "Настройки сервиса в виде КЛЮЧ=значение. Передаются буквально, без подстановок.",
-            example: "TZ=Europe/Moscow",
-            isBasic: true
-        ),
-        ContainerParameter(
-            id: "start-after-create",
-            group: .basic,
-            title: "Запускать сразу",
-            help: "Создать контейнер и сразу запустить его, не возвращаясь в список.",
             isBasic: true
         )
     ]
