@@ -279,6 +279,26 @@ gate_calls=$(grep -rl "device_gate" scripts --include='*.py' --include='*.sh' | 
 [ "$gate_calls" -ge 10 ] && pass "точек входа через один гейт: $gate_calls" \
     || fail "гейт подключён только к $gate_calls скриптам — входы обходят его"
 
+echo "== 9. Путь по умолчанию: ~/.hermes/stead-device-mode, и allow в нём читается"
+FAKE_HOME="$TMP/home"
+mkdir -p "$FAKE_HOME"
+out=$(env -u STEAD_DEVICE_MODE_FILE -u STEAD_DEVICE_LOG HOME="$FAKE_HOME" python3 scripts/device_gate.py status 2>&1)
+case "$out" in
+    *"$FAKE_HOME/.hermes/stead-device-mode"*) pass "гейт по умолчанию читает ~/.hermes/stead-device-mode" ;;
+    *) fail "путь по умолчанию неверен: $out" ;;
+esac
+case "$out" in
+    *"запрещено"*) pass "файла нет — запрещено" ;;
+    *) fail "без файла режима гейт не запретил: $out" ;;
+esac
+mkdir -p "$FAKE_HOME/.hermes"
+printf 'allow\n' > "$FAKE_HOME/.hermes/stead-device-mode"
+out=$(env -u STEAD_DEVICE_MODE_FILE -u STEAD_DEVICE_LOG HOME="$FAKE_HOME" python3 scripts/device_gate.py status 2>&1)
+case "$out" in
+    *"разрешено"*) pass "allow в ~/.hermes/stead-device-mode читается с диска" ;;
+    *) fail "allow в домашнем файле не сработал: $out" ;;
+esac
+
 [ -s "$LOG" ] && pass "журнал отказов: $(wc -l < "$LOG") строк в $LOG" || fail "журнал отказов пуст"
 
 printf '\nрежим устройства: %d проверок прошло, %d упало\n' "$PASS" "$FAIL"

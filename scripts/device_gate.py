@@ -51,7 +51,8 @@ MODES = (MODE_OFF, MODE_ALLOW, MODE_AUTO)
 NIGHT_START = 23  # auto: с 23:00
 NIGHT_END = 8     # auto: до 08:00
 
-MODE_FILE_HINT = "~/.hermes/stead-device-mode"
+MODE_FILE_REL = ".hermes/stead-device-mode"
+MODE_FILE_HINT = f"~/{MODE_FILE_REL}"
 HINT = f"Включить: echo allow > {MODE_FILE_HINT}"
 OFF_MESSAGE = f"Устройство отключено (режим off). {HINT}"
 # Вторая строка — та же, что в прежнем гейте: её ищут глазами в выводе.
@@ -59,7 +60,7 @@ OWNER_LINE = "к телефону сейчас нельзя: днём устро
 
 
 def mode_file() -> Path:
-    return Path(os.environ.get("STEAD_DEVICE_MODE_FILE") or Path.home() / MODE_FILE_HINT.lstrip("~"))
+    return Path(os.environ.get("STEAD_DEVICE_MODE_FILE") or Path.home() / MODE_FILE_REL)
 
 
 def log_file() -> Path:
