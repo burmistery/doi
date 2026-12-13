@@ -67,6 +67,16 @@ if card.service == nil, card.containerID != nil {
 Сборка приложения: `./scripts/ios.sh build` — exit 0 (`dist/qa/prep/build.log`,
 `App/xtool/Stead.app` 18:25).
 
+### Обратный тест страховки
+
+Страховка проверена не только «зелёным» прогоном: в область основного действия
+временно возвращена корзина (`Button {} label: { Image(systemName: "trash") }`) —
+`./scripts/test.sh --filter CardPrimaryActionTests` дал
+`testCardPrimaryRegionHasNoDeletion : XCTAssertFalse failed — в основной области
+карточки появилось «trash»` (9 тестов, 1 падение). Правка снята, полный прогон
+снова 285/0, рабочее дерево чистое. Значит тест ловит именно тот возврат дефекта,
+ради которого написан, а не проходит вхолостую.
+
 ## Прогон на устройстве — НЕ ВЫПОЛНЕН
 
 Телефон занят: на доске `stead` в момент работы стояли чужие `running`
