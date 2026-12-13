@@ -5,6 +5,8 @@
 # ПИН для разблокировки берётся из окружения (STEAD_PIN) и в файлы не пишется.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 ./scripts/device_gate.py require scripts/measure/pause-resume.sh "$@" || exit $?
 OUT=${1:?out dir}; mkdir -p "$OUT"
 PMD3=${PMD3:-$HOME/.local/pymd3/bin/pymobiledevice3}
 B=${STEAD_BUNDLE:-XTL-GNWR3RGYB2.dev.stead.app}

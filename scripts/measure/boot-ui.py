@@ -37,6 +37,9 @@ from pymobiledevice3.remote.core_device.screen_capture_service import ScreenCapt
 from pymobiledevice3.remote.userspace_tunnel import establish_userspace_rsd
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 BUNDLE = os.environ.get("STEAD_BUNDLE", "XTL-GNWR3RGYB2.dev.stead.app")
 UDID = os.environ.get("STEAD_UDID", "00008140-001A5C280C08801C")
 DEVCHECK = ROOT / "scripts/devcheck.py"
@@ -72,6 +75,7 @@ async def stead_pids(app: AppServiceService) -> list[int]:
 
 
 async def main() -> int:
+    require_device_ok("scripts/measure/boot-ui.py", sys.argv[1:])
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--marks", default="10,30,60,90")

@@ -44,6 +44,9 @@ from pathlib import Path
 from shutil import which
 from typing import NoReturn
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 GUEST_DIR = "Library/Application Support/Guest"
 IMAGE = f"{GUEST_DIR}/docker-data.img"
 SIDECARS = (
@@ -479,6 +482,7 @@ async def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    require_device_ok("scripts/guest-snapshot.py", sys.argv[1:])
     parser = argparse.ArgumentParser(description="Снимок docker-data.img с iPhone (только занятые блоки)")
     parser.add_argument("output", help="куда положить снимок, например dist/backups/2026-12-13/docker-data.img")
     parser.add_argument("--bundle", default=os.environ.get("STEAD_BUNDLE", "XTL-GNWR3RGYB2.dev.stead.app"))
