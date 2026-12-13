@@ -96,10 +96,10 @@ jobs:
             "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
           echo "${XCODEGEN_SHA256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
-          mkdir -p "$RUNNER_TEMP/bin"
-          cp "$RUNNER_TEMP/xcodegen/xcodegen/usr/local/bin/xcodegen" "$RUNNER_TEMP/bin/"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/bin/xcodegen" --version
+          # Раскладка архива — xcodegen/bin/xcodegen и xcodegen/share/xcodegen:
+          # бинарю нужен share рядом, поэтому PATH указывает внутрь дерева.
+          echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" --version
 
       - name: Кэш SwiftPM
         uses: actions/cache@v4
