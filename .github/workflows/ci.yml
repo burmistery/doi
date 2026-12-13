@@ -3,7 +3,7 @@ name: CI
 # Что здесь есть и зачем — в docs/CI.md.
 # Коротко: два прогона на чистом runner'е.
 #   core — тесты ядра (Linux, Swift в контейнере: версия закреплена образом);
-#   app  — сборка iOS-приложения под устройство (macOS), без подписи,
+#   app  — сборка iOS-приложения под устройство (macOS 26), без подписи,
 #          с артефактом .ipa/.app для установки на телефон.
 # Секретов не нужно: подпись накладывается вне CI (docs/CI.md, «Подпись и установка»).
 
@@ -29,7 +29,7 @@ env:
   SWIFT_IMAGE: swift:6.4.2
   XCODEGEN_VERSION: "2.44.1"
   XCODEGEN_SHA256: a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73
-  XCODE_VERSION: "16.4"
+  XCODE_VERSION: "26.6"
 
 jobs:
   core:
@@ -77,14 +77,15 @@ jobs:
 
   app:
     name: Приложение (iOS, без подписи)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Выбрать Xcode
-        # macos-15 приносит несколько Xcode; берём закреплённый, а не «какой
-        # окажется первым в PATH».
+        # macos-26 приносит несколько Xcode; берём закреплённый, а не «какой
+        # окажется первым в PATH». Xcode 26.6 — та же ветка Swift (6.4),
+        # что и у контейнера core: одна и та же компиляция на обоих job'ах.
         run: |
           sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
           xcodebuild -version

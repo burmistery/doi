@@ -9,7 +9,7 @@ Mac-подписи и секреты — см. ниже).
 | Job | Runner | Что проверяет |
 |---|---|---|
 | `core` — «Ядро и тесты (Linux)» | `ubuntu-24.04`, контейнер `swift:6.4.2` | `swift test` пакета `SteadCore`: 104 теста. Отдельный шаг разбирает лог и валит прогон, если итоговой строки XCTest нет или не прошёл ни один тест |
-| `app` — «Приложение (iOS, без подписи)» | `macos-15`, Xcode 16.4 | `xcodegen generate` → `xcodebuild` под `generic/platform=iOS` → проверка бандла (arm64, бандл-id, версия) → `.ipa` → `swift test` на macOS → артефакт |
+| `app` — «Приложение (iOS, без подписи)» | `macos-26`, Xcode 26.6 | `xcodegen generate` → `xcodebuild` под `generic/platform=iOS` → проверка бандла (arm64, бандл-id, версия) → `.ipa` → `swift test` на macOS → артефакт |
 
 Сборка идёт **на чистом runner'е**: ни `App/Frameworks/`, ни гостевых образов
 там нет и быть не может — они не в git (см. `.gitignore`). Поэтому CI
@@ -20,9 +20,9 @@ Mac-подписи и секреты — см. ниже).
 | Инструмент | Как закреплён |
 |---|---|
 | Swift | тег образа `SWIFT_IMAGE: swift:6.4.2` |
-| Xcode | `XCODE_VERSION: "16.4"` → `sudo xcode-select -s /Applications/Xcode_16.4.app` |
+| Xcode | `XCODE_VERSION: "26.6"` → `sudo xcode-select -s /Applications/Xcode_26.6.app` |
 | XcodeGen | `XCODEGEN_VERSION: 2.44.1` + sha256 архива (`shasum -a 256 -c`) |
-| Ubuntu | `runs-on: ubuntu-24.04`, `macos-15` |
+| Образы runner'ов | `runs-on: ubuntu-24.04`, `macos-26` |
 
 Действия GitHub (`actions/checkout@v4`, `actions/cache@v4`,
 `actions/upload-artifact@v4`) взяты по мажорному тегу — это официальные
