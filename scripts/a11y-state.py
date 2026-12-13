@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Состояние экрана iPhone одним JSON: заблокирован ли, что в дереве доступности.
+
+Запускается интерпретатором pymobiledevice3 (в системном python его нет):
+
+    ~/.local/pymd3/bin/python scripts/a11y-state.py
+
+Печатает:
+
+    {"locked": bool|null, "captions": [...], "state": "...", "entered": 0|null,
+     "error": null}
+
+`state` — одно из:
+
+    unlocked   экран разблокирован (SpringBoard или приложение на переднем плане)
+    keypad     поле кода и цифровая клавиатура на экране — можно вводить
+    passcode   есть только кнопка/подсказка «Use Passcode»/«Введите код», клавиатуры нет
+    biometric  на экране приглашение Face ID/Touch ID без поля кода
+    swipe      локскрин без подсказок — нужно смахнуть вверх
+    off        дерева нет (экран погашен или телефон не отвечает)
+    error      дерево не снялось
+
+Почему отдельный скрипт: рамок элементов (`AXFrame`) этот сервис на iOS 27 не
+отдаёт — возвращает null, — поэтому координаты для касаний из дерева взять
+нельзя. Зато подписи отдаются полностью, и по ним состояние определяется
+однозначно: «Passcode field, 2 of 4 values entered» — это ровно «клавиатура на
+экране, введено 2 цифры».
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sys
+
+from pymobiledevice3.cli.developer.accessibility import _is_device_locked
+from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.accessibilityaudit import AccessibilityAudit
+
+KEYPAD = re.compile(r"Keyboard Key|Passcode field|Клавиша|Поле кода", re.I)
+ENTERED = re.compile(r"(\d+)\s+of\s+(\d+)\s+values entered|введено\s+(\d+)\s+из\s+(\d+)", re.I)
+PASSCODE_PROMPT = re.compile(
+    r"Use Passcode|Использовать код|Enter Passcode|Введите код|Введите код-пароль", re.I
+)
+BIOMETRIC = re.compile(r"Face ID|Touch ID|Swipe up for Face|Смахните вверх", re.I)
+WRONG = re.compile(
+    r"Неверный код|Wrong Passcode|Try Again|Попробуйте ещё раз|Повторите попытку|"
+    r"Повторная попытка|Passcode Incorrect|Код неверен",
+    re.I,
+)
+EMERGENCY = re.compile(r"Emergency|Экстренный вызов|SOS", re.I)
+LOCKSCREEN = re.compile(
+    r"Show Notifications|Смахните вверх|Swipe up|Face ID|Passcode|код|Notifications", re.I
+)
+
+
+async def dump() -> dict:
+    lockdown = await create_using_usbmux()
+    locked = None
+    try:
+        locked = await _is_device_locked(lockdown)
+    except Exception:  # noqa: BLE001 — состояние локскрина не должно валить команду
+        locked = None
+    captions: list[str] = []
+    error = None
+    try:
+        async with AccessibilityAudit(lockdown) as service:
+            async for element in service.iter_elements():
+                if element.caption:
+                    captions.append(element.caption)
+                if len(captions) >= 300:
+                    break
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"
+    return {"locked": locked, "captions": captions, "error": error}
+
+
+def classify(blob: dict) -> dict:
+    captions: list[str] = blob["captions"]
+    joined = "\n".join(captions)
+    entered = None
+    for caption in captions:
+        found = ENTERED.search(caption)
+        if found:
+            groups = [g for g in found.groups() if g is not None]
+            if len(groups) >= 2:
+                entered = int(groups[0])
+                break
+
+    if blob["locked"] is False:
+        state = "unlocked"
+    elif not captions:
+        state = "off"
+    elif KEYPAD.search(joined) or entered is not None:
+        state = "keypad"
+    elif PASSCODE_PROMPT.search(joined):
+        state = "passcode"
+    elif BIOMETRIC.search(joined):
+        state = "biometric"
+    elif LOCKSCREEN.search(joined):
+        state = "swipe"
+    else:
+        # Экран отдаёт дерево приложения, но SpringBoard считает телефон
+        # заблокированным — доверяем captions приложения: экран открыт.
+        state = "unlocked" if blob["locked"] is None else "swipe"
+
+    return {
+        **blob,
+        "state": state,
+        "entered": entered,
+        "wrong_code": bool(WRONG.search(joined) and state != "unlocked"),
+        "emergency": bool(EMERGENCY.search(joined)),
+        "total_digits": (lambda m: int(m.group(2)) if m else None)(
+            next((ENTERED.search(c) for c in captions if ENTERED.search(c)), None)
+        ),
+    }
+
+
+def main() -> int:
+    try:
+        blob = asyncio.run(dump())
+    except Exception as exc:  # noqa: BLE001
+        print(json.dumps({"state": "error", "error": f"{type(exc).__name__}: {exc}", "locked": None,
+                          "captions": [], "entered": None, "wrong_code": False,
+                          "emergency": False}, ensure_ascii=False))
+        return 1
+    print(json.dumps(classify(blob), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
