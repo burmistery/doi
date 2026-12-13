@@ -454,6 +454,14 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await retrying { try await client.killContainer(id: containerID) }
     }
 
+    /// Мягкая остановка: стоп-сигнал процессам контейнера, без добивания.
+    /// `docker stop` сам убил бы контейнер через `t` секунд — тогда человек не
+    /// успел бы решить, добивать ли, и вторая ступень кнопки была бы обманом.
+    func signal(containerID: String, signal: String) async throws {
+        let client = try await connectedClient()
+        try await retrying { try await client.killContainer(id: containerID, signal: signal) }
+    }
+
     func startExisting(containerID: String) async throws {
         let client = try await connectedClient()
         try await retrying { try await client.startContainer(id: containerID) }

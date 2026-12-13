@@ -85,6 +85,9 @@ protocol EngineHosting: Sendable {
     /// Останавливает контейнер, не удаляя его: данные и анонимные тома остаются.
     /// `graceSeconds` — сколько ждать после SIGTERM, прежде чем добить SIGKILL.
     func stopOnly(containerID: String, graceSeconds: Int) async throws
+    /// Посылает стоп-сигнал (`SIGTERM` по умолчанию), не добивая контейнер.
+    /// Мягкая ступень одной кнопки: дальше ждём и предлагаем принудительную.
+    func signal(containerID: String, signal: String) async throws
     /// Убивает контейнер сразу.
     func kill(containerID: String) async throws
 
@@ -202,6 +205,7 @@ struct StubEngineHost: EngineHosting {
     func unpublish(localPort: Int) async throws {}
     func removeService(containerID: String, dropVolumes: Bool) async throws {}
     func stopOnly(containerID: String, graceSeconds: Int) async throws {}
+    func signal(containerID: String, signal: String) async throws {}
     func kill(containerID: String) async throws {}
     func startExisting(containerID: String) async throws {}
     func logs(containerID: String, tail: Int) async throws -> String { "" }

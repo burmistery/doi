@@ -1872,7 +1872,7 @@ final class AppModel {
         servicePhases[serviceID]
     }
     /// id сервисов, которые останавливаются прямо сейчас.
-    var stoppingServiceIDs: Set<String> = []
+    var stoppingServiceIDs: Set<String> { Set(stopSessions.keys) }
     /// Сервисы, чей порт уже отвечает. Пока контейнер не начал принимать
     /// соединения, показывать «работает» и давать ссылку нельзя: сайт ещё не
     /// открывается.
@@ -1880,8 +1880,17 @@ final class AppModel {
     /// Проверки готовности, которые уже идут, — чтобы не плодить запросы.
     private var probingIDs: Set<String> = []
 
-    /// Контейнер, который сейчас останавливается: второе нажатие убивает его.
-    private var stoppingContainers: [String: String] = [:]
+    /// Остановка сервиса: одна кнопка и две ступени. Пока сессия жива, ступень
+    /// (`button`) называют подпись кнопки и статус карточки; второй кнопки
+    /// рядом нет — раньше «стоп» и «молния» стояли вместе, и было непонятно,
+    /// какая за что.
+    private struct StopSession {
+        let containerID: String
+        let startedAt: Date
+        var button: StopButton
+    }
+
+    private var stopSessions: [String: StopSession] = [:]
 
     /// Контейнеры, которые уже убираются как «без сервиса»: не трогаем повторно.
     private var pruningIDs: Set<String> = []
@@ -2766,7 +2775,17 @@ final class AppModel {
     }
 
     func isStopping(serviceID: String) -> Bool {
-        stoppingServiceIDs.contains(serviceID)
+        stopSessions[serviceID] != nil
+    }
+
+    /// Кнопка остановки сервиса: `nil` — остановка не идёт, и карточка решает
+    /// по состоянию контейнера («Запустить» или «Остановить»).
+    ///
+    /// Отдаём ступень как есть, без `advanced(at:)`: секунды тикают в карточке
+    /// (`TimelineView`), поэтому на десятой секунде кнопка становится
+    /// принудительной без ожидания следующего опроса модели.
+    func stopButton(serviceID: String) -> StopButton? {
+        stopSessions[serviceID]?.button
     }
 
     /// Размеры папок с данными. Отдельно от общего обновления: `system/df`
@@ -4700,20 +4719,18 @@ final class AppModel {
         }
     }
 
-    /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.
+    /// Останавливает сервис: одна кнопка, две ступени.
     ///
-    /// Под TCI демон отвечает на stop/remove десятки секунд, и раньше кнопка
-    /// выглядела «мёртвой» — пользователь жал её снова и получал 409 «уже
-    /// удаляется». Теперь первое нажатие сразу убирает контейнер из списков, а
-    /// повторные нажатия отсекаются до конца операции.
+    /// Первое нажатие — мягкая остановка: стоп-сигнал (`SIGTERM` по умолчанию,
+    /// `docker stop` послал бы именно его) и ожидание до ``StopButton/softGrace``
+    /// секунд. Контейнер встал сам — кнопка снова «Запустить». Не встал — та же
+    /// кнопка предлагает принудительную остановку; SIGKILL посылает только
+    /// человек, автоматом больше не добиваем: под TCI демон отвечает медленно,
+    /// и прежнее «жёстко через 3 с» убивало контейнер без спроса.
     func stopService(_ service: CatalogService) async {
-        // Второе нажатие, пока идёт остановка, — жёсткая: SIGKILL.
-        if stoppingServiceIDs.contains(service.id) {
-            guard let id = stoppingContainers[service.id] else { return }
-            record("жёсткая остановка (SIGKILL)", for: service.id)
-            try? await host.kill(containerID: id)
-            return
-        }
+        // Пока идёт остановка, второе нажатие ничего не ускоряет: принудительная
+        // ступень появляется сама, через ``StopButton/softGrace`` секунд.
+        guard stopSessions[service.id] == nil else { return }
 
         let containerID = runningService(for: service)?.containerID
             ?? containerID(for: service)
@@ -4723,8 +4740,12 @@ final class AppModel {
         // Остановка — уже ответ на ошибку: причина «не удалось запустить» с
         // карточки уходит.
         startFailures[service.id] = nil
-        stoppingServiceIDs.insert(service.id)
-        stoppingContainers[service.id] = containerID
+        let startedAt = Date()
+        stopSessions[service.id] = StopSession(
+            containerID: containerID,
+            startedAt: startedAt,
+            button: .stopping(since: startedAt)
+        )
         running.removeAll { $0.id == service.id }
         containers.removeAll { $0.id == containerID }
         // Карточка ушла из списка — кэш на диске тоже: иначе остановленный
@@ -4734,24 +4755,75 @@ final class AppModel {
         saveCachedContainers()
         await releaseForward(serviceID: service.id)
         reachableServiceIDs.remove(service.id)
-        record("останавливаю контейнер \(String(containerID.prefix(12)))", for: service.id)
-        note("сервис \(service.resolvedDisplayName): останавливаю в фоне")
+        let signal = service.options?.stopSignal ?? "SIGTERM"
+        record("мягкая остановка: \(signal) контейнеру \(String(containerID.prefix(12)))", for: service.id)
+        note("сервис \(service.resolvedDisplayName): останавливаю мягко")
 
+        // `docker stop` сам добил бы контейнер через `t` секунд, и принудительная
+        // ступень была бы обманом: посылаем тот же сигнал, но без добивания.
         do {
-            try await host.stopOnly(containerID: containerID, graceSeconds: 3)
-            markGuestChanged(.containers)
-            record("контейнер остановлен (данные сохранены)", for: service.id)
-            note("сервис \(service.resolvedDisplayName): остановлен")
+            try await host.signal(containerID: containerID, signal: signal)
         } catch {
-            // Не уложился в три секунды — добиваем, чтобы не висело.
-            record("SIGTERM не сработал за 3 с — добиваю SIGKILL", for: service.id)
-            try? await host.kill(containerID: containerID)
+            record("сигнал \(signal) не доставлен: \(error)", for: service.id)
         }
-        stoppingServiceIDs.remove(service.id)
-        stoppingContainers[service.id] = nil
+
+        if await waitForExit(containerID: containerID, timeout: StopButton.softGrace) {
+            finishStop(service, forced: false)
+            return
+        }
+        guard stopSessions[service.id] != nil else { return }
+        stopSessions[service.id]?.button = .forceReady(since: startedAt)
+        record("за \(Int(StopButton.softGrace)) с не встал: доступна принудительная остановка", for: service.id)
+        note("сервис \(service.resolvedDisplayName): мягко не остановился")
         await refreshEngineState()
-        // Последний контейнер остановлен — Docker выключается после паузы.
-        await scheduleIdleStop()
+    }
+
+    /// Принудительная остановка: SIGKILL. Доступна только после того, как
+    /// мягкая не уложилась в срок, — кнопка сама это предлагает.
+    func forceStopService(_ service: CatalogService) async {
+        guard var session = stopSessions[service.id],
+              case .forceReady = session.button.advanced(at: Date()) else { return }
+        session.button = .forcing
+        stopSessions[service.id] = session
+        record("принудительная остановка (SIGKILL)", for: service.id)
+        note("сервис \(service.resolvedDisplayName): останавливаю принудительно")
+        try? await host.kill(containerID: session.containerID)
+        _ = await waitForExit(containerID: session.containerID, timeout: 5)
+        finishStop(service, forced: true)
+    }
+
+    /// Завершает остановку: сессия снимается, карточка получает правду.
+    private func finishStop(_ service: CatalogService, forced: Bool) {
+        stopSessions[service.id] = nil
+        markGuestChanged(.containers)
+        record(
+            forced ? "контейнер остановлен принудительно (данные могли не сохраниться)"
+                   : "контейнер остановлен (данные сохранены)",
+            for: service.id
+        )
+        note(forced ? "сервис \(service.resolvedDisplayName): остановлен принудительно"
+                    : "сервис \(service.resolvedDisplayName): остановлен")
+        Task { [weak self] in
+            guard let self else { return }
+            await self.refreshEngineState()
+            // Последний контейнер остановлен — Docker выключается после паузы.
+            await self.scheduleIdleStop()
+        }
+    }
+
+    /// Ждёт, пока контейнер перестанет работать: опрос раз в полсекунды.
+    /// `false` — не дождались за `timeout` секунд (значит, нужен SIGKILL).
+    private func waitForExit(containerID: String, timeout: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            // Отказ демона — не выход контейнера: ждём дальше и не врём карточке.
+            if let fetched = try? await host.containers(),
+               !fetched.contains(where: { $0.id == containerID && $0.state.isRunning }) {
+                return true
+            }
+            if Date() >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
     }
 
     // MARK: - Docker по требованию: выключение по последнему контейнеру
@@ -5104,8 +5176,7 @@ final class AppModel {
         saveBindings()
         running.removeAll { $0.id == service.id }
         reachableServiceIDs.remove(service.id)
-        stoppingServiceIDs.remove(service.id)
-        stoppingContainers[service.id] = nil
+        stopSessions[service.id] = nil
         // Дальше — обычный запуск: он создаёт контейнер из той же записи
         // сервиса, поэтому конфиг совпадает с исходным.
         await startService(service)
@@ -5124,8 +5195,7 @@ final class AppModel {
         startFailures[service.id] = nil
         serviceError = nil
         servicePhases[service.id] = nil
-        stoppingServiceIDs.remove(service.id)
-        stoppingContainers[service.id] = nil
+        stopSessions[service.id] = nil
         await refreshEngineState()
         // Привязка к контейнеру, которого в госте нет, — это и есть застрявшее
         // состояние: без неё запуск ищет остаток на пустом месте.

@@ -87,6 +87,31 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(policy["Name"] as? String, "unless-stopped")
     }
 
+    /// Мягкая остановка — это сигнал, а не `docker stop`: тот добил бы
+    /// контейнер сам через `t` секунд, и принудительная ступень кнопки была бы
+    /// обманом. Тест держит оба запроса — с сигналом и без.
+    func testSoftStopSendsSignalWithoutKill() async throws {
+        let expected = DockerRequest(
+            method: "POST",
+            path: "/containers/abc/kill",
+            query: ["signal": "SIGTERM"]
+        )
+        let transport = FakeTransport(
+            responses: [expected: DockerResponse(status: 204, body: Data())]
+        )
+        let client = DockerClient(transport: transport)
+        try await client.killContainer(id: "abc", signal: "SIGTERM")
+    }
+
+    func testForceStopWithoutSignalIsSIGKILL() async throws {
+        let expected = DockerRequest(method: "POST", path: "/containers/abc/kill")
+        let transport = FakeTransport(
+            responses: [expected: DockerResponse(status: 204, body: Data())]
+        )
+        let client = DockerClient(transport: transport)
+        try await client.killContainer(id: "abc")
+    }
+
     func testCreateVolumeSendsJSONContentType() async throws {
         // Демон отвечает `400 unsupported Content-Type header ... must be
         // application/json`, если тело уходит без заголовка. Транспорт в тесте

@@ -158,12 +158,12 @@ struct ContainersView: View {
         let cardID = card.id
         return ServiceCardView(
             card: card,
-            busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
+            busy: model.isBusy(serviceID: card.id),
             recovering: model.isRecovering(serviceID: card.id),
             phase: model.phase(for: card.id)
                 ?? downloadPhase(for: card)
-                ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
-                ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
+                ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil),
+            stop: model.stopButton(serviceID: card.id),
             onStart: {
                 if let service = liveCard(cardID)?.service { model.start(service) }
             },
@@ -177,6 +177,10 @@ struct ContainersView: View {
                 } else {
                     Task { await model.stopService(service) }
                 }
+            },
+            onForceStop: {
+                guard let service = liveCard(cardID)?.service else { return }
+                Task { await model.forceStopService(service) }
             },
             onLogs: { logsFor = liveCard(cardID) ?? card },
             onOpen: { opened = liveCard(cardID) ?? card },
@@ -803,8 +807,14 @@ struct ServiceCardView: View {
     /// бы как «отменить запуск».
     let recovering: Bool
     let phase: String?
+    /// Идёт остановка: одна кнопка превращается из «Остановить» в
+    /// «Остановить принудительно». `nil` — остановки нет.
+    let stop: StopButton?
     let onStart: () -> Void
     let onStop: () -> Void
+    /// Принудительная остановка: SIGKILL после того, как мягкая не уложилась
+    /// в 10 секунд.
+    let onForceStop: () -> Void
     let onLogs: () -> Void
     let onOpen: () -> Void
     /// Открыть сервис во встроенном браузере: это системный
@@ -875,112 +885,28 @@ struct ServiceCardView: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 8) {
-                // Пока идёт запуск, кнопка тоже «остановить»: пользователь
-                // может передумать, пока качается образ или создаётся контейнер.
-                if recovering {
-                    // Идёт пересоздание или сброс: показываем прогресс, а не
-                    // кнопку, которую можно нажать второй раз.
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Идёт пересоздание")
-                } else if card.service == nil, card.containerID != nil {
-                    // Контейнер без сервиса: остаётся только убрать его.
-                    Button {
-                        onRemove()
-                    } label: {
-                        Image(systemName: "trash.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(.red)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Удалить контейнер")
-                } else if card.hasFailed, card.service != nil {
-                    // «Не удалось запустить»: лечение на месте кнопки запуска.
-                    // Удаления здесь нет и не будет — оно остаётся обычным
-                    // пунктом меню, а не лекарством от ошибки.
-                    HStack(spacing: 6) {
-                        Button(action: onRecreate) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Пересоздать")
-
-                        Button(action: onResetState) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Сбросить состояние")
-
-                        Button(action: onShowFailure) {
-                            Image(systemName: "info.circle")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Подробности")
-                    }
-                    .disabled(busy)
-                } else if card.isRunning || busy {
-                    // Остановить можно только у готовой среды: пока гость
-                    // поднимается, демон не ответит и кнопке нечего делать.
-                    // Серая, но не мёртвая — тап называет причину.
-                    Button(action: stopTap) {
-                        Image(systemName: busy ? "xmark.circle.fill" : "stop.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(stopBlockedHint == nil ? Color.red : Color.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(busy ? "Отменить запуск" : "Остановить")
-                    .accessibilityHint(stopBlockedHint ?? "")
-
-                    // Пока идёт остановка, кнопка меняется на «добить»: второе
-                    // нажатие убивает контейнер, не дожидаясь SIGTERM.
-                    if card.stopping {
-                        Button(action: onStop) {
-                            Image(systemName: "bolt.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(.orange)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Добить контейнер")
-                    }
-                } else {
-                    // «Запустить»: активна только у готовой среды. До неё —
-                    // серая и с подсказкой по тапу: неактивность видно, а
-                    // причина сказана словами (``StartBlock``).
-                    Button(action: startTap) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(card.startBlock.isAllowed ? Color.green : Color.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Запустить")
-                    .accessibilityHint(startBlockHint ?? "")
+            // Статус — словами: что с контейнером сейчас. Под ним одна строка
+            // подсказки: причина отказа, лечение или предупреждение о данных.
+            VStack(alignment: .leading, spacing: 1) {
+                Text(statusText)
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                if let hint = statusHint {
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
+            }
+            .fixedSize(horizontal: false, vertical: true)
 
-                // Статус — словами и в две строки: «останавливаю…» и подсказка
-                // «ещё раз — добить» больше не сжимаются в одну строку с
-                // уменьшением шрифта, а слово не красится в цвет с контрастом
-                // 2:1 (цвет остаётся в точке и рамке).
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(statusText)
-                        .font(.footnote)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                    if let hint = statusHint {
-                        Text(hint)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-
+            // Кнопка действия одна: «Остановить» → «Останавливается… N с» →
+            // «Остановить принудительно». Второй кнопки остановки рядом нет —
+            // раньше «стоп» и «молния» стояли вместе, и было непонятно, какая
+            // за что (владелец).
+            HStack(spacing: 6) {
+                actionControl
                 Spacer(minLength: 0)
 
                 // Открытие идёт системным Safari поверх приложения: свернувшийся
@@ -1082,9 +1008,115 @@ struct ServiceCardView: View {
         }
     }
 
+    /// Единственная кнопка действия карточки.
+    ///
+    /// Состояния перечислены явно, чтобы на экране всегда была ровно одна
+    /// кнопка действия: запуск/остановка, отмена запуска, принудительная
+    /// остановка — или лечение ошибки, когда запуск не удался.
+    @ViewBuilder
+    private var actionControl: some View {
+        if recovering {
+            // Идёт пересоздание или сброс: прогресс, а не кнопка, которую можно
+            // нажать второй раз.
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("пересоздаю…")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityLabel("Идёт пересоздание")
+        } else if card.service == nil, card.containerID != nil {
+            // Контейнер без сервиса: остаётся только убрать его.
+            actionLabel("Удалить", symbol: "trash", tint: .red, action: onRemove)
+        } else if card.hasFailed, card.service != nil {
+            // «Не удалось запустить»: лечение на месте кнопки запуска.
+            // Удаления здесь нет и не будет — оно остаётся обычным пунктом
+            // меню, а не лекарством от ошибки.
+            HStack(spacing: 6) {
+                Button(action: onRecreate) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Пересоздать")
+
+                Button(action: onResetState) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Сбросить состояние")
+
+                Button(action: onShowFailure) {
+                    Image(systemName: "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Подробности")
+            }
+            .disabled(busy)
+        } else if let stop {
+            // Остановка идёт: та же кнопка тикает секундами и на десятой
+            // секунде становится принудительной — второй кнопки не появляется.
+            StopActionButton(state: stop, onStop: stopTap, onForce: onForceStop)
+        } else if busy {
+            // Пока идёт запуск, кнопка отменяет его: человек может передумать,
+            // пока качается образ или создаётся контейнер.
+            actionLabel("Отменить запуск", symbol: "xmark.circle.fill",
+                        tint: .red, action: stopTap)
+        } else if card.isRunning {
+            // Остановить можно только у готовой среды: пока гость поднимается,
+            // демон не ответит и кнопке нечего делать. Серая, но не мёртвая —
+            // тап называет причину.
+            actionLabel("Остановить", symbol: "stop.circle.fill",
+                        tint: stopBlockedHint == nil ? .red : .secondary,
+                        hint: stopBlockedHint,
+                        action: stopTap)
+        } else {
+            // «Запустить»: активна только у готовой среды. До неё — серая и с
+            // подсказкой по тапу: неактивность видно, а причина сказана
+            // словами (``StartBlock``).
+            actionLabel("Запустить", symbol: "play.circle.fill",
+                        tint: card.startBlock.isAllowed ? .green : .secondary,
+                        hint: startBlockHint,
+                        action: startTap)
+        }
+    }
+
+    /// Подпись кнопки действия: значок и слово в одной капсуле. Слово важнее
+    /// значка — по нему видно, что произойдёт, не вспоминая иконки.
+    private func actionLabel(
+        _ title: String,
+        symbol: String,
+        tint: Color,
+        hint: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.caption)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(tint.opacity(0.14), in: Capsule())
+            .foregroundStyle(tint)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(hint ?? "")
+    }
+
     private var statusColor: Color {
         if card.hasFailed { return .red }
-        if phase != nil { return .orange }
+        if card.stopping || phase != nil { return .orange }
         if !card.startBlock.isAllowed { return .orange }
         return card.isRunning ? .green : Color.secondary.opacity(0.35)
     }
@@ -1098,14 +1130,16 @@ struct ServiceCardView: View {
     }
 
     /// Вторая строка под статусом: тап по серой кнопке сказал причину — она
-    /// стоит пару секунд и гаснет. Иначе — почему контейнер не работает
-    /// («завершился, код 0», «упал, код 1») или что сделает второе нажатие.
-    /// У неудачного запуска причина стоит постоянно: её лечат с карточки.
+    /// стоит пару секунд и гаснет. Иначе — предупреждение принудительной
+    /// остановки («данные внутри могут не сохраниться») или почему контейнер не
+    /// работает («завершился, код 0», «упал, код 1»). У неудачного запуска
+    /// причина стоит постоянно: её лечат с карточки.
     private var statusHint: String? {
         if let failure = card.failure { return failure }
         if let blockedHint { return blockedHint }
+        if let hint = stop?.hint { return hint }
         if let reason = card.stoppedReason { return reason }
-        return card.stopping ? "ещё раз — добить" : nil
+        return nil
     }
 
     /// Почему «Запустить» не запускает. `nil` — среда готова, кнопка активна и
@@ -1152,10 +1186,22 @@ struct ServiceCardView: View {
     /// среда одна на приложение, её время и фазу показывает баннер над списком
     /// (дефект: «среда загружается · 42 с» в каждой карточке).
     private var statusText: String {
+        // Остановка называет себя сама: подпись кнопки — секунды, строка
+        // статуса — что именно происходит, чтобы «останавливаю…» не висело
+        // без объяснения.
+        if let stop {
+            switch stop {
+            case .stopping: return "останавливается"
+            case .forceReady: return "не остановился за \(Int(StopButton.softGrace)) с"
+            case .forcing: return "Останавливается принудительно…"
+            case .stopped: return "остановлен"
+            case .stop: break
+            }
+        }
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.hasFailed { return "не удалось запустить" }
         if recovering { return phase ?? "пересоздаю…" }
-        if card.stopping { return "останавливаю…" }
+        if card.stopping { return "останавливается" }
         if let phase { return phase }
         if card.suspended { return "Docker на паузе" }
         if card.isRunning, !card.reachable { return "запускается…" }
@@ -1168,6 +1214,60 @@ struct ServiceCardView: View {
         case .exited: return "остановлен"
         case .removing: return "удаляется"
         case .dead: return "упал"
+        }
+    }
+}
+
+/// Одна кнопка остановки: подпись и доступность меняются по её ходу.
+///
+/// `TimelineView` тикает раз в секунду, поэтому «Останавливается… 7 с» идёт
+/// само, а на десятой секунде та же кнопка становится «Остановить
+/// принудительно» — без второй кнопки и без ожидания опроса модели.
+private struct StopActionButton: View {
+    let state: StopButton
+    let onStop: () -> Void
+    let onForce: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: anchor, by: 1)) { context in
+            let current = state.advanced(at: context.date)
+            Button {
+                if current.action == .force { onForce() } else { onStop() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: current.symbol)
+                        .font(.caption)
+                    Text(current.title(at: context.date))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(tint(current).opacity(0.14), in: Capsule())
+                .foregroundStyle(tint(current))
+            }
+            .buttonStyle(.plain)
+            .disabled(!current.isEnabled)
+            .accessibilityLabel(current.title(at: context.date))
+            .accessibilityHint(current.hint ?? "")
+        }
+    }
+
+    /// Метка тиков — начало остановки: на десятой секунде подпись меняется
+    /// ровно один раз, а не «от последнего опроса».
+    private var anchor: Date {
+        switch state {
+        case .stopping(let since), .forceReady(let since): return since
+        case .stop, .forcing, .stopped: return Date()
+        }
+    }
+
+    private func tint(_ current: StopButton) -> Color {
+        switch current {
+        case .forceReady, .forcing: return .orange
+        case .stopped: return .green
+        case .stop, .stopping: return .red
         }
     }
 }

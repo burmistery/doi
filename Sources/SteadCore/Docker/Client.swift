@@ -462,10 +462,17 @@ public struct DockerClient: Sendable {
         )
     }
 
-    /// Убивает контейнер сразу (SIGKILL), без ожидания завершения процессов.
-    public func killContainer(id: String) async throws {
+    /// Посылает контейнеру сигнал, не удаляя его.
+    ///
+    /// `signal` — имя (`TERM`, `SIGTERM`) или номер; `nil` — SIGKILL, как у
+    /// `docker kill` по умолчанию. Мягкая остановка — это `TERM` без
+    /// последующего автоматического SIGKILL: `docker stop` добил бы контейнер
+    /// сам через `t` секунд, а нам нужно сначала спросить человека.
+    public func killContainer(id: String, signal: String? = nil) async throws {
+        var query: [String: String] = [:]
+        if let signal { query["signal"] = signal }
         try await expectNoContent(
-            DockerRequest(method: "POST", path: "/containers/\(id)/kill")
+            DockerRequest(method: "POST", path: "/containers/\(id)/kill", query: query)
         )
     }
 
