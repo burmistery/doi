@@ -282,13 +282,27 @@ static int qmp_exchange(int monitor_port, const char *command_json, char *out, s
         return -1;
     }
 
-    got = read(fd, buffer, sizeof(buffer) - 1);
+    // Ответ может прийти частями: QMP отдаёт строку JSON, и читаем до перевода
+    // строки, а не «сколько пришло за один read». `query-migrate` отвечает
+    // полутора килобайтами, и обрезанный ответ выглядел бы как «миграция идёт»
+    // до самого тайм-аута.
+    size_t used = 0;
+    while (used < sizeof(buffer) - 1) {
+        ssize_t got = read(fd, buffer + used, sizeof(buffer) - 1 - used);
+        if (got <= 0) {
+            break;
+        }
+        used += (size_t)got;
+        if (buffer[used - 1] == '\n') {
+            break;
+        }
+    }
     close(fd);
-    if (got <= 0) {
+    if (used == 0) {
         set_error("QMP не ответил на команду");
         return -1;
     }
-    buffer[got] = '\0';
+    buffer[used] = '\0';
     if (out != NULL && out_size > 0) {
         snprintf(out, out_size, "%s", buffer);
     }
