@@ -133,13 +133,18 @@ final class DownloadStatusTests: XCTestCase {
         )
     }
 
-    /// Проверка digest — отдельный этап, а скорость и остаток видны, пока идут
-    /// байты. На паузе оценка снимается, а не висит вчерашним числом
+    /// Проверка целостности — отдельный этап, а скорость и остаток видны, пока
+    /// идут байты. На паузе оценка снимается, а не висит вчерашним числом
     /// (`t_6d0e7bb4`).
     func testDigestStageAndTransferEstimate() {
         let verifying = layers(phase: .verifying, downloaded: 4096, total: 4096, done: 1, known: 1)
-        XCTAssertEqual(DownloadStatus.short(record(progress: verifying)), "проверка digest")
-        XCTAssertEqual(DownloadStatus.detail(record(progress: verifying)), "проверка digest")
+        XCTAssertEqual(DownloadStatus.short(record(progress: verifying)), "проверка целостности")
+        // Байты получены — 100 %, а не 99: этап назван словами, а не застывшей полосой.
+        XCTAssertEqual(
+            DownloadStatus.detail(record(progress: verifying)),
+            "100 % скачано — проверяю целостность (1 из 1)"
+        )
+        XCTAssertEqual(DownloadStatus.percent(record(progress: verifying)), "100 %")
 
         var moving = layers(phase: .downloading, downloaded: 3_000_000, total: 10_000_000, done: 1, known: 4)
         moving.bytesPerSecond = 1_500_000

@@ -46,6 +46,9 @@ public struct PullProgress: Equatable, Sendable, Codable {
     /// Сколько ещё секунд при текущей скорости. nil — данных для оценки нет
     /// (первый миг, пауза в сети): тогда интерфейс молчит, а не выдумывает.
     public var secondsRemaining: Int?
+    /// Сколько слоёв качается прямо сейчас. Больше одного — загрузка
+    /// параллельная, и это видно и в интерфейсе, и в журнале.
+    public var activeLayers: Int
 
     public init(
         downloadedBytes: Int64 = 0,
@@ -57,7 +60,8 @@ public struct PullProgress: Equatable, Sendable, Codable {
         sizeRefined: Bool = false,
         attempt: Int = 1,
         bytesPerSecond: Double = 0,
-        secondsRemaining: Int? = nil
+        secondsRemaining: Int? = nil,
+        activeLayers: Int = 0
     ) {
         self.downloadedBytes = downloadedBytes
         self.totalBytes = totalBytes
@@ -69,6 +73,7 @@ public struct PullProgress: Equatable, Sendable, Codable {
         self.attempt = attempt
         self.bytesPerSecond = bytesPerSecond
         self.secondsRemaining = secondsRemaining
+        self.activeLayers = activeLayers
     }
 
     /// Старые `downloads.json` писались без скорости и остатка: читаем их как
@@ -85,6 +90,7 @@ public struct PullProgress: Equatable, Sendable, Codable {
         attempt = try container.decode(Int.self, forKey: .attempt)
         bytesPerSecond = try container.decodeIfPresent(Double.self, forKey: .bytesPerSecond) ?? 0
         secondsRemaining = try container.decodeIfPresent(Int.self, forKey: .secondsRemaining)
+        activeLayers = try container.decodeIfPresent(Int.self, forKey: .activeLayers) ?? 0
     }
 
     /// Есть ли за что зацепиться глазами: размеры слоёв уже пришли.

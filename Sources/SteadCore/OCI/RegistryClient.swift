@@ -259,59 +259,84 @@ public struct RegistryClient: Sendable {
             + layers.reduce(Int64(0)) { $0 + $1.size }
         try checkSpace(layers: layers, configBytes: Int64(configData.count), layout: layout)
 
-        var downloaded = layers
-            .filter { layout.hasBlob($0.digest) }
-            .reduce(Int64(0)) { $0 + $1.size }
-        var done = layers.filter { layout.hasBlob($0.digest) }.count
+        // Уже лежащие блобы в счёт идут с первого же снимка: иначе знаменатель
+        // включает конфиг, а числитель — нет, и «скачано X из Y» не сходится
+        // даже на готовом образе. Конфиг уже на месте к этому моменту.
+        let present = layers.filter { layout.hasBlob($0.digest) }
+        let presentBytes = present.reduce(Int64(0)) { $0 + $1.size }
+        let counter = DownloadCounter(
+            bytes: Int64(configData.count) + presentBytes,
+            layersDone: present.count
+        )
         let known = max(layers.count, 1)
 
         // Скорость и остаток считаются по отсчётам байтов: знаем точный общий
-        // объём из манифеста, поэтому ETA — арифметика, а не догадка.
+        // объём из манифеста, поэтому ETA — арифметика, а не догадка. При
+        // параллельной загрузке отсчёт один на все слои: сумма важнее того, кто
+        // именно её принёс.
         let meter = TransferMeter()
         // Поток отдаёт куски по 64 КБ: на крупном образе это тысячи событий.
         // Экран обновляем до пяти раз в секунду, смену фазы — всегда.
         let throttle = ProgressThrottle()
-        let emit: @Sendable (Int64, PullProgress.Phase, Int, Int) -> Void = {
-            [totalBytes, meter, throttle, now, progress] bytes, phase, done, known in
-            guard throttle.shouldEmit(phase, at: now()) else { return }
-            let estimate = meter.sample(bytes: bytes, total: totalBytes, at: now())
+        let emit: @Sendable (DownloadCounter.Snapshot, PullProgress.Phase) -> Void = {
+            [totalBytes, meter, throttle, now, progress, known] snapshot, phase in
+            guard throttle.shouldEmit(phase, at: now(), key: snapshot.active) else { return }
+            let estimate = meter.sample(bytes: snapshot.bytes, total: totalBytes, at: now())
             progress?(
                 PullProgress(
-                    downloadedBytes: bytes,
+                    downloadedBytes: snapshot.bytes,
                     totalBytes: totalBytes,
-                    fraction: totalBytes > 0 ? min(0.99, Double(bytes) / Double(totalBytes)) : 0,
-                    layersDone: done,
+                    // Байты кончились — это честные 100 %, а не 99: дальше идёт
+                    // названный этап проверки, а не застывшая полоса.
+                    fraction: totalBytes > 0
+                        ? min(1, Double(snapshot.bytes) / Double(totalBytes))
+                        : 0,
+                    layersDone: min(snapshot.layersDone, known),
                     layersKnown: known,
                     phase: phase,
                     bytesPerSecond: estimate.bytesPerSecond,
-                    secondsRemaining: estimate.secondsRemaining
+                    secondsRemaining: estimate.secondsRemaining,
+                    activeLayers: snapshot.active
                 )
             )
         }
-        emit(downloaded, .downloading, done, known)
+        emit(counter.snapshot, .downloading)
 
-        for layer in layers {
-            try Task.checkCancellation()
-            if layout.hasBlob(layer.digest) { continue }
-            downloaded += try await downloadBlob(
+        // Параллельно, крупными блоками, без дублей: очередь решает
+        // `LayerSchedule`, скользящее окно — `LayerDownloader`.
+        let schedule = LayerSchedule.standard
+        let queued = schedule.queued(layers, present: { layout.hasBlob($0) })
+        try await LayerDownloader.run(
+            queued,
+            concurrency: schedule.concurrency,
+            counter: counter,
+            onProgress: { emit($0, .downloading) }
+        ) { layer, onBytes in
+            try await self.downloadBlob(
                 layer,
                 reference: reference,
                 authorization: authorization,
-                into: layout
-            ) { [downloaded, done, known, emit] chunkBytes in
-                emit(downloaded + chunkBytes, .downloading, done, known)
-            }
-            done += 1
-            emit(downloaded, .downloading, done, known)
+                into: layout,
+                onBytes: onBytes
+            )
         }
 
         // Слои на месте — проверяем, что каждый блоб действительно лёг по своему
         // digest. Только после этого образ считается скачанным: застывших
         // процентов на «почти готово» не бывает, есть названный этап.
-        emit(totalBytes, .verifying, layers.count, known)
+        emit(counter.snapshot, .verifying)
         for layer in layers where !layout.hasBlob(layer.digest) {
             throw RegistryError.digestMismatch(expected: layer.digest, actual: "блоба нет в хранилище")
         }
+        emit(
+            DownloadCounter.Snapshot(
+                bytes: totalBytes,
+                layersDone: layers.count,
+                active: 0,
+                peakActive: counter.snapshot.peakActive
+            ),
+            .registering
+        )
 
         let platform = OCIPlatform(architecture: "arm64", os: "linux", variant: nil)
         let descriptor = OCIDescriptor(
@@ -813,17 +838,27 @@ final class ProgressThrottle: @unchecked Sendable {
     private let interval: TimeInterval
     private var last = Date.distantPast
     private var lastPhase: PullProgress.Phase?
+    private var lastKey = 0
 
     init(interval: TimeInterval = 0.2) {
         self.interval = interval
     }
 
     func shouldEmit(_ phase: PullProgress.Phase, at date: Date) -> Bool {
+        shouldEmit(phase, at: date, key: 0)
+    }
+
+    /// `key` — то, о чём стоит сказать сразу: при параллельной загрузке это
+    /// число активных слоёв. Смена фазы и смена числа слоёв проходят всегда,
+    /// остальное — не чаще `interval`.
+    func shouldEmit(_ phase: PullProgress.Phase, at date: Date, key: Int) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard phase != lastPhase || date.timeIntervalSince(last) >= interval else { return false }
+        let changed = phase != lastPhase || key != lastKey
+        guard changed || date.timeIntervalSince(last) >= interval else { return false }
         last = date
         lastPhase = phase
+        lastKey = key
         return true
     }
 }
@@ -833,18 +868,44 @@ final class ProgressThrottle: @unchecked Sendable {
 /// Так замыкание потока не держит изменяемых локальных переменных (Swift 6
 /// запрещает их менять из `@Sendable`), а порядок соблюдается блокировкой — как
 /// у `PullProgressTracker`.
+///
+/// Запись крупными блоками: сеть отдаёт куски по 16–64 КБ, а на диск они уходят
+/// блоками по `bufferSize` (1 МиБ). Раньше каждый кусок был отдельным `write` —
+/// на 372 МБ это тысячи мелких записей. `fsync` — один, в конце слоя: смысла
+/// сбрасывать кэш на каждом блоке нет, файл всё равно станет блобом только
+/// после проверки суммы.
 final class BlobSink: @unchecked Sendable {
+    /// Что получилось по факту: сколько блоков и какого размера ушло на диск.
+    /// Числа нужны отчёту о скорости, а не догадкам.
+    struct Stats: Equatable, Sendable {
+        var writes: Int
+        var largestWrite: Int
+        var syncs: Int
+        var bytes: Int64
+
+        static let empty = Stats(writes: 0, largestWrite: 0, syncs: 0, bytes: 0)
+    }
+
     private let lock = NSLock()
     private var handle: FileHandle?
     private var hasher = SHA256()
     private var bytes: Int64 = 0
+    private var buffer = Data()
+    private let bufferSize: Int
+    private var stats = Stats.empty
     /// Ошибка записи на диск (например, кончилось место): отдаём её в конце,
     /// чтобы человек прочитал «нет места», а не «сумма не сошлась».
     private var failure: Error?
     private let onBytes: @Sendable (Int64) -> Void
 
-    init(url: URL, onBytes: @escaping @Sendable (Int64) -> Void) throws {
+    init(
+        url: URL,
+        bufferSize: Int = TransferTuning.writeBufferBytes,
+        onBytes: @escaping @Sendable (Int64) -> Void
+    ) throws {
         self.handle = try FileHandle(forWritingTo: url)
+        self.bufferSize = max(1, bufferSize)
+        self.buffer.reserveCapacity(self.bufferSize)
         self.onBytes = onBytes
     }
 
@@ -854,22 +915,52 @@ final class BlobSink: @unchecked Sendable {
             lock.unlock()
             return
         }
-        do {
-            try handle.write(contentsOf: chunk)
-        } catch {
-            failure = failure ?? error
-            lock.unlock()
-            return
+        if buffer.isEmpty, chunk.count >= bufferSize {
+            // Блок уже крупный — пишем как есть, без лишней копии.
+            writeBlock(chunk, into: handle)
+        } else {
+            buffer.append(chunk)
+            if buffer.count >= bufferSize {
+                let block = buffer
+                buffer = Data()
+                buffer.reserveCapacity(bufferSize)
+                writeBlock(block, into: handle)
+            }
         }
-        hasher.update(chunk)
-        bytes += Int64(chunk.count)
+        if failure == nil {
+            hasher.update(chunk)
+            bytes += Int64(chunk.count)
+        }
         lock.unlock()
         onBytes(Int64(chunk.count))
+    }
+
+    /// Один `write` на блок; ошибка запоминается, чтобы всплыть в `finish`.
+    private func writeBlock(_ block: Data, into handle: FileHandle) {
+        do {
+            try handle.write(contentsOf: block)
+        } catch {
+            failure = failure ?? error
+            return
+        }
+        stats.writes += 1
+        stats.largestWrite = max(stats.largestWrite, block.count)
+        stats.bytes += Int64(block.count)
     }
 
     func finish() throws -> (digest: String, bytes: Int64) {
         lock.lock()
         defer { lock.unlock() }
+        if let handle, !buffer.isEmpty {
+            writeBlock(buffer, into: handle)
+            buffer = Data()
+        }
+        // Один сброс на файл: содержимое должно доехать до диска до того, как
+        // файл станет блобом.
+        if let handle {
+            try? handle.synchronize()
+            stats.syncs += 1
+        }
         try handle?.close()
         handle = nil
         if let failure { throw failure }
@@ -881,6 +972,13 @@ final class BlobSink: @unchecked Sendable {
         defer { lock.unlock() }
         try? handle?.close()
         handle = nil
+        buffer = Data()
+    }
+
+    var report: Stats {
+        lock.lock()
+        defer { lock.unlock() }
+        return stats
     }
 }
 

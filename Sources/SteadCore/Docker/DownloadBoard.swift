@@ -53,6 +53,13 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
     /// Номер попытки, с единицы. Продолжение после обрыва — новая попытка, но
     /// уже скачанное не теряется.
     public var attempt: Int
+    /// С какого мгновения скорость держится ниже `TransferTuning.slowSpeedBytesPerSecond`.
+    /// `nil` — соединение не считалось медленным. Нужно, чтобы подсказка про
+    /// мобильную сеть появлялась через 30 с, а не мигала на каждой паузе.
+    public var slowSince: Date?
+    /// Когда загрузка закончилась. По нему считается фактическое время и
+    /// средняя скорость — «готов за 1 мин 40 с · 3,7 МБ/с» в конце.
+    public var finishedAt: Date?
 
     public var id: String { reference }
 
@@ -70,7 +77,9 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
         state: State = .running,
         progress: PullProgress? = nil,
         message: String? = nil,
-        attempt: Int = 1
+        attempt: Int = 1,
+        slowSince: Date? = nil,
+        finishedAt: Date? = nil
     ) {
         self.reference = reference
         self.serviceTitle = serviceTitle
@@ -81,6 +90,8 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
         self.progress = progress
         self.message = message
         self.attempt = attempt
+        self.slowSince = slowSince
+        self.finishedAt = finishedAt
     }
 
     // Имена, которыми загрузку зовёт интерфейс: одно значение — одна правда.
@@ -105,11 +116,12 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
     /// знаменателя (нашли новые слои) число не откатывает — он отмечается как
     /// «размер уточняется». Продолжение после обрыва — та же шкала: уже
     /// показанное не должно исчезнуть, иначе человек решит, что качает заново.
-    public mutating func apply(_ next: PullProgress) {
+    public mutating func apply(_ next: PullProgress, at date: Date = Date.distantPast) {
         var merged = next
         merged.attempt = attempt
         guard let current = progress else {
             progress = merged
+            updateSpeed(state: next, at: date)
             return
         }
         merged.fraction = max(current.fraction, next.fraction)
@@ -122,7 +134,43 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
         // последним отсчётом. Проценты по-прежнему только вверх.
         merged.bytesPerSecond = next.bytesPerSecond
         merged.secondsRemaining = next.secondsRemaining
+        merged.activeLayers = next.activeLayers
         progress = merged
+        updateSpeed(state: next, at: date)
+    }
+
+    /// Отмечает, с какого мгновения скорость медленная и когда — снова быстрая.
+    ///
+    /// Порог и выдержка — из `TransferTuning`: подсказка «возможно, мобильная
+    /// сеть» должна появляться на устойчиво низкой скорости, а не на паузе
+    /// между двумя кусками.
+    private mutating func updateSpeed(state: PullProgress, at date: Date) {
+        guard state.phase == .downloading, state.bytesPerSecond > 0 else { return }
+        if state.bytesPerSecond < TransferTuning.slowSpeedBytesPerSecond {
+            if slowSince == nil { slowSince = date }
+        } else {
+            slowSince = nil
+        }
+    }
+
+    /// Сколько секунд скорость уже низкая. nil — не низкая (или не меряли).
+    public func slowFor(at date: Date) -> TimeInterval? {
+        guard let slowSince else { return nil }
+        return max(0, date.timeIntervalSince(slowSince))
+    }
+
+    /// Фактическое время загрузки: от старта попытки до готовности.
+    public func elapsed(at date: Date = Date()) -> TimeInterval {
+        max(0, (finishedAt ?? date).timeIntervalSince(startedAt))
+    }
+
+    /// Средняя скорость за всю загрузку: объём, делённый на фактическое время.
+    /// 0 — считать нечего (времени нет или объём неизвестен).
+    public func averageBytesPerSecond(at date: Date = Date()) -> Double {
+        guard let snapshot = progress, snapshot.totalBytes > 0 else { return 0 }
+        let seconds = elapsed(at: date)
+        guard seconds > 0 else { return 0 }
+        return Double(snapshot.totalBytes) / seconds
     }
 }
 
@@ -204,6 +252,10 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
         // остаток неизвестен, и придумывать его нельзя.
         existing.progress?.bytesPerSecond = 0
         existing.progress?.secondsRemaining = nil
+        existing.progress?.activeLayers = 0
+        // Медленная сеть прошлой попытки к новой не относится, и «готово» тоже.
+        existing.slowSince = nil
+        existing.finishedAt = nil
         replace(existing)
         return existing
     }
@@ -211,7 +263,7 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     /// Принимает снимок прогресса: байты пришли — загрузка жива.
     public mutating func apply(_ progress: PullProgress, to reference: String, at date: Date) {
         guard var existing = record(reference) else { return }
-        existing.apply(progress)
+        existing.apply(progress, at: date)
         existing.lastDataAt = date
         if existing.state != .failed, existing.state != .done { existing.state = .running }
         replace(existing)
@@ -245,7 +297,10 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
             let silence = now.timeIntervalSince(record.lastDataAt)
             if silence >= interruptAfter {
                 record.state = .interrupted
-                record.message = "нет данных \(Int(silence.rounded(.down))) с — загрузка прервана"
+                // Причина называет этап: «застряло на проверке целостности»
+                // человеку говорит больше, чем «нет данных».
+                record.message = DownloadStatus.stallText(record, silence: silence)
+                    + " — загрузка прервана"
                 records[index] = record
                 interrupted.append(record)
             } else if silence >= stallAfter, record.state != .stalled {
@@ -273,7 +328,9 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
         guard var existing = record(reference) else { return }
         existing.state = .done
         existing.lastDataAt = date
+        existing.finishedAt = date
         existing.message = nil
+        existing.slowSince = nil
         replace(existing)
     }
 
