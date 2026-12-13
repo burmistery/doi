@@ -54,7 +54,23 @@ def die(msg: str) -> "NoReturn":
     raise SystemExit(1)
 
 
+def require_device_ok() -> None:
+    """Единственный гейт к телефону: без согласия человека устройство не трогаем.
+
+    Днём оно у владельца, и «квадратики» доступности поверх его экрана — это наша
+    вина, а не недоразумение. Разрешение выдаёт человек переменной окружения
+    STEAD_DEVICE_OK=1; её не ставит ни карточка, ни агент, ни крон.
+    """
+    if os.environ.get("STEAD_DEVICE_OK") != "1":
+        die(
+            "к телефону сейчас нельзя: днём устройство у владельца, боты к нему не подходят.\n"
+            "Разрешение выдаёт человек: STEAD_DEVICE_OK=1 <команда>. "
+            "Пока его нет — работай по артефактам, коду и тестам без устройства."
+        )
+
+
 def pmd3(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    require_device_ok()
     if not PMD3.exists():
         die(f"нет pymobiledevice3: {PMD3} (pip install pymobiledevice3 в ~/.local/pymd3)")
     proc = subprocess.run([str(PMD3), *args], capture_output=True, text=True)
@@ -161,6 +177,7 @@ def screen_state() -> dict:
     «Passcode field, 0 of 4 values entered», «1, Plays Sound, Keyboard Key»,
     «Use Passcode». По ним и выбирается ветка — по факту, а не по предположению.
     """
+    require_device_ok()
     proc = subprocess.run(
         [str(PMD3_PYTHON), str(A11Y_STATE)], capture_output=True, text=True, timeout=120
     )
@@ -557,6 +574,7 @@ def cmd_backup(args: list[str]) -> int:
     if not script.exists():
         die(f"нет {script}")
     dest = Path(args[0]).expanduser() if args else SNAPSHOTS / time.strftime("%Y-%m-%d-%H%M%S") / "docker-data.img"
+    require_device_ok()
     print(f"==> снимок диска данных в {dest}", flush=True)
     proc = subprocess.run([str(python), str(script), str(dest), *args[1:]])
     return proc.returncode
@@ -599,6 +617,11 @@ def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
+    # ДНЁМ УСТРОЙСТВО У ВЛАДЕЛЬЦА. Это единственный вход к телефону, поэтому гейт стоит
+    # здесь, а не в контракте роли: без явного согласия человека скрипт не делает НИЧЕГО —
+    # ни снимка, ни a11y, ни тапа, ни unlock. Разрешение ставит человек переменной
+    # окружения STEAD_DEVICE_OK=1 (например, «ночью можно, прогоны разрешаю»).
+    require_device_ok()
     command = COMMANDS.get(sys.argv[1])
     if command is None:
         die(f"неизвестная команда {sys.argv[1]}; есть: {', '.join(sorted(COMMANDS))}")
