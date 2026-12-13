@@ -140,7 +140,13 @@ final class RestoreResumeTests: XCTestCase {
                 way: .resumedFromPause,
                 trail: ["paused", "cont #1", "running"]
             )),
-            "snapshot.restore: ok (paused→cont); query-status: paused → cont #1 → running"
+            "snapshot.restore: ok (paused→cont, status=running); query-status: paused → cont #1 → running"
+        )
+        // Без следа строка всё равно называет результат: разбор журнала ищет
+        // `status=running`, а не пустые скобки.
+        XCTAssertEqual(
+            SnapshotJournal.restoreOK(RestoreResumeReport(way: .resumedFromPause)),
+            "snapshot.restore: ok (paused→cont, status=running)"
         )
         XCTAssertEqual(
             SnapshotJournal.restoreStalled(.stuckInPause(status: "paused", attempts: 3)),

@@ -112,7 +112,7 @@ QMP на соседнем порту. `-serial` пишется в `console.log` 
 
 ```
 snapshot.restore: состояние поднято из vmstate.bin
-snapshot.restore: ok (paused→cont); query-status: paused → cont #1 → running
+snapshot.restore: ok (paused→cont, status=running); query-status: paused → cont #1 → running
 ```
 
 `ok (running)` — снимок пришёл рабочим, команд не потребовалось.

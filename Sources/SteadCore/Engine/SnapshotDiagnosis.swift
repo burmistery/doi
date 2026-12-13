@@ -455,11 +455,19 @@ public enum SnapshotJournal {
 
     /// Гость после восстановления действительно выполняется.
     ///
-    /// Токен `ok (running)` / `ok (paused→cont)` — не украшение: по нему видно,
-    /// пришёл снимок рабочим или гость стоял в паузе и её пришлось снимать.
-    /// За ним идёт `query-status` по шагам — доказательство, а не обещание.
+    /// Токен `ok (running)` / `ok (paused→cont, status=running)` — не украшение:
+    /// по нему видно, пришёл снимок рабочим или гость стоял в паузе и её
+    /// пришлось снимать. `status=running` — тот же ответ `query-status`, по
+    /// которому правило признало восстановление доказанным: разбор журнала
+    /// ищет его буквально. За ним идёт `query-status` по шагам — след, а не
+    /// обещание.
     public static func restoreOK(_ report: RestoreResumeReport) -> String {
-        let head = "snapshot.restore: ok (\(report.way.token))"
+        let head: String = switch report.way {
+        case .running:
+            "snapshot.restore: ok (running)"
+        case .resumedFromPause:
+            "snapshot.restore: ok (paused→cont, status=running)"
+        }
         guard !report.trail.isEmpty else { return head }
         return head + "; query-status: " + report.trail.joined(separator: " → ")
     }
