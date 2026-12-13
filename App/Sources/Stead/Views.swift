@@ -46,6 +46,11 @@ struct ContainersView: View {
     @State private var startFailureText: String?
     @State private var renamingGroup: ServiceGroup?
     @State private var renameText = ""
+    /// id карточки, у которой правят пользовательское имя: правится **только**
+    /// оно, docker-имя контейнера не меняется.
+    @State private var renamingCardID: String?
+    @State private var cardRenameText = ""
+    @State private var cardRenameError: String?
     @State private var deletingGroup: ServiceGroup?
     @State private var groupError: String?
 
@@ -77,10 +82,17 @@ struct ContainersView: View {
         case .running: cards = cards.filter { $0.isRunning }
         case .stopped: cards = cards.filter { !$0.isRunning }
         }
-        return cards.sorted { lhs, rhs in
-            if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
+        // Порядок — из ядра и полный: при равных имени и состоянии решает id.
+        // Раньше сравнение было неполным, порядок выходил произвольным, и строки
+        // переезжали под открытым меню (владелец: «зажал excalidraw — открылись
+        // настройки memos»). Дубли id невозможны: `CardOrdering.unique` оставляет
+        // по одной карточке на id.
+        return CardOrdering.sorted(
+            CardOrdering.unique(cards, id: { $0.id }),
+            running: { $0.isRunning },
+            name: { $0.name },
+            id: { $0.id }
+        )
     }
 
     /// Карточки, не входящие ни в одну группу: они и образуют общий список.
@@ -122,11 +134,23 @@ struct ContainersView: View {
         await model.refreshEngineState()
     }
 
+    /// Карточка по её id **в момент действия**.
+    ///
+    /// Меню и свайпы держат не снимок карточки, а её id: строку могли
+    /// пересортировать или список обновился за те секунды, что меню открыто.
+    /// Действие берёт сервис заново по id — и попадает в тот контейнер, на
+    /// который нажали, даже если карточка успела переехать. Карточки нет —
+    /// делать нечего, меню просто закрывается.
+    private func liveCard(_ id: String) -> AppModel.ServiceCard? {
+        model.cards.first { $0.id == id }
+    }
+
     /// Возвращает конкретный тип, а не `some View`: в `GroupBlockView` эта
     /// функция передаётся замыканием, и с непрозрачным типом компилятор
     /// уходил в type-check timeout на большом view-builder'е.
     private func cardView(_ card: AppModel.ServiceCard) -> ServiceCardView {
-        ServiceCardView(
+        let cardID = card.id
+        return ServiceCardView(
             card: card,
             busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
             recovering: model.isRecovering(serviceID: card.id),
@@ -135,27 +159,35 @@ struct ContainersView: View {
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
             onStart: {
-                if let service = card.service { model.start(service) }
+                if let service = liveCard(cardID)?.service { model.start(service) }
             },
             onStop: {
-                guard let service = card.service else { return }
+                guard let live = liveCard(cardID), let service = live.service else { return }
                 // Пока идёт запуск, кнопка означает «отменить запуск» — и это
                 // только через подтверждение: раньше второе нажатие молча
                 // убирало контейнер вместе с томами.
                 if model.isBusy(serviceID: service.id) {
-                    pendingCancelStart = card
+                    pendingCancelStart = live
                 } else {
                     Task { await model.stopService(service) }
                 }
             },
-            onLogs: { logsFor = card },
-            onOpen: { opened = card },
-            onOpenBrowser: { browsing = model.browserTarget(for: card) },
+            onLogs: { logsFor = liveCard(cardID) ?? card },
+            onOpen: { opened = liveCard(cardID) ?? card },
+            onOpenBrowser: {
+                if let live = liveCard(cardID) { browsing = model.browserTarget(for: live) }
+            },
             onEdit: {
-                if let service = card.service { editing = service }
+                if let service = liveCard(cardID)?.service { editing = service }
+            },
+            onRename: {
+                // Имя берём из живого списка: шторка должна открыться с тем,
+                // что видно сейчас.
+                cardRenameText = liveCard(cardID)?.name ?? ""
+                renamingCardID = cardID
             },
             onClone: {
-                guard let service = card.service else { return }
+                guard let service = liveCard(cardID)?.service else { return }
                 // Клон создаётся сразу: имя приложение выдаёт само
                 // (`<имя>-<id4>-copy`), шторки с предзаполненным именем нет.
                 // Переименовать копию можно потом, в настройках.
@@ -165,21 +197,21 @@ struct ContainersView: View {
                     cloneError = "\(error)"
                 }
             },
-            onResetData: { pendingReset = card },
+            onResetData: { pendingReset = liveCard(cardID) ?? card },
             onRecreate: {
-                guard let service = card.service else { return }
+                guard let service = liveCard(cardID)?.service else { return }
                 Task { await model.recreateService(service) }
             },
             onResetState: {
-                guard let service = card.service else { return }
+                guard let service = liveCard(cardID)?.service else { return }
                 Task { await model.resetServiceState(service) }
             },
-            onShowFailure: { startFailureText = model.startFailureDetails(for: card.id) },
-            onRemove: { pendingRemove = card },
-            onDelete: { pendingDelete = card },
-            selectionTick: selecting ? selected.contains(card.id) : nil,
+            onShowFailure: { startFailureText = model.startFailureDetails(for: cardID) },
+            onRemove: { pendingRemove = liveCard(cardID) ?? card },
+            onDelete: { pendingDelete = liveCard(cardID) ?? card },
+            selectionTick: selecting ? selected.contains(cardID) : nil,
             onToggleSelect: {
-                if selected.contains(card.id) { selected.remove(card.id) } else { selected.insert(card.id) }
+                if selected.contains(cardID) { selected.remove(cardID) } else { selected.insert(cardID) }
             }
         )
     }
@@ -232,6 +264,37 @@ struct ContainersView: View {
                 selected.removeAll()
                 selecting = false
             }
+        }
+        .alert(
+            "Переименовать контейнер",
+            isPresented: isPresent(renamingCardID, clearing: { renamingCardID = nil }),
+            presenting: renamingCardID
+        ) { cardID in
+            TextField("Имя", text: $cardRenameText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Сохранить") {
+                // Меняется только имя на экране: движок не нужен, поэтому
+                // переименование работает и при выключенном Docker.
+                do {
+                    let warning = try model.renameService(id: cardID, to: cardRenameText)
+                    if let warning { model.flash(warning) }
+                } catch {
+                    cardRenameError = "\(error)"
+                }
+                renamingCardID = nil
+            }
+            Button("Отмена", role: .cancel) { renamingCardID = nil }
+        } message: { _ in
+            Text("Имя на экране. Имя контейнера в docker не меняется — контейнер, папки с данными и ссылки остаются на месте.")
+        }
+        .alert(
+            "Не удалось переименовать",
+            isPresented: isPresent(cardRenameError, clearing: { cardRenameError = nil }),
+        ) {
+            Button("Понятно", role: .cancel) { cardRenameError = nil }
+        } message: {
+            Text(cardRenameError ?? "")
         }
         .alert(
             "Переименовать группу",
@@ -727,6 +790,9 @@ struct ServiceCardView: View {
     /// плане, поэтому среда продолжает работать.
     let onOpenBrowser: () -> Void
     let onEdit: () -> Void
+    /// Переименовать: меняется только имя на экране, docker-имя не трогаем —
+    /// поэтому пункт доступен и у запущенного контейнера.
+    let onRename: () -> Void
     let onClone: () -> Void
     let onResetData: () -> Void
     /// «Пересоздать»: тот же конфиг, новый контейнер.
@@ -927,6 +993,15 @@ struct ServiceCardView: View {
         }
         .contextMenu {
             if card.service != nil {
+                // Переименовать можно только своё: у поставляемого каталога
+                // записи не сохраняются, и новое имя жило бы до перезапуска.
+                if card.service?.origin == .custom {
+                    Button {
+                        onRename()
+                    } label: {
+                        Label("Переименовать…", systemImage: "character.cursor.ibeam")
+                    }
+                }
                 Button {
                     onEdit()
                 } label: {
@@ -1114,6 +1189,18 @@ struct ContainerDetailView: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
                     .padding(.vertical, 8)
+                }
+
+                // Docker-имя видно здесь, а не на карточке: в `docker ps` ищут
+                // именно его, и без этой строки пользователь видит в приложении
+                // одно имя, а в консоли — другое.
+                if let dockerName = card.dockerName, dockerName != card.name {
+                    Text("в docker: \(dockerName)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.bottom, 6)
                 }
 
                 if tab == .logs || !supportsTerminal {

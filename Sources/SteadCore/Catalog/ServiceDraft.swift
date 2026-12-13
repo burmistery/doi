@@ -16,8 +16,9 @@ public struct ServiceDraft: Equatable, Sendable {
     public var volumes: [String]
     public var environment: [String]
     public var memoryMB: Int
-    /// Имя контейнера в docker; пусто — приложение придумает само.
-    public var containerName: String
+    /// Имя, которое будет видно пользователю; пусто — название из образа.
+    /// Docker-имя выдаётся приложением и здесь не задаётся.
+    public var displayName: String
     /// У контейнера есть оболочка — покажем окно терминала.
     public var interactive: Bool
     /// Останавливать сразу SIGKILL.
@@ -35,7 +36,7 @@ public struct ServiceDraft: Equatable, Sendable {
         volumes: [String] = [],
         environment: [String] = [],
         memoryMB: Int = 256,
-        containerName: String = "",
+        displayName: String = "",
         interactive: Bool = false,
         hardStop: Bool = false,
         shell: String = "",
@@ -48,7 +49,7 @@ public struct ServiceDraft: Equatable, Sendable {
         self.volumes = volumes
         self.environment = environment
         self.memoryMB = memoryMB
-        self.containerName = containerName
+        self.displayName = displayName
         self.interactive = interactive
         self.hardStop = hardStop
         self.shell = shell
@@ -62,8 +63,6 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     case badVolume(String)
     case badEnvironment(String)
     case badName(String)
-    /// Имя контейнера занято другим сервисом: значение, название занявшего.
-    case nameTaken(String, String)
     /// Образ собран для другой архитектуры: ссылка на образ, архитектура.
     case unsupportedArchitecture(String, String)
     /// Расширенный параметр не прошёл проверку: название параметра, причина.
@@ -81,8 +80,6 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "переменная «\(value)»: нужен вид КЛЮЧ=значение"
         case .badName(let value):
             return "имя «\(value)»: только строчные латинские буквы, цифры и - _ . ; начинаться должно с буквы или цифры"
-        case .nameTaken(let value, let owner):
-            return "имя «\(value)» уже занято контейнером «\(owner)» — выбери другое"
         case .badOption(let option, let reason):
             // Имя параметра обязательно: без него «неверное значение» не найти.
             return "параметр «\(option)»: \(reason)"
@@ -101,7 +98,17 @@ extension ServiceDraft {
     ///
     /// Проверка идёт до обращения к демону: иначе кривой порт всплывал бы
     /// отказом Docker через полминуты, и было бы непонятно, что виноват ввод.
-    public func makeService(id: String) throws -> CatalogService {
+    ///
+    /// `dockerName` передаётся при правке: docker-имя выдаётся один раз и не
+    /// меняется, поэтому правка формы не может его переписать. `taken` —
+    /// docker-имена остальных сервисов: новое имя проверяется только на
+    /// уникальность, а совпадение пользовательских имён — предупреждение, не
+    /// отказ.
+    public func makeService(
+        id: String,
+        dockerName: String? = nil,
+        taken: Set<String> = []
+    ) throws -> CatalogService {
         let trimmedImage = image.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedImage.isEmpty else { throw ServiceDraftError.emptyImage }
 
@@ -131,13 +138,15 @@ extension ServiceDraft {
             parsedEnvironment[parts[0].trimmingCharacters(in: .whitespaces)] = String(parts[1])
         }
 
-        let registry = registry.trimmingCharacters(in: .whitespaces)
-        let nameText = containerName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !nameText.isEmpty {
-            guard Self.isValidName(nameText) else { throw ServiceDraftError.badName(nameText) }
-        }
+        // Пользовательское имя: формат свободный — это подпись на экране, а не
+        // имя в docker. Занятость не проверяем вовсе: docker-имена всё равно
+        // разные, а совпадение на экране только предупредим.
+        let nameText = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !nameText.isEmpty { try CatalogService.validateDisplayName(nameText) }
 
         let titleText = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = titleText.isEmpty ? Self.title(from: trimmedImage) : titleText
+        let trimmedRegistry = registry.trimmingCharacters(in: .whitespaces)
 
         // Параметры проверяются до демона: кривое значение — ошибка формы с
         // именем параметра, а не ответ Docker через полминуты.
@@ -153,7 +162,7 @@ extension ServiceDraft {
 
         return CatalogService(
             id: id,
-            title: titleText.isEmpty ? Self.title(from: trimmedImage) : titleText,
+            title: resolvedTitle,
             summary: trimmedImage,
             image: trimmedImage,
             category: .app,
@@ -166,8 +175,15 @@ extension ServiceDraft {
             // скачивания (`ImagePlatformInfo.verify`), здесь только метка.
             architectures: ["linux/arm64"],
             origin: .custom,
-            registry: registry.isEmpty ? nil : registry,
-            containerName: nameText.isEmpty ? nil : nameText,
+            registry: trimmedRegistry.isEmpty ? nil : trimmedRegistry,
+            // Имя на экране — то, что ввёл человек; docker-имя выдаётся один раз
+            // (при создании) и дальше не меняется.
+            displayName: nameText.isEmpty ? nil : nameText,
+            dockerName: dockerName ?? ContainerName.dockerName(
+                base: ContainerName.baseName(preferred: nameText, fallback: resolvedTitle),
+                id: id,
+                taken: taken
+            ),
             interactive: interactive,
             hardStop: hardStop,
             shell: shell.trimmingCharacters(in: .whitespaces).isEmpty

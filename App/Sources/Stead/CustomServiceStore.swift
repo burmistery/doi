@@ -25,7 +25,10 @@ enum CustomServiceStore {
         do {
             let data = try Data(contentsOf: url)
             let services = try JSONDecoder().decode([CatalogService].self, from: data)
-            return services.filter { $0.origin == .custom }
+            // Записи старого образца несут одно имя на всё: здесь оно
+            // разделяется на пользовательское и docker-имя — иначе правка
+            // первого ломала бы привязку контейнера.
+            return services.filter { $0.origin == .custom }.map { $0.migrated() }
         } catch {
             log.error("не удалось прочитать \(fileName, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return []

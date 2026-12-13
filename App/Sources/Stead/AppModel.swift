@@ -1627,7 +1627,14 @@ final class AppModel {
         let url: URL?
         let hostPort: Int?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
+        ///
+        /// Отдельно от `name`: пользователь правит только то, что видит, а
+        /// docker-имя живёт своей жизнью и в списке не показывается — иначе
+        /// человек правит одно, а видит другое.
         let name: String
+        /// Docker-имя контейнера: пользователь его не видит в списке, но оно
+        /// нужно «Подробностям» и журналу — по нему ищут контейнер в `docker ps`.
+        let dockerName: String?
         /// Можно ли запускать контейнер: среда одна на приложение, и до её
         /// готовности кнопке «Запустить» нечего делать. Вместе с ответом
         /// приходит причина (`StartBlock.hint`) — карточка не выдумывает текст
@@ -1696,7 +1703,7 @@ final class AppModel {
             result.append(
                 ServiceCard(
                     id: service.id,
-                    title: service.title,
+                    title: service.resolvedDisplayName,
                     subtitle: service.imageReference,
                     service: service,
                     containerID: container?.id,
@@ -1704,7 +1711,8 @@ final class AppModel {
                     status: container?.status,
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
-                    name: container?.displayName ?? service.resolvedName,
+                    name: service.resolvedDisplayName,
+                    dockerName: container?.displayName ?? service.resolvedName,
                     startBlock: StartBlock.of(engineState),
                     reachable: reachableServiceIDs.contains(service.id)
                         || servicePorts[service.id] == nil,
@@ -1731,6 +1739,7 @@ final class AppModel {
                     url: nil,
                     hostPort: nil,
                     name: container.displayName,
+                    dockerName: container.displayName,
                     startBlock: StartBlock.of(engineState),
                     reachable: true,
                     stopping: false,
@@ -1743,10 +1752,12 @@ final class AppModel {
                 )
             )
         }
-        return result.sorted { lhs, rhs in
-            if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
-            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
-        }
+        return CardOrdering.sorted(
+            result,
+            running: { $0.isRunning },
+            name: { $0.name },
+            id: { $0.id }
+        )
     }
 
     /// Снимок списка образов на диске: пока гость грузится, вкладка показывает
@@ -2524,7 +2535,7 @@ final class AppModel {
         servicePhases[service.id] = nil
         busyServiceIDs.remove(service.id)
         record("запуск отменён", for: service.id)
-        note("сервис \(service.title): запуск отменён")
+        note("сервис \(service.resolvedDisplayName): запуск отменён")
         flash("Запуск отменён")
     }
 
@@ -2693,7 +2704,7 @@ final class AppModel {
                     running.append(
                         RunningService(
                             id: service.id,
-                            title: service.title,
+                            title: service.resolvedDisplayName,
                             containerID: binding.containerID,
                             hostPort: hostPort,
                             url: URL(string: LocalNetwork.serviceURL(port: hostPort)
@@ -2709,7 +2720,7 @@ final class AppModel {
             try Task.checkCancellation()
             servicePhases[service.id] = "создаю контейнер…"
             record("создаю контейнер \(name) из \(reference)", for: service.id)
-            note("сервис \(service.title): создаю контейнер \(reference)")
+            note("сервис \(service.resolvedDisplayName): создаю контейнер \(reference)")
 
             // Образ мог объявить `VOLUME` (у memos это /var/opt/memos): тогда
             // Docker завёл бы на нём анонимный том с именем-хешем, которого
@@ -2756,7 +2767,7 @@ final class AppModel {
                 )
                 if plan == .importFromStore {
                     record("образа \(reference) нет в Docker — импортирую из хранилища iPhone", for: service.id)
-                    note("сервис \(service.title): импортирую образ \(reference) из хранилища")
+                    note("сервис \(service.resolvedDisplayName): импортирую образ \(reference) из хранилища")
                     servicePhases[service.id] = "импортирую образ…"
                     importStoredImage(reference, thenStart: service.id)
                     return
@@ -2771,7 +2782,7 @@ final class AppModel {
                 offerDownload(DownloadOffer(
                     reference: reference,
                     serviceID: service.id,
-                    serviceTitle: service.title
+                    serviceTitle: service.resolvedDisplayName
                 ))
                 servicePhases[service.id] = nil
                 return
@@ -2785,7 +2796,7 @@ final class AppModel {
             if Task.isCancelled || !allServices.contains(where: { $0.id == service.id }) {
                 try? await host.removeService(containerID: containerID, dropVolumes: true)
                 record("сервис удалён во время запуска: контейнер убран", for: service.id)
-                note("сервис \(service.title): удалён во время запуска — контейнер убран")
+                note("сервис \(service.resolvedDisplayName): удалён во время запуска — контейнер убран")
                 return
             }
             var hostPort: Int?
@@ -2813,7 +2824,7 @@ final class AppModel {
             running.append(
                 RunningService(
                     id: service.id,
-                    title: service.title,
+                    title: service.resolvedDisplayName,
                     containerID: containerID,
                     hostPort: hostPort,
                     url: url
@@ -2821,11 +2832,11 @@ final class AppModel {
             )
             await refreshEngineState()
         } catch is CancellationError {
-            note("сервис \(service.title): запуск отменён")
+            note("сервис \(service.resolvedDisplayName): запуск отменён")
         } catch {
             // Отмена своей же операции — не ошибка: молчим, тост покажет вызывающий.
             guard !Self.isCancellation(error) else {
-                note("сервис \(service.title): запуск отменён")
+                note("сервис \(service.resolvedDisplayName): запуск отменён")
                 servicePhases[service.id] = nil
                 return
             }
@@ -2835,10 +2846,10 @@ final class AppModel {
             // Контейнер при этом не удаляется ни при какой ошибке.
             let failure = StartFailureRules.classify(error, log: activity[service.id] ?? [])
             startFailures[service.id] = failure
-            serviceError = "\(service.title): \(failure.reason)"
+            serviceError = "\(service.resolvedDisplayName): \(failure.reason)"
             record("ошибка: \(error)", for: service.id)
-            note("сервис \(service.title): не удалось запустить — \(failure.reason)")
-            fail("\(service.title): \(failure.reason)", error: error)
+            note("сервис \(service.resolvedDisplayName): не удалось запустить — \(failure.reason)")
+            fail("\(service.resolvedDisplayName): \(failure.reason)", error: error)
         }
         servicePhases[service.id] = nil
     }
@@ -2982,7 +2993,7 @@ final class AppModel {
     /// То же для экрана сервиса, где карточки под рукой нет.
     func browserTarget(for service: CatalogService) -> BrowserTarget? {
         guard let port = servicePorts[service.id] else { return nil }
-        return browserTarget(id: service.id, title: service.title, port: port)
+        return browserTarget(id: service.id, title: service.resolvedDisplayName, port: port)
     }
 
     private func browserTarget(id: String, title: String, port: Int) -> BrowserTarget? {
@@ -3817,7 +3828,7 @@ final class AppModel {
             // Запуск, который ждал образ, продолжается сам: человек нажал
             // «Запустить», а не «запустить и потом ещё раз запустить».
             if let serviceID, let service = allServices.first(where: { $0.id == serviceID }) {
-                note("сервис \(service.title): образ загружен — запускаю контейнер")
+                note("сервис \(service.resolvedDisplayName): образ загружен — запускаю контейнер")
                 start(service)
             }
         } catch {
@@ -3905,13 +3916,13 @@ final class AppModel {
         containers.removeAll { $0.id == containerID }
         reachableServiceIDs.remove(service.id)
         record("останавливаю контейнер \(String(containerID.prefix(12)))", for: service.id)
-        note("сервис \(service.title): останавливаю в фоне")
+        note("сервис \(service.resolvedDisplayName): останавливаю в фоне")
 
         do {
             try await host.stopOnly(containerID: containerID, graceSeconds: 3)
             markGuestChanged(.containers)
             record("контейнер остановлен (данные сохранены)", for: service.id)
-            note("сервис \(service.title): остановлен")
+            note("сервис \(service.resolvedDisplayName): остановлен")
         } catch {
             // Не уложился в три секунды — добиваем, чтобы не висело.
             record("SIGTERM не сработал за 3 с — добиваю SIGKILL", for: service.id)
@@ -3926,43 +3937,64 @@ final class AppModel {
     /// Ошибки проверки возвращаются текстом — форма показывает их под полем.
     @discardableResult
     func addCustomService(_ draft: ServiceDraft) throws -> CatalogService {
-        let service = try draft.makeService(id: "custom-\(UUID().uuidString.prefix(8).lowercased())")
-        try validateName(of: service, ignoringID: nil)
+        let service = try draft.makeService(
+            id: "custom-\(UUID().uuidString.prefix(8).lowercased())",
+            taken: dockerNames()
+        )
         customServices.append(service)
         if !CustomServiceStore.save(customServices) {
             customServices.removeLast()
             throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
         }
-        note("сервис \(service.title): добавлен пользователем")
+        note("сервис \(service.resolvedDisplayName): добавлен пользователем")
         return service
     }
 
-    /// Имя контейнера не должно совпадать с именем другого сервиса.
-    ///
-    /// Два сервиса с одним именем — не косметика: запуск второго сносил
-    /// контейнер первого, и карточки показывали один контейнер дважды.
-    private func validateName(of service: CatalogService, ignoringID: String?) throws {
-        guard let owner = ContainerName.conflictingService(
-            for: service.resolvedName,
-            among: allServices,
-            ignoringID: ignoringID
-        ) else { return }
-        throw ServiceDraftError.nameTaken(service.resolvedName, owner.title)
+    /// Docker-имена всех сервисов: новое имя проверяется только на их
+    /// уникальность. Пользовательские имена могут совпадать — движок их не
+    /// различает, это подпись на экране.
+    private func dockerNames(excluding id: String? = nil) -> Set<String> {
+        Set(allServices.filter { $0.id != id }.map(\.resolvedName))
     }
 
-    /// Имена, которые копия взять не может: имена всех сервисов (включая
-    /// клонируемый — копия не носит имя источника) и имена контейнеров,
-    /// которые принадлежат другим сервисам.
+    /// Предупреждение о совпадении пользовательского имени — не ошибка.
+    /// Показывается под полем, сохранять не мешает.
+    func displayNameWarning(_ name: String, ignoringID: String?) -> String? {
+        ContainerName.duplicateWarning(for: name, among: allServices, ignoringID: ignoringID)
+    }
+
+    /// Переименование сервиса: меняет **только** то имя, которое видит человек.
     ///
-    /// Считается на месте: между открытием шторки клонирования и нажатием
-    /// «Клонировать» имя могли занять.
-    private func takenContainerNames(excluding service: CatalogService) -> Set<String> {
-        let owners = ownership
-        var taken = Set(allServices.map { $0.resolvedName })
-        for container in containers where owners.serviceByContainer[container.id] != service.id {
-            taken.insert(container.displayName)
+    /// Docker-имя остаётся прежним, поэтому движок не нужен: переименование
+    /// работает при выключенном Docker и у запущенного контейнера, а список
+    /// меняется сразу — второго источника правды больше нет. Возвращает
+    /// предупреждение о совпадении имён (`nil` — совпадений нет).
+    @discardableResult
+    func renameService(id: String, to name: String) throws -> String? {
+        guard let index = customServices.firstIndex(where: { $0.id == id }) else {
+            // Поставляемый каталог — не наше дело: его записи не сохраняются.
+            throw ServiceDraftError.badEnvironment("этот сервис переименовать нельзя")
         }
-        return taken
+        let previous = customServices[index]
+        let updated = try previous.renamed(to: name)
+        customServices[index] = updated
+        guard CustomServiceStore.save(customServices) else {
+            customServices[index] = previous
+            throw ServiceDraftError.badEnvironment("не удалось сохранить имя на диск")
+        }
+        note("сервис \(updated.logLabel): переименован")
+        return ContainerName.duplicateWarning(
+            for: updated.resolvedDisplayName,
+            among: allServices,
+            ignoringID: updated.id
+        )
+    }
+
+    /// Пользовательские имена, которые копия взять не может: с ними список
+    /// выглядел бы двумя одинаковыми строками. Docker-имена при этом всё равно
+    /// уникальны — их выдаёт `ContainerName.dockerName` при создании.
+    private func takenDisplayNames(excluding service: CatalogService) -> Set<String> {
+        Set(allServices.filter { $0.id != service.id }.map(\.resolvedDisplayName))
     }
 
     /// Предлагаемое имя клона: `<имя>-<id источника>-copy`.
@@ -3971,9 +4003,9 @@ final class AppModel {
     /// Правила — в `CloneName` (ядро, покрыто тестами).
     func proposedCloneName(for service: CatalogService) -> String {
         CloneName.propose(
-            root: service.containerName ?? Self.slug(service.title),
+            root: service.resolvedDisplayName,
             sourceID: service.id,
-            taken: takenContainerNames(excluding: service)
+            taken: takenDisplayNames(excluding: service)
         )
     }
 
@@ -4014,20 +4046,13 @@ final class AppModel {
             volumes: service.volumes,
             environment: service.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
             memoryMB: service.memoryLimitMB,
-            containerName: name,
+            displayName: name,
             // Копия несёт параметры: иначе «клон с DNS» тихо терял бы DNS.
             options: service.options
         )
         let created = try addCustomService(draft)
-        note("сервис \(service.title): клонирован как \(name)")
+        note("сервис \(service.resolvedDisplayName): клонирован как \(name)")
         return created
-    }
-
-    /// Имя-основа для клона: только допустимые docker символы.
-    private static func slug(_ text: String) -> String {
-        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
-        let slug = text.lowercased().filter { allowed.contains($0) }
-        return slug.isEmpty ? "container" : slug
     }
 
     /// Проверяет, отвечает ли порт сервиса. Ссылка и статус «работает»
@@ -4138,7 +4163,7 @@ final class AppModel {
         startFailures[service.id] = nil
         serviceError = nil
         record("пересоздаю контейнер: \(plan.steps.map(\.rawValue).joined(separator: " → "))", for: service.id)
-        note("сервис \(service.title): пересоздаю контейнер")
+        note("сервис \(service.resolvedDisplayName): пересоздаю контейнер")
 
         let id = containerID(for: service) ?? bindings[service.id]?.containerID
         for step in plan.steps {
@@ -4196,7 +4221,7 @@ final class AppModel {
         )
         servicePhases[service.id] = plan.steps.first?.phase
         record("сброс состояния: запускаю снова", for: service.id)
-        note("сервис \(service.title): сброс состояния")
+        note("сервис \(service.resolvedDisplayName): сброс состояния")
         await startService(service)
     }
 
@@ -4216,9 +4241,14 @@ final class AppModel {
                 "контейнер \(state.title) — сначала останови его: docker не меняет настройки живого контейнера"
             )
         }
-        let updated = try draft.makeService(id: id)
-        try validateName(of: updated, ignoringID: id)
         let previous = customServices[index]
+        // Docker-имя не переписываем: оно выдано один раз. Форма правит только
+        // пользовательское имя и прочие настройки.
+        let updated = try draft.makeService(
+            id: id,
+            dockerName: previous.resolvedName,
+            taken: dockerNames(excluding: id)
+        )
         customServices[index] = updated
         guard CustomServiceStore.save(customServices) else {
             customServices[index] = previous
@@ -4261,7 +4291,7 @@ final class AppModel {
             guard let self else { return }
             let removed = await self.removeContainer(
                 id: containerID,
-                title: service.title,
+                title: service.resolvedDisplayName,
                 serviceID: service.id,
                 // Тома не трогаем: «удалить контейнер» не значит «стереть данные».
                 dropVolumes: false
@@ -4288,7 +4318,7 @@ final class AppModel {
         saveBindings()
         _ = CustomServiceStore.save(customServices)
         pruneGroups()
-        note("сервис \(service.title): удалён из списка")
+        note("сервис \(service.resolvedDisplayName): удалён из списка")
     }
 
     /// Возвращает запись сервиса, если контейнер удалить не удалось.
@@ -4297,7 +4327,7 @@ final class AppModel {
         customServices.append(service)
         _ = CustomServiceStore.save(customServices)
         pruneGroups()
-        note("сервис \(service.title): возвращён в список — контейнер не удалился")
+        note("сервис \(service.resolvedDisplayName): возвращён в список — контейнер не удалился")
     }
 
     /// Отменяет всё незавершённое по сервису: запуск (в нём скачивание и

@@ -124,6 +124,75 @@ public enum ContainerName {
         return services.first { $0.id != ignoringID && $0.resolvedName == trimmed }
     }
 
+    /// Основа docker-имени: пользовательское имя, если из него выходит хоть
+    /// что-то читаемое, иначе название сервиса.
+    ///
+    /// Нужно из-за свободных имён: «Заметки» не даёт ни одного допустимого
+    /// символа, и `container-3f1a` в `docker ps` ничего не говорил бы.
+    public static func baseName(preferred: String, fallback: String) -> String {
+        let fromPreferred = sanitized(preferred)
+        if fromPreferred != "container" { return fromPreferred }
+        return sanitized(fallback)
+    }
+
+    /// Внутреннее имя контейнера в docker: `<основа>-<4 знака id>`, выдаётся
+    /// один раз.
+    ///
+    /// Четыре знака — правило проекта (`ShortID`); при совпадении токен
+    /// расширяется до пяти, шести и так далее, а не начинается с шести и не
+    /// превращается в `-2` на первом же споре. Числовой резерв остаётся только
+    /// для случая «занят весь токен».
+    ///
+    /// Имя неизменяемо: пользователь правит только `displayName`, поэтому
+    /// контейнер, тома и ссылки в docker остаются на месте.
+    public static func dockerName(base: String, id: String, taken: Set<String>) -> String {
+        let root = sanitized(base)
+        let tail = ShortID.tail(of: id)
+        for length in ShortID.lengths(for: id) {
+            let candidate = fitted(root: root, tail: "-" + String(tail.prefix(length)))
+            if !taken.contains(candidate) { return candidate }
+        }
+        // Занят весь токен: нумеруем после него, как и у клонов.
+        let full = String(tail.prefix(min(ShortID.maxLength, tail.count)))
+        var index = 2
+        while true {
+            let candidate = fitted(root: root, tail: "-\(full)-\(index)")
+            if !taken.contains(candidate) { return candidate }
+            index += 1
+        }
+    }
+
+    /// Предупреждение о совпадении пользовательского имени.
+    ///
+    /// Не ошибка: два контейнера могут называться одинаково — docker-имена у них
+    /// разные, и запуск одного больше не сносит другой. Но человеку об этом
+    /// говорят, иначе список выглядит поломанным.
+    public static func duplicateWarning(
+        for name: String,
+        among services: [CatalogService],
+        ignoringID: String? = nil
+    ) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let owner = services.first(where: {
+            $0.id != ignoringID
+                && $0.resolvedDisplayName.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) else { return nil }
+        return "такое имя уже есть у «\(owner.resolvedDisplayName)» — это не ошибка: docker-имена разные"
+    }
+
+    /// Имя под лимит docker: основа режется, хвост с токеном неприкосновенен.
+    private static func fitted(root: String, tail: String) -> String {
+        let budget = maxLength - tail.count
+        guard budget >= 1 else { return "c" + tail }
+        if root.count <= budget { return root + tail }
+        var head = String(root.prefix(budget))
+        while head.hasSuffix("-") || head.hasSuffix("_") || head.hasSuffix(".") {
+            head.removeLast()
+        }
+        return (head.isEmpty ? "c" : head) + tail
+    }
+
     /// Основа имени по правилам docker: строчные латинские буквы, цифры, `-`,
     /// `_`, `.`; пустая основа превращается в `container`.
     ///

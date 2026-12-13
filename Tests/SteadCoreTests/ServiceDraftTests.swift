@@ -67,23 +67,35 @@ final class ServiceDraftTests: XCTestCase {
     }
 
     func testContainerNameIsTakenAsIs() throws {
-        let service = try ServiceDraft(image: "nginx:alpine", containerName: " my-nginx ")
+        let service = try ServiceDraft(image: "nginx:alpine", displayName: " my-nginx ")
             .makeService(id: "custom-1")
-        XCTAssertEqual(service.resolvedName, "my-nginx")
+        XCTAssertEqual(service.resolvedDisplayName, "my-nginx")
+        // Docker-имя выдаётся отдельно: четыре знака id, имя пользователя в нём
+        // только основа.
+        XCTAssertEqual(service.resolvedName, "my-nginx-1")
     }
 
     func testDefaultContainerNameIsReadable() throws {
         let service = try ServiceDraft(image: "nginx:alpine").makeService(id: "custom-7d2addb4")
-        XCTAssertEqual(service.resolvedName, "nginx-2addb4")
+        // Четыре знака, а не шесть: короткий id один на весь проект (`ShortID`).
+        XCTAssertEqual(service.resolvedName, "nginx-7d2a")
+        XCTAssertEqual(service.resolvedName.count, "nginx-7d2a".count)
         XCTAssertFalse(service.resolvedName.hasPrefix("stead-"))
     }
 
-    func testContainerNameIsValidated() {
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "My Nginx").makeService(id: "x"))
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "nginx;rm -rf").makeService(id: "x"))
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "-nginx").makeService(id: "x"))
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "nginx_верх").makeService(id: "x"))
-        XCTAssertNoThrow(try ServiceDraft(image: "nginx", containerName: "nginx_1.0").makeService(id: "x"))
+    func testDisplayNameIsFreeFormButDockerNameStaysValid() throws {
+        // Пользовательское имя — подпись на экране: кириллица и пробелы можно.
+        let ru = try ServiceDraft(image: "nginx", displayName: "Мой Nginx").makeService(id: "custom-7d2addb4")
+        XCTAssertEqual(ru.resolvedDisplayName, "Мой Nginx")
+        // В docker уходит только имя из допустимых символов.
+        XCTAssertEqual(ru.resolvedName, "nginx-7d2a")
+        XCTAssertTrue(ServiceDraft.isValidName(ru.resolvedName))
+
+        // Отказ остаётся один — имя, которое не влезет: длиннее лимита docker.
+        let long = String(repeating: "я", count: ContainerName.maxLength + 1)
+        XCTAssertThrowsError(try ServiceDraft(image: "nginx", displayName: long).makeService(id: "x")) { error in
+            XCTAssertEqual(error as? ServiceDraftError, .badName(long))
+        }
     }
 
     func testTitleFromImageWithRegistryAndPort() {

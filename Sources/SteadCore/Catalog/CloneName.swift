@@ -19,22 +19,16 @@ import Foundation
 /// Правила чистые: ни SwiftUI, ни состояния — только строки. Поэтому генератор
 /// целиком проверяется тестами.
 public enum CloneName {
-    /// Допустимые в docker символы для токена: токен — часть имени контейнера.
-    private static let tokenCharacters = Set("abcdefghijklmnopqrstuvwxyz0123456789")
     /// Первые символы имени по правилам docker: с них не может начинаться `-`.
     private static let leadingCharacters = Set("abcdefghijklmnopqrstuvwxyz0123456789")
 
     /// Токен имени из id источника: последний сегмент после `-`.
     ///
     /// `idToken("custom-a3f1abcd") == "a3f1abcd"`. Весь id не годится: префикс
-    /// `custom-` общий у всех пользовательских сервисов.
+    /// `custom-` общий у всех пользовательских сервисов. Правило одно на весь
+    /// проект — `ShortID`; здесь только имя функции, которое знают тесты.
     public static func idToken(_ sourceID: String) -> String {
-        let cleaned = sourceID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let segment = cleaned.split(separator: "-").last.map(String.init) ?? cleaned
-        let token = segment.filter { tokenCharacters.contains($0) }
-        // id без пригодных символов — крайний случай: имя всё равно должно
-        // оставаться читаемым и проходить проверку docker.
-        return token.isEmpty ? "clone" : token
+        ShortID.tail(of: sourceID)
     }
 
     /// Имя клона: свободный вариант `<корень>-<токен id источника>-copy`.
@@ -44,8 +38,8 @@ public enum CloneName {
     public static func propose(root: String, sourceID: String, taken: Set<String>) -> String {
         let base = rootWithoutCloneSuffix(root, sourceID: sourceID)
         let token = idToken(sourceID)
-        let first = min(4, token.count)
-        let last = min(8, token.count)
+        let first = min(ShortID.length, token.count)
+        let last = min(ShortID.maxLength, token.count)
 
         var length = first
         while length <= last {

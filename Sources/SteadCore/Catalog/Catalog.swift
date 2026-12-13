@@ -36,7 +36,24 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var origin: Origin
     /// Реестр-префикс: если задан, образ собирается как `<registry>/<image>`.
     public var registry: String?
-    /// Имя контейнера, если пользователь его задал. nil — имя по умолчанию.
+    /// Имя, которое видит пользователь: карточка, шторка, журнал.
+    ///
+    /// Это **единственное** имя, которое правится: переименование не трогает
+    /// docker, поэтому применяется мгновенно и работает при выключенном
+    /// движке. Пусто — показываем название сервиса.
+    public var displayName: String?
+    /// Имя контейнера в docker: `<основа>-<4 знака id>`, выдаётся один раз.
+    ///
+    /// Не меняется никогда: к нему привязаны контейнер, тома и ссылки. Список
+    /// на iPhone хранит соответствие «пользовательское имя → docker-имя», и это
+    /// единственный источник правды для обоих.
+    public var dockerName: String?
+    /// Поле старых записей: когда-то имя было одно — и в docker, и на экране.
+    ///
+    /// Новый код его не пишет и не читает для показа: при загрузке
+    /// `custom-services.json` запись переезжает в `displayName` + `dockerName`
+    /// (``migrated()``), и поле остаётся пустым. Здесь оно только чтобы старый
+    /// файл читался без потерь.
     public var containerName: String?
     /// Контейнер с оболочкой: для него имеет смысл окно терминала.
     public var interactive: Bool
@@ -57,22 +74,88 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         return trimmed.isEmpty ? "/bin/sh" : trimmed
     }
 
-    /// Имя контейнера в docker.
-    ///
-    /// Пользовательское, если задано. Иначе — из названия и короткого хвоста id
-    /// (`nginx-d2addb`): читаемо и не сталкивается с другим сервисом того же
-    /// образа. Префикса `stead-` больше нет: искать «свои» контейнеры теперь
-    /// помогают метки, а не имя.
-    public var resolvedName: String {
+    /// Имя, которое видно на экранах: пользовательское, иначе название.
+    public var resolvedDisplayName: String {
+        if let displayName {
+            let trimmed = displayName.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        // Старая запись: имя было общим — показываем его же.
         if let containerName {
             let trimmed = containerName.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty { return trimmed }
         }
-        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
-        let base = title.lowercased().filter { allowed.contains($0) }
-        let suffix = String(id.suffix(6)).lowercased()
-        let head = base.isEmpty ? "service" : base
-        return "\(head)-\(suffix)"
+        return title
+    }
+
+    /// Имя контейнера в docker.
+    ///
+    /// Выданное один раз (`dockerName`), у старых записей — общее имя, иначе
+    /// `<название>-<4 знака id>`: читаемо и не сталкивается с другим сервисом
+    /// того же образа. Префикса `stead-` больше нет: искать «свои» контейнеры
+    /// помогают метки, а не имя.
+    public var resolvedName: String {
+        if let dockerName {
+            let trimmed = dockerName.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        if let containerName {
+            let trimmed = containerName.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return ContainerName.dockerName(base: title, id: id, taken: [])
+    }
+
+    /// Строка для журнала и диагностики: пользовательское имя, а docker-имя —
+    /// в скобках, чтобы его можно было сопоставить с `docker ps`.
+    public var logLabel: String {
+        resolvedDisplayName == resolvedName
+            ? resolvedDisplayName
+            : "\(resolvedDisplayName) [\(resolvedName)]"
+    }
+
+    /// Переводит запись старого образца в два поля: пользовательское имя и
+    /// docker-имя.
+    ///
+    /// Одно поле раньше было обоими сразу, поэтому старое значение становится
+    /// **обоими**: контейнер в docker уже носит это имя, и менять его нельзя —
+    /// иначе приложение потеряет свой контейнер.
+    public func migrated() -> CatalogService {
+        guard displayName == nil || dockerName == nil else { return self }
+        var copy = self
+        let legacy = containerName?.trimmingCharacters(in: .whitespaces)
+        let shared = (legacy?.isEmpty == false) ? legacy : nil
+        if copy.dockerName == nil { copy.dockerName = shared ?? resolvedName }
+        if copy.displayName == nil { copy.displayName = shared ?? resolvedName }
+        copy.containerName = nil
+        return copy
+    }
+
+    /// Новое пользовательское имя. Меняет только `displayName`; docker-имя
+    /// остаётся прежним — иначе контейнер, тома и ссылки «потерялись» бы.
+    ///
+    /// Формат свободный: это подпись на экране, а не имя в docker, поэтому
+    /// кириллица и пробелы допустимы. Пустая строка возвращает название по
+    /// образу; слишком длинная — отказ, иначе строка не влезет в карточку.
+    public func renamed(to name: String) throws -> CatalogService {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { try Self.validateDisplayName(trimmed) }
+        var copy = self
+        copy.displayName = trimmed.isEmpty ? nil : trimmed
+        return copy
+    }
+
+    /// Пользовательское имя: любое печатное, до лимита docker (63).
+    ///
+    /// Ограничение на символы осталось одно — управляющие: имя попадает в
+    /// журнал и в подписи, и перевод строки там ломал бы строку.
+    public static func validateDisplayName(_ raw: String) throws {
+        guard !raw.isEmpty, raw.count <= ContainerName.maxLength else {
+            throw ServiceDraftError.badName(raw)
+        }
+        guard !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw ServiceDraftError.badName(raw)
+        }
     }
 
     /// Итоговая ссылка на образ с учётом реестра.
@@ -96,6 +179,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         architectures: [String] = ["linux/arm64"],
         origin: Origin = .catalog,
         registry: String? = nil,
+        displayName: String? = nil,
+        dockerName: String? = nil,
         containerName: String? = nil,
         interactive: Bool = false,
         hardStop: Bool = false,
@@ -114,6 +199,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.architectures = architectures
         self.origin = origin
         self.registry = registry
+        self.displayName = displayName
+        self.dockerName = dockerName
         self.containerName = containerName
         self.interactive = interactive
         self.hardStop = hardStop

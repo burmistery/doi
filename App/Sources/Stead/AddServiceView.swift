@@ -30,7 +30,7 @@ struct ServiceFormView: View {
 
     @State private var image: String
     @State private var registry: String
-    @State private var containerName: String
+    @State private var displayName: String
     @State private var interactive: Bool
     @State private var hardStop: Bool
     @State private var shell: String
@@ -60,7 +60,7 @@ struct ServiceFormView: View {
         let service = editing
         _image = State(initialValue: service?.image ?? initialImage ?? "")
         _registry = State(initialValue: service?.registry ?? "")
-        _containerName = State(initialValue: service?.containerName ?? "")
+        _displayName = State(initialValue: service?.displayName ?? "")
         _interactive = State(initialValue: service?.interactive ?? false)
         _hardStop = State(initialValue: service?.hardStop ?? false)
         _shell = State(initialValue: service?.shell ?? "")
@@ -102,15 +102,13 @@ struct ServiceFormView: View {
         }
     }
 
-    /// Сервис, который уже носит введённое имя контейнера. Пока он есть,
-    /// сохранение заблокировано: два сервиса с одним именем сносили контейнер
-    /// друг друга при запуске.
-    private var nameOwner: CatalogService? {
-        ContainerName.conflictingService(
-            for: containerName,
-            among: model.allServices,
-            ignoringID: editing?.id
-        )
+    /// Предупреждение о совпадении имени: не ошибка и не запрет.
+    ///
+    /// Раньше совпадение блокировало сохранение — из-за этого нельзя было
+    /// держать два контейнера «nginx». Теперь имена в docker уникальны всегда
+    /// (`<имя>-<4 знака id>`), а совпадение на экране только называют словами.
+    private var nameWarning: String? {
+        model.displayNameWarning(displayName, ignoringID: editing?.id)
     }
 
     /// Образ не введён: без него сохранять нечего — и «Сохранить» недоступна.
@@ -138,15 +136,14 @@ struct ServiceFormView: View {
                             .accessibilityLabel("Выбрать скачанный образ")
                         }
                     }
-                    TextField("Имя контейнера (необязательно)", text: $containerName)
+                    TextField("Имя (необязательно)", text: $displayName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    // Занятое имя — ошибка под полем, а не молчаливое
-                    // переименование: пользователь ввёл именно это имя.
-                    if let nameOwner {
-                        Text("Имя уже занято контейнером «\(nameOwner.title)». Выбери другое.")
+                    // Совпадение — предупреждение: сохранять оно не мешает.
+                    if let nameWarning {
+                        Text("Такое имя уже есть: \(nameWarning).")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.orange)
                     }
                 } header: {
                     Text("Образ и имя")
@@ -241,7 +238,7 @@ struct ServiceFormView: View {
                     Button("Сохранить") {
                         Task { await save() }
                     }
-                    .disabled(imageIsEmpty || isLocked || saving || nameOwner != nil)
+                    .disabled(imageIsEmpty || isLocked || saving)
                 }
             }
         }
@@ -733,7 +730,7 @@ struct ServiceFormView: View {
             }
         }
 
-        let name = containerName.trimmingCharacters(in: .whitespaces)
+        let name = displayName.trimmingCharacters(in: .whitespaces)
         // Пустой объект не храним: «параметров нет» и «пустой набор» — одно и то же.
         let trimmedOptions = options.isEmpty ? nil : options
         let draft = ServiceDraft(
@@ -743,9 +740,9 @@ struct ServiceFormView: View {
             volumes: cleaned(volumes),
             environment: cleaned(environment),
             memoryMB: memoryMB,
-            // Имя и есть название: держать два поля, где одно — «как звать в
-            // списке», а другое — «как звать в docker», бессмысленно.
-            containerName: name,
+            // Здесь — имя для человека. Docker-имя выдаёт ядро один раз
+            // (`<имя>-<4 знака id>`) и больше не меняет.
+            displayName: name,
             interactive: interactive,
             hardStop: hardStop,
             shell: shell,
