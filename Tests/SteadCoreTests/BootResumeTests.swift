@@ -50,4 +50,108 @@ final class BootResumeTests: XCTestCase {
         XCTAssertTrue(label.contains("1 из 1"), "человек должен видеть, что попытка одна: \(label)")
         XCTAssertTrue(label.contains("2 минуты"), "без оценки времени экран выглядит зависшим: \(label)")
     }
+
+    func testDefaultParkRetryIsThreeQuickAttempts() {
+        let park = BootResume.ParkRetry()
+        XCTAssertEqual(park.attempts, 3)
+        // Бюджет фона — секунды, поэтому задержка меньше, чем у снятия с
+        // паузы: 300 мс против 1500 мс.
+        XCTAssertEqual(park.delayMilliseconds, 300)
+        XCTAssertLessThan(park.delay, BootResume.Retry().delay)
+    }
+}
+
+/// Ошибка QMP, с которой гость ещё жив: монитор не принял подключение.
+private struct QMPUnavailable: Error, CustomStringConvertible {
+    var description: String { "QMP-монитор недоступен" }
+}
+
+/// Пауза на переходе в фон не должна выгружать гостя после одного отказа QMP:
+/// прежний путь звал `host.stop()` с первой неудачи, и возврат на экран был
+/// холодной загрузкой 110–127 с (замер 13.12, 12:02:57.088).
+@MainActor
+final class ParkRetryTests: XCTestCase {
+    func testFailureIsRetriedBeforeUnload() async {
+        let retry = BootResume.ParkRetry(attempts: 3, delayMilliseconds: 0)
+        var calls = 0
+        let outcome = await retry.run(
+            unloadIfPauseFails: true,
+            isScreenBack: { false },
+            pause: {
+                calls += 1
+                throw QMPUnavailable()
+            }
+        )
+        XCTAssertEqual(calls, 3, "одна попытка вместо трёх — это ровно дефект: гость выгружен зря")
+        XCTAssertEqual(outcome.verdict, .unload, "выгрузка — только когда попытки кончились")
+        XCTAssertEqual(outcome.attempts, 3)
+        XCTAssertEqual(outcome.failures.count, 3)
+        XCTAssertEqual(outcome.lastError, "QMP-монитор недоступен")
+    }
+
+    func testSuccessOnSecondAttemptDoesNotUnload() async {
+        let retry = BootResume.ParkRetry(attempts: 3, delayMilliseconds: 0)
+        var calls = 0
+        let outcome = await retry.run(
+            unloadIfPauseFails: true,
+            isScreenBack: { false },
+            pause: {
+                calls += 1
+                if calls == 1 { throw QMPUnavailable() }
+            }
+        )
+        XCTAssertEqual(calls, 2, "второй отказ QMP — не повод выгружать: пауза ставится со второй попытки")
+        XCTAssertEqual(outcome.verdict, .paused, "гость на паузе, значит ни выгрузки, ни перезапуска")
+        XCTAssertEqual(outcome.attempts, 2)
+        XCTAssertEqual(outcome.failures, ["QMP-монитор недоступен"])
+    }
+
+    func testFirstAttemptPauseIsNotRetried() async {
+        let retry = BootResume.ParkRetry(attempts: 3, delayMilliseconds: 0)
+        var calls = 0
+        let outcome = await retry.run(
+            unloadIfPauseFails: true,
+            isScreenBack: { false },
+            pause: { calls += 1 }
+        )
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(outcome.verdict, .paused)
+        XCTAssertEqual(outcome.attempts, 1)
+        XCTAssertTrue(outcome.failures.isEmpty)
+    }
+
+    func testScreenBackStopsRetryingAndKeepsGuest() async {
+        let retry = BootResume.ParkRetry(attempts: 3, delayMilliseconds: 0)
+        var calls = 0
+        let outcome = await retry.run(
+            unloadIfPauseFails: true,
+            isScreenBack: { true },
+            pause: {
+                calls += 1
+                throw QMPUnavailable()
+            }
+        )
+        // Пауза живому экрану не нужна, выгрузка — тем более: ждать повтора
+        // на глазах у пользователя незачем.
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(outcome.verdict, .keptRunning)
+    }
+
+    func testInactivePauseIsNotRetriedAndKeepsGuest() async {
+        let retry = BootResume.ParkRetry(attempts: 3, delayMilliseconds: 0)
+        var calls = 0
+        let outcome = await retry.run(
+            unloadIfPauseFails: false,
+            isScreenBack: { false },
+            pause: {
+                calls += 1
+                throw QMPUnavailable()
+            }
+        )
+        // `.inactive` не изменился: пауза обязана встать до снимка сцены,
+        // выгрузки там нет — повтор только задержал бы снимок.
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(outcome.verdict, .keptRunning)
+        XCTAssertEqual(outcome.attempts, 1)
+    }
 }
