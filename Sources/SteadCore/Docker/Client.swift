@@ -3,6 +3,10 @@
 
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#endif
+
 public struct DockerRequest: Hashable, Sendable {
     public var method: String
     public var path: String
@@ -602,10 +606,12 @@ public struct DockerClient: Sendable {
 #if canImport(Darwin)
 public struct LoopbackDockerTransport: DockerTransport, DockerUploading {
     private let baseURL: URL
+    private let port: Int
     private let session: URLSession
 
     public init(port: Int, session: URLSession = LoopbackDockerTransport.makeSession()) {
         self.baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        self.port = port
         self.session = session
     }
 
@@ -656,53 +662,42 @@ public struct LoopbackDockerTransport: DockerTransport, DockerUploading {
 
     /// Отправка с телом-потоком: `POST /images/load`.
     ///
-    /// URLSession не отдаёт тело из async-последовательности, поэтому между
-    /// tar-потоком и `uploadTask(fromStream:)` стоит пара связанных стримов —
-    /// труба на 128 КиБ. Писатель идёт отдельным потоком, а не задачей: запись
-    /// в полную трубу блокирует, и держать на этом поток кооперативного пула
-    /// нельзя (пул на телефоне узкий, остальные задачи встанут).
+    /// `URLSession` этого тулчейна отдаёт телу только `Data` или файл, поэтому
+    /// запрос идёт своим HTTP-клиентом по тому же loopback-порту
+    /// (`DockerSocketUpload`). Блокирующая запись — на отдельном потоке: иначе
+    /// полный сокет встанет поперёк пула задач телефона.
+    ///
+    /// Отмена закрывает сокет с другого потока: писатель получает ошибку и
+    /// выходит, а вызывающий видит `CancellationError`, а не «образ загружен».
     public func upload(
         _ request: DockerRequest,
         body: DockerBody,
         onSent: @escaping @Sendable (Int64) -> Void
     ) async throws -> DockerResponse {
-        let urlRequest = try makeRequest(request)
-        var inputStream: InputStream?
-        var outputStream: OutputStream?
-        Stream.getBoundStreams(
-            withBufferSize: 128 * 1024,
-            inputStream: &inputStream,
-            outputStream: &outputStream
-        )
-        guard let inputStream, let outputStream else { throw DockerClientError.emptyResponse }
-
-        let writer = BodyWriter(stream: outputStream, body: body, onSent: onSent)
-        let holder = TaskHolder()
-        Thread.detachNewThread { writer.run() }
-
+        let uploader = DockerSocketUpload(port: port)
+        let socket = SocketHandle()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let task = session.uploadTask(with: urlRequest, fromStream: inputStream) { data, response, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                        return
+                Thread.detachNewThread {
+                    defer { body.close() }
+                    do {
+                        let response = try uploader.upload(request, body: body, onSent: onSent) { fd in
+                            socket.set(fd)
+                        }
+                        continuation.resume(returning: response)
+                    } catch {
+                        // Отмена и оборванный после неё сокет — это отмена, а не
+                        // отказ движка: приложению важно различать их.
+                        if socket.wasCancelled {
+                            continuation.resume(throwing: CancellationError())
+                        } else {
+                            continuation.resume(throwing: error)
+                        }
                     }
-                    continuation.resume(
-                        returning: DockerResponse(
-                            status: (response as? HTTPURLResponse)?.statusCode ?? 0,
-                            body: data ?? Data()
-                        )
-                    )
                 }
-                holder.set(task)
-                task.resume()
-                // Отмена могла прийти до `resume()`: обработчик отмены тогда
-                // задачу не нашёл, и без этой строки передача пошла бы целиком.
-                if Task.isCancelled { task.cancel() }
             }
         } onCancel: {
-            holder.cancel()
-            writer.stop()
+            socket.tearDown()
         }
     }
 
@@ -722,96 +717,38 @@ public struct LoopbackDockerTransport: DockerTransport, DockerUploading {
     }
 }
 
-/// Писатель тела в трубу `Stream.getBoundStreams`.
-///
-/// Отдельный класс, а не замыкания: писателю нужно состояние («остановлен») из
-/// двух потоков — из своего и из обработчика отмены задачи.
-private final class BodyWriter: @unchecked Sendable {
-    private let stream: OutputStream
-    private let body: DockerBody
-    private let onSent: @Sendable (Int64) -> Void
+/// Дескриптор сокета для отмены: `connect` отдаёт его писателю, а обработчик
+/// отмены закрывает соединение с другого потока — так блокирующая запись
+/// выходит сразу, а не ждёт таймаута в десять минут.
+private final class SocketHandle: @unchecked Sendable {
     private let lock = NSLock()
-    private var stopped = false
+    private var fd: Int32 = -1
+    private var cancelled = false
 
-    init(stream: OutputStream, body: DockerBody, onSent: @escaping @Sendable (Int64) -> Void) {
-        self.stream = stream
-        self.body = body
-        self.onSent = onSent
-    }
-
-    /// Просьба остановиться. Саму передачу обрывает `task.cancel()`: он
-    /// закрывает читающий конец трубы, и следующая запись вернёт ошибку.
-    func stop() {
+    func set(_ fd: Int32) {
         lock.lock()
-        stopped = true
+        let cancelled = self.cancelled
+        if !cancelled { self.fd = fd }
         lock.unlock()
+        // Отмена пришла раньше соединения: рвём сразу, чтобы не начинать
+        // передачу образа, которую уже никто не ждёт.
+        if cancelled { shutdown(fd, Int32(SHUT_RDWR)) }
     }
 
-    private var isStopped: Bool {
+    var wasCancelled: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return stopped
+        return cancelled
     }
 
-    func run() {
-        stream.open()
-        defer {
-            stream.close()
-            body.close()
-        }
-        var sent: Int64 = 0
-        do {
-            while !isStopped, let chunk = try body.next(), !chunk.isEmpty {
-                try write(chunk)
-                sent += Int64(chunk.count)
-                onSent(sent)
-            }
-        } catch {
-            // Обрыв трубы — это отмена или уход демона. Ошибку не глотаем
-            // молча в никуда: ответ всё равно придёт через URLSession, а
-            // причина уже не станет точнее от второго сообщения.
-        }
-    }
-
-    private func write(_ data: Data) throws {
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-            var offset = 0
-            while offset < raw.count {
-                if isStopped { throw CancellationError() }
-                let written = stream.write(base.advanced(by: offset), maxLength: raw.count - offset)
-                if written < 0 {
-                    throw stream.streamError ?? DockerClientError.emptyResponse
-                }
-                if written == 0 {
-                    // Труба полна: ждём читателя. Блокировка здесь штатная —
-                    // пишем на своём потоке, а не на потоке пула задач.
-                    Thread.sleep(forTimeInterval: 0.005)
-                    continue
-                }
-                offset += written
-            }
-        }
-    }
-}
-
-/// Держит задачу загрузки для обработчика отмены: обработчик приходит раньше,
-/// чем задача создана, и без общей ячейки отменить было бы нечего.
-private final class TaskHolder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: URLSessionUploadTask?
-
-    func set(_ task: URLSessionUploadTask) {
+    /// Рвёт соединение. Вызывается из обработчика отмены — то есть с другого
+    /// потока, чем блокирующие `send`/`recv`.
+    func tearDown() {
         lock.lock()
-        self.task = task
+        cancelled = true
+        let fd = self.fd
         lock.unlock()
-    }
-
-    func cancel() {
-        lock.lock()
-        let task = self.task
-        lock.unlock()
-        task?.cancel()
+        if fd >= 0 { shutdown(fd, Int32(SHUT_RDWR)) }
     }
 }
 #endif
