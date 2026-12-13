@@ -21,11 +21,14 @@
     shot <имя>                  только снимок
     a11y <имя>                  только дерево доступности
     tap 0.5 0.35                касание (доли нативной ориентации)
+    swipe 0.5 0.8 0.5 0.2 [с]   прокрутка: перетаскивание, 0.4 с по умолчанию
+    hold 0.3 0.4 [с]            долгое нажатие (контекстное меню), 1.2 с
     press home|lock             аппаратная кнопка
     type "nginx"                ввод текста (раскладка телефона!)
     key backspace 3             служебные клавиши
     expect "Тома, Button" [с]   проверка: подстрока есть в дереве доступности (ждёт до 4 с)
     expect-not "Ошибка"         проверка: подстроки нет
+    gone "среда загружается" [с] ждать, пока подстрока пропадёт (по умолчанию 120 с)
     api /containers/json <имя>  запрос к dockerd внутри гостя: провал = провал
     api? /containers/json <имя> то же, но информационно: гость не поднят — не провал
     log --grep POST <имя>       хвост журнала запросов приложения
@@ -241,24 +244,62 @@ def run_route(route: Path, name: str | None, want_shots: bool, want_sheet: bool)
                                        with_shot=want_shots and cmd != "a11y",
                                        with_a11y=cmd != "shot",
                                        via="" if cmd != "snap" else "снимок текущего экрана"))
-            elif cmd in ("expect", "expect-not"):
+            elif cmd in ("expect", "expect-not", "gone"):
                 if not args:
                     raise RuntimeError(f"{cmd} без подстроки")
                 require_alive("проверять дерево доступности нельзя")
                 needle = args[0]
-                deadline = t0 + (float(args[1]) if len(args) > 1 else EXPECT_WAIT)
-                tree: list[str] = []
-                while True:
-                    tree = a11y_lines()
-                    found = any(needle.lower() in l.lower() for l in tree)
-                    if (found if cmd == "expect" else True) or time.time() >= deadline:
-                        break
-                    time.sleep(0.7)  # переход между вкладками — анимация, а не мгновение
-                entry["a11y"] = tree
-                entry["ok"] = found if cmd == "expect" else not found
-                entry["проверка"] = f"{cmd} «{needle}»"
+                if cmd == "gone":
+                    # Ожидание исчезновения: среда грузится минуту-две, и
+                    # маршрут, начатый раньше, проверял бы «Состояние» на
+                    # загружающейся среде — это не провал экрана, а ранний старт.
+                    deadline = t0 + (float(args[1]) if len(args) > 1 else 120.0)
+                    tree = []
+                    while True:
+                        tree = a11y_lines()
+                        absent = not any(needle.lower() in l.lower() for l in tree)
+                        if absent or time.time() >= deadline:
+                            break
+                        time.sleep(2.0)
+                    entry["a11y"] = tree
+                    entry["ok"] = absent
+                    entry["проверка"] = f"gone «{needle}»"
+                else:
+                    deadline = t0 + (float(args[1]) if len(args) > 1 else EXPECT_WAIT)
+                    tree: list[str] = []
+                    while True:
+                        tree = a11y_lines()
+                        found = any(needle.lower() in l.lower() for l in tree)
+                        if (found if cmd == "expect" else True) or time.time() >= deadline:
+                            break
+                        time.sleep(0.7)  # переход между вкладками — анимация, а не мгновение
+                    entry["a11y"] = tree
+                    entry["ok"] = found if cmd == "expect" else not found
+                    entry["проверка"] = f"{cmd} «{needle}»"
             elif cmd == "tap":
                 DC.cmd_tap(args)
+            elif cmd in ("swipe", "hold"):
+                # Прокрутка и долгое нажатие: core-device принимает координаты
+                # 0..65535, а маршрут пишется в долях — как и касания.
+                if len(args) < 2:
+                    raise RuntimeError(f"{cmd} без координат")
+                duration = float(args[4]) if cmd == "swipe" and len(args) > 4 else (1.2 if cmd == "hold" else 0.4)
+                if cmd == "swipe" and len(args) < 4:
+                    raise RuntimeError("swipe ждёт четыре координаты: откуда и куда")
+                points = [float(a) for a in args[:4]] if cmd == "swipe" else None
+                if cmd == "hold":
+                    x, y = float(args[0]), float(args[1])
+                    if len(args) > 2:
+                        duration = float(args[2])
+                    # Сдвиг на пиксель: `drag` с одним кадром даёт долгое
+                    # нажатие, а не прокрутку.
+                    points = [x, y, x + 0.001, y]
+                raw = [str(int(p * 65535)) for p in (points or [])]
+                if not raw:
+                    raise RuntimeError(f"{cmd}: координаты не разобраны")
+                DC.pmd3("developer", "core-device", "universal-hid-service", "drag",
+                        *raw, "--steps", "1" if cmd == "hold" else "24",
+                        "--duration", str(duration))
             elif cmd == "press":
                 DC.cmd_press(args)
             elif cmd == "type":
@@ -303,8 +344,9 @@ def run_route(route: Path, name: str | None, want_shots: bool, want_sheet: bool)
         except Exception as exc:  # noqa: BLE001 — упавший шаг не обрывает маршрут
             entry["error"] = f"{type(exc).__name__}: {exc}".splitlines()[0][:200]
         if entry.get("ok") is False and not entry.get("error"):
-            entry["error"] = ("нет в дереве доступности" if cmd == "expect"
-                              else "не должно быть, а есть")
+            entry["error"] = {"expect": "нет в дереве доступности",
+                              "expect-not": "не должно быть, а есть",
+                              "gone": "не пропало за отведённое время"}.get(cmd, "проверка не прошла")
         if entry.get("error"):
             r.failed += 1
         entry["сек"] = round(time.time() - t0, 1)

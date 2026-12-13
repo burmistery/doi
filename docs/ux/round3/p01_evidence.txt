@@ -1,0 +1,35 @@
+# P-01: доказательство чистки накопленного журнала
+
+Снято с телефона 13.12 в 02:57 (`pymobiledevice3 developer core-device read-file
+appDataContainer /Library/Application Support/Guest/docker-api.log --identifier
+XTL-GNWR3RGYB2.dev.stead.app`), то есть после первого запуска сборки с чисткой.
+
+```
+$ wc -l docker-api.log                            → 11861 строка (до чистки было 11719, дописались новые)
+$ grep -c probe123 docker-api.log                 → 0
+$ grep -c 'STEAD_PROBE=<скрыто>' docker-api.log   → 7
+```
+
+Строки, в которых значение переменной среды до чистки лежало открытым текстом,
+теперь выглядят так (по времени записи; показан фрагмент тела запроса):
+
+```
+20:11:52 → POST /containers/create?name=nginx-a38537 … "Env":["STEAD_PROBE=<скрыто>"] …
+20:53:00 → POST /containers/create?name=nginx-8e11dc … "Env":["STEAD_PROBE=<скрыто>"] …
+21:09:04 → POST /containers/create?name=nginx-8e11dc … "Env":["STEAD_PROBE=<скрыто>"] …
+21:11:46 → POST /containers/create?name=nginx-8e11dc … "Env":["STEAD_PROBE=<скрыто>"] …
+21:25:18 → POST /containers/create?name=nginx-8e11dc … "Env":["STEAD_PROBE=<скрыто>"] …
+01:50:40 → POST /containers/create?name=nginx-8e11dc … "Env":["STEAD_PROBE=<скрыто>"] …   (писала прошлая сборка)
+01:51:12 → POST /containers/create?name=nginx-a38537 … "Env":["STEAD_PROBE=<скрыто>"] …   (писала прошлая сборка)
+```
+
+Первые пять строк — те самые накопленные записи 20:11–21:25 из round2: они были
+открытым текстом, после запуска сборки с `LogScrubber` файл переписан целиком и
+значение заменено. Временный файл `.docker-api.log.scrub` после подмены не
+остаётся — это проверяет `LogScrubberTests.testFileOnDiskIsRewritten…`
+(в каталоге остаётся ровно `docker-api.log`).
+
+Syslog: снят потоком `pymobiledevice3 syslog live` в 02:57 (28 714 строк за 10 с
+прогона) — вхождений `probe123` — **0**. Свои строки транспорта Stead пишет с
+`privacy: .private`, поэтому значения в syslog не попадают вовсе; это поведение
+правкой не менялось.

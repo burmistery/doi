@@ -15,7 +15,9 @@ import os
 final class LoggingDockerTransport: DockerTransport {
     private let inner: DockerTransport
     private let fileURL: URL?
-    private let lock = NSLock()
+    /// Общая на все экземпляры: журнал один, и его чистка на старте идёт
+    /// параллельно записи первых запросов.
+    private static let lock = NSLock()
     private static let logger = Logger(subsystem: "dev.stead.app", category: "docker")
 
     init(inner: DockerTransport, fileURL: URL?) {
@@ -75,11 +77,38 @@ final class LoggingDockerTransport: DockerTransport {
     }
 
     /// Последние строки для экрана диагностики.
+    ///
+    /// Строки маскируются ещё раз при чтении: файл мог быть дописан до чистки
+    /// (или чистка не удалась), а экран «Логи» показывать секрет не должен ни
+    /// при каком порядке событий. Маскирование идемпотентно, поэтому по
+    /// очищенному файлу это ничего не меняет.
     static func tail(lines: Int) -> [String] {
         guard let url = logURL(), let text = try? String(contentsOf: url, encoding: .utf8) else {
             return []
         }
-        return text.split(separator: "\n").suffix(lines).map(String.init)
+        return text.split(separator: "\n").suffix(lines)
+            .map { LogMasking.maskEnvironment(in: String($0)) }
+    }
+
+    /// Чистит накопленный журнал на старте приложения.
+    ///
+    /// Маскирование работает при записи, но файл дописывается с конца: то, что
+    /// попало в него до маскирования, лежит открытым текстом — и на диске
+    /// телефона, и на экране «Логи». `LogScrubber` переписывает файл целиком.
+    /// Ошибка чистки журнал не роняет: она пишется в syslog и всё, а экран
+    /// закрыт вторым слоем — маскированием в `tail`.
+    static func scrubAccumulated() {
+        guard let url = logURL() else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        do {
+            let changed = try LogScrubber.scrubFile(at: url)
+            if changed > 0 {
+                logger.notice("журнал запросов: скрыто значений среды в строках \(changed)")
+            }
+        } catch {
+            logger.error("журнал запросов не очищен: \(error, privacy: .public)")
+        }
     }
 
     private func record(_ line: String) {
@@ -89,8 +118,8 @@ final class LoggingDockerTransport: DockerTransport {
         Self.logger.notice("\(line, privacy: .private)")
         guard let fileURL else { return }
         let stamped = "\(Self.stamp()) \(line)\n"
-        lock.lock()
-        defer { lock.unlock() }
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
         guard let data = stamped.data(using: .utf8) else { return }
         if FileManager.default.fileExists(atPath: fileURL.path),
            let handle = try? FileHandle(forWritingAtPath: fileURL.path) {

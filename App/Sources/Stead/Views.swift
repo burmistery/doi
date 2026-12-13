@@ -3,6 +3,7 @@
 
 import SwiftUI
 import SteadCore
+import UIKit
 
 /// Главный экран: карточки контейнеров, по две в ряд.
 ///
@@ -559,6 +560,11 @@ struct ServiceCardView: View {
     let selectionTick: Bool?
     let onToggleSelect: () -> Void
 
+    /// Адрес, который пользователь попросил открыть в Safari: пока он есть,
+    /// показано предупреждение. `Link` открывал браузер сразу — одно касание в
+    /// меню сворачивало Stead и останавливало сервис без единого слова.
+    @State private var safariOffer: URL?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -704,8 +710,10 @@ struct ServiceCardView: View {
                     } label: {
                         Label("Открыть в приложении", systemImage: "globe")
                     }
-                    Link(destination: url) {
-                        Label("Открыть в Safari", systemImage: "safari")
+                    Button {
+                        safariOffer = url
+                    } label: {
+                        Label(SafariExit.confirm, systemImage: "safari")
                     }
                     ShareLink(item: url) {
                         Label("Поделиться", systemImage: "square.and.arrow.up")
@@ -717,6 +725,23 @@ struct ServiceCardView: View {
             } label: {
                 Label("Удалить", systemImage: "trash")
             }
+        }
+        // Тот же диалог, что в окне просмотра: одно поведение, один текст.
+        .confirmationDialog(
+            SafariExit.title,
+            isPresented: Binding(
+                get: { safariOffer != nil },
+                set: { if !$0 { safariOffer = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(SafariExit.confirm) {
+                if let url = safariOffer { UIApplication.shared.open(url) }
+                safariOffer = nil
+            }
+            Button(SafariExit.cancel, role: .cancel) { safariOffer = nil }
+        } message: {
+            Text(SafariExit.message)
         }
     }
 
@@ -1802,6 +1827,32 @@ struct DiagnosticsView: View {
 
     var body: some View {
         List {
+            // Один источник правды на все три вопроса: работает ли движок,
+            // ответил ли демон, распаковалась ли среда. Раньше единственная
+            // строка «Среда» отвечала на второй вопрос словами третьего.
+            //
+            // Этот раздел — первый, а не последний: под ним лежит сырой qemu.log
+            // в сотню строк, и раньше до трёх строк доходили только прокруткой
+            // через него (на устройстве — вообще не дошли).
+            Section("Среда") {
+                LabeledContent("Движок") {
+                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+                }
+                LabeledContent("Docker") {
+                    Text(model.dockerVersion.map { "отвечает, API \($0)" } ?? "не отвечает")
+                        .font(.callout.monospaced())
+                        .foregroundStyle(model.dockerVersion == nil ? .secondary : .primary)
+                }
+                LabeledContent("Распаковка среды", value: model.guestStatus)
+            }
+
+            Section {
+                Button("Собрать заново") { Task { await model.runDiagnostics() } }
+                Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
+            } footer: {
+                Text("Удаление заставляет приложение распаковать образ среды с нуля — это и есть повторная попытка.")
+            }
+
             Section("Что видит приложение") {
                 if model.diagnostics.isEmpty {
                     Text("ещё не собиралось")
@@ -1813,28 +1864,6 @@ struct DiagnosticsView: View {
                             .textSelection(.enabled)
                     }
                 }
-            }
-
-            Section {
-                Button("Собрать заново") { Task { await model.runDiagnostics() } }
-                Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
-            } footer: {
-                Text("Удаление заставляет приложение распаковать образ среды с нуля — это и есть повторная попытка.")
-            }
-
-            // Один источник правды на все три вопроса: работает ли движок,
-            // ответил ли демон, распаковалась ли среда. Раньше единственная
-            // строка «Среда» отвечала на второй вопрос словами третьего.
-            Section("Среда") {
-                LabeledContent("Движок") {
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
-                }
-                LabeledContent("Docker") {
-                    Text(model.dockerVersion.map { "отвечает, API \($0)" } ?? "не отвечает")
-                        .font(.callout.monospaced())
-                        .foregroundStyle(model.dockerVersion == nil ? .secondary : .primary)
-                }
-                LabeledContent("Распаковка среды", value: model.guestStatus)
             }
 
             if !model.running.isEmpty {

@@ -255,7 +255,7 @@ final class AppModel {
                 return
             }
             do {
-                try await Task.sleep(nanoseconds: 5_000_000_000)
+                try await Task.sleep(nanoseconds: 3_000_000_000)
             } catch {
                 // Отмена — это уход в фон, а не ошибка.
                 enginePhase = nil
@@ -283,7 +283,10 @@ final class AppModel {
     private func probeDocker() async -> String? {
         guard let url = URL(string: "http://127.0.0.1:\(dockerPort)/version") else { return nil }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        // Короткий предел: это запрос к 127.0.0.1 через проброс QEMU, а не в
+        // сеть. При 15 с первый же проба висела дольше, чем шёл цикл, и
+        // счётчик на экране двадцать секунд показывал «загрузка · 0 с».
+        request.timeoutInterval = 4
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             let text = String(decoding: data, as: UTF8.self)

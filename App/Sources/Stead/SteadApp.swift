@@ -57,6 +57,12 @@ struct RootView: View {
             .tag(Tab.settings)
         }
         .task {
+            // Накопленный журнал запросов чистится до того, как экран «Логи»
+            // его покажет: строки до маскирования лежат в файле открытым
+            // текстом, а файл читают и в интерфейсе, и через apps pull.
+            await Task.detached(priority: .utility) {
+                LoggingDockerTransport.scrubAccumulated()
+            }.value
             // Диагностика при старте: цифры попадают в syslog, поэтому
             // проблему видно, даже если до экрана не дошли.
             await model.runDiagnostics()

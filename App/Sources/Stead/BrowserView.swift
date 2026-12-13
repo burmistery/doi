@@ -5,6 +5,19 @@ import SwiftUI
 import SteadCore
 import WebKit
 
+/// Один текст и одно поведение на все выходы в Safari.
+///
+/// Системный браузер вытесняет Stead из памяти, а вместе с ним останавливается
+/// среда: об этом предупреждают и меню окна просмотра, и меню карточки сервиса.
+/// Текст живёт в одном месте — иначе два предупреждения об одном и том же
+/// постепенно разойдутся в словах.
+enum SafariExit {
+    static let title = "Открыть в Safari?"
+    static let message = "Safari вытеснит приложение из памяти: сервис остановится, пока ты не вернёшься."
+    static let confirm = "Открыть в Safari"
+    static let cancel = "Остаться"
+}
+
 /// Что открываем в окне просмотра.
 ///
 /// `id` — ключ сессии (id сервиса), `url` — адрес внутри приложения, он всегда
@@ -239,19 +252,19 @@ struct BrowserView: View {
             }
         }
         .confirmationDialog(
-            "Открыть в Safari?",
+            SafariExit.title,
             isPresented: $confirmingSafari,
             titleVisibility: .visible
         ) {
-            Button("Открыть в Safari") {
+            Button(SafariExit.confirm) {
                 if let url = session?.currentURL ?? Optional(target.url) {
                     UIApplication.shared.open(url)
                 }
                 dismiss()
             }
-            Button("Остаться", role: .cancel) {}
+            Button(SafariExit.cancel, role: .cancel) {}
         } message: {
-            Text("Safari вытеснит приложение из памяти: сервис остановится, пока ты не вернёшься.")
+            Text(SafariExit.message)
         }
     }
 }
