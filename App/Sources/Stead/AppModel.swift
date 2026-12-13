@@ -1316,8 +1316,11 @@ final class AppModel {
     private func saveCachedImages() {
         // Запись на диск — не дело главного потока: при уходе в фон он в этот
         // момент обслуживает снимок сцены, и любая задержка здесь стоит кадра.
+        // Строки идущих загрузок не сохраняем: после перезапуска загрузки нет,
+        // а строка «скачивается» осталась бы навсегда.
+        let settled = images.filter { !$0.id.hasPrefix("downloading-") && !$0.id.hasPrefix("pending-") }
         guard let url = Self.imagesCacheURL,
-              let data = try? JSONEncoder().encode(images) else { return }
+              let data = try? JSONEncoder().encode(settled) else { return }
         Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }
     }
 
@@ -1890,13 +1893,15 @@ final class AppModel {
                     })
             }
             // Строки движка — его правда; скачанные на iPhone дополняют список:
-            // образ может лежать в хранилище и ещё не быть в движке.
-            images = ImageCatalog.merge(stored: storedImages, engine: fromEngine)
+            // образ может лежать в хранилище и ещё не быть в движке. Идущие
+            // загрузки движок не знает вовсе — их строки возвращаем сами, иначе
+            // образ пропадает из списка на очередном обновлении.
+            images = ImageCatalog.merge(stored: storedImages, engine: fromEngine) + downloadingRows
             knownImages = Set(fromEngine.flatMap { $0.repoTags })
                 .union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
-            images = ImageCatalog.merge(stored: storedImages, engine: retry)
+            images = ImageCatalog.merge(stored: storedImages, engine: retry) + downloadingRows
             knownImages = Set(retry.flatMap { $0.repoTags })
                 .union(storedImages.map(\.reference))
             saveCachedImages()
@@ -2237,6 +2242,9 @@ final class AppModel {
             self.bytesGrewAt = bytesGrewAt ?? started
         }
 
+        /// Идёт ли загрузка прямо сейчас (не закончилась отказом).
+        var isRunning: Bool { failure == nil }
+
         /// Доля скачанного для индикатора. `nil` — размеры слоёв ещё неизвестны.
         /// Монотонность держит `apply(_:)`, а не вид.
         var progress: Double? {
@@ -2313,6 +2321,19 @@ final class AppModel {
     private(set) var imageLoad: ImageLoad?
     /// Задача передачи: по ней работает отмена.
     private var imageLoadTask: Task<Void, Never>?
+
+    /// Строки «скачивается» для идущих загрузок.
+    ///
+    /// Список образов приходит от движка и из хранилища iPhone — про идущую
+    /// загрузку не знает ни тот, ни другой. Поэтому её строку держим сами: образ
+    /// не пропадает из списка, пока качается, и после завершения становится
+    /// обычной строкой хранилища («скачан»).
+    private var downloadingRows: [ImageSummary] {
+        downloading.keys.sorted().map { reference in
+            images.first { $0.id == "downloading-\(reference)" }
+                ?? ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0)
+        }
+    }
 
     /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
     /// при чтении списка и сразу после скачивания: без этого каждый запуск

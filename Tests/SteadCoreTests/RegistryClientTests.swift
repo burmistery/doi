@@ -90,6 +90,31 @@ final class RegistryClientTests: XCTestCase {
         XCTAssertEqual(snapshots.last?.fraction, 1)
     }
 
+    /// Честный прогресс скачивания из реестра (`t_9f343b4c`, п.3): первый
+    /// снимок приходит сразу после старта (а не через минуту), байты растут,
+    /// сумма «скачано X из Y» сходится к объёму, а конец назван фазой
+    /// «сохранение», а не зависшим процентом.
+    func testProgressAppearsAtOnceAndEndsWithSavingPhase() async throws {
+        serveImage(layer: Data(repeating: 0x5A, count: 4096))
+        let box = SnapshotBox()
+        _ = try await makeClient().pull(reference: reference, into: layout) { box.append($0) }
+
+        let snapshots = box.snapshots
+        XCTAssertEqual(snapshots.first?.phase, .starting, "первый снимок — сразу после старта")
+        XCTAssertEqual(snapshots.first?.downloadedBytes, 0)
+        XCTAssertTrue(snapshots.contains { $0.phase == .downloading })
+        XCTAssertEqual(snapshots.last?.phase, .registering)
+        XCTAssertEqual(
+            snapshots.last?.downloadedBytes,
+            snapshots.last?.totalBytes,
+            "«скачано X из Y» — один и тот же объём, без 27 из 28"
+        )
+        for (earlier, later) in zip(snapshots, snapshots.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(later.downloadedBytes, earlier.downloadedBytes, "байты не убывают")
+            XCTAssertGreaterThanOrEqual(later.fraction, earlier.fraction, "проценты не убывают")
+        }
+    }
+
     func testManifestListChoosesArm64() async throws {
         let armLayer = Data(repeating: 0x11, count: 32)
         let amdLayer = Data(repeating: 0x22, count: 32)

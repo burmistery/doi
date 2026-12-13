@@ -262,4 +262,47 @@ final class PullProgressTests: XCTestCase {
         XCTAssertEqual(backOnImages.fraction, 0.9)
         XCTAssertEqual(backOnImages.downloadedBytes, 90)
     }
+
+    /// Дефект владельца (`t_9f343b4c`): «скачано 27 МБ из 28 МБ, слоёв 7 из 11»,
+    /// и так три минуты. Последний `current` по слою демон часто не присылает —
+    /// за ним сразу идёт `Pull complete` без `progressDetail`. Слой, названный
+    /// готовым, обязан считаться скачанным целиком: иначе сумма байтов не
+    /// сходится со знаменателем, а процент стоит на 96 %, хотя качать нечего.
+    func testFinishedLayerCountsInFullSoSumMatchesTheVolume() {
+        let tracker = PullProgressTracker()
+        tracker.consume(events([
+            downloading("a", 14 * 1024 * 1024, of: 14 * 1024 * 1024),
+            pulling("b"),
+            downloading("b", 13 * 1024 * 1024, of: 14 * 1024 * 1024),
+        ]))
+        let before = tracker.snapshot!
+        XCTAssertLessThan(before.downloadedBytes, before.totalBytes, "пока слой не готов, сумма честно меньше")
+
+        // Первый слой демон закрыл.
+        tracker.consume(events([complete("a")]))
+
+        // Второй слой тоже «готов» без финального `current` — тот самый момент,
+        // когда на экране висело «27 из 28 при 96 %».
+        tracker.consume(events([complete("b")]))
+        let after = tracker.snapshot!
+        XCTAssertEqual(after.totalBytes, 28 * 1024 * 1024)
+        XCTAssertEqual(after.downloadedBytes, after.totalBytes, "28 из 28, а не 27 из 28")
+        XCTAssertEqual(after.layersDone, after.layersKnown)
+        XCTAssertNotEqual(after.phase, .downloading, "качать больше нечего — не «скачивание»")
+    }
+
+    /// Фазы идут по порядку и называются словами: скачивание → распаковка →
+    /// сохранение. Застывших 96 % на распаковке быть не должно.
+    func testPhasesMoveForwardFromDownloadingToSaving() {
+        let tracker = PullProgressTracker()
+        tracker.consume(events([downloading("a", 100, of: 100)]))
+        XCTAssertEqual(tracker.snapshot!.phase, .downloading)
+
+        tracker.consume(events([extracting("a")]))
+        XCTAssertEqual(tracker.snapshot!.phase, .extracting)
+
+        tracker.consume(events([complete("a")]))
+        XCTAssertEqual(tracker.snapshot!.phase, .registering)
+        XCTAssertGreaterThanOrEqual(tracker.snapshot!.fraction, 0.99)
+    }
 }

@@ -1284,6 +1284,11 @@ struct ImagesView: View {
 
     var body: some View {
         ScrollView {
+            // Прогресс скачивания — отдельным блоком сверху вкладки, а не окном
+            // поверх других экранов (`t_9f343b4c`, замечание владельца).
+            DownloadStrip()
+                .padding([.horizontal, .top], 12)
+
             if !model.missingImages.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Нужно скачать")
@@ -1550,7 +1555,7 @@ struct ImagesView: View {
                     .foregroundStyle(.secondary)
             }
             if ImageCatalog.isStoredID(image.id) {
-                Text("на iPhone, ждёт движка")
+                Text("скачан на iPhone, ждёт движка")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
