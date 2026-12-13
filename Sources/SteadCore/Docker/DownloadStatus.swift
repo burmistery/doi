@@ -154,6 +154,24 @@ public enum DownloadStatus {
         return "\(max(0, Int(Double(bytes) / 1024))) КБ"
     }
 
+    /// Сколько примерно ждать: по фактической средней скорости, а пока байтов
+    /// нет — по осторожным 5 МБ/с. Показывается, только когда объём уже известен
+    /// (манифест получен), иначе это была бы выдумка (`t_0a098f2a`).
+    public static func estimate(_ download: ImageDownload, at now: Date = Date()) -> String? {
+        guard let snapshot = download.snapshot, snapshot.totalBytes > 0 else { return nil }
+        guard snapshot.phase == .starting || snapshot.phase == .downloading else { return nil }
+        let remaining = snapshot.totalBytes - snapshot.downloadedBytes
+        guard remaining > 0 else { return nil }
+        let elapsed = max(now.timeIntervalSince(download.started), 1)
+        let speed = snapshot.downloadedBytes > 0
+            ? Double(snapshot.downloadedBytes) / elapsed
+            : 5 * 1024 * 1024
+        guard speed > 0 else { return nil }
+        let seconds = Int((Double(remaining) / speed).rounded())
+        if seconds < 60 { return "≈ \(max(seconds, 5)) с" }
+        return "≈ \(Int((Double(seconds) / 60).rounded(.up))) мин"
+    }
+
     static let manifest = "получаю манифест…"
     static let manifestWait = "нет ответа от registry, ждём"
     static let stallWait = "нет данных, ждём"

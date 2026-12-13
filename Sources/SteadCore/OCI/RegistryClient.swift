@@ -82,9 +82,11 @@ public struct RegistryReference: Equatable, Sendable {
 
 public enum RegistryError: Error, Equatable, CustomStringConvertible {
     case badReference(String)
+    /// Реестр не пустил: закрытый образ или исчерпан лимит анонимов.
     case unauthorized(String)
     case notFound(String)
-    case rateLimited
+    /// Лимит скачиваний: у Docker Hub свой текст с номером предела и «войдите».
+    case rateLimited(registry: String)
     case unexpectedStatus(code: Int, message: String)
     /// В реестре нет варианта под arm64 (или только amd64): отказ словами.
     case unsupportedPlatform(String)
@@ -93,19 +95,47 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
     case notEnoughSpace(needed: Int64, available: Int64)
     case manifestUnreadable(String)
 
+    /// Лечится входом в реестр: лимит анонимов или закрытый образ. Интерфейсу
+    /// это нужно, чтобы показать «Войти в Docker Hub» рядом с отказом.
+    public var needsRegistrySignIn: Bool {
+        switch self {
+        case .rateLimited, .unauthorized: return true
+        default: return false
+        }
+    }
+
+    /// Подпись кнопки входа: у Docker Hub она называет Hub, у прочих — реестр.
+    public var signInTitle: String {
+        switch self {
+        case .rateLimited(let registry) where RegistryCredentials.isDockerHub(registry):
+            return "Войти в Docker Hub"
+        case .rateLimited, .unauthorized:
+            return "Войти в реестр"
+        default:
+            return "Войти в реестр"
+        }
+    }
+
     public var description: String {
         switch self {
         case .badReference(let raw):
             return "непонятное имя образа «\(raw)»: нужно имя и тег, например nginx:alpine"
-        case .unauthorized(let reference):
-            return "реестр не пустил к «\(reference)»: нужны учётные данные "
-                + "(лимит Docker Hub для анонимов или закрытый реестр)"
+        case .unauthorized:
+            // Без разбора «лимит или закрытый образ»: и то и другое лечится
+            // входом в реестр, а гадать по телу ответа — врать человеку.
+            return "Этот образ в закрытом реестре — нужны учётные данные."
         case .notFound(let reference):
             return "образа «\(reference)» нет в реестре"
-        case .rateLimited:
-            return "реестр ограничил скачивания, повторите позже или укажите свой реестр"
+        case .rateLimited(let registry):
+            if RegistryCredentials.isDockerHub(registry) {
+                return "Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов). "
+                    + "Войдите в Docker Hub или попробуйте позже."
+            }
+            return "реестр «\(registry)» ограничил скачивания — войдите в него или попробуйте позже"
         case .unexpectedStatus(let code, let message):
-            return "реестр ответил \(code)\(message.isEmpty ? "" : ": \(message)")"
+            // Тело ответа иногда повторяет запрос, а в запросе бывает токен.
+            let safe = RegistrySecrets.maskBearer(in: message)
+            return "реестр ответил \(code)\(safe.isEmpty ? "" : ": \(safe)")"
         case .unsupportedPlatform(let reference):
             return "образ «\(reference)»: в реестре нет варианта для arm64 — на iPhone его не запустить"
         case .digestMismatch(let expected, let actual):
@@ -145,6 +175,11 @@ public struct RegistryClient: Sendable {
     ]
 
     private let transport: RegistryTransport
+    /// Откуда взять логин и токен: в приложении — Keychain, в тестах — набор в
+    /// памяти. `nil` — работаем анонимно, как `docker pull` без `docker login`.
+    private let credentialSource: (any RegistryCredentialSource)?
+    /// Сколько повторять обрыв связи. Отказ реестра не повторяется никогда.
+    private let retry: RegistryRetryPolicy
     /// Сколько места на диске. `nil` — не проверять (тесты, Linux).
     private let availableBytes: (@Sendable () -> Int64?)?
     private let now: @Sendable () -> Date
@@ -152,11 +187,59 @@ public struct RegistryClient: Sendable {
     public init(
         transport: RegistryTransport,
         availableBytes: (@Sendable () -> Int64?)? = nil,
+        credentials: (any RegistryCredentialSource)? = nil,
+        retry: RegistryRetryPolicy = .standard,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.transport = transport
         self.availableBytes = availableBytes
+        self.credentialSource = credentials
+        self.retry = retry
         self.now = now
+    }
+
+    /// Что предстоит скачать: объём и число слоёв.
+    ///
+    /// Спрашивается **до** первой загрузки: доступ (или его отсутствие) и
+    /// размер выясняются по манифесту, поэтому «нужны учётные данные»
+    /// появляется сразу, а не через восемь минут ожидания (`t_0a098f2a`).
+    public struct Plan: Equatable, Sendable {
+        public var reference: String
+        public var registry: String
+        public var digest: String
+        public var layers: [OCIDescriptor]
+        /// Все байты образа — конфиг плюс слои.
+        public var totalBytes: Int64
+        /// Учётные данные, с которыми реестр согласился работать: `nil` — анонимно.
+        public var login: String?
+
+        public var layerCount: Int { layers.count }
+
+        /// Крупный образ: больше 200 МБ. Такой стоит показать с объёмом и
+        /// оценкой времени до того, как он начнёт тянуться.
+        public var isLarge: Bool { totalBytes >= 200 * 1024 * 1024 }
+
+        /// Сколько примерно ждать на скорости `bytesPerSecond`.
+        public func estimatedSeconds(bytesPerSecond: Double = 5 * 1024 * 1024) -> Int {
+            guard bytesPerSecond > 0 else { return 0 }
+            return Int((Double(totalBytes) / bytesPerSecond).rounded())
+        }
+
+        public func estimatedText(bytesPerSecond: Double = 5 * 1024 * 1024) -> String {
+            let seconds = estimatedSeconds(bytesPerSecond: bytesPerSecond)
+            if seconds < 60 { return "меньше минуты" }
+            let minutes = Int((Double(seconds) / 60).rounded())
+            return "≈ \(minutes) мин"
+        }
+    }
+
+    /// Проверка доступа и объёма без скачивания: то же, что делает `pull`
+    /// первым делом, но наружу — только план.
+    public func plan(reference raw: String) async throws -> Plan {
+        guard let reference = RegistryReference.parse(raw) else {
+            throw RegistryError.badReference(raw)
+        }
+        return try await resolve(reference).plan
     }
 
     /// Скачивает образ и кладёт его в хранилище. Возвращает запись для списка.
@@ -175,31 +258,26 @@ public struct RegistryClient: Sendable {
         try layout.prepare()
         progress?(PullProgress(phase: .starting))
 
-        let token = try await authorize(reference)
-        try Task.checkCancellation()
-
-        var manifest = try await manifest(for: reference, at: reference.manifestReference, token: token)
-        if manifest.isIndex {
-            // В манифест-листе по варианту на платформу: берём linux/arm64 и
-            // говорим словами, если его нет.
-            let selected = try selectArm64(from: manifest.children, reference: reference)
-            manifest = try await self.manifest(for: reference, at: selected.digest, token: token)
-            if manifest.isIndex {
-                // Вложенный индекс — редкость; второй раз спускаемся так же.
-                let deeper = try selectArm64(from: manifest.children, reference: reference)
-                manifest = try await self.manifest(for: reference, at: deeper.digest, token: token)
-            }
-        }
-        guard let configDescriptor = manifest.config else {
-            throw RegistryError.manifestUnreadable("в манифесте нет конфига образа")
-        }
-
-        let configData = try await blobData(configDescriptor, reference: reference, token: token)
-        try verifyPlatform(ofConfig: configData, reference: reference)
+        // Один заход за доступом, манифестом и конфигом: отказ реестра
+        // (429/401) выходит здесь же, до первого байта слоёв.
+        let resolved = try await resolve(reference)
+        let plan = resolved.plan
+        let manifest = resolved.manifest
+        let configData = resolved.configData
+        let authorization = resolved.authorization
+        // Объём известен — показываем его до скачивания, а не «получаю
+        // манифест…» на два гигабайта.
+        progress?(
+            PullProgress(
+                totalBytes: plan.totalBytes,
+                layersKnown: plan.layerCount,
+                phase: .starting
+            )
+        )
 
         // Манифест и конфиг — маленькие, их кладём целиком; слои — потоком.
         let manifestDigest = try layout.storeBlob(manifest.body, expecting: manifest.digest)
-        try layout.storeBlob(configData, expecting: configDescriptor.digest)
+        try layout.storeBlob(configData, expecting: resolved.configDigest)
 
         let layers = manifest.layers
         let totalBytes = Int64(configData.count)
@@ -243,7 +321,7 @@ public struct RegistryClient: Sendable {
             downloaded += try await downloadBlob(
                 layer,
                 reference: reference,
-                token: token,
+                authorization: authorization,
                 into: layout
             ) { [downloaded, done, known, emit] chunkBytes in
                 emit(downloaded + chunkBytes, .downloading, done, known)
@@ -297,23 +375,103 @@ public struct RegistryClient: Sendable {
 
     // MARK: - Авторизация
 
-    /// `GET /v2/` → если 401, разбираем `WWW-Authenticate`. Для Docker Hub это
-    /// Bearer-токен с `auth.docker.io`; Basic (закрытый реестр) в этой версии не
-    /// поддержан — учётные данные отдельной карточкой.
-    private func authorize(_ reference: RegistryReference) async throws -> String? {
+    /// Чем подписан запрос к реестру.
+    private enum Authorization {
+        /// Токена нет: реестр пускает и так (или примет отказ в лицо).
+        case anonymous
+        /// Bearer-токен с сервиса авторизации (`auth.docker.io` и такие же).
+        case token(String)
+        /// Basic: закрытый реестр или реестр, не умеющий Bearer.
+        case basic(login: String, token: String)
+
+        /// Логин, под которым ходим. `nil` — анонимно: так понятно, повысился
+        /// ли предел после входа.
+        var login: String? {
+            if case .basic(let login, _) = self { return login }
+            return nil
+        }
+
+        func apply(to headers: inout [String: String]) {
+            switch self {
+            case .anonymous:
+                return
+            case .token(let token):
+                headers["Authorization"] = "Bearer \(token)"
+            case .basic(let login, let token):
+                let pair = Data("\(login):\(token)".utf8).base64EncodedString()
+                headers["Authorization"] = "Basic \(pair)"
+            }
+        }
+    }
+
+    /// Что выяснили до первого байта слоёв: доступ, манифест, конфиг и объём.
+    private struct Resolved {
+        var plan: Plan
+        var manifest: ManifestDocument
+        var configData: Data
+        var configDigest: String
+        var authorization: Authorization
+    }
+
+    /// `GET /v2/` → разбор `WWW-Authenticate`. С учётными данными просим токен
+    /// уже от своего имени: у Docker Hub это и есть повышение лимита.
+    ///
+    /// Отказ реестра (429 и `toomanyrequests`) выходит **на этом же ответе** и
+    /// не повторяется: повтор — только для обрыва связи (`send`).
+    private func authorize(_ reference: RegistryReference) async throws -> Authorization {
+        let credentials = credentialSource?.credentials(for: reference.registry)
+        var probeHeaders: [String: String] = [:]
+        if let credentials {
+            Authorization.basic(login: credentials.login, token: credentials.token).apply(to: &probeHeaders)
+        }
         let probeURL = URL(string: "https://\(reference.registry)/v2/")!
-        let probe = try await transport.get(RegistryRequest(url: probeURL))
-        if probe.status == 200 { return nil }
-        if probe.status == 429 { throw RegistryError.rateLimited }
-        guard probe.status == 401 else {
+        let probe = try await send(RegistryRequest(url: probeURL, headers: probeHeaders))
+
+        switch probe.status {
+        case 200:
+            // Реестр пускает и без токена. Если человек вошёл — ходим под его
+            // именем: у Docker Hub именно логин поднимает предел загрузок.
+            if let credentials {
+                return .basic(login: credentials.login, token: credentials.token)
+            }
+            return .anonymous
+        case 401, 403:
+            if Self.isRateLimit(probe) { throw RegistryError.rateLimited(registry: reference.registry) }
+        case 429:
+            throw RegistryError.rateLimited(registry: reference.registry)
+        default:
             throw RegistryError.unexpectedStatus(code: probe.status, message: Self.text(of: probe.body))
         }
+
         guard let challenge = RegistryChallenge.parse(probe.header("WWW-Authenticate")) else {
+            // Реестр не сказал, как входить. С учётными данными пробуем Basic:
+            // так пускают простые закрытые реестры.
+            if let credentials {
+                return .basic(login: credentials.login, token: credentials.token)
+            }
             throw RegistryError.unauthorized(reference.display)
         }
-        guard challenge.scheme.lowercased() == "bearer",
-              let realm = challenge.parameters["realm"],
+        guard challenge.scheme.lowercased() == "bearer" else {
+            if let credentials {
+                return .basic(login: credentials.login, token: credentials.token)
+            }
+            throw RegistryError.unauthorized(reference.display)
+        }
+        return .token(try await bearerToken(challenge: challenge, reference: reference, credentials: credentials))
+    }
+
+    /// Токен сервиса авторизации. `credentials` уходят Basic-заголовком:
+    /// Docker Hub по ним выдаёт токен с лимитом вошедшего, а не анонима.
+    private func bearerToken(
+        challenge: RegistryChallenge,
+        reference: RegistryReference,
+        credentials: RegistryCredentials?
+    ) async throws -> String {
+        guard let realm = challenge.parameters["realm"],
               var components = URLComponents(string: realm) else {
+            if let credentials {
+                return try Self.basicHeader(credentials)
+            }
             throw RegistryError.unauthorized(reference.display)
         }
         var items = components.queryItems ?? []
@@ -326,11 +484,20 @@ public struct RegistryClient: Sendable {
         guard let tokenURL = components.url else {
             throw RegistryError.unauthorized(reference.display)
         }
-        let response = try await transport.get(RegistryRequest(url: tokenURL))
+        var headers: [String: String] = [:]
+        if let credentials {
+            headers["Authorization"] = try Self.basicHeader(credentials)
+        }
+        let response = try await send(RegistryRequest(url: tokenURL, headers: headers))
         switch response.status {
-        case 200: break
-        case 401, 403: throw RegistryError.unauthorized(reference.display)
-        case 429: throw RegistryError.rateLimited
+        case 200:
+            break
+        case 401, 403:
+            // Учётные данные не приняли — говорим «нужен вход», а не «нет сети».
+            if Self.isRateLimit(response) { throw RegistryError.rateLimited(registry: reference.registry) }
+            throw RegistryError.unauthorized(reference.display)
+        case 429:
+            throw RegistryError.rateLimited(registry: reference.registry)
         default:
             throw RegistryError.unexpectedStatus(code: response.status, message: Self.text(of: response.body))
         }
@@ -341,6 +508,88 @@ public struct RegistryClient: Sendable {
         }
         return token
     }
+
+    private static func basicHeader(_ credentials: RegistryCredentials) throws -> String {
+        // Токен не попадает ни в журнал, ни в описание ошибки: строка живёт
+        // только в заголовке запроса.
+        "Basic " + Data("\(credentials.login):\(credentials.token)".utf8).base64EncodedString()
+    }
+
+    /// Ответ реестра «не пущу»: лимит или закрытый образ.
+    private static func isRateLimit(_ response: RegistryResponse) -> Bool {
+        if response.status == 429 { return true }
+        let body = String(data: response.body, encoding: .utf8)?.lowercased() ?? ""
+        return body.contains("toomanyrequests") || body.contains("too many requests")
+    }
+
+    /// Запрос с повтором только на обрыв связи. Пауза растёт вдвое, попыток —
+    /// `retry.attempts`, и на этом всё: восемь минут ожидания повторяются не
+    /// должны (`t_0a098f2a`).
+    private func send(_ request: RegistryRequest) async throws -> RegistryResponse {
+        var attempt = 1
+        while true {
+            try Task.checkCancellation()
+            do {
+                return try await transport.get(request)
+            } catch {
+                if Self.isCancellation(error) { throw error }
+                guard Self.isRetryable(error), attempt < max(retry.attempts, 1) else {
+                    if let registry = error as? RegistryError { throw registry }
+                    throw RegistryError.transferInterrupted(Self.description(of: error))
+                }
+                try? await Task.sleep(for: retry.delay(forAttempt: attempt + 1))
+                attempt += 1
+            }
+        }
+    }
+
+    // MARK: - Доступ, манифест и объём
+
+    /// Один заход: доступ → манифест (и вариант arm64) → конфиг → объём.
+    ///
+    /// Всё это **до** скачивания слоёв: отказ и размер видны сразу, а не после
+    /// двух гигабайт.
+    private func resolve(_ reference: RegistryReference) async throws -> Resolved {
+        let authorization = try await authorize(reference)
+        try Task.checkCancellation()
+
+        var manifest = try await manifest(for: reference, at: reference.manifestReference, authorization: authorization)
+        if manifest.isIndex {
+            // В манифест-листе по варианту на платформу: берём linux/arm64 и
+            // говорим словами, если его нет.
+            let selected = try selectArm64(from: manifest.children, reference: reference)
+            manifest = try await self.manifest(for: reference, at: selected.digest, authorization: authorization)
+            if manifest.isIndex {
+                // Вложенный индекс — редкость; второй раз спускаемся так же.
+                let deeper = try selectArm64(from: manifest.children, reference: reference)
+                manifest = try await self.manifest(for: reference, at: deeper.digest, authorization: authorization)
+            }
+        }
+        guard let configDescriptor = manifest.config else {
+            throw RegistryError.manifestUnreadable("в манифесте нет конфига образа")
+        }
+        let configData = try await blobData(configDescriptor, reference: reference, authorization: authorization)
+        try verifyPlatform(ofConfig: configData, reference: reference)
+
+        let totalBytes = Int64(configData.count)
+            + manifest.layers.reduce(Int64(0)) { $0 + $1.size }
+        let plan = Plan(
+            reference: reference.display,
+            registry: reference.registry,
+            digest: manifest.digest,
+            layers: manifest.layers,
+            totalBytes: totalBytes,
+            login: authorization.login
+        )
+        return Resolved(
+            plan: plan,
+            manifest: manifest,
+            configData: configData,
+            configDigest: configDescriptor.digest,
+            authorization: authorization
+        )
+    }
+
 
     // MARK: - Манифест
 
@@ -365,17 +614,19 @@ public struct RegistryClient: Sendable {
     private func manifest(
         for reference: RegistryReference,
         at name: String,
-        token: String?
+        authorization: Authorization
     ) async throws -> ManifestDocument {
         var headers = ["Accept": Self.acceptedManifestTypes]
-        if let token { headers["Authorization"] = "Bearer \(token)" }
+        authorization.apply(to: &headers)
         let url = URL(string: "https://\(reference.registry)/v2/\(reference.repository)/manifests/\(name)")!
-        let response = try await transport.get(RegistryRequest(url: url, headers: headers))
+        let response = try await send(RegistryRequest(url: url, headers: headers))
         switch response.status {
         case 200: break
-        case 401, 403: throw RegistryError.unauthorized(reference.display)
+        case 401, 403:
+            if Self.isRateLimit(response) { throw RegistryError.rateLimited(registry: reference.registry) }
+            throw RegistryError.unauthorized(reference.display)
         case 404: throw RegistryError.notFound(reference.display)
-        case 429: throw RegistryError.rateLimited
+        case 429: throw RegistryError.rateLimited(registry: reference.registry)
         default:
             throw RegistryError.unexpectedStatus(code: response.status, message: Self.text(of: response.body))
         }
@@ -420,17 +671,19 @@ public struct RegistryClient: Sendable {
     private func blobData(
         _ descriptor: OCIDescriptor,
         reference: RegistryReference,
-        token: String?
+        authorization: Authorization
     ) async throws -> Data {
         var headers: [String: String] = [:]
-        if let token { headers["Authorization"] = "Bearer \(token)" }
+        authorization.apply(to: &headers)
         let url = URL(string: "https://\(reference.registry)/v2/\(reference.repository)/blobs/\(descriptor.digest)")!
-        let response = try await transport.get(RegistryRequest(url: url, headers: headers))
+        let response = try await send(RegistryRequest(url: url, headers: headers))
         switch response.status {
         case 200: break
-        case 401, 403: throw RegistryError.unauthorized(reference.display)
+        case 401, 403:
+            if Self.isRateLimit(response) { throw RegistryError.rateLimited(registry: reference.registry) }
+            throw RegistryError.unauthorized(reference.display)
         case 404: throw RegistryError.notFound(reference.display)
-        case 429: throw RegistryError.rateLimited
+        case 429: throw RegistryError.rateLimited(registry: reference.registry)
         default:
             throw RegistryError.unexpectedStatus(code: response.status, message: Self.text(of: response.body))
         }
@@ -473,16 +726,16 @@ public struct RegistryClient: Sendable {
     private func downloadBlob(
         _ descriptor: OCIDescriptor,
         reference: RegistryReference,
-        token: String?,
+        authorization: Authorization,
         into layout: ImageLayout,
         onBytes: @escaping @Sendable (Int64) -> Void
     ) async throws -> Int64 {
-        let attempts = 3
+        let attempts = max(retry.attempts, 1)
         var lastError: Error?
         for attempt in 1...attempts {
             try Task.checkCancellation()
             var headers: [String: String] = [:]
-            if let token { headers["Authorization"] = "Bearer \(token)" }
+            authorization.apply(to: &headers)
             let url = URL(string: "https://\(reference.registry)/v2/\(reference.repository)/blobs/\(descriptor.digest)")!
             let temporary = try layout.makeTemporaryFile()
             let sink: BlobSink
@@ -502,11 +755,12 @@ public struct RegistryClient: Sendable {
                 case 200:
                     break
                 case 401, 403:
+                    if Self.isRateLimit(response) { throw RegistryError.rateLimited(registry: reference.registry) }
                     throw RegistryError.unauthorized(reference.display)
                 case 404:
                     throw RegistryError.notFound(reference.display)
                 case 429:
-                    throw RegistryError.rateLimited
+                    throw RegistryError.rateLimited(registry: reference.registry)
                 default:
                     throw RegistryError.unexpectedStatus(
                         code: response.status,
@@ -525,16 +779,18 @@ public struct RegistryClient: Sendable {
                 sink.close()
                 try? FileManager.default.removeItem(at: temporary)
                 if Self.isCancellation(error) { throw error }
+                // Повтор — только обрыв связи. Отказ реестра (429, 401) уже
+                // случился и повторится тем же ответом: его показываем сразу,
+                // а не через три паузы (`t_0a098f2a`).
                 guard Self.isRetryable(error), attempt < attempts else {
                     if let registry = error as? RegistryError { throw registry }
-                    throw RegistryError.transferInterrupted(String(describing: error))
+                    throw RegistryError.transferInterrupted(Self.description(of: error))
                 }
                 lastError = error
-                // Пауза перед повтором: реестр мог просто притормозить.
-                try? await Task.sleep(for: .seconds(attempt))
+                try? await Task.sleep(for: retry.delay(forAttempt: attempt + 1))
             }
         }
-        throw lastError.map { RegistryError.transferInterrupted(String(describing: $0)) }
+        throw lastError.map { RegistryError.transferInterrupted($0 is RegistryTransferInterrupted ? Self.description(of: $0) : String(describing: $0)) }
             ?? RegistryError.transferInterrupted("слой не скачался")
     }
 
@@ -542,6 +798,11 @@ public struct RegistryClient: Sendable {
     private static func isRetryable(_ error: Error) -> Bool {
         if error is RegistryTransferInterrupted { return true }
         return false
+    }
+
+    private static func description(of error: Error) -> String {
+        if let interrupted = error as? RegistryTransferInterrupted { return interrupted.reason }
+        return String(describing: error)
     }
 
     private static func isCancellation(_ error: Error) -> Bool {

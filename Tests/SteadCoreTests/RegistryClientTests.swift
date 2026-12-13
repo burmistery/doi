@@ -251,7 +251,7 @@ final class RegistryClientTests: XCTestCase {
         } catch let error as RegistryError {
             XCTAssertEqual(
                 error.description,
-                "реестр ограничил скачивания, повторите позже или укажите свой реестр"
+                "реестр «registry.example.test» ограничил скачивания — войдите в него или попробуйте позже"
             )
         }
     }
@@ -331,11 +331,28 @@ final class FakeRegistryTransport: RegistryTransport, @unchecked Sendable {
     var blobs: [String: Data] = [:]
     /// digest → сколько раз оборвать передачу до полного успеха.
     var interrupts: [String: Int] = [:]
+    /// путь → сколько раз оборвать запрос (обрыв связи, не ответ реестра).
+    var getInterrupts: [String: Int] = [:]
     private(set) var requests: [RegistryRequest] = []
     private(set) var downloads: [RegistryRequest] = []
 
+    /// Сколько раз спрашивали путь: по нему видно, был ли повтор. Хвостовой
+    /// слэш не считается — Foundation сохраняет его по-разному.
+    func requestCount(_ path: String) -> Int {
+        func normalize(_ text: String) -> String {
+            var value = text
+            while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
+            return value
+        }
+        return requests.filter { normalize($0.url.path) == normalize(path) }.count
+    }
+
     func get(_ request: RegistryRequest) async throws -> RegistryResponse {
         requests.append(request)
+        if let remaining = getInterrupts[request.url.path], remaining > 0 {
+            getInterrupts[request.url.path] = remaining - 1
+            throw RegistryTransferInterrupted(reason: "тест: связь оборвалась")
+        }
         if let response = route(request.url.path) { return response }
         if let digest = Self.digest(from: request.url.path), let data = blobs[digest] {
             return RegistryResponse(status: 200, headers: [:], body: data)
@@ -357,6 +374,8 @@ final class FakeRegistryTransport: RegistryTransport, @unchecked Sendable {
         onChunk: @escaping @Sendable (Data) -> Void
     ) async throws -> RegistryResponse {
         downloads.append(request)
+        // Отказ по адресу слоя (401/429) — ответ реестра, а не данные.
+        if let response = route(request.url.path), response.status != 200 { return response }
         guard let digest = Self.digest(from: request.url.path), let data = blobs[digest] else {
             return RegistryResponse(status: 404, headers: [:], body: Data())
         }
