@@ -292,7 +292,9 @@ public final class RunLogStore {
         for line in notes {
             append(line, at: date)
         }
-        append(RunRecord.start(note: note).line, at: date)
+        let start = RunRecord.start(note: note)
+        append(start.line, at: date)
+        append(start.detailsLine, at: date)
         save()
         enforceLimits(at: date)
         return run(id: id) ?? entry
@@ -324,9 +326,11 @@ public final class RunLogStore {
 
     /// Закрывает текущий запуск с причиной.
     ///
-    /// Перед закрытием в журнал пишется итог с машинным кодом причины
-    /// (``RunRecord``): «среда упала» без кода не отвечает на вопрос «из-за
-    /// чего», а код переживает переформулировку подписей на экране.
+    /// Перед закрытием в журнал пишется итог в две строки: заголовок словами
+    /// («итог: Docker не запустился») и техническая строка «подробности» с
+    /// машинным кодом и уликой (``RunRecord``). Код нужен, чтобы искать и
+    /// сравнивать запуски, но человеку он мешает на первом плане — экран
+    /// прячет вторую строку под раскрытие «Подробности».
     public func end(_ reason: RunEndReason, at date: Date = Date()) {
         guard let id = openRun else { return }
         let record: RunRecord
@@ -338,6 +342,7 @@ public final class RunLogStore {
             record = RunRecord.stop(reason)
         }
         append(record.line, at: date)
+        append(record.detailsLine, at: date)
         // Запись итога могла упереться в предел и вытеснить старые запуски:
         // закрываем тот, что ещё есть, а не воскрешаем удалённый.
         guard var entry = run(id: id) else { return }

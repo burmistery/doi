@@ -441,7 +441,9 @@ final class AppModel {
         // иначе следующая попытка упадёт так же.
         if case .stale(let reason) = primary {
             store.discard()
-            note(RunRecord.restoreDiscarded(reason: reason.description).line)
+            let record = RunRecord.restoreDiscarded(reason: reason.description)
+            note(record.line)
+            note(record.detailsLine)
             toast = SnapshotPolicy.incompatibleMessage
         }
         return nil
@@ -927,7 +929,9 @@ final class AppModel {
                 // контейнеры — контракт владельца после восстановления.
                 if let started = restoreStartedAt {
                     restoreStartedAt = nil
-                    note(RunRecord.restore(seconds: Int(Date().timeIntervalSince(started))).line)
+                    let record = RunRecord.restore(seconds: Int(Date().timeIntervalSince(started)))
+                    note(record.line)
+                    note(record.detailsLine)
                     Task { await stopContainersAfterRestore() }
                 }
                 return
