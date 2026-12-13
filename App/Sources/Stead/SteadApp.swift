@@ -51,7 +51,7 @@ struct RootView: View {
             NavigationStack {
                 VolumesView()
             }
-            .tabItem { Label("Тома", systemImage: "externaldrive") }
+            .tabItem { Label("Данные", systemImage: "externaldrive") }
             .tag(Tab.volumes)
 
             NavigationStack {

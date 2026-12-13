@@ -1771,9 +1771,9 @@ final class AppModel {
         guard !name.isEmpty else { return }
         do {
             _ = try await host.createVolume(name: name)
-            note("том \(name): создан")
+            note("папка с данными \(name): создана")
         } catch {
-            fail("Не удалось создать том \(name): \(Self.reason(for: error))", error: error)
+            fail("Не удалось создать папку с данными \(name): \(Self.reason(for: error))", error: error)
         }
         await refreshEngineState()
     }
@@ -1844,7 +1844,7 @@ final class AppModel {
     func resetVolume(name: String) async {
         try? await host.removeVolume(name: name)
         _ = try? await host.createVolume(name: name)
-        note("том \(name): данные сброшены")
+        note("папка с данными \(name): данные сброшены")
         await refreshEngineState()
     }
 
@@ -1859,12 +1859,12 @@ final class AppModel {
         }
         let victims = volumes.filter { !used.contains($0.name) }
         guard !victims.isEmpty else {
-            note("неиспользуемых томов нет")
+            note("неиспользуемых папок с данными нет")
             return
         }
         for volume in victims {
             try? await host.removeVolume(name: volume.name)
-            note("убран неиспользуемый том: \(volume.name)")
+            note("убрана неиспользуемая папка с данными: \(volume.name)")
         }
         volumes.removeAll { volume in victims.contains { $0.name == volume.name } }
         await refreshEngineState()
@@ -1874,9 +1874,9 @@ final class AppModel {
     func deleteVolume(_ volume: VolumeSummary) async {
         do {
             try await host.removeVolume(name: volume.name)
-            note("том \(volume.name): удалён")
+            note("папка с данными \(volume.name): удалена")
         } catch {
-            fail("Не удалось удалить том \(volume.name): \(Self.reason(for: error))", error: error)
+            fail("Не удалось удалить папку с данными \(volume.name): \(Self.reason(for: error))", error: error)
         }
         await refreshEngineState()
     }
@@ -1890,13 +1890,13 @@ final class AppModel {
         for name in names {
             do {
                 try await host.removeVolume(name: name)
-                note("том \(name): удалён")
+                note("папка с данными \(name): удалена")
             } catch {
                 if failed == nil { failed = (name, error) }
             }
         }
         if let failed {
-            fail("Не удалось удалить том \(failed.name): \(Self.reason(for: failed.error))", error: failed.error)
+            fail("Не удалось удалить папку с данными \(failed.name): \(Self.reason(for: failed.error))", error: failed.error)
         }
         await refreshEngineState()
     }
@@ -3615,7 +3615,7 @@ final class AppModel {
             record("сбрасывать нечего: контейнера нет", for: service.id)
             return
         }
-        record("сбрасываю данные: удаляю контейнер и его тома", for: service.id)
+        record("сбрасываю данные: удаляю контейнер и его папки с данными", for: service.id)
         try? await host.removeService(containerID: id, dropVolumes: true)
         bindings[service.id] = nil
         saveBindings()

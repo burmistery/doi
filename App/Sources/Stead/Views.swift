@@ -298,7 +298,7 @@ struct ContainersView: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Останутся только контейнеры, у которых есть запись сервиса. Данные в томах не трогаем.")
+            Text("Останутся только контейнеры, у которых есть сохранённые настройки. Данные в папках не трогаем.")
         }
         .sheet(isPresented: $showingAdd) {
             ServiceFormView()
@@ -331,7 +331,7 @@ struct ContainersView: View {
             }
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { card in
-            Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
+            Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в папках останутся в госте.")
         }
         .confirmationDialog(
             batchDeleteTitle,
@@ -347,7 +347,7 @@ struct ContainersView: View {
             }
             Button("Отмена", role: .cancel) { pendingBatchDelete = [] }
         } message: {
-            Text("Будут остановлены и удалены: \(pendingBatchDelete.map(\.name).joined(separator: ", ")). Данные в томах останутся в госте.")
+            Text("Будут остановлены и удалены: \(pendingBatchDelete.map(\.name).joined(separator: ", ")). Данные в папках останутся в госте.")
         }
         .confirmationDialog(
             "Отменить запуск?",
@@ -362,7 +362,7 @@ struct ContainersView: View {
             }
             Button("Продолжить", role: .cancel) { pendingCancelStart = nil }
         } message: { _ in
-            Text("Скачивание и создание остановятся. Уже созданный контейнер и его тома останутся в госте — убрать их можно отдельно.")
+            Text("Скачивание и создание остановятся. Уже созданный контейнер и его папки с данными останутся в госте — убрать их можно отдельно.")
         }
         .confirmationDialog(
             "Сбросить данные?",
@@ -482,7 +482,7 @@ struct ContainersView: View {
                         Text(model.engineLoadingLabel(at: Date()))
                             .font(.footnote.weight(.semibold))
                     }
-                    Text("Можно пользоваться другими разделами: «Образы», «Тома», «Настройки».")
+                    Text("Можно пользоваться другими разделами: «Образы», «Данные», «Настройки».")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1339,7 +1339,7 @@ struct ImagesView: View {
 
     enum ImageFilter: String, CaseIterable {
         case all = "Все"
-        case used = "Нужны сервисам"
+        case used = "Нужны контейнерам"
         case unused = "Не используются"
     }
 
@@ -1810,7 +1810,7 @@ struct VolumesView: View {
 
     enum VolumeFilter: String, CaseIterable {
         case all = "Все"
-        case used = "Нужны сервисам"
+        case used = "Нужны контейнерам"
         case unused = "Не используются"
     }
 
@@ -1856,8 +1856,8 @@ struct VolumesView: View {
 
     private var batchVolumesDeleteTitle: String {
         let count = pendingBatchVolumes.count
-        let plural = RussianPlural.form(count, one: "том", few: "тома", many: "томов")
-        return "Удалить \(count) \(plural)?"
+        let plural = RussianPlural.form(count, one: "папку", few: "папки", many: "папок")
+        return "Удалить \(count) \(plural) с данными?"
     }
 
     var body: some View {
@@ -1867,7 +1867,7 @@ struct VolumesView: View {
                     Image(systemName: "externaldrive")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("Томов нет. Нажми «+» и создай том — данные в нём останутся, даже если контейнер пересоздать.")
+                    Text("Папок с данными нет. Нажми «+» и создай папку — данные в ней останутся, даже если контейнер пересоздать.")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
@@ -1889,8 +1889,8 @@ struct VolumesView: View {
                 .padding(12)
             }
         }
-        .navigationTitle("Тома")
-        .searchable(text: $searchText, prompt: "Имя тома")
+        .navigationTitle("Данные")
+        .searchable(text: $searchText, prompt: "Имя папки")
         .refreshable { await model.refreshEngineState() }
         .task {
             while !Task.isCancelled {
@@ -1907,7 +1907,7 @@ struct VolumesView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Создать том")
+                    .accessibilityLabel("Создать папку с данными")
                 }
             }
             if selecting {
@@ -1967,12 +1967,12 @@ struct VolumesView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
-                    .accessibilityLabel("Настройки томов")
+                    .accessibilityLabel("Настройки папок с данными")
                 }
             }
         }
         .confirmationDialog(
-            "Убрать неиспользуемые тома?",
+            "Убрать неиспользуемые папки с данными?",
             isPresented: $showingUnusedCleanup,
             titleVisibility: .visible
         ) {
@@ -1981,7 +1981,7 @@ struct VolumesView: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Будут удалены тома, которые не указаны ни в одном сервисе. Данные в них пропадут.")
+            Text("Будут удалены папки, которые не используются ни одним контейнером. Данные в них пропадут.")
         }
         .confirmationDialog(
             batchVolumesDeleteTitle,
@@ -1997,19 +1997,19 @@ struct VolumesView: View {
             }
             Button("Отмена", role: .cancel) { pendingBatchVolumes = [] }
         } message: {
-            Text("Данные в томах будут удалены навсегда. Контейнеры, которые их используют, потеряют файлы: \(pendingBatchVolumes.joined(separator: ", ")).")
+            Text("Данные в этих папках будут удалены навсегда. Контейнеры, которые их используют, потеряют файлы: \(pendingBatchVolumes.joined(separator: ", ")).")
         }
         .sheet(isPresented: $showingCreate) {
             NavigationStack {
                 Form {
-                    Section("Имя тома") {
+                    Section("Имя папки") {
                         TextField("data", text: $newName)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .font(.body.monospaced())
                     }
                 }
-                .navigationTitle("Новый том")
+                .navigationTitle("Новая папка с данными")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -2027,7 +2027,7 @@ struct VolumesView: View {
             }
         }
         .confirmationDialog(
-            "Удалить том?",
+            "Удалить папку?",
             isPresented: isPresent(pendingDelete, clearing: { pendingDelete = nil }),
             titleVisibility: .visible,
             presenting: pendingDelete
@@ -2039,7 +2039,7 @@ struct VolumesView: View {
             }
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { volume in
-            Text("Данные в томе \(volume.name) будут удалены навсегда.")
+            Text("Данные в папке \(volume.name) будут удалены навсегда.")
         }
         .confirmationDialog(
             "Сбросить данные?",
@@ -2054,7 +2054,7 @@ struct VolumesView: View {
             }
             Button("Отмена", role: .cancel) { pendingReset = nil }
         } message: { volume in
-            Text("Том \(volume.name) будет удалён и создан пустым. Данные внутри пропадут.")
+            Text("Папка \(volume.name) будет удалена и создана пустой. Данные внутри пропадут.")
         }
     }
 
@@ -2066,12 +2066,12 @@ struct VolumesView: View {
         }
     }
 
-    /// «не используется» или «используется в 2 сервисах» — тома занимают место,
+    /// «не используется» или «используется в 2 контейнерах» — папки занимают место,
     /// и видно, чем именно: так понятно, что попадёт под чистку.
     private func usageLabel(_ volume: VolumeSummary) -> String {
         let count = usage[volume.name] ?? 0
         guard count > 0 else { return "не используется" }
-        return "используется в \(count) сервисах"
+        return "используется в \(count) контейнерах"
     }
 
     private func volumeCard(_ volume: VolumeSummary) -> some View {
@@ -2158,7 +2158,7 @@ struct SettingsView: View {
             Section("Фон") {
                 // Прямо говорим, что среда не переживает сворачивание: обещать
                 // фоновую работу нельзя, iOS приостановит приложение.
-                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай сервисы в самом Stead, а не в Safari.")
+                Text("Контейнеры работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай контейнеры в самом Stead, а не в Safari.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 // Чтение в теле — это подписка экрана на изменение значения.
@@ -2221,7 +2221,7 @@ struct ResourcesView: View {
             }
 
             Section {
-                Text("Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
+                Text("Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные контейнеров сохранятся.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Применить") {
@@ -2236,7 +2236,7 @@ struct ResourcesView: View {
                 model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
             }
         } message: {
-            Text("Docker загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
+            Text("Docker загрузится заново. Запущенные контейнеры будут перезапущены, папки с данными и образы останутся на месте.")
         }
     }
 }

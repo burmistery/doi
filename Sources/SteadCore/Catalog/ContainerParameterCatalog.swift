@@ -117,8 +117,8 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: "volumes",
             group: .basic,
-            title: "Тома",
-            help: "Постоянные данные: имя тома и путь внутри контейнера.",
+            title: "Папки с данными",
+            help: "Постоянные данные: имя папки и путь внутри контейнера.",
             example: "data:/var/lib/data",
             isBasic: true
         )
@@ -207,7 +207,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.readOnlyRootfs.rawValue,
             group: .security,
             title: "Корень только для чтения",
-            help: "Файловая система контейнера не меняется: случайная запись в образ невозможна. Сервисам, которые пишут в свой каталог, нужны тома или tmpfs, иначе они упадут.",
+            help: "Файловая система контейнера не меняется: случайная запись в образ невозможна. Контейнерам, которые пишут в свой каталог, нужны папки с данными или tmpfs, иначе они упадут.",
             risky: true,
             key: .readOnlyRootfs
         ),

@@ -204,6 +204,7 @@ public enum ComposeError: Error, Equatable, CustomStringConvertible {
         case .invalidPort(let value, let service):
             return "некорректная запись порта \(value) в сервисе \(service)"
         case .invalidVolume(let value, let service):
+            // ui-ok: импорт compose — слово из файла, здесь человек ждёт docker-термин
             return "некорректная запись тома \(value) в сервисе \(service)"
         case .interpolation(let message):
             return "ошибка подстановки переменных: \(message)"
