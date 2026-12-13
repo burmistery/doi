@@ -68,7 +68,7 @@ final class SnapshotRestoreTests: XCTestCase {
         )
         XCTAssertEqual(decision, .coldBoot(reason: .qemuChanged))
         XCTAssertFalse(decision.isRestore)
-        XCTAssertEqual(SnapshotPolicy.note(for: decision), "состояние несовместимо, среда загружена заново (изменился движок)")
+        XCTAssertEqual(SnapshotPolicy.note(for: decision), "состояние несовместимо, Docker загружена заново (изменился Docker)")
     }
 
     func testChangedResourcesAlsoGiveColdBoot() {
@@ -96,7 +96,7 @@ final class SnapshotRestoreTests: XCTestCase {
         let row = RunRecord.restoreDiscarded(reason: ColdBootReason.qemuChanged.description)
         XCTAssertEqual(row.code, .restoreDiscarded)
         XCTAssertTrue(row.line.contains("RUN-RESTORE-DISCARDED"))
-        XCTAssertTrue(row.line.contains("состояние несовместимо, среда загружена заново"))
+        XCTAssertTrue(row.line.contains("состояние несовместимо, Docker загружена заново"))
     }
 
     // MARK: - Файлы снимка

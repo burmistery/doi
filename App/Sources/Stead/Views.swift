@@ -487,17 +487,17 @@ struct ContainersView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
-                    Text("Среда не запустилась")
+                    Text("Docker не запустился")
                         .font(.subheadline.weight(.semibold))
                 }
                 Text(model.bootFailure?.headline ?? "загрузка остановилась")
                     .font(.footnote.weight(.medium))
-                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить среду.")
+                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить Docker.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button("Перезапустить среду") {
+                    Button("Перезапустить Docker") {
                         Task { await model.restart() }
                     }
                     .font(.footnote.weight(.semibold))
@@ -983,7 +983,7 @@ struct ServiceCardView: View {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
-        if card.suspended { return "среда на паузе" }
+        if card.suspended { return "Docker на паузе" }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
@@ -1356,7 +1356,7 @@ struct ImagesView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "iphone")
                         .foregroundStyle(.tint)
-                    Text("Скачано на iPhone, в движок попадёт при запуске среды.")
+                    Text("Скачано на iPhone, в Docker попадёт при запуске Docker.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.footnote)
@@ -1370,7 +1370,7 @@ struct ImagesView: View {
                     Image(systemName: "square.stack.3d.up")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("Образов нет. Скачайте образ кнопкой «+» — движок для этого не нужен.")
+                    Text("Образов нет. Скачайте образ кнопкой «+» — Docker для этого не нужен.")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
@@ -1591,7 +1591,7 @@ struct ImagesView: View {
                     .foregroundStyle(.secondary)
             }
             if ImageCatalog.isStoredID(image.id) {
-                Text("скачан на iPhone, ждёт движка")
+                Text("скачан на iPhone, ждёт Docker")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
@@ -2062,14 +2062,14 @@ struct SettingsView: View {
                 Button("Обновить") { address = LocalNetwork.address() }
             }
 
-            Section("Среда") {
+            Section("Docker") {
                 HStack {
-                    Text("Движок")
+                    Text("Docker")
                     Spacer()
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
-                Button("Перезапустить движок") {
+                Button("Перезапустить Docker") {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
@@ -2078,7 +2078,7 @@ struct SettingsView: View {
             Section("Фон") {
                 // Прямо говорим, что среда не переживает сворачивание: обещать
                 // фоновую работу нельзя, iOS приостановит приложение.
-                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе со средой, поэтому открывай сервисы в самом Stead, а не в Safari.")
+                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай сервисы в самом Stead, а не в Safari.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 // Чтение в теле — это подписка экрана на изменение значения.
@@ -2125,7 +2125,7 @@ struct ResourcesView: View {
 
     var body: some View {
         Form {
-            Section("Память среды") {
+            Section("Память Docker") {
                 Slider(value: $memoryMB, in: 1024...3072, step: 256) {
                     Text("Память")
                 } minimumValueLabel: {
@@ -2141,7 +2141,7 @@ struct ResourcesView: View {
             }
 
             Section {
-                Text("Изменение ресурсов пересоздаёт среду: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
+                Text("Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Применить") {
@@ -2150,13 +2150,13 @@ struct ResourcesView: View {
             }
         }
         .navigationTitle("Ресурсы")
-        .alert("Перезапустить среду?", isPresented: $showingWarning) {
+        .alert("Перезапустить Docker?", isPresented: $showingWarning) {
             Button("Отмена", role: .cancel) {}
             Button("Перезапустить", role: .destructive) {
                 model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
             }
         } message: {
-            Text("Среда загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
+            Text("Docker загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
         }
     }
 }

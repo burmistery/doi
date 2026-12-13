@@ -64,9 +64,9 @@ public enum ColdBootReason: String, Equatable, Sendable, CustomStringConvertible
         switch self {
         case .noSnapshot: return "сохранённого состояния ещё нет"
         case .appUpdated: return "приложение обновилось"
-        case .qemuChanged: return "изменился движок"
+        case .qemuChanged: return "изменился Docker"
         case .guestImageChanged: return "изменился гостевой образ"
-        case .resourcesChanged: return "изменились ресурсы среды"
+        case .resourcesChanged: return "изменились ресурсы Docker"
         }
     }
 }
@@ -146,7 +146,7 @@ public struct SnapshotAttempt: Equatable, Sendable, Codable {
 public enum SnapshotPolicy {
     /// Что сказать человеку, когда снимок есть, но он от другой сборки:
     /// молчаливая холодная загрузка выглядит как сброс среды.
-    public static let incompatibleMessage = "состояние несовместимо, среда загружена заново"
+    public static let incompatibleMessage = "состояние несовместимо, Docker загружена заново"
 
     /// Решение с учётом того, что манифест без файла состояния — не снимок:
     /// файл могли не дописать, и восстанавливаться из него нечем.

@@ -129,16 +129,16 @@ final class AppModel {
         note("каталог: \(catalog.services.count) сервис(ов)")
 
         if GuestImage.isPrepared() {
-            note("среда: уже распакована")
+            note("Docker: уже распакован")
         } else {
-            note("среда: распаковка…")
+            note("Docker: распаковка…")
             await prepareGuest()
         }
-        note("среда: \(guestStatus)")
+        note("Docker: \(guestStatus)")
 
         guard device.isSupported else {
             engineState = .failed
-            note("движок: устройство не поддерживается")
+            note("Docker: устройство не поддерживается")
             return
         }
 
@@ -150,14 +150,14 @@ final class AppModel {
         // Движок падал через exit(), поэтому лог прошлого запуска показываем
         // до попытки старта: иначе узнать причину неоткуда.
         if let log = engineLogURL, fileSize(log) > 0 {
-            note("движок: прошлый запуск оставил qemu.log")
+            note("Docker: прошлый запуск оставил qemu.log")
             appendEngineLog()
             // Разбор хвоста прошлого запуска: знакомый фатальный отказ значит,
             // что в тех же условиях новый запуск даст тот же `exit()` — и
             // приложение исчезнет снова, не показав ни строки. Честнее сказать
             // причину сразу после открытия и дать кнопку перезапуска.
             if let failure = EngineLogScan.firstFailure(in: QEMUEngineHost.engineLogTail(lines: 60)) {
-                note("отказ прошлого запуска опознан по журналу движка")
+                note("отказ прошлого запуска опознан по журналу Docker")
                 bootFailed(failure)
                 return
             }
@@ -165,19 +165,19 @@ final class AppModel {
                 if restoreAhead {
                     // Это журнал запуска, который сохранил состояние, а не
                     // улика отказа: новый движок допишет его сам.
-                    note("движок: журнал прошлого запуска не удаляю — следующий старт продолжается с сохранённого места")
+                    note("Docker: журнал прошлого запуска не удаляю — следующий старт продолжается с сохранённого места")
                 } else {
                     // Даём время прочитать лог на экране, затем пробуем снова.
                     try? await Task.sleep(nanoseconds: 8_000_000_000)
                     try? FileManager.default.removeItem(at: log)
-                    note("движок: повторная попытка")
+                    note("Docker: повторная попытка")
                 }
             } else {
                 // Автоматический перезапуск: это не лог упавшего движка, а
                 // журнал застрявшего — файл открыт им на запись, и в нём
                 // единственный след того, почему QMP перестал отвечать.
                 // Удаление стёрло бы ровно то, ради чего он нужен.
-                note("движок: журнал сохраняю — в нём причина отказа QMP")
+                note("Docker: журнал сохраняю — в нём причина отказа QMP")
             }
         }
 
@@ -204,7 +204,7 @@ final class AppModel {
         let stateURL = prepareRestoreSource()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
         beginRun()
-        note("движок: запуск…")
+        note("Docker: запуск…")
         do {
             try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
@@ -214,7 +214,7 @@ final class AppModel {
                 try? await host.pause()
                 parkedInBackground = .paused
                 engineState = .paused
-                note("движок: гость на паузе — приложение в фоне")
+                note("Docker: гость на паузе — приложение в фоне")
                 return
             }
             // Гость загружен, но `dockerd` ещё стартует. «Готова» до ответа
@@ -222,7 +222,7 @@ final class AppModel {
             // «Запустить» было доступно при неготовой среде.
             engineState = .booting
             bootStage = 2
-            note("движок: гость загружен, жду docker")
+            note("Docker: гость загружен, жду docker")
             waitForDocker()
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
@@ -281,8 +281,8 @@ final class AppModel {
             // завершается abort()'ом (крэш 13.12 «ran out of space in
             // drive_config_groups»), а выгрузка библиотеки на iOS не
             // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
-            note("перезапуск: движок уже запускался в этом процессе — нужен новый запуск приложения")
-            toast = "Движок среды завершился. Закройте приложение и откройте заново — только так среда поднимется снова."
+            note("перезапуск: Docker уже запускался в этом процессе — нужен новый запуск приложения")
+            toast = "Docker завершился. Закройте приложение и откройте заново — только так Docker поднимется снова."
             return
         }
         if liveness.alive == true {
@@ -298,7 +298,7 @@ final class AppModel {
                 dockerVersion = nil
                 engineState = .booting
                 bootStage = 2
-                beginRun("перезапуск среды")
+                beginRun("перезапуск Docker")
                 waitForDocker()
                 return
             } catch {
@@ -311,7 +311,7 @@ final class AppModel {
             // Движок не вышел за предел остановки: запустить новый в этом же
             // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
             // честно откажет словами из `EngineStop.refusal`.
-            note("движок: не остановился — \(error)")
+            note("Docker: не остановился — \(error)")
         }
         parkedInBackground = .none
         launchStarted = false
@@ -419,7 +419,7 @@ final class AppModel {
         restoreStartedAt = nil
         restoredFromSnapshot = false
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped("каталог среды недоступен", code: "no-directory"))
+            note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
             return nil
         }
         let diagnosis = makeDiagnosis(store: store)
@@ -495,7 +495,7 @@ final class AppModel {
     /// оставляли владельца с холодным стартом без причины.
     private func captureSnapshotForRestore(backgroundTimeGranted: Bool) async {
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped("каталог среды недоступен", code: "no-directory"))
+            note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
             return
         }
         // Времени не дали — это не «снимали и не вышло», а «не начинали».
@@ -654,14 +654,14 @@ final class AppModel {
     /// «нет ответа N с…» — по ней видно, что приложение не просто «работает».
     func engineLoadingLabel(at now: Date) -> String {
         if engineState == .failed {
-            if let failure = bootFailure { return "среда не запустилась: \(failure.headline)" }
-            return "среда не поднялась"
+            if let failure = bootFailure { return "Docker не запустился: \(failure.headline)" }
+            return "Docker не поднялся"
         }
-        if engineState == .paused { return "среда на паузе" }
+        if engineState == .paused { return "Docker на паузе" }
         // Пока идёт автоматический перезапуск, секунды загрузки ничего не
         // объясняют: человек должен видеть, что происходит и сколько ждать.
         if let restart = engineRestartNote { return restart }
-        guard let ticker = bootTicker else { return "среда загружается" }
+        guard let ticker = bootTicker else { return "Docker загружается" }
         return ticker.bannerText(at: now)
     }
 
@@ -795,7 +795,7 @@ final class AppModel {
         guard policy.mayRestart(used: automaticRestarts) else { return false }
         automaticRestarts += 1
         engineRestartNote = policy.label(attempt: automaticRestarts)
-        note("возврат: QMP не отвечает — перезапускаю движок (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
+        note("возврат: QMP не отвечает — перезапускаю Docker (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
         engineState = .preparing
         loadError = nil
         bootTicker = nil
@@ -1068,7 +1068,7 @@ final class AppModel {
     /// хватает. Возвращает причину отказа или `nil`, если можно запускать.
     private func preflightFailure() -> BootFailure? {
         guard let directory = GuestImage.guestDirectory() else {
-            return BootFailure(kind: .unknown("каталог среды недоступен"))
+            return BootFailure(kind: .unknown("каталог Docker недоступен"))
         }
         // Проверочный крючок: `-steadInjectFailure imageCorrupt` имитирует
         // повреждённый образ, чтобы экран отказа проверялся на устройстве без
@@ -1193,7 +1193,7 @@ final class AppModel {
     }
 
     /// Начинает новый запуск движка: свой номер, свой файл журнала.
-    private func beginRun(_ line: String = "запуск движка") {
+    private func beginRun(_ line: String = "запуск Docker") {
         runLog.begin(note: line)
         let early = pendingRunLines
         pendingRunLines.removeAll()
@@ -1267,10 +1267,10 @@ final class AppModel {
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut:
-                return "Среда не отвечает. Крупный образ качается минутами — при повторе "
+                return "Docker не отвечает. Крупный образ качается минутами — при повторе "
                     + "уже скачанные слои не качаются."
             case NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost:
-                return "Связь со средой пропала. Проверь, что Stead на экране, и попробуй снова."
+                return "Связь с Docker пропала. Проверь, что Stead на экране, и попробуй снова."
             case NSURLErrorNotConnectedToInternet:
                 return "Нет доступа в интернет. Проверь мобильную сеть."
             case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted:
@@ -1282,7 +1282,7 @@ final class AppModel {
         if isMissingImage(error) {
             return "В реестре нет такого образа. Проверь имя и тег."
         }
-        return "Среда не смогла выполнить действие. Попробуй ещё раз или открой «Подробности»."
+        return "Docker не смог выполнить действие. Попробуй ещё раз или открой «Подробности»."
     }
 
     /// Своя отмена приходит и как `CancellationError`, и как `-999` от URLSession.
@@ -1868,11 +1868,11 @@ final class AppModel {
             // Человеку — причина и «Повторить» за `removalSilenceLimit`, а сам
             // запрос продолжает идти: «зомби»-карточки не будет ни в одну
             // сторону. Успех с опозданием снимет ошибку и не вернёт сервис.
-            note("удаление контейнера \(String(id.prefix(12))): среда не отвечает")
+            note("удаление контейнера \(String(id.prefix(12))): Docker не отвечает")
             failDelete(
                 id: id,
                 title: title,
-                reason: "среда не отвечает",
+                reason: "Docker не отвечает",
                 serviceID: serviceID,
                 dropVolumes: dropVolumes
             )
@@ -2641,7 +2641,7 @@ final class AppModel {
         browser.releaseAll()
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
-        note("фон: среда приостановлена, работающих сервисов: \(working)")
+        note("фон: Docker приостановлен, работающих сервисов: \(working)")
         // Фоновое время просим сразу и одно на весь уход в фон: под ним идут и
         // пауза гостя, и запись состояния. Иначе система усыпляет процесс
         // между ними — и в каталоге остаётся недописанный `vmstate.bin.part`.
@@ -2719,7 +2719,7 @@ final class AppModel {
             // Гостя нет — числа ожидания тоже: подъём начнётся заново.
             bootTicker = nil
             enginePhase = nil
-            note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — среда выгружена")
+            note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — Docker выгружен")
         }
     }
 
@@ -2784,16 +2784,16 @@ final class AppModel {
             note("возврат: пауза не снялась после \(retry.attempts) попыток — QMP не отвечает")
             if await restartAutomaticallyIfAllowed() { return }
             engineState = .failed
-            loadError = "Среда не снялась с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
+            loadError = "Docker не снялся с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
             bootTicker = nil
             dockerVersion = nil
-            note("возврат: пауза не снялась — среда не поднялась, нужен перезапуск приложения")
+            note("возврат: пауза не снялась — Docker не поднялся, нужен перезапуск приложения")
             return
         case .restart:
             parkedInBackground = .none
             // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
             // среда осталась бы остановленной без объяснения почему.
-            note("возврат: среда была выгружена в фоне — поднимаю заново")
+            note("возврат: Docker был выгружен в фоне — поднимаю заново")
             await restart()
             return
         case .none, .pause:
@@ -2857,7 +2857,7 @@ final class AppModel {
                 self.storedImages.append(stored)
                 self.reloadStoredImages()
                 self.saveCachedImages()
-                self.note("образ \(reference): скачан на iPhone — в движок попадёт при запуске")
+                self.note("образ \(reference): скачан на iPhone — в Docker попадёт при запуске")
             } catch is CancellationError {
                 self.note("образ \(reference): скачивание отменено")
             } catch {
@@ -3763,7 +3763,7 @@ final class AppModel {
             lines.append(contentsOf: text.split(separator: "\n").suffix(6).map(String.init))
         }
 
-        lines.append("— каталог среды —")
+        lines.append("— каталог Docker —")
         lines.append(contentsOf: GuestImage.describeContents())
         return lines
     }
@@ -3795,7 +3795,7 @@ final class AppModel {
         guard !isPreparingGuest else { return }
         isPreparingGuest = true
         guestStatus = "подготовка…"
-        guestLog.notice("подготовка среды начата")
+        guestLog.notice("подготовка Docker начата")
         let started = Date()
         let status = await Task.detached(priority: .userInitiated) { () -> String in
             do {
@@ -3814,7 +3814,7 @@ final class AppModel {
             }
         }.value
         guestStatus = status
-        guestLog.notice("среда: \(status, privacy: .public)")
+        guestLog.notice("Docker: \(status, privacy: .public)")
         isPreparingGuest = false
     }
 

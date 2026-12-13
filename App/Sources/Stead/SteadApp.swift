@@ -112,7 +112,7 @@ struct RootView: View {
             }
             Button("Закрыть", role: .cancel) { model.dismissDeleteFailure() }
         } message: { failure in
-            Text("\(failure.message). Как только среда ответит, удаление пройдёт с первого раза.")
+            Text("\(failure.message). Как только Docker ответит, удаление пройдёт с первого раза.")
         }
         .alert(
             "Не удалось выполнить действие",
@@ -178,7 +178,7 @@ struct EngineBadge: View {
                 // идёт. Тикает только эта подпись, а не весь экран.
                 TickingText(
                     anchor: ticker.tickAnchor,
-                    spoken: { "Среда: \(ticker.badgeText(at: $0))" }
+                    spoken: { "Docker: \(ticker.badgeText(at: $0))" }
                 ) { ticker.badgeText(at: $0) }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -186,7 +186,7 @@ struct EngineBadge: View {
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("Среда: \(title)")
+                    .accessibilityLabel("Docker: \(title)")
             }
         }
     }

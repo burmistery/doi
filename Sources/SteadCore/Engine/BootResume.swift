@@ -147,7 +147,7 @@ public struct BootResume: Equatable, Sendable {
         /// Что экран говорит человеку, пока идёт перезапуск: правду о том,
         /// что происходит и сколько это займёт.
         public func label(attempt: Int) -> String {
-            "среда не отвечает — перезапускаю (\(attempt) из \(Self.limit)), это займёт ~2 минуты"
+            "Docker не отвечает — перезапускаю (\(attempt) из \(Self.limit)), это займёт ~2 минуты"
         }
     }
 }

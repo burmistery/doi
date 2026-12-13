@@ -98,7 +98,7 @@ struct ServiceFormView: View {
         case .stopped:
             return "Контейнер остановлен — настройки сохранятся и применятся при запуске."
         case .unknown:
-            return "Состояние контейнера неизвестно: среда не отвечает. Настройки сохранятся и применятся при запуске."
+            return "Состояние контейнера неизвестно: Docker не отвечает. Настройки сохранятся и применятся при запуске."
         }
     }
 
@@ -177,7 +177,7 @@ struct ServiceFormView: View {
                 }
 
                 Section {
-                    rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
+                    rows(title: "Переменные окружения", placeholder: "KEY=VALUE", values: $environment)
 
                     Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
 
@@ -204,7 +204,7 @@ struct ServiceFormView: View {
                 } header: {
                     Text("Расширенные")
                 } footer: {
-                    Text("Обычно не нужно. Здесь переменные среды, память и параметры docker run; добавляй только то, что понимаешь.")
+                    Text("Обычно не нужно. Здесь переменные окружения, память и параметры docker run; добавляй только то, что понимаешь.")
                 }
 
                 if editing != nil {
@@ -706,7 +706,7 @@ struct ServiceFormView: View {
         for name in missingVolumes {
             await model.createVolume(name: name)
             if !model.volumes.contains(where: { $0.name == name }) {
-                error = "Не удалось создать том \(name). Проверь движок и попробуй снова."
+                error = "Не удалось создать том \(name). Проверь Docker и попробуй снова."
                 return
             }
         }
