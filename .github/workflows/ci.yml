@@ -9,12 +9,19 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # main — релиз (артефакт + тег), develop — интеграция (артефакт),
+    # feature/* — быстрый прогон ядра без macOS: push в ветку не должен стоить
+    # 20 минут runner'а, полная сборка идёт на PR.
+    branches: [main, develop, 'feature/**']
   pull_request:
+    # PR в develop — гейт: без зелёных проверок merge запрещён ruleset'ом
+    # «gitflow». PR в main — только из release/* или hotfix/*.
+    branches: [main, develop]
   workflow_dispatch:
 
 # Читать репозиторий — всё, что нужно. Артефакты кладутся через
-# upload-artifact, ему отдельных прав не требуется.
+# upload-artifact, ему отдельных прав не требуется. Право на запись —
+# только у job'а tag: он ставит тег версии на релизе.
 permissions:
   contents: read
 
@@ -77,6 +84,10 @@ jobs:
 
   app:
     name: Приложение (iOS, без подписи)
+    # macOS-сборка — самая дорогая часть прогона. На push в feature/* её нет:
+    # там достаточно ядра (быстро, Linux). Полная сборка гарантирована на PR
+    # в develop, на самом develop и на релизе в main.
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/')
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -182,3 +193,41 @@ jobs:
             build/dist/Stead-unsigned.ipa
             build/dist/Stead-unsigned.ipa.sha256
             build/dist/ci-info.txt
+
+  tag:
+    name: Тег версии (main)
+    # Релиз: main собирается, артефакт собран job'ом app — тег ставится только
+    # после зелёной сборки. Версия берётся из project.yml (MARKETING_VERSION):
+    # одна версия — один тег.
+    needs: [app]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Версия из project.yml
+        id: v
+        run: |
+          version=$(grep -Eo 'MARKETING_VERSION:[[:space:]]*"[^"]+"' project.yml | head -1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')
+          test -n "$version" || { echo "::error::в project.yml нет MARKETING_VERSION"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Поставить тег
+        # Тег на текущий коммит main. Если тег уже есть — это повторный прогон,
+        # а не новый релиз: не двигаем и не падаем.
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -e
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "тег $TAG уже существует — релиз не новый, оставляю как есть"
+            exit 0
+          fi
+          git tag -a "$TAG" -m "Релиз $TAG: $(git log -1 --pretty=%s)"
+          git push origin "refs/tags/$TAG"
+          echo "поставлен тег $TAG на $(git rev-parse --short HEAD)"

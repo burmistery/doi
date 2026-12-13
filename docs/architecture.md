@@ -1,18 +1,34 @@
 # Архитектура
 
-Слой за слоем, снизу вверх. Требования — в `openspec/changes/add-ios-container-runtime/`.
+Слой за слоем, снизу вверх. Всё ниже прочитано из дерева репозитория, а не
+пересказано по памяти: путь к файлу под каждым утверждением. Требования — в
+`openspec/changes/add-ios-container-runtime/`.
 
 ```
 ┌──────────────────────────────────────────────┐
-│ SwiftUI: каталог, сервис, ресурсы, терминал   │  Sources/SteadApp
+│ SwiftUI: каталог, сервис, группы, терминал    │  App/Sources/Stead
 ├──────────────────────────────────────────────┤
-│ SteadCore: compose, docker, бюджет, снапшоты    │  Sources/SteadCore
+│ Обёртки приложения: движок, веб-просмотр,     │  App/Sources/Stead/QEMUEngineHost.swift,
+│ хранилища                                     │  EngineHosting.swift, BrowserView.swift
 ├──────────────────────────────────────────────┤
-│ EngineHosting (QEMUEngineHost → QEMU xcframework)
+│ SteadCore: compose, docker, движок, бюджет,   │  Sources/SteadCore (только Foundation)
+│ снапшоты, группы                              │
+├──────────────────────────────────────────────┤
+│ QEMUShim: C-интерфейс к QEMU                  │  App/Sources/QEMUShim
 ├──────────────────────────────────────────────┤
 │ QEMU virt + гостевая Alpine + dockerd         │  guest/build.sh
 └──────────────────────────────────────────────┘
 ```
+
+## Правило слоёв (проверяется одной командой)
+
+`SteadCore` знает **только Foundation**: `grep -rh '^import' Sources/SteadCore | sort -u`
+даёт единственную строку `import Foundation`. Ни SwiftUI, ни UIKit, ни WebKit, ни
+QEMUShim там нет и быть не может — иначе ядро перестаёт собираться и тестироваться
+на Linux (`swift test` в CI-контейнере) и теряет весь смысл.
+
+Обратное направление разрешено и обязательно: приложение зависит от ядра
+(`import SteadCore` — 14 файлов в `App/Sources/Stead`).
 
 ## Ключевые решения
 
@@ -23,10 +39,13 @@ entitlement. QEMU TCI — единственный путь, проходящи�
 
 **Снапшот как основной путь запуска.** 1,5 с против 1 мин 50 с. Снапшот привязан к
 конфигурации машины, поэтому смена памяти или ядер требует холодной загрузки —
-интерфейс предупреждает об этом заранее.
+интерфейс предупреждает об этом заранее (`Sources/SteadCore/Engine/Snapshot.swift`,
+`MemoryBudget.swift`).
 
 **Готовый `dockerd`, без своего рантайма.** Контейнеры, образы, сети и тома — штатные
-docker-сущности. Приложение не изобретает формат образов и не реализует OCI.
+docker-сущности. Приложение не изобретает формат образов и не реализует OCI
+(`Sources/SteadCore/Docker/Client.swift` — тонкий HTTP-клиент к сокету докера
+внутри гостя).
 
 **Доступ только к контейнерам.** Гостевая система скрыта: нет оболочки хоста, нет
 файловых путей, нет выбора дистрибутива. Пользователь видит сервисы и ресурсы.
@@ -42,20 +61,50 @@ docker-сущности. Приложение не изобретает форм
 есть остановку сервиса. Отсюда `WKWebView` внутри приложения
 (`App/Sources/Stead/BrowserView.swift`) и адрес `http://127.0.0.1:<порт>`,
 который не зависит от Wi-Fi и не требует разрешения на локальную сеть. Страницы
-живут в `BrowserSessionStore` (не больше двух: каждая — процесс WebKit рядом с
-гостем на 2 ГБ) и переживают закрытие окна. Уход в фон помечает среду как
-приостановленную и освобождает страницы: показывать «работает» после этого
-нельзя.
+переживают закрытие окна. Уход в фон помечает среду как приостановленную и
+освобождает страницы: показывать «работает» после этого нельзя.
 
 ## Где что лежит
 
-| Файл | Роль |
+| Путь | Роль |
 |---|---|
-| `Sources/SteadCore/Compose/` | модель, загрузчик, подстановка переменных, порты |
-| `Sources/SteadCore/Docker/` | модели API, клиент, демультиплексор логов |
-| `Sources/SteadCore/Engine/` | состояние движка, политика снапшотов, бюджет памяти |
-| `Sources/SteadCore/Catalog/` | каталог сервисов и его проверка |
+| `Sources/SteadCore/Compose/` | модель compose, загрузчик, подстановка переменных, порты |
+| `Sources/SteadCore/Docker/` | модели API, клиент, демультиплексор логов, маскировка (`LogMasking.swift`, `LogScrubber.swift`), архитектура образа (`ImagePlatform.swift`), удаление (`ContainerRemoval.swift`) |
+| `Sources/SteadCore/Engine/` | состояние движка, загрузка и пауза (`BootResume`, `EngineStop`, `ScenePark`), сторож зависаний (`BootWatch`, `BootFailure`), снапшоты, бюджет памяти, лог прогона |
+| `Sources/SteadCore/Catalog/` | каталог сервисов, черновик сервиса и проверка архитектуры образа, подсказки образов, принадлежность контейнера |
+| `Sources/SteadCore/Groups/` | группы сервисов (`ServiceGroup.swift`) |
+| `Sources/SteadCore/YAML/` | минимальный разборщик YAML (`MiniYAML.swift`) — без внешних зависимостей |
 | `Sources/SteadCore/ServiceAddress.swift` | loopback-адрес сервиса и адрес для другого устройства |
-| `Sources/SteadApp/` | экраны, окно веб-просмотра (`BrowserView.swift`) и `EngineHosting` |
+| `App/Sources/Stead/` | экраны (`Views.swift`, `AddServiceView.swift`, `GroupViews.swift`, `LogScreens.swift`), `AppModel.swift`, веб-просмотр (`BrowserView.swift`), движок (`QEMUEngineHost.swift`, `EngineHosting.swift`), хранилища (`CustomServiceStore.swift`, `ServiceGroupStore.swift`) |
+| `App/Sources/QEMUShim/` | C-шов к QEMU: `include/QEMUShim.h`, `shim.c` |
+| `App/Sources/CZlib/` | zlib отдельным модулем (распаковка гостевого образа) |
 | `guest/build.sh` | сборка гостевого образа |
 | `scripts/fetch-frameworks.sh` | сборка QEMU для iOS (macOS) |
+| `Tests/SteadCoreTests/` | 23 файла тестов ядра — поведение, а не «компилируется» |
+| `scripts/` | проверка и устройство: `test.sh`, `ios.sh`, `devcheck.py`, `qa-walk.py` |
+
+## Чего нельзя
+
+1. **Импортировать в `SteadCore` что-либо, кроме Foundation** (SwiftUI, UIKit,
+   WebKit, QEMUShim, CZlib). Проверка — команда из раздела «Правило слоёв».
+2. **Ходить в docker мимо `Docker/Client.swift`** — никаких своих `URLSession` к
+   сокету из экранов и обёрток приложения.
+3. **Держать состояние среды в экранах.** Источник истины — `EngineState`/`AppModel`;
+   вьюха рисует состояние, а не решает, работает ли гость.
+4. **Тянуть внешние зависимости в ядро.** Пакет специально без зависимостей: YAML и
+   разбор compose — свои (`YAML/MiniYAML.swift`), а не SwiftPM-пакеты.
+5. **Писать в файлы пользователя и в `catalog.yaml` из UI напрямую** — только через
+   `CustomServiceStore` и каталог.
+6. **Логировать секреты и значения переменных окружения** — на это есть
+   `LogMasking.swift` и `LogScrubber.swift`; обход этих двух файлов недопустим.
+7. **Класть фреймворки и гостевые образы в git** — их там нет (`.gitignore`),
+   собираются `scripts/fetch-engine.sh` и `guest/build.sh`.
+
+Нарушение слоя — повод для `REQUEST CHANGES` на ревью, а не «долг на потом»:
+правило, нарушенное однажды, перестаёт быть правилом.
+
+## Как этот документ живёт
+
+Ведёт роль `architect`. Меняется вместе с кодом, отдельным маленьким PR в `develop`,
+а не «догоню потом»: документ, который врёт, хуже отсутствующего — на него
+ссылаются все остальные роли (`README.md`, `docs/scenarios.md`).
