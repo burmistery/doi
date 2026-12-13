@@ -406,7 +406,10 @@ struct LogsScreen: View {
 struct StateFactsView: View {
     @Environment(AppModel.self) private var model
     @State private var load = GuestLoad()
-    @State private var cpuPercent: Double?
+    /// `nil` — замера ещё нет: «—», а не 0 % (дефект 14.12: ноль между
+    /// всплесками читался как «среда простаивает»).
+    @State private var cpuLoad: CpuLoad?
+    @State private var memoryUsedMB: Int?
     @State private var thermal = ProcessInfo.processInfo.thermalState
     @State private var showingDetails = false
     @State private var showingResetConfirmation = false
@@ -444,8 +447,10 @@ struct StateFactsView: View {
     private var guestText: String {
         // «Процессор» и «память» вместо «CPU»: словарь ADR 0006 — понятно
         // всем, а техническое имя остаётся в Подробнее (журнал запросов).
-        let cpu = cpuPercent.map { String(format: "процессор %.0f %%", $0) } ?? "процессор —"
-        let memory = "память \(model.budget.guestMemoryMB) МБ"
+        // Процессор — доля всех ядер телефона (0–100 %), память — «занято из
+        // бюджета»: абсолют без базы ничего не говорит.
+        let cpu = LoadText.cpu(cpuLoad)
+        let memory = LoadText.memory(usedMB: memoryUsedMB, totalMB: model.budget.guestMemoryMB)
         return "\(cpu) · \(memory) · нагрев: \(ThermalText.label(thermal))"
     }
 
@@ -491,7 +496,9 @@ struct StateFactsView: View {
             } footer: {
                 // Термин объясняется один раз и коротко (ADR 0006): сокращений
                 // «CPU», «демон», «гость» на первом плане экрана больше нет.
-                Text("Docker запускает контейнеры. Нагрузка — сколько процессора и памяти он занял на телефоне; место — сколько осталось под образы и данные.")
+                // Процент процессора считается от всех ядер телефона, поэтому
+                // больше 100 % не бывает (было 900 % — это сумма по ядрам).
+                Text("Docker запускает контейнеры. Нагрузка — сколько процессора и памяти он занял на телефоне; процессор показан долей всех ядер, память — сколько занято из бюджета. Место — сколько осталось под образы и данные.")
             }
 
             // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
@@ -512,6 +519,9 @@ struct StateFactsView: View {
                 DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
                     LabeledContent("Распаковка Docker", value: model.guestStatus)
                     LabeledContent("Последний ответ Docker", value: lastAnswerText)
+                    // Процент в «Нагрузке» — доля всех ядер; сколько это ядер —
+                    // здесь, чтобы 33 % не приходилось пересчитывать в уме.
+                    LabeledContent("Процессор", value: LoadText.cores(cpuLoad))
                     Button("Собрать заново") { Task { await model.runDiagnostics() } }
                     // Кнопка говорит, что снимает, а что нет — до нажатия, а не
                     // после. Так её и «поймали» 13.12: сброс считался безобидным,
@@ -599,13 +609,17 @@ struct StateFactsView: View {
             Text("Удалится системный образ Docker guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и папки с данными останутся. Лучше делать это при остановленной Docker.")
         }
         .task {
-            // Замеры обновляются, пока экран открыт: CPU и термальное состояние
-            // — то, что меняется поминутно.
-            _ = load.sample()
+            // Замеры обновляются раз в секунду, пока экран открыт: окно замера
+            // фиксированное (секунда), поэтому цифра не прыгает «0 % → 900 %».
+            // Первую секунду данных нет — на экране «—», а не 0 %.
+            _ = load.sample() // базовая точка: сравнивать пока не с чем
+            memoryUsedMB = GuestLoad.residentMemoryMB()
             while !Task.isCancelled {
-                cpuPercent = load.sample()
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { break }
+                cpuLoad = load.sample()
+                memoryUsedMB = GuestLoad.residentMemoryMB()
                 thermal = ProcessInfo.processInfo.thermalState
-                try? await Task.sleep(for: .seconds(2))
             }
         }
         .onAppear {
