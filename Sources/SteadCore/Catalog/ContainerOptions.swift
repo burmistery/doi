@@ -51,6 +51,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     /// `docs/docker-params.md` и строка «задано: …» в карточке.
     public enum Key: String, CaseIterable, Sendable {
         case hostname
+        case network
         case user
         case workdir
         case entrypoint
@@ -79,6 +80,8 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     // MARK: - Корень тела запроса
 
     public var hostname: String?
+    /// Режим сети: пусто — своя сеть `stead`, иначе `host` или `bridge`.
+    public var network: String?
     public var user: String?
     public var workdir: String?
     public var entrypoint: String?
@@ -111,6 +114,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
 
     public init(
         hostname: String? = nil,
+        network: String? = nil,
         user: String? = nil,
         workdir: String? = nil,
         entrypoint: String? = nil,
@@ -136,6 +140,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
         restart: String? = nil
     ) {
         self.hostname = hostname
+        self.network = network
         self.user = user
         self.workdir = workdir
         self.entrypoint = entrypoint
@@ -165,6 +170,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hostname, user, workdir, entrypoint, cmd, health
+        case network
         case capAdd, capDrop, privileged, securityOpt, readOnlyRootfs
         case dns, dnsSearch, dnsOptions, extraHosts, initProcess, stopSignal
         case tmpfs, ulimits, sysctls, cpus, pidsLimit, shmSize, restart
@@ -175,6 +181,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hostname = try container.decodeIfPresent(String.self, forKey: .hostname)
+        network = try container.decodeIfPresent(String.self, forKey: .network)
         user = try container.decodeIfPresent(String.self, forKey: .user)
         workdir = try container.decodeIfPresent(String.self, forKey: .workdir)
         entrypoint = try container.decodeIfPresent(String.self, forKey: .entrypoint)
@@ -203,6 +210,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(Self.text(hostname), forKey: .hostname)
+        try container.encodeIfPresent(Self.text(network)?.lowercased(), forKey: .network)
         try container.encodeIfPresent(Self.text(user), forKey: .user)
         try container.encodeIfPresent(Self.text(workdir), forKey: .workdir)
         try container.encodeIfPresent(Self.text(entrypoint), forKey: .entrypoint)
@@ -248,6 +256,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     public func isSet(_ key: Key) -> Bool {
         switch key {
         case .hostname: return Self.text(hostname) != nil
+        case .network: return Self.text(network) != nil
         case .user: return Self.text(user) != nil
         case .workdir: return Self.text(workdir) != nil
         case .entrypoint: return Self.text(entrypoint) != nil
@@ -281,6 +290,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     public mutating func clear(_ key: Key) {
         switch key {
         case .hostname: hostname = nil
+        case .network: network = nil
         case .user: user = nil
         case .workdir: workdir = nil
         case .entrypoint: entrypoint = nil
@@ -320,6 +330,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
         guard isSet(key) else { return nil }
         switch key {
         case .hostname: return "хост \(Self.text(hostname) ?? "")"
+        case .network: return "сеть \(Self.text(network) ?? "")"
         case .user: return "пользователь \(Self.text(user) ?? "")"
         case .workdir: return "рабочий каталог \(Self.text(workdir) ?? "")"
         case .entrypoint: return "точка входа \(Self.text(entrypoint) ?? "")"
@@ -361,6 +372,15 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
                 ? nil
                 : "нужно имя хоста: латинские буквы, цифры, точка и дефис, до 63 символов"
         }
+        result.network = try Self.check(.network, network) { value in
+            // Общую сеть группы задаёт группа, а не строка параметра: здесь
+            // только режимы, которые docker понимает как `--network`.
+            switch ContainerNetworkPlan.Mode(rawValue: value.lowercased()) {
+            case .host?, .bridge?: return nil
+            default: return "нужно host или bridge; общую сеть включает группа"
+            }
+        }
+        result.network = result.network?.lowercased()
         result.user = try Self.check(.user, user) { value in
             Self.isValidUser(value)
                 ? nil

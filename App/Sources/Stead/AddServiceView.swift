@@ -453,12 +453,15 @@ struct ServiceFormView: View {
         case list
         case health
         case text
+        /// Выбор из готовых значений: сеть, режим.
+        case choice
     }
 
     private func kind(of key: ContainerOptions.Key) -> OptionKind {
         switch key {
         case .privileged, .readOnlyRootfs, .initProcess: return .flag
         case .health: return .health
+        case .network: return .choice
         case .capAdd, .capDrop, .securityOpt, .dns, .dnsSearch, .dnsOptions,
              .extraHosts, .tmpfs, .ulimits, .sysctls: return .list
         default: return .text
@@ -539,6 +542,8 @@ struct ServiceFormView: View {
                 healthRow(key)
             case .text:
                 textRow(key)
+            case .choice:
+                choiceRow(key)
             }
             helpText(key)
         }
@@ -552,6 +557,44 @@ struct ServiceFormView: View {
             .autocorrectionDisabled()
             .font(.callout.monospaced())
             .keyboardType(keyboardType(for: key))
+    }
+
+    /// Выбор из готовых значений: строка, которую надо помнить наизусть, —
+    /// плохая форма. Значение уходит в `HostConfig.NetworkMode` как есть,
+    /// пусто — обычная сеть docker.
+    private func choiceRow(_ key: ContainerOptions.Key) -> some View {
+        let binding = textBinding(key)
+        return VStack(alignment: .leading, spacing: 4) {
+            Picker(ContainerParameterCatalog.title(for: key), selection: binding) {
+                ForEach(Self.choices(for: key), id: \.value) { choice in
+                    Text(choice.title).tag(choice.value)
+                }
+            }
+            .pickerStyle(.segmented)
+            if let warning = Self.warning(for: key, value: binding.wrappedValue) {
+                Text(warning)
+                    .font(.caption2)
+                    .foregroundStyle(Color.orange)
+            }
+        }
+    }
+
+    /// Готовые значения параметра. Пока такие есть только у сети: `host` и
+    /// `bridge` — это то, что docker понимает как `--network`.
+    private static func choices(for key: ContainerOptions.Key) -> [(value: String, title: String)] {
+        guard key == .network else { return [] }
+        return [
+            ("", "Обычная"),
+            ("bridge", "Bridge"),
+            ("host", "Сеть Docker")
+        ]
+    }
+
+    /// Предупреждение рядом с выбором: в сети среды порт на телефон не
+    /// пробрасывается, и обещать открытие в браузере нельзя.
+    private static func warning(for key: ContainerOptions.Key, value: String) -> String? {
+        guard key == .network, value == "host" else { return nil }
+        return "Порты не пробрасываются: контейнер использует сеть Docker, снаружи его не открыть — доступ только внутри Docker."
     }
 
     private func listRow(_ key: ContainerOptions.Key) -> some View {
@@ -672,6 +715,7 @@ struct ServiceFormView: View {
             get: {
                 switch key {
                 case .hostname: return options.hostname ?? ""
+                case .network: return options.network ?? ""
                 case .user: return options.user ?? ""
                 case .workdir: return options.workdir ?? ""
                 case .entrypoint: return options.entrypoint ?? ""
@@ -688,6 +732,7 @@ struct ServiceFormView: View {
                 let value = newValue.isEmpty ? nil : newValue
                 switch key {
                 case .hostname: options.hostname = value
+                case .network: options.network = value
                 case .user: options.user = value
                 case .workdir: options.workdir = value
                 case .entrypoint: options.entrypoint = value

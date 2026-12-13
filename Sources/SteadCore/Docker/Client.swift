@@ -325,6 +325,59 @@ public struct DockerClient: Sendable {
         return created.id
     }
 
+    /// Создаёт пользовательскую сеть, если её ещё нет.
+    ///
+    /// Идемпотентно по замыслу: повторный вызов после готовности движка ничего
+    /// не меняет. Ответ «уже существует» (409) — не ошибка, а норма: сеть
+    /// создаётся один раз на группу и переживает пересоздание контейнеров.
+    public func ensureNetwork(name: String) async throws {
+        let existing = try await transport.send(
+            DockerRequest(method: "GET", path: "/networks/\(name)")
+        )
+        if existing.status == 200 { return }
+        guard existing.status == 404 else {
+            throw DockerClientError.unexpectedStatus(
+                code: existing.status,
+                message: String(data: existing.body, encoding: .utf8) ?? ""
+            )
+        }
+
+        let body = try JSONEncoder().encode(["Name": name, "Driver": "bridge"])
+        let created = try await transport.send(
+            DockerRequest(
+                method: "POST",
+                path: "/networks/create",
+                body: body,
+                headers: ["Content-Type": "application/json"]
+            )
+        )
+        // 409 — «сеть с таким именем уже есть»: её создали параллельно.
+        guard created.status == 201 || created.status == 200 || created.status == 409 else {
+            throw DockerClientError.unexpectedStatus(
+                code: created.status,
+                message: String(data: created.body, encoding: .utf8) ?? ""
+            )
+        }
+    }
+
+    /// Удаляет сеть группы, когда в ней не осталось участников.
+    ///
+    /// Отказ не ошибка: сеть может быть занята пересоздаваемым контейнером, и
+    /// тогда она удалится при следующей уборке. Держать её живой безвредно —
+    /// подключиться к ней больше некому.
+    public func removeNetwork(name: String) async throws {
+        let response = try await transport.send(
+            DockerRequest(method: "DELETE", path: "/networks/\(name)")
+        )
+        // 404 — сети уже нет, 403/409 — в ней ещё есть контейнеры.
+        guard response.status == 200 || response.status == 204 || response.status == 404 else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(data: response.body, encoding: .utf8) ?? ""
+            )
+        }
+    }
+
     public func startContainer(id: String) async throws {
         try await expectNoContent(DockerRequest(method: "POST", path: "/containers/\(id)/start"))
     }

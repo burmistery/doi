@@ -124,9 +124,17 @@ public enum ContainerParameterCatalog {
         )
     ]
 
-    /// Расширенный блок: 24 параметра под раскрытием «Расширенные».
+    /// Расширенный блок: 25 параметров под раскрытием «Расширенные».
     public static let advanced: [ContainerParameter] = [
         // Сеть
+        ContainerParameter(
+            id: ContainerOptions.Key.network.rawValue,
+            group: .network,
+            title: "Сеть",
+            help: "Режим сети для этого контейнера. `host` — сеть самого Docker: контейнер видит его интерфейсы, порты не пробрасываются, доступ только внутри Docker. `bridge` — обычная сеть docker, как по умолчанию. Общую сеть с именами контейнеров включает группа, а не эта строка.",
+            example: "host",
+            key: .network
+        ),
         ContainerParameter(
             id: ContainerOptions.Key.hostname.rawValue,
             group: .network,

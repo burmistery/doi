@@ -506,6 +506,9 @@ struct ContainersView: View {
                                 renamingGroup = group
                             },
                             onColor: { model.setColor($0, forGroup: group.id) },
+                            onToggleNetwork: {
+                                model.setGroupNetwork(group.id, enabled: !group.sharesNetwork)
+                            },
                             onDelete: { deletingGroup = group },
                             card: { cardView($0) }
                         )
@@ -854,6 +857,15 @@ struct ServiceCardView: View {
                     .lineLimit(1)
             }
 
+            if let network = card.network {
+                // Только когда общая сеть группы включена: иначе имён между
+                // контейнерами нет, и подсказка была бы ложью.
+                Text(network.note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityLabel("Сеть: \(network.groupTitle), внутри \(network.internalAddress ?? "нет адреса")")
+            }
 
             Spacer(minLength: 0)
 

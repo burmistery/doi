@@ -341,6 +341,9 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         public var dnsSearch: [String]?
         public var dnsOptions: [String]?
         public var extraHosts: [String]?
+        /// Сеть контейнера (`NetworkMode`): `stead`, `host` или `bridge`.
+        /// `nil` — как раньше: docker выберет сеть сам.
+        public var networkMode: String?
         /// Свой init первым процессом (PID 1).
         public var initProcess: Bool?
         public var stopSignal: String?
@@ -396,6 +399,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             dnsSearch: [String]? = nil,
             dnsOptions: [String]? = nil,
             extraHosts: [String]? = nil,
+            networkMode: String? = nil,
             initProcess: Bool? = nil,
             stopSignal: String? = nil,
             tmpfs: [String: String]? = nil,
@@ -418,6 +422,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             self.dnsSearch = dnsSearch
             self.dnsOptions = dnsOptions
             self.extraHosts = extraHosts
+            self.networkMode = networkMode
             self.initProcess = initProcess
             self.stopSignal = stopSignal
             self.tmpfs = tmpfs
@@ -442,6 +447,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             case dnsSearch = "DnsSearch"
             case dnsOptions = "DnsOptions"
             case extraHosts = "ExtraHosts"
+            case networkMode = "NetworkMode"
             case initProcess = "Init"
             case stopSignal = "StopSignal"
             case tmpfs = "Tmpfs"
@@ -461,6 +467,8 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
     public var hostname: String?
     public var healthcheck: HealthcheckSpec?
     public var hostConfig: HostConfig
+    /// Сеть и имена внутри неё; `nil` — без явной сети.
+    public var networkingConfig: NetworkingConfig?
     public var labels: [String: String]
 
     public init(
@@ -474,6 +482,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         hostname: String? = nil,
         healthcheck: HealthcheckSpec? = nil,
         hostConfig: HostConfig = .init(),
+        networkingConfig: NetworkingConfig? = nil,
         labels: [String: String] = [:]
     ) {
         self.image = image
@@ -486,6 +495,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         self.hostname = hostname
         self.healthcheck = healthcheck
         self.hostConfig = hostConfig
+        self.networkingConfig = networkingConfig
         self.labels = labels
     }
 
@@ -500,7 +510,38 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         case hostname = "Hostname"
         case healthcheck = "Healthcheck"
         case hostConfig = "HostConfig"
+        case networkingConfig = "NetworkingConfig"
         case labels = "Labels"
+    }
+}
+
+/// Куда подключить контейнер: сеть и имена, по которым его видят соседи.
+///
+/// Без этого объект `stead` был бы просто сетью без DNS-записей: docker
+/// регистрирует имя контейнера и алиасы именно из `EndpointsConfig`.
+public struct NetworkingConfig: Codable, Equatable, Sendable {
+    public struct EndpointConfig: Codable, Equatable, Sendable {
+        /// Имена внутри сети: по ним контейнер находят другие контейнеры.
+        public var aliases: [String]
+
+        public init(aliases: [String] = []) {
+            self.aliases = aliases
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case aliases = "Aliases"
+        }
+    }
+
+    /// Сеть → её настройки для этого контейнера.
+    public var endpoints: [String: EndpointConfig]
+
+    public init(endpoints: [String: EndpointConfig] = [:]) {
+        self.endpoints = endpoints
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case endpoints = "EndpointsConfig"
     }
 }
 

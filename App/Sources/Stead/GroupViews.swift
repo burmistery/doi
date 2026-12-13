@@ -35,6 +35,7 @@ struct GroupBlockView<Card: View>: View {
     let onStart: () -> Void
     let onRename: () -> Void
     let onColor: (GroupColor) -> Void
+    let onToggleNetwork: () -> Void
     let onDelete: () -> Void
     @ViewBuilder let card: (AppModel.ServiceCard) -> Card
 
@@ -96,6 +97,17 @@ struct GroupBlockView<Card: View>: View {
                         Label("Цвет", systemImage: "paintpalette")
                     }
                     Divider()
+                    // Общая сеть — переключатель, а не украшение: по умолчанию
+                    // выключена, и включать её человек решает сам.
+                    Button(action: onToggleNetwork) {
+                        Label(
+                            group.sharesNetwork
+                                ? "Общая сеть: включена"
+                                : "Разрешить видеть друг друга",
+                            systemImage: group.sharesNetwork ? "checkmark.circle" : "point.3.connected.trianglepath.dotted"
+                        )
+                    }
+                    Divider()
                     Button(role: .destructive, action: onDelete) {
                         Label("Удалить группу", systemImage: "trash")
                     }
@@ -105,6 +117,15 @@ struct GroupBlockView<Card: View>: View {
                         .padding(.horizontal, 4)
                 }
                 .accessibilityLabel("Меню группы «\(group.name)»")
+            }
+
+            if group.sharesNetwork {
+                // Что даёт переключатель — словами, без флага `--network`:
+                // человек должен видеть, что именно поменялось.
+                Text("общая сеть: контейнеры группы видят друг друга по имени")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 18)
             }
 
             if cards.isEmpty {
