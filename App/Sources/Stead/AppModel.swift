@@ -89,8 +89,6 @@ final class AppModel {
     /// менялось`. Заполняется действиями пользователя (контейнеры, образы, тома,
     /// настройки, команды) — таймера здесь нет намеренно.
     private var snapshotFreshness = SnapshotFreshness()
-    /// Открытые страницы сервисов: живут дольше окна просмотра.
-    let browser = BrowserSessionStore()
     /// Среда приостановлена системой: приложение побывало в фоне, и запрос к
     /// демону ещё не подтвердил, что он жив. Пока это так, карточки не пишут
     /// «работает» — приложение этого не знает.
@@ -3250,37 +3248,29 @@ final class AppModel {
     /// без этого списка обновление возвращало карточку («моргнула и вернулась»).
     private var deletingImageIDs: Set<String> = []
 
-    /// Адрес сервиса в локальной сети, если порт уже опубликован.
+    /// Адрес сервиса: тот, что открыл бы Safari.
     ///
-    /// Это адрес для другого устройства и для системного браузера. Внутри
-    /// приложения используется loopback — см. ``browserTarget(for:)``.
+    /// Он же нужен «Открыть на другом устройстве» и «Поделиться». Второго адреса
+    /// «для окна внутри приложения» больше нет — см. ``browserTarget(for:)``.
     func url(for service: CatalogService) -> URL? {
         guard let port = servicePorts[service.id] else { return nil }
         return URL(string: LocalNetwork.serviceURL(port: port) ?? ServiceAddress.loopback(port: port))
     }
 
-    /// Окно просмотра для карточки: страница открывается по loopback, а для
-    /// «Поделиться» остаётся адрес телефона в локальной сети, если он есть.
+    /// Что открыть по «глобусу» на карточке: единственный адрес — тот, который
+    /// человек набрал бы в Safari (``ServiceCard/url``).
+    ///
+    /// Системный браузер принимает только `http`/`https`: остальное (например,
+    /// `mailto:`) — не наша страница, и открывать её нечем.
     func browserTarget(for card: ServiceCard) -> BrowserTarget? {
-        guard let port = card.hostPort else { return nil }
-        return browserTarget(id: card.id, title: card.title, port: port)
+        guard let url = card.url, ServiceAddress.canOpenInSystemBrowser(url) else { return nil }
+        return BrowserTarget(id: card.id, title: card.title, url: url)
     }
 
     /// То же для экрана сервиса, где карточки под рукой нет.
     func browserTarget(for service: CatalogService) -> BrowserTarget? {
-        guard let port = servicePorts[service.id] else { return nil }
-        return browserTarget(id: service.id, title: service.resolvedDisplayName, port: port)
-    }
-
-    private func browserTarget(id: String, title: String, port: Int) -> BrowserTarget? {
-        guard let loopback = URL(string: ServiceAddress.loopback(port: port)) else { return nil }
-        // Другому устройству нужен Wi-Fi: адрес мобильной сети снаружи не
-        // открывается, и «Поделиться» не должно обещать обратное.
-        let host = LocalNetwork.shareableAddress()
-        let external = ServiceAddress.hasExternalHost(host)
-            ? URL(string: ServiceAddress.external(port: port, host: host))
-            : nil
-        return BrowserTarget(id: id, title: title, url: loopback, externalURL: external)
+        guard let url = url(for: service), ServiceAddress.canOpenInSystemBrowser(url) else { return nil }
+        return BrowserTarget(id: service.id, title: service.resolvedDisplayName, url: url)
     }
 
     // MARK: - Имя в локальной сети
@@ -3407,7 +3397,6 @@ final class AppModel {
         isOnScreen = false
         saveCachedContainers()
         saveCachedImages()
-        browser.releaseAll()
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
         note("фон: Docker приостановлен, работающих сервисов: \(working)")

@@ -386,8 +386,13 @@ struct ContainersView: View {
                 deviceName: model.deviceDisplayName
             )
         }
-        .fullScreenCover(item: $browsing) { target in
-            BrowserView(target: target)
+        // Один путь открытия сервиса — системный Safari внутри приложения.
+        // Своего окна с адресной строкой и кнопками больше нет (`SafariView`):
+        // подменять поведение Safari нечем и не нужно.
+        .fullScreenCover(item: $browsing, onDismiss: { browsing = nil }) { target in
+            SafariView(url: target.url)
+                .ignoresSafeArea()
+                .accessibilityIdentifier("browser")
         }
         .confirmationDialog(
             "Удалить?",
@@ -824,11 +829,6 @@ struct ServiceCardView: View {
     let selectionTick: Bool?
     let onToggleSelect: () -> Void
 
-    /// Адрес, который пользователь попросил открыть в Safari: пока он есть,
-    /// показано предупреждение. `Link` открывал браузер сразу — одно касание в
-    /// меню сворачивало Stead и останавливало сервис без единого слова.
-    @State private var safariOffer: URL?
-
     /// Почему «Запустить» сейчас не запускает: тап по серой кнопке обязан
     /// ответить словом, а не промолчать. Живёт пару секунд — это подсказка, а не
     /// новое состояние карточки; причина приходит из ``StartBlock``.
@@ -972,9 +972,9 @@ struct ServiceCardView: View {
 
                 Spacer(minLength: 0)
 
-                // Открытие идёт внутри приложения: системный браузер встроен
-                // (`SFSafariViewController`), поэтому Stead не уходит в фон и
-                // сервис продолжает работать.
+                // Открытие идёт системным Safari поверх приложения: свернувшийся
+                // Stead остановил бы и сервис. Своего окна на `WKWebView` больше
+                // нет — поведение Safari не повторяется руками.
                 // Иконка только там, где есть что открывать: контейнер работает
                 // и порт опубликован. Раньше она появлялась у работающего
                 // контейнера без порта — нажатие не делало ничего.
@@ -991,11 +991,11 @@ struct ServiceCardView: View {
                     Button {
                         onOpenBrowser()
                     } label: {
-                        Image(systemName: "globe")
+                        Image(systemName: "safari")
                             .font(.footnote)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Открыть сервис в браузере")
+                    .accessibilityLabel("Открыть сервис в Safari")
                 }
             }
         }
@@ -1051,20 +1051,15 @@ struct ServiceCardView: View {
                     Button {
                         onOpenBrowser()
                     } label: {
-                        Label("Открыть в браузере", systemImage: "globe")
-                    }
-                    Button {
-                        safariOffer = url
-                    } label: {
-                        Label(SafariExit.confirm, systemImage: "safari")
-                    }
-                    ShareLink(item: url) {
-                        Label("Поделиться", systemImage: "square.and.arrow.up")
+                        Label("Открыть в Safari", systemImage: "safari")
                     }
                     Button {
                         onOpenElsewhere()
                     } label: {
                         Label("Открыть на другом устройстве", systemImage: "qrcode")
+                    }
+                    ShareLink(item: url) {
+                        Label("Поделиться адресом", systemImage: "square.and.arrow.up")
                     }
                 }
             }
@@ -1073,20 +1068,6 @@ struct ServiceCardView: View {
             } label: {
                 Label("Удалить", systemImage: "trash")
             }
-        }
-        // Тот же диалог, что в окне просмотра: одно поведение, один текст.
-        .confirmationDialog(
-            SafariExit.title,
-            isPresented: isPresent(safariOffer, clearing: { safariOffer = nil }),
-            titleVisibility: .visible
-        ) {
-            Button(SafariExit.confirm) {
-                if let url = safariOffer { UIApplication.shared.open(url) }
-                safariOffer = nil
-            }
-            Button(SafariExit.cancel, role: .cancel) { safariOffer = nil }
-        } message: {
-            Text(SafariExit.message)
         }
     }
 

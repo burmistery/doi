@@ -8,8 +8,8 @@
 ┌──────────────────────────────────────────────┐
 │ SwiftUI: каталог, сервис, группы, терминал    │  App/Sources/Stead
 ├──────────────────────────────────────────────┤
-│ Обёртки приложения: движок, веб-просмотр,     │  App/Sources/Stead/QEMUEngineHost.swift,
-│ хранилища                                     │  EngineHosting.swift, BrowserView.swift
+│ Обёртки приложения: движок, Safari-окно,     │  App/Sources/Stead/QEMUEngineHost.swift,
+│ хранилища                                     │  EngineHosting.swift, SafariView.swift
 ├──────────────────────────────────────────────┤
 │ SteadCore: compose, docker, движок, бюджет,   │  Sources/SteadCore (только Foundation)
 │ снапшоты, группы, реестр образов (OCI)        │  Sources/SteadCore/OCI
@@ -80,20 +80,17 @@ docker-сущности. Приложение не изобретает форм
 `SectionBudget` — сколько остаётся контейнерам, `BudgetCalculator` не даёт запустить
 набор, который не поместится.
 
-**Веб-просмотр внутри приложения, а не внешний Safari.** Движок QEMU поднимается в
-процессе приложения (`dlopen` + `qemu_main_loop` в
+**Страница сервиса открывается системным Safari, а не своим `WKWebView`.** Движок
+QEMU поднимается в процессе приложения (`dlopen` + `qemu_main_loop` в
 `App/Sources/QEMUShim/shim.c`), поэтому фон для него — пауза: iOS
-приостанавливает всё приложение. Внешний Safari означает сворачивание, то
-есть остановку сервиса. Отсюда системный браузер внутри приложения —
-`SFSafariViewController` (`App/Sources/Stead/BrowserView.swift`) и адрес
-`http://127.0.0.1:<порт>`, который не зависит от Wi-Fi и не требует разрешения
-на локальную сеть. Владельцу он знаком по Telegram и Почте: своя адресная
-строка, «Готово», cookies и autofill, тема из системы. Своя обвязка на
-`WKWebView` осталась резервным путём — она открывается только с экрана ошибки,
-когда системный браузер страницу не взял (например, самоподписанный
-сертификат), и держит не больше двух страниц: каждая — отдельный процесс WebKit
-рядом с гостем на 2 ГБ. Уход в фон помечает среду как приостановленную и
-освобождает страницы: показывать «работает» после этого нельзя.
+приостанавливает всё приложение. Уход в системный Safari означает сворачивание, то
+есть остановку сервиса, поэтому страницу показывает `SFSafariViewController`
+(`App/Sources/Stead/SafariView.swift`) — тот же Safari, но поверх приложения.
+Своего окна с адресной строкой нет: поведение Safari (авторизация, cookies,
+autofill, «Поделиться», читалка) нельзя повторить руками без расхождений, и на
+другом устройстве этих обвязок всё равно не будет. Адрес один — `http://<ip
+телефона>:<порт>`, при отсутствии сети loopback `http://127.0.0.1:<порт>`. Уход в
+фон помечает среду как приостановленную: показывать «работает» после этого нельзя.
 
 ## Где что лежит
 
@@ -107,7 +104,7 @@ docker-сущности. Приложение не изобретает форм
 | `Sources/SteadCore/Groups/` | группы сервисов (`ServiceGroup.swift`) |
 | `Sources/SteadCore/YAML/` | минимальный разборщик YAML (`MiniYAML.swift`) — без внешних зависимостей |
 | `Sources/SteadCore/ServiceAddress.swift` | loopback-адрес сервиса и адрес для другого устройства |
-| `App/Sources/Stead/` | экраны (`Views.swift`, `AddServiceView.swift`, `GroupViews.swift`, `LogScreens.swift`), `AppModel.swift`, веб-просмотр (`BrowserView.swift`), движок (`QEMUEngineHost.swift`, `EngineHosting.swift`), хранилища (`CustomServiceStore.swift`, `ServiceGroupStore.swift`), хранилище образов на телефоне (`ImageStore.swift`) и сеть реестра (`URLSessionRegistryTransport.swift`) |
+| `App/Sources/Stead/` | экраны (`Views.swift`, `AddServiceView.swift`, `GroupViews.swift`, `LogScreens.swift`), `AppModel.swift`, системный Safari поверх приложения (`SafariView.swift`), движок (`QEMUEngineHost.swift`, `EngineHosting.swift`), хранилища (`CustomServiceStore.swift`, `ServiceGroupStore.swift`), хранилище образов на телефоне (`ImageStore.swift`) и сеть реестра (`URLSessionRegistryTransport.swift`) |
 | `App/Sources/QEMUShim/` | C-шов к QEMU: `include/QEMUShim.h`, `shim.c` |
 | `App/Sources/CZlib/` | zlib отдельным модулем (распаковка гостевого образа) |
 | `guest/build.sh` | сборка гостевого образа |
