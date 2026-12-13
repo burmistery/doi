@@ -32,8 +32,8 @@ final class SnapshotSaveFailureTests: XCTestCase {
     /// На экране — словарь интерфейса, без внутренних слов.
     func testHumanTextUsesOnlyUserFacingWords() {
         let forbidden = [
-            "снимок", "snapshot", "среда", "среды", "среде", "среду",
-            "движок", "движк", "гост", "виртуал", "qemu", "restore", "boot",
+            "снимок", "snapshot", "Docker", "Docker", "Docker", "Docker",
+            "Docker", "движк", "гост", "виртуал", "qemu", "restore", "boot",
             "abort", "raw", "qcow2", "vmstate", "qmp",
         ]
         for failure in everyFailure {
@@ -99,7 +99,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
         XCTAssertEqual(attempt.code, "timeout")
         XCTAssertEqual(
             attempt.failureReason,
-            "код=timeout; движок не дописал файл состояния за отведённое время"
+            "код=timeout; Docker не дописал файл состояния за отведённое время"
         )
     }
 

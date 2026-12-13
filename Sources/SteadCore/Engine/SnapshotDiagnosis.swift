@@ -112,11 +112,11 @@ public enum SnapshotBlocker: Equatable, Sendable {
     public var technical: String {
         switch self {
         case .engineCannotRestore(let reason):
-            return "движок не поднимает состояние из файла: \(reason)"
+            return "Docker не поднимает состояние из файла: \(reason)"
         case .savevmNeedsQcow2(let disks):
             return "диски в format=raw (\(disks.joined(separator: ", "))): savevm на raw отказывает, нужен qcow2"
         case .engineCannotSave:
-            return "движок не снимает состояние машины"
+            return "Docker не снимает состояние машины"
         case .noStateFile(let last):
             guard let last, !last.isEmpty else {
                 return "файла состояния нет (vmstate.bin отсутствует)"
@@ -137,7 +137,7 @@ public enum SnapshotBlocker: Equatable, Sendable {
         case .saveFailed(let reason):
             return "снятие состояния не удалось: \(reason)"
         case .engineRefused(let reason):
-            return "движок отказал при восстановлении: \(reason)"
+            return "Docker отказал при восстановлении: \(reason)"
         }
     }
 

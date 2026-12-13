@@ -104,7 +104,7 @@ final class LoggingDockerTransport: DockerTransport {
         do {
             let changed = try LogScrubber.scrubFile(at: url)
             if changed > 0 {
-                logger.notice("журнал запросов: скрыто значений среды в строках \(changed)")
+                logger.notice("журнал запросов: скрыто значений окружения в строках \(changed)")
             }
         } catch {
             logger.error("журнал запросов не очищен: \(error, privacy: .public)")

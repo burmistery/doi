@@ -20,7 +20,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         var description: String {
             switch self {
             case .engineMissing:
-                return "движок не вкомпилирован: нужен QEMU.xcframework"
+                return "Docker не вкомпилирован: нужен QEMU.xcframework"
             case .guestImageMissing(let name):
                 return "в бандле нет \(name)"
             case .startFailed(let message):
@@ -28,7 +28,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 // запустился» только путал, когда дело было в образе.
                 return message
             case .notReady(let message):
-                return "среда не готова: \(message)"
+                return "Docker не готов: \(message)"
             }
         }
     }
@@ -331,7 +331,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// «движок ответил 400» не говорит, какой из двадцати параметров не принят.
     private static func friendly(_ error: Error, image: String, options: ContainerOptions?) -> Error {
         if isConnectionLost(error) {
-            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите")
+            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что Docker загрузился, и повторите")
         }
         let text = "\(error)"
         if text.contains("No such image") {
@@ -343,7 +343,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         if let options, !options.isEmpty, isRejection(error) {
             let names = options.assignedKeys.map(\.rawValue).joined(separator: ", ")
             return HostError.startFailed(
-                "движок не принял параметры (\(names)): \(text). Убери или исправь их в настройках контейнера"
+                "Docker не принял параметры (\(names)): \(text). Убери или исправь их в настройках контейнера"
             )
         }
         return error
@@ -492,7 +492,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard let instance else {
-                throw SnapshotSaveError(.engineGone, detail: "движок не запущен в этом процессе")
+                throw SnapshotSaveError(.engineGone, detail: "Docker не запущен в этом процессе")
             }
             if stead_qemu_save_state(instance, url.path) != 0 {
                 // Причину называет движок кодом (`timeout`, `no-space`, …), а не

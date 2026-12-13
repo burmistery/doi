@@ -54,7 +54,7 @@ public struct BootTicker: Equatable, Sendable {
     /// Подпись баннера над списком: «среда загружается · 40 с» / «нет ответа 65 с…».
     public func bannerText(at now: Date) -> String {
         switch kind(at: now) {
-        case .loading: return "среда загружается · \(Elapsed.text(waited(at: now)))"
+        case .loading: return "Docker загружается · \(Elapsed.text(waited(at: now)))"
         case .stalled: return "нет ответа \(Elapsed.text(silent(at: now)))…"
         }
     }

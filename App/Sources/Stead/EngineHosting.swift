@@ -119,7 +119,7 @@ struct StubEngineHost: EngineHosting {
     /// без движка, она не имеет права обещать восстановление.
     var snapshotCapability: SnapshotCapability {
         SnapshotCapability(disks: [], saveMethod: .none, canRestore: false,
-                           restoreUnsupportedReason: "движок не вкомпилирован")
+                           restoreUnsupportedReason: "Docker не вкомпилирован")
     }
     func stop() async throws {}
     func pause() async throws {}

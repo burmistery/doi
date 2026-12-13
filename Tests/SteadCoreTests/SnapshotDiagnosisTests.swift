@@ -229,8 +229,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
 
     func testHumanTextUsesOnlyUserFacingWords() {
         let forbidden = [
-            "снимок", "snapshot", "среда", "среды", "среде", "среду",
-            "движок", "движк", "гост", "виртуал", "qemu", "restore", "boot",
+            "снимок", "snapshot", "Docker", "Docker", "Docker", "Docker",
+            "Docker", "движк", "гост", "виртуал", "qemu", "restore", "boot",
             "abort", "raw", "qcow2", "vmstate",
         ]
         for blocker in everyBlocker {

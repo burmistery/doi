@@ -111,7 +111,7 @@ extension RunRecord {
     public static func restore(seconds: Int) -> RunRecord {
         RunRecord(
             code: .restore,
-            text: "среда восстановлена из снимка",
+            text: "Docker восстановлена из снимка",
             source: SnapshotFiles.stateName,
             detail: "до ответа демона \(seconds) с"
         )
@@ -131,7 +131,7 @@ extension RunRecord {
     public static func failure(_ failure: BootFailure, source: String? = nil) -> RunRecord {
         RunRecord(
             code: code(for: failure.kind),
-            text: "среда упала",
+            text: "Docker упал",
             source: source,
             detail: failure.detail ?? failure.headline
         )
@@ -149,7 +149,7 @@ extension RunRecord {
                 .trimmingCharacters(in: .whitespaces)
             return RunRecord(
                 code: code(forHeadline: headline),
-                text: "среда упала",
+                text: "Docker упал",
                 detail: headline
             )
         }
@@ -204,17 +204,17 @@ extension RunRecord {
 
     /// Отказы в порядке проверки: `процесс среды` — раньше `причина неизвестна`.
     static let headlineCodes: [(String, RunEventCode)] = [
-        ("процесс среды завершился", .bootExit),
-        ("процесс среды остановлен", .bootExit),
-        ("образ среды не найден", .bootImageMissing),
-        ("файл образа среды пуст", .bootImageEmpty),
-        ("образ среды повреждён", .bootImageCorrupt),
+        ("процесс Docker завершился", .bootExit),
+        ("процесс Docker остановлен", .bootExit),
+        ("образ Docker не найден", .bootImageMissing),
+        ("файл образа Docker пуст", .bootImageEmpty),
+        ("образ Docker повреждён", .bootImageCorrupt),
         ("диск данных не читается", .bootDataDisk),
         ("не хватает места", .bootNoSpace),
-        ("движок среды не отвечает", .bootAccelerator),
+        ("Docker не отвечает", .bootAccelerator),
         ("гость не смог смонтировать образ", .bootMount),
         ("загрузка встала", .bootTimeout),
-        ("среда не стала готова", .bootTooLong)
+        ("Docker не стал готов", .bootTooLong)
     ]
 
     /// Откуда строка: журнал QEMU или консоль гостя.

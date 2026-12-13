@@ -171,7 +171,7 @@ public struct BootWatch: Equatable, Sendable {
             }
             return .failed(BootFailure(
                 kind: kind,
-                detail: exit.map { "движок завершился: \($0.description)" }
+                detail: exit.map { "Docker завершился: \($0.description)" }
             ))
         }
         let waited = now.timeIntervalSince(started)
@@ -196,6 +196,6 @@ public struct BootWatch: Equatable, Sendable {
 
     private func exitDetail(_ exit: EngineExit?) -> String? {
         guard let exit else { return nil }
-        return "движок: завершился (\(exit.description))"
+        return "Docker: завершился (\(exit.description))"
     }
 }

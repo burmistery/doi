@@ -30,7 +30,7 @@ final class BootFailureTests: XCTestCase {
             XCTAssertFalse(failure.headline.isEmpty, "заголовок для \(kind)")
             XCTAssertFalse(failure.advice.isEmpty, "совет для \(kind)")
             XCTAssertTrue(
-                failure.message.hasPrefix("Среда не запустилась:"),
+                failure.message.hasPrefix("Docker не запустился:"),
                 "общая формулировка для \(kind): \(failure.message)"
             )
             XCTAssertTrue(failure.message.contains(failure.headline), "заголовок внутри сообщения")
@@ -154,7 +154,7 @@ final class BootFailureTests: XCTestCase {
             header: ext4Header(magic: [0x00, 0x00])
         )
         guard case .imageCorrupt? = GuestImageCheck.failure(for: snapshot)?.kind else {
-            return XCTFail("битая магия — отказ до запуска движка")
+            return XCTFail("битая магия — отказ до запуска Docker")
         }
     }
 

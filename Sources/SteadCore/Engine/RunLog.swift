@@ -45,7 +45,7 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
     public var label: String {
         switch self {
         case .manual: return "остановлен вручную"
-        case .crashed: return "среда упала"
+        case .crashed: return "Docker упал"
         case .replaced: return "заменён новым запуском"
         case .abandoned: return "приложение закрыли"
         case .cleared: return "логи очищены"
@@ -276,7 +276,7 @@ public final class RunLogStore {
 
     /// Начинает новый запуск. Открытый считался заменённым новым.
     @discardableResult
-    public func begin(at date: Date = Date(), note: String = "запуск движка") -> RunLogEntry {
+    public func begin(at date: Date = Date(), note: String = "запуск Docker") -> RunLogEntry {
         if openRun != nil {
             end(.replaced, at: date)
         }

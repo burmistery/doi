@@ -138,7 +138,7 @@ struct LogsScreen: View {
                 }
                 .font(.footnote)
             }
-            .accessibilityLabel("Запуск движка: \(pickerTitle)")
+            .accessibilityLabel("Запуск Docker: \(pickerTitle)")
 
             Spacer()
 
@@ -306,7 +306,7 @@ struct LogsScreen: View {
                 .foregroundStyle(.secondary)
             Text("Логов нет")
                 .font(.headline)
-            Text("Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске движка.")
+            Text("Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске Docker.")
                 .font(.footnote)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -415,8 +415,8 @@ struct StateFactsView: View {
 
     var body: some View {
         List {
-            Section("Среда") {
-                LabeledContent("Движок") {
+            Section("Docker") {
+                LabeledContent("Docker") {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 LabeledContent("Запуск") { runRow }
@@ -436,7 +436,7 @@ struct StateFactsView: View {
             // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
             // человек сразу идёт перезапускать или читать логи.
             Section {
-                Button("Перезапустить движок") {
+                Button("Перезапустить Docker") {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
@@ -449,7 +449,7 @@ struct StateFactsView: View {
 
             Section {
                 DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
-                    LabeledContent("Распаковка среды", value: model.guestStatus)
+                    LabeledContent("Распаковка Docker", value: model.guestStatus)
                     Button("Собрать заново") { Task { await model.runDiagnostics() } }
                     // Кнопка говорит, что снимает, а что нет — до нажатия, а не
                     // после. Так её и «поймали» 13.12: сброс считался безобидным,
@@ -459,7 +459,7 @@ struct StateFactsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Удалить распакованное")
-                            Text("Удалит системный образ среды (guest.img) — распакуется заново. Контейнеры, образы и тома останутся.")
+                            Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и тома останутся.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -534,7 +534,7 @@ struct StateFactsView: View {
             Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Удалится системный образ среды guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и тома останутся. Лучше делать это при остановленной среде.")
+            Text("Удалится системный образ Docker guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и тома останутся. Лучше делать это при остановленной Docker.")
         }
         .task {
             // Замеры обновляются, пока экран открыт: CPU и термальное состояние

@@ -43,15 +43,15 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
     /// Для журнала запусков: что именно случилось.
     public var technical: String {
         switch self {
-        case .timeout: return "движок не дописал файл состояния за отведённое время"
+        case .timeout: return "Docker не дописал файл состояния за отведённое время"
         case .noSpace: return "на диске не хватило места под файл состояния"
-        case .engineRefused: return "движок отказал снимать состояние"
-        case .engineGone: return "движок завершился до съёмки состояния"
+        case .engineRefused: return "Docker отказал снимать состояние"
+        case .engineGone: return "Docker завершился до съёмки состояния"
         case .writeFailed: return "запись файла состояния оборвалась"
         case .needsQcow2: return "сохранение требует qcow2, а диски в format=raw"
         case .backgroundExpired: return "система не дала фонового времени на запись"
         case .cancelled: return "съёмка состояния отменена"
-        case .unknown: return "движок не назвал причину"
+        case .unknown: return "Docker не назвал причину"
         }
     }
 
