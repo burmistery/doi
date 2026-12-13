@@ -857,6 +857,10 @@ final class AppModel {
                 dockerLastOKAt = now
                 engineState = .ready
                 note("docker: \(version)")
+                // Docker поднялся — выполняем то, что человек попросил удалить,
+                // пока среда грузилась: задание ждало ровно этого момента, и
+                // сетевой ошибки он не видел.
+                Task { await drainPendingImageRemovals() }
                 // Восстановление закончилось готовностью демона: это и есть
                 // замер «перезаход до ready», и здесь же останавливаются
                 // контейнеры — контракт владельца после восстановления.
@@ -1227,10 +1231,17 @@ final class AppModel {
         return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
     }
 
-    /// Показывает ошибку словами, а сырой текст кладёт в «Подробности».
+    /// Показывает ошибку словами, сырой текст кладёт в «Подробности».
     private func fail(_ message: String, error: Error) {
         failureMessage = message
         failureDetails = "\(error)"
+    }
+
+    /// Отказ, у которого нет сырой ошибки: причина уже сказана человеку
+    /// (например, образ держит контейнер). «Подробности» тогда не нужны.
+    private func fail(_ message: String) {
+        failureMessage = message
+        failureDetails = nil
     }
 
     private static let clock: DateFormatter = {
@@ -1428,6 +1439,9 @@ final class AppModel {
         }
         // Образы на самом телефоне читаются без движка и дополняют снимок.
         reloadStoredImages()
+        // Задания «удалить при старте» переживают перезапуск: строка такого
+        // образа должна и после него говорить, что удаление ждёт Docker.
+        queuedImageRemovals = Set(removalQueue?.load() ?? [])
     }
 
     /// Перечитывает `Store/oci` и подмешивает скачанное на iPhone к строкам
@@ -1622,48 +1636,88 @@ final class AppModel {
         await refreshEngineState()
     }
 
-    /// Удаляет образ из гостя.
+    /// Удаляет образ — так, чтобы это не зависело от сети и движка.
     ///
-    /// Контейнеры из этого образа остаются жить: docker позволяет снять образ
-    /// силой, а работающий контейнер продолжает работать на уже распакованных
-    /// слоях. Так «удалить образ» не убивает сервис неожиданно.
+    /// Три пути (правила — в `ImageRemovalRules`, их проверяют тесты):
+    /// - образ лежит в iPhone-хранилище — файлы и запись в индексе убираются
+    ///   локально, движок не нужен вовсе;
+    /// - движок поднялся — образ удаляется в нём, локальная копия (если была)
+    ///   уходит сразу;
+    /// - движок не поднялся — задание ставится в очередь «удалить при старте»,
+    ///   и человек видит «Docker не запущен — образ будет удалён после запуска»,
+    ///   а не `The network connection was lost`.
+    ///
+    /// Образ, который держит контейнер, не удаляется: отказ называет контейнеры
+    /// по именам. Удаление под живым контейнером ломало перезапуск сервиса, а
+    /// молча — это ровно то, чего от нас не ждут.
     func deleteImage(_ image: ImageSummary) async {
-        guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else {
+        let plan = ImageRemovalRules.plan(
+            image: image,
+            storedReferences: Set(storedImages.map(\.reference)),
+            containersUsing: containerNames(using: image),
+            engineReady: engineState == .ready
+        )
+        switch plan {
+        case .dropRow:
             images.removeAll { $0.id == image.id }
             saveCachedImages()
-            return
+        case .refused(let reason):
+            note("образ \(image.repoTags.first ?? image.id): не удалён — \(reason)")
+            fail(reason)
+        case .local(let reference):
+            deleteStoredImage(reference: reference)
+        case .engine(let id, let storedReference):
+            if let storedReference { deleteStoredImage(reference: storedReference) }
+            await removeImageFromEngine(image, id: id)
+        case .queued(let reference, let storedReference):
+            if let storedReference { deleteStoredImage(reference: storedReference) }
+            queueImageRemoval(reference)
+            let text = ImageRemovalRules.queuedNote(reference: reference)
+            note(text)
+            flash(text)
         }
+    }
 
-        // Образ, скачанный на iPhone, лежит в хранилище телефона, а не в движке:
-        // удалять его нужно там же, и движок для этого не нужен.
-        if ImageCatalog.isStoredID(image.id) {
-            deleteStoredImage(reference: image.repoTags.first ?? "")
-            return
-        }
-
+    /// Удаляет образ из гостя, когда движок ответил.
+    ///
+    /// Удаление идёт без `force`: если контейнер всё-таки держит образ (список
+    /// контейнеров мог устареть), docker откажет сам, и отказ переводится
+    /// словами (`ImageRemovalRules.reason`).
+    private func removeImageFromEngine(_ image: ImageSummary, id: String) async {
         let imagesBefore = images
         let tags = Set(image.repoTags)
-        deletingImageIDs.insert(image.id)
+        deletingImageIDs.insert(id)
         tags.forEach { deletingImageIDs.insert("tag:\($0)") }
         images.removeAll { $0.id == image.id }
         saveCachedImages()
 
         var failed: Error?
         do {
-            try await host.removeImage(id: image.id)
-            note("образ \(tags.first ?? image.id): удалён")
+            try await host.removeImage(id: id)
+            note("образ \(tags.first ?? id): удалён")
         } catch {
             failed = error
+            if ImageRemovalRules.isAlreadyGone(error) {
+                // «Нет такого образа» — удаление уже случилось (повтор, соседний
+                // запрос). Это успех, а не повод возвращать строку и ругаться.
+                note("образ \(tags.first ?? id): в Docker его уже нет")
+                failed = nil
+            }
         }
 
-        deletingImageIDs.remove(image.id)
+        deletingImageIDs.remove(id)
         tags.forEach { deletingImageIDs.remove("tag:\($0)") }
+
+        // Образ убран из хранилища iPhone заранее — и в очереди его быть не должно.
+        if let stored = tags.first(where: { queuedImageRemovals.contains($0) }) {
+            discardQueuedRemoval(stored)
+        }
 
         if let failed {
             note("образ не удалился — \(failed)")
             images = imagesBefore
             saveCachedImages()
-            fail("Не удалось удалить образ: \(Self.reason(for: failed))", error: failed)
+            fail("Не удалось удалить образ: \(ImageRemovalRules.reason(for: failed))", error: failed)
             return
         }
         // Образа в госте больше нет — и «мы точно знаем, что он есть» тоже нет:
@@ -1675,17 +1729,74 @@ final class AppModel {
 
     /// Удаляет образ из хранилища iPhone вместе с его блобами (общие с другими
     /// образами слои остаются — это считает `ImageLayout`).
+    ///
+    /// Сети и движка здесь нет: индекс пишется атомарно, блобы удаляются после
+    /// него. Скачанный образ пропадает из списка сразу, даже пока среда грузится.
     private func deleteStoredImage(reference: String) {
         guard !reference.isEmpty, let layout = ImageStore.layout() else { return }
         do {
             try layout.removeImage(reference: reference)
             note("образ \(reference): удалён с iPhone")
         } catch {
-            fail("Не удалось удалить образ \(reference): \(error)", error: error)
+            fail("Не удалось удалить образ \(reference): \(ImageRemovalRules.reason(for: error))", error: error)
             return
         }
+        knownImages.remove(reference)
         reloadStoredImages()
         saveCachedImages()
+    }
+
+    /// Очередь «удалить при старте»: лежит в `Store/pending-removals.json`
+    /// отдельно от OCI-раскладки и переживает перезапуск приложения.
+    private var removalQueue: ImageRemovalQueue? {
+        ImageStore.root().map { ImageRemovalQueue(url: $0.appendingPathComponent("pending-removals.json")) }
+    }
+
+    /// Ставит образ в очередь и помечает строку: в списке видно, что удаление
+    /// ждёт Docker, а не пропало.
+    private func queueImageRemoval(_ reference: String) {
+        guard let queue = removalQueue else { return }
+        queuedImageRemovals.insert(reference)
+        queue.add(reference)
+    }
+
+    /// Снимает задание из очереди: оно выполнено или повторять его незачем.
+    private func discardQueuedRemoval(_ reference: String) {
+        queuedImageRemovals.remove(reference)
+        removalQueue?.remove(reference)
+    }
+
+    /// Строка списка ждёт старта Docker, чтобы удалиться.
+    func isQueuedForRemoval(_ image: ImageSummary) -> Bool {
+        if queuedImageRemovals.contains(image.id) { return true }
+        return image.repoTags.contains { queuedImageRemovals.contains($0) }
+    }
+
+    /// Выполняет очередь «удалить при старте». Зовётся, когда движок ответил:
+    /// до этого задания просто ждут, сетевых ошибок человек не видит.
+    private func drainPendingImageRemovals() async {
+        guard let queue = removalQueue else { return }
+        let pending = queue.load()
+        guard !pending.isEmpty else { return }
+        for reference in pending {
+            do {
+                try await host.removeImage(id: reference)
+                discardQueuedRemoval(reference)
+                knownImages.remove(reference)
+                note("образ \(reference): удалён после запуска Docker")
+            } catch {
+                if ImageRemovalRules.isAlreadyGone(error) {
+                    discardQueuedRemoval(reference)
+                    knownImages.remove(reference)
+                    note("образ \(reference): в Docker его уже нет — задание снято")
+                } else {
+                    // Задание остаётся: следующий старт попробует снова.
+                    note("образ \(reference): удаление отложено — \(ImageRemovalRules.reason(for: error))")
+                }
+            }
+        }
+        reloadStoredImages()
+        await refreshEngineState()
     }
 
     /// Контейнеры, которые живут из этого образа (по тегу или по id).
@@ -2456,6 +2567,11 @@ final class AppModel {
     /// Образы, которые удаляются прямо сейчас: демон отвечает секундами, и
     /// без этого списка обновление возвращало карточку («моргнула и вернулась»).
     private var deletingImageIDs: Set<String> = []
+
+    /// Образы, удаление которых ждёт старта Docker: `Store/pending-removals.json`.
+    /// Строка такого образа остаётся в списке с честной подписью — иначе
+    /// «удалить» при выключенной среде выглядело бы как потерянный образ.
+    private(set) var queuedImageRemovals: Set<String> = []
 
     /// Адрес сервиса в локальной сети, если порт уже опубликован.
     ///

@@ -468,10 +468,13 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return try await client.imagePlatform(reference: reference)
     }
 
-    /// Удаляет образ из гостя.
+    /// Удаляет образ из гостя. Без `force`: образ, который держит контейнер, не
+    /// снимаем — docker отвечает 409, и приложение говорит словами, кто его
+    /// держит (`ImageRemovalRules`). Иначе образ исчезал бы под живым сервисом,
+    /// и перезапустить его без скачивания было бы нельзя.
     func removeImage(id: String) async throws {
         let client = try await connectedClient()
-        try await client.removeImage(id: id)
+        try await client.removeImage(id: id, force: false)
     }
 
     /// Логи контейнера: то, что сервис печатает в stdout/stderr.

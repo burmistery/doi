@@ -1519,10 +1519,15 @@ struct ImagesView: View {
             titleVisibility: .visible,
             presenting: pendingDelete
         ) { image in
-            Button(deleteConfirmTitle(for: image), role: .destructive) {
-                let target = image
-                pendingDelete = nil
-                Task { await model.deleteImage(target) }
+            // Занятый образ не удаляется вовсе: кнопки «всё равно» больше нет.
+            // Удаление под живым контейнером ломало перезапуск сервиса, и
+            // «молча» — ровно то, чего не ждут.
+            if model.containerNames(using: image).isEmpty {
+                Button("Удалить", role: .destructive) {
+                    let target = image
+                    pendingDelete = nil
+                    Task { await model.deleteImage(target) }
+                }
             }
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { image in
@@ -1539,20 +1544,24 @@ struct ImagesView: View {
         return "Образ используют \(used) \(RussianPlural.form(used, one: "контейнер", few: "контейнера", many: "контейнеров"))"
     }
 
-    private func deleteConfirmTitle(for image: ImageSummary) -> String {
-        model.containerNames(using: image).isEmpty ? "Удалить" : "Всё равно удалить"
-    }
-
     private func deleteMessage(for image: ImageSummary) -> String {
         let names = model.containerNames(using: image)
         let reference = image.repoTags.first.map(shortReference) ?? image.id
+        guard names.isEmpty else {
+            // Причина словами и по именам: какой контейнер держит образ, видно
+            // без похода в другую вкладку.
+            return ImageRemovalRules.refusal(containers: names)
+        }
+        if model.isQueuedForRemoval(image) {
+            return "Docker не запущен — образ удалится после запуска среды."
+        }
         if ImageCatalog.isStoredID(image.id) {
             return "\(reference) будет удалён с iPhone. Понадобится — скачается заново."
         }
-        guard !names.isEmpty else {
-            return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
+        if model.engineState != .ready {
+            return "\(reference) будет удалён после запуска Docker: среда сейчас не запущена."
         }
-        return "\(names.joined(separator: ", ")). Они продолжат работать, но перезапустить их без образа не получится — образ скачается заново."
+        return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
     }
 
     private func toggleSelection(_ image: ImageSummary) {
@@ -1594,6 +1603,12 @@ struct ImagesView: View {
                 Text("скачан на iPhone, ждёт движка")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+            } else if model.isQueuedForRemoval(image) {
+                // Удаление ждёт запуска Docker: строка не исчезает молча, а
+                // говорит, что задание принято.
+                Text("удалится после запуска Docker")
+                    .font(.caption2)
+                    .foregroundStyle(.tint)
             } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())
