@@ -222,6 +222,18 @@ final class AppModel {
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
             // классификацией: у неё есть «что случилось» и «что делать».
+            if let stateURL {
+                // Восстановление не поднялось: файл состояния непригоден.
+                // Оставлять его нельзя — следующий старт упал бы так же, и
+                // приложение застряло бы на «Среда не запустилась».
+                let reason = "\(error)"
+                SnapshotStore(directory: stateURL.deletingLastPathComponent()).discard()
+                snapshotDiagnosis = SnapshotDiagnosis(
+                    restoreBlockers: [.engineRefused(reason)],
+                    saveBlockers: snapshotDiagnosis?.saveBlockers ?? []
+                )
+                note(SnapshotJournal.restoreRefused(.engineRefused(reason)))
+            }
             bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
         }
     }
