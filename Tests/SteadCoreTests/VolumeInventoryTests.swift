@@ -8,13 +8,13 @@ import XCTest
 /// Карточка `t_68dbd0bf`: в «Данных» появился том `d1fe33…`, которого человек не
 /// создавал, и по списку нельзя было понять, откуда он взялся.
 final class VolumeInventoryTests: XCTestCase {
-    private let hash = String(repeating: "d1fe33", count: 10) + "abcd"
+    private let anonymousName = String(repeating: "d1fe33", count: 10) + "abcd"
 
     // MARK: - Анонимные имена
 
     func testDockerHashIsAnonymous() {
-        XCTAssertEqual(hash.count, 64)
-        XCTAssertTrue(VolumeNaming.isAnonymous(hash))
+        XCTAssertEqual(anonymousName.count, 64)
+        XCTAssertTrue(VolumeNaming.isAnonymous(anonymousName))
         XCTAssertTrue(VolumeNaming.isAnonymous("d1fe33aabbcc"))
     }
 
@@ -59,13 +59,13 @@ final class VolumeInventoryTests: XCTestCase {
     func testAnonymousVolumeNeverInMainList() {
         let inventory = VolumeInventory.build(
             volumes: [
-                VolumeSummary(name: hash),
+                VolumeSummary(name: anonymousName),
                 VolumeSummary(name: "data", labels: [VolumeLabels.origin: VolumeLabels.originUser]),
             ],
             containers: []
         )
         XCTAssertEqual(inventory.named.map(\.volume.name), ["data"])
-        XCTAssertEqual(inventory.unnamed.map(\.volume.name), [hash])
+        XCTAssertEqual(inventory.unnamed.map(\.volume.name), [anonymousName])
         XCTAssertEqual(inventory.unnamed.first?.title, "Папка без имени")
         XCTAssertEqual(inventory.unnamed.first?.originText, "создана Docker без имени")
     }
