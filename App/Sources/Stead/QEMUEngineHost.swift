@@ -434,9 +434,21 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return try await retrying { try await client.listVolumes() }
     }
 
-    func createVolume(name: String) async throws -> VolumeSummary {
+    func createVolume(name: String, labels: [String: String]) async throws -> VolumeSummary {
         let client = try await connectedClient()
-        return try await retrying { try await client.createVolume(name: name) }
+        return try await retrying { try await client.createVolume(name: name, labels: labels) }
+    }
+
+    /// Размеры папок с данными: `docker system df`.
+    func volumeUsage() async throws -> [String: Int64] {
+        let client = try await connectedClient()
+        return try await retrying { try await client.volumeUsage() }
+    }
+
+    /// Пути `VOLUME` из образа: `docker image inspect`.
+    func imageVolumes(reference: String) async throws -> [String] {
+        let client = try await connectedClient()
+        return try await retrying { try await client.imageVolumes(reference: reference) }
     }
 
     func removeVolume(name: String) async throws {

@@ -349,18 +349,56 @@ public struct DockerClient: Sendable {
         return try decode(VolumeListResponse.self, from: response).volumes
     }
 
-    /// Создаёт том.
-    public func createVolume(name: String) async throws -> VolumeSummary {
-        let body = try JSONEncoder().encode(["Name": name])
+    /// Создаёт том. Метки — происхождение папки (`t_68dbd0bf`): без них потом
+    /// не отличить «создал человек» от «создал образ».
+    public func createVolume(name: String, labels: [String: String] = [:]) async throws -> VolumeSummary {
+        var body: [String: Any] = ["Name": name]
+        if !labels.isEmpty { body["Labels"] = labels }
+        let data = try JSONSerialization.data(withJSONObject: body)
         let response = try await transport.send(
             DockerRequest(
                 method: "POST",
                 path: "/volumes/create",
-                body: body,
+                body: data,
                 headers: ["Content-Type": "application/json"]
             )
         )
         return try decode(VolumeSummary.self, from: response)
+    }
+
+    /// Размеры папок с данными: `GET /system/df` (то же, что `docker system df`).
+    ///
+    /// Обычный `/volumes` размеров не отдаёт, а показывать «0 Б» вместо
+    /// настоящего размера — врать. Отдельный запрос дороже, поэтому его
+    /// спрашивают только на экране «Данные», а не в каждом обновлении списка.
+    public func volumeUsage() async throws -> [String: Int64] {
+        let response = try await transport.send(DockerRequest(method: "GET", path: "/system/df"))
+        let volumes = try decode(VolumeListResponse.self, from: response).volumes
+        return volumes.reduce(into: [String: Int64]()) { result, volume in
+            if let size = volume.sizeBytes { result[volume.name] = size }
+        }
+    }
+
+    /// Пути, которые образ объявляет как `VOLUME` (`docker image inspect`).
+    ///
+    /// Docker создаёт на них анонимные тома с именем-хешем, если контейнер
+    /// запущен без явного монтирования. Список нужен, чтобы завести вместо них
+    /// папки с понятными именами.
+    public func imageVolumes(reference: String) async throws -> [String] {
+        let response = try await transport.send(
+            DockerRequest(method: "GET", path: "/images/\(reference)/json")
+        )
+        switch response.status {
+        case 200:
+            return ImageInspect.volumes(from: response.body)
+        case 404:
+            return []
+        default:
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(decoding: response.body, as: UTF8.self)
+            )
+        }
     }
 
     /// Удаляет том. `force` позволяет снять его, даже если он ещё числится

@@ -15,6 +15,27 @@ public enum ContainerStatus: String, Codable, Sendable {
     public var isRunning: Bool { self == .running || self == .restarting }
 }
 
+/// Куда контейнер смонтировал папку с данными: `GET /containers/json` отдаёт
+/// это полем `Mounts`. По нему видно, чей это том (`t_68dbd0bf`).
+public struct ContainerMount: Codable, Equatable, Sendable {
+    /// `volume`, `bind` или `tmpfs`.
+    public var type: String?
+    public var name: String?
+    public var destination: String?
+
+    public init(type: String? = nil, name: String? = nil, destination: String? = nil) {
+        self.type = type
+        self.name = name
+        self.destination = destination
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type = "Type"
+        case name = "Name"
+        case destination = "Destination"
+    }
+}
+
 public struct ContainerSummary: Codable, Equatable, Sendable {
     public var id: String
     public var names: [String]
@@ -25,6 +46,8 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
     /// Порты на стороне хоста, которые занял контейнер: по ним выбирается
     /// свободный порт для нового сервиса.
     public var publicPorts: [Int]
+    /// Смонтированные папки с данными и каталоги.
+    public var mounts: [ContainerMount]
 
     public init(
         id: String,
@@ -33,7 +56,8 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         state: ContainerStatus,
         status: String? = nil,
         labels: [String: String] = [:],
-        publicPorts: [Int] = []
+        publicPorts: [Int] = [],
+        mounts: [ContainerMount] = []
     ) {
         self.id = id
         self.names = names
@@ -42,6 +66,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         self.status = status
         self.labels = labels
         self.publicPorts = publicPorts
+        self.mounts = mounts
     }
 
     public var displayName: String {
@@ -56,6 +81,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         case status = "Status"
         case labels = "Labels"
         case ports = "Ports"
+        case mounts = "Mounts"
     }
 
     /// `Ports` приходит массивом объектов вида
@@ -70,6 +96,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
         let entries = try container.decodeIfPresent([PortEntry].self, forKey: .ports) ?? []
         publicPorts = entries.compactMap { $0.publicPort }
+        mounts = try container.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
     }
 
     /// Кодируем те же поля, что и читаем: кэш списка контейнеров на диске.
@@ -83,6 +110,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         try container.encode(labels, forKey: .labels)
         let entries = publicPorts.map { PortEntry(publicPort: $0) }
         try container.encode(entries, forKey: .ports)
+        try container.encode(mounts, forKey: .mounts)
     }
 
     private struct PortEntry: Codable {

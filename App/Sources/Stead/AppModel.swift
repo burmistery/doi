@@ -1587,6 +1587,27 @@ final class AppModel {
     private(set) var storedImages: [StoredImage] = []
     /// Тома гостя.
     private(set) var volumes: [VolumeSummary] = []
+    /// Размеры папок с данными (`docker system df`). Спрашиваются только на
+    /// экране «Данные»: в каждом обновлении списка это лишний дорогой запрос.
+    private(set) var volumeSizes: [String: Int64] = [:]
+
+    /// Строки раздела «Данные»: имя, происхождение, хозяин и размер. Разбор
+    /// живёт в ядре (`VolumeInventory`), экран только показывает готовые строки.
+    var volumeInventory: VolumeInventory {
+        VolumeInventory.build(
+            volumes: volumes,
+            containers: containers,
+            sizes: volumeSizes,
+            services: allServices.map { VolumeServiceOwner(id: $0.id, title: $0.resolvedName) }
+        )
+    }
+
+    /// Папки, которые человек может выбрать в форме контейнера: безымянные
+    /// тома Docker с именем-хешем сюда не попадают — выбирать их бессмысленно,
+    /// и имя-хеш в меню только путает (`t_68dbd0bf`).
+    var selectableVolumes: [VolumeSummary] {
+        volumeInventory.named.map(\.volume)
+    }
 
     /// Одна карточка на главном экране: сервис и его контейнер вместе.
     ///
@@ -1813,7 +1834,12 @@ final class AppModel {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         do {
-            _ = try await host.createVolume(name: name)
+            // Метка «создана вами»: по ней список объясняет происхождение и не
+            // путает папку человека с той, что завёл образ (`t_68dbd0bf`).
+            _ = try await host.createVolume(
+                name: name,
+                labels: [VolumeLabels.origin: VolumeLabels.originUser]
+            )
             note("папка с данными \(name): создана")
             markGuestChanged(.volumes)
         } catch {
@@ -1896,7 +1922,11 @@ final class AppModel {
         await refreshEngineState()
     }
 
-    /// Убирает тома, которые не указаны ни в одном сервисе.
+    /// Убирает тома, которые не указаны ни в одном сервисе и не нужны ни одному
+    /// контейнеру: остатки от удалённых контейнеров и безымянные папки Docker.
+    ///
+    /// Папки, созданные автоматически для живого сервиса, не трогаем даже без
+    /// контейнера: сервис запустят снова, и данные должны быть на месте.
     func removeUnusedVolumes() async {
         var used = Set<String>()
         for service in allServices {
@@ -1905,17 +1935,24 @@ final class AppModel {
                 if !name.isEmpty { used.insert(name) }
             }
         }
-        let victims = volumes.filter { !used.contains($0.name) }
+        for container in containers {
+            for mount in container.mounts {
+                if let name = mount.name, !name.isEmpty { used.insert(name) }
+            }
+        }
+        let victims = volumeInventory.unnamed
+            .filter { $0.owners.isEmpty && !used.contains($0.volume.name) }
         guard !victims.isEmpty else {
             note("неиспользуемых папок с данными нет")
             return
         }
-        for volume in victims {
-            try? await host.removeVolume(name: volume.name)
-            note("убрана неиспользуемая папка с данными: \(volume.name)")
+        for row in victims {
+            try? await host.removeVolume(name: row.volume.name)
+            note("убрана неиспользуемая папка с данными: \(row.title)")
             markGuestChanged(.volumes)
         }
-        volumes.removeAll { volume in victims.contains { $0.name == volume.name } }
+        let removed = Set(victims.map(\.volume.name))
+        volumes.removeAll { removed.contains($0.name) }
         await refreshEngineState()
     }
 
@@ -2310,6 +2347,15 @@ final class AppModel {
         stoppingServiceIDs.contains(serviceID)
     }
 
+    /// Размеры папок с данными. Отдельно от общего обновления: `system/df`
+    /// дороже списка и нужен только на экране «Данные».
+    func refreshVolumeSizes() async {
+        guard engineState == .ready else { return }
+        if let sizes = try? await host.volumeUsage() {
+            volumeSizes = sizes
+        }
+    }
+
     /// Перечитывает контейнеры и образы. Вызывается после каждого действия и по
     /// кнопке «обновить»: под эмуляцией состояние меняется медленно и асинхронно.
     func refreshEngineState() async {
@@ -2482,6 +2528,80 @@ final class AppModel {
         flash("Запуск отменён")
     }
 
+    /// Папки для путей, объявленных в образе как `VOLUME`, если человек их не
+    /// закрыл своей папкой.
+    ///
+    /// Имя читаемое — `<контейнер>-<куда>-<id4>`. При повторном запуске того же
+    /// сервиса находится прежняя папка по меткам: данные переживают пересоздание
+    /// контейнера, а мусор из одинаковых папок не копится. Ошибка создания не
+    /// превращается в отказ запуска: контейнер важнее, а зaведённый Docker'ом
+    /// безымянный том потом покажется в «остатках» с кнопкой удаления.
+    private func automaticVolumeBindings(
+        for service: CatalogService,
+        containerName: String,
+        explicit: [String]
+    ) async -> [String] {
+        let declared = (try? await host.imageVolumes(reference: service.imageReference)) ?? []
+        guard !declared.isEmpty else { return [] }
+        let covered = Set(explicit.compactMap { VolumePlan.destination(of: $0) })
+        var bindings: [String] = []
+        for path in declared {
+            let destination = path.hasPrefix("/") ? path : "/\(path)"
+            guard !covered.contains(destination) else { continue }
+            if let existing = VolumePlan.existingVolume(
+                for: service.id,
+                destination: destination,
+                in: volumes
+            ) {
+                bindings.append("\(existing.name):\(destination)")
+                continue
+            }
+            do {
+                let name = automaticVolumeName(
+                    container: containerName,
+                    destination: destination,
+                    taken: volumes.map(\.name) + bindings
+                )
+                let created = try await host.createVolume(
+                    name: name,
+                    labels: VolumePlan.labels(
+                        serviceID: service.id,
+                        container: containerName,
+                        destination: destination
+                    )
+                )
+                volumes.append(created)
+                bindings.append("\(name):\(destination)")
+                note("папка с данными \(name): создана автоматически для \(containerName)")
+            } catch {
+                note("папка с данными для \(destination): не удалось создать — \(Self.reason(for: error))")
+            }
+        }
+        return bindings
+    }
+
+    /// Читаемое имя свободной папки: `<контейнер>-<куда>-<id4>`. Хвост из
+    /// четырёх знаков нужен только чтобы папки разных контейнеров не совпали.
+    private func automaticVolumeName(container: String, destination: String, taken: [String]) -> String {
+        let used = Set(taken)
+        for _ in 0..<8 {
+            let name = VolumeNaming.automaticName(
+                container: container,
+                destination: destination,
+                id4: Self.shortID()
+            )
+            if !used.contains(name) { return name }
+        }
+        return VolumeNaming.automaticName(container: container, destination: destination, id4: Self.shortID())
+    }
+
+    /// Четыре hex-символа: хвост имени папки. Полный id человеку ничего не
+    /// говорит, а папки разных контейнеров так не сталкиваются.
+    private static func shortID() -> String {
+        let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return String(hex.prefix(4))
+    }
+
     /// Запускает сервис: контейнер в госте и проброс порта в loopback.
     ///
     /// Два шага обязательны оба: docker публикует порт внутри гостя (`-p`),
@@ -2591,6 +2711,17 @@ final class AppModel {
             record("создаю контейнер \(name) из \(reference)", for: service.id)
             note("сервис \(service.title): создаю контейнер \(reference)")
 
+            // Образ мог объявить `VOLUME` (у memos это /var/opt/memos): тогда
+            // Docker завёл бы на нём анонимный том с именем-хешем, которого
+            // человек не создавал. Заводим папки сами — с читаемыми именами и
+            // метками, — и контейнер монтирует уже их (`t_68dbd0bf`).
+            servicePhases[service.id] = "готовлю папки с данными…"
+            let automaticVolumes = await automaticVolumeBindings(
+                for: service,
+                containerName: name,
+                explicit: service.volumes
+            )
+
             // Сначала просто создаём: образ может уже лежать в госте, и тогда в
             // сеть не идём вовсе. Если демон ответил «нет образа» — скачиваем и
             // повторяем. Кэш образов для этого решения не используется: он
@@ -2604,7 +2735,7 @@ final class AppModel {
                     image: reference,
                     name: name,
                     ports: ports,
-                    volumes: service.volumes,
+                    volumes: service.volumes + automaticVolumes,
                     environment: service.environment,
                     memoryMB: service.memoryLimitMB,
                     serviceID: service.id,
@@ -3936,6 +4067,24 @@ final class AppModel {
         }
     }
 
+    /// Сносит папки, которые приложение завело для сервиса само. Зовётся только
+    /// при явном «сбросить данные»: иначе следующий запуск подхватил бы старые
+    /// файлы из папки, которую `docker rm -v` не снял.
+    private func removeAutomaticVolumes(of serviceID: String) async {
+        let victims = volumes.filter { volume in
+            let labels = volume.labels ?? [:]
+            return labels[VolumeLabels.origin] == VolumeLabels.originAutomatic
+                && labels[VolumeLabels.service] == serviceID
+        }
+        for volume in victims {
+            try? await host.removeVolume(name: volume.name)
+            note("папка с данными \(volume.name): удалена вместе с контейнером")
+            markGuestChanged(.volumes)
+        }
+        let removed = Set(victims.map(\.name))
+        volumes.removeAll { removed.contains($0.name) }
+    }
+
     /// Сбрасывает данные контейнера: удаляет его вместе с томами. Сам сервис
     /// остаётся в списке — следующий запуск создаст контейнер с чистого листа.
     func resetData(for service: CatalogService) async {
@@ -3945,6 +4094,10 @@ final class AppModel {
         }
         record("сбрасываю данные: удаляю контейнер и его папки с данными", for: service.id)
         try? await host.removeService(containerID: id, dropVolumes: true)
+        // `docker rm -v` снимает только безымянные тома, а папки, заведённые для
+        // `VOLUME` образа, названы. Без этого «сбросить данные» оставило бы их, и
+        // следующий запуск подхватил бы старые файлы.
+        await removeAutomaticVolumes(of: service.id)
         bindings[service.id] = nil
         saveBindings()
         running.removeAll { $0.id == service.id }

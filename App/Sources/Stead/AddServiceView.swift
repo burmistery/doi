@@ -305,9 +305,9 @@ struct ServiceFormView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
-                    if !model.volumes.isEmpty {
+                    if !model.selectableVolumes.isEmpty {
                         Menu {
-                            ForEach(model.volumes) { volume in
+                            ForEach(model.selectableVolumes) { volume in
                                 Button(volume.name) {
                                     let path = values.wrappedValue[index]
                                         .split(separator: ":", maxSplits: 1)

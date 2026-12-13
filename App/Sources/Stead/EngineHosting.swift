@@ -85,8 +85,19 @@ protocol EngineHosting: Sendable {
 
     /// Тома гостя: именованное хранилище, переживающее контейнеры.
     func volumes() async throws -> [VolumeSummary]
-    func createVolume(name: String) async throws -> VolumeSummary
+    /// Создаёт папку с данными. `labels` — происхождение (`VolumeLabels`):
+    /// иначе потом не отличить «создал человек» от «создал образ».
+    func createVolume(name: String, labels: [String: String]) async throws -> VolumeSummary
     func removeVolume(name: String) async throws
+
+    /// Размеры папок с данными: `GET /system/df`. Отдельный запрос, потому что
+    /// обычный список размеров не отдаёт.
+    func volumeUsage() async throws -> [String: Int64]
+
+    /// Пути, которые образ объявляет как `VOLUME` (`docker image inspect`).
+    /// На них Docker заводит анонимные тома с именем-хешем, если ничего не
+    /// смонтировано, — значит, их нужно закрыть читаемыми папками заранее.
+    func imageVolumes(reference: String) async throws -> [String]
 
     /// Выполняет команду в контейнере.
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
@@ -114,6 +125,13 @@ protocol EngineHosting: Sendable {
     ///
     /// `nil` — движок ещё не запускали, судить не о чем.
     func engineLiveness() async -> EngineLiveness
+}
+
+extension EngineHosting {
+    /// Папка без меток — для мест, где происхождение не важно.
+    func createVolume(name: String) async throws -> VolumeSummary {
+        try await createVolume(name: name, labels: [:])
+    }
 }
 
 /// Что известно о процессе движка на момент пробы.
@@ -172,8 +190,14 @@ struct StubEngineHost: EngineHosting {
     func images() async throws -> [ImageSummary] { [] }
     func removeImage(id: String) async throws {}
     func volumes() async throws -> [VolumeSummary] { [] }
-    func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
+    func createVolume(name: String, labels: [String: String]) async throws -> VolumeSummary {
+        VolumeSummary(name: name, labels: labels)
+    }
     func removeVolume(name: String) async throws {}
+    /// Спрашивать не у кого: среды нет, размеров нет.
+    func volumeUsage() async throws -> [String: Int64] { [:] }
+    /// Образа в заглушке нет — объявленных путей тоже.
+    func imageVolumes(reference: String) async throws -> [String] { [] }
     func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {}
     /// Заглушка ничего не импортирует: среды нет, а обещать загрузку нельзя.
     func importImage(archive: URL, reference: String) async throws {}

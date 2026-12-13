@@ -1839,36 +1839,34 @@ struct VolumesView: View {
     /// Сетка подстраивается под ширину — та же, что у контейнеров и образов.
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)]
 
-    /// Сколько сервисов ссылается на каждый том. Считаем один раз на отрисовку:
-    /// тома и сервисы меняются только при обновлении состояния.
-    private var usage: [String: Int] {
-        var counts: [String: Int] = [:]
-        for service in model.allServices {
-            for raw in service.volumes {
-                let name = raw.split(separator: ":", maxSplits: 1).first.map(String.init) ?? raw
-                guard !name.isEmpty else { continue }
-                counts[name, default: 0] += 1
-            }
-        }
-        return counts
-    }
+    /// Строки и происхождение собирает ядро (`VolumeInventory`): экран не
+    /// угадывает, чья это папка, и не показывает человеку имя-хеш.
+    private var inventory: VolumeInventory { model.volumeInventory }
 
-    private var usedNames: Set<String> { Set(usage.keys) }
-
-    private var visibleVolumes: [VolumeSummary] {
+    /// Основной список: у каждой папки есть хозяин (человек, контейнер или
+    /// сервис). Остатки и безымянные живут отдельной группой ниже.
+    private var namedRows: [VolumeRow] {
         let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        var items = model.volumes
+        var items = inventory.named
         if !needle.isEmpty {
-            items = items.filter { $0.name.lowercased().contains(needle) }
+            items = items.filter { $0.volume.name.lowercased().contains(needle) }
         }
         switch filter {
         case .all: break
-        case .used: items = items.filter { usedNames.contains($0.name) }
-        case .unused: items = items.filter { !usedNames.contains($0.name) }
+        case .used: items = items.filter { !$0.owners.isEmpty }
+        case .unused: items = items.filter { $0.owners.isEmpty }
         }
-        // Тома идут по имени: единственный ключ, по которому их ищут, — имя,
-        // и отдельное меню сортировки было лишним нажатием.
-        return items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return items
+    }
+
+    /// Остатки: контейнера-хозяина нет, либо имя придумал Docker.
+    private var unnamedRows: [VolumeRow] {
+        let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !needle.isEmpty else { return inventory.unnamed }
+        return inventory.unnamed.filter { row in
+            row.volume.name.lowercased().contains(needle)
+                || row.originText.lowercased().contains(needle)
+        }
     }
 
     /// Заголовок диалога отдельным свойством: см. комментарий в ContainersView.
@@ -1897,15 +1895,26 @@ struct VolumesView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 60)
                 .padding(.horizontal, 32)
-            } else if visibleVolumes.isEmpty {
+            } else if namedRows.isEmpty && unnamedRows.isEmpty {
                 SearchEmptyView(query: searchText, filter: filter.rawValue) {
                     searchText = ""
                     filter = .all
                 }
             } else {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(visibleVolumes) { volume in
-                        volumeCard(volume)
+                VStack(alignment: .leading, spacing: 16) {
+                    if namedRows.isEmpty {
+                        Text("С этим фильтром подходящих папок нет.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(namedRows) { row in
+                                volumeCard(row)
+                            }
+                        }
+                    }
+                    if !unnamedRows.isEmpty {
+                        unnamedSection
                     }
                 }
                 .padding(12)
@@ -1913,8 +1922,14 @@ struct VolumesView: View {
         }
         .navigationTitle("Данные")
         .searchable(text: $searchText, prompt: "Имя папки")
-        .refreshable { await model.refreshEngineState() }
+        .refreshable {
+            await model.refreshEngineState()
+            await model.refreshVolumeSizes()
+        }
         .task {
+            // Размеры папок — отдельный дорогой запрос: спрашиваем при заходе на
+            // экран и по «потянуть вниз», а не в каждом обновлении списка.
+            await model.refreshVolumeSizes()
             while !Task.isCancelled {
                 await model.refreshEngineState()
                 try? await Task.sleep(for: .seconds(15))
@@ -1934,21 +1949,22 @@ struct VolumesView: View {
             }
             if selecting {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(selected.count == model.volumes.count ? "Снять все" : "Выбрать все") {
-                        if selected.count == model.volumes.count {
+                    Button(selected.count == namedRows.count ? "Снять все" : "Выбрать все") {
+                        if selected.count == namedRows.count {
                             selected.removeAll()
                         } else {
-                            selected = Set(model.volumes.map { $0.id })
+                            selected = Set(namedRows.map(\.id))
                         }
                     }
+                    .disabled(namedRows.isEmpty)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        // Данные в томах пропадают навсегда: сначала число и
+                        // Данные в папках пропадают навсегда: сначала число и
                         // список, потом удаление.
-                        pendingBatchVolumes = model.volumes
+                        pendingBatchVolumes = inventory.named
                             .filter { selected.contains($0.id) }
-                            .map { $0.name }
+                            .map { $0.volume.name }
                     } label: {
                         Image(systemName: "trash")
                     }
@@ -1994,7 +2010,7 @@ struct VolumesView: View {
             }
         }
         .confirmationDialog(
-            "Убрать неиспользуемые папки с данными?",
+            "Убрать лишние папки с данными?",
             isPresented: $showingUnusedCleanup,
             titleVisibility: .visible
         ) {
@@ -2003,7 +2019,7 @@ struct VolumesView: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Будут удалены папки, которые не используются ни одним контейнером. Данные в них пропадут.")
+            Text("Будут удалены папки, которые остались после удаления контейнеров или созданы Docker без имени. Папки, созданные вами, останутся. Данные пропадут.")
         }
         .confirmationDialog(
             batchVolumesDeleteTitle,
@@ -2088,48 +2104,86 @@ struct VolumesView: View {
         }
     }
 
-    /// «не используется» или «используется в 2 контейнерах» — папки занимают место,
-    /// и видно, чем именно: так понятно, что попадёт под чистку.
-    private func usageLabel(_ volume: VolumeSummary) -> String {
-        let count = usage[volume.name] ?? 0
-        guard count > 0 else { return "не используется" }
-        return "используется в \(count) контейнерах"
+    /// Группа папок без хозяина: остатки от удалённых контейнеров и безымянные
+    /// папки Docker. Здесь же кнопка «Удалить все» — иначе человек искал бы
+    /// каждую из них в общем списке (`t_68dbd0bf`).
+    private var unnamedSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Остались без хозяина")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("Удалить все", role: .destructive) {
+                    pendingBatchVolumes = unnamedRows.map { $0.volume.name }
+                }
+                .font(.footnote)
+            }
+            Text("Эти папки не нужны ни одному контейнеру, либо их имя придумал Docker. Пока они здесь, место занято.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(unnamedRows) { row in
+                    volumeCard(row)
+                }
+            }
+        }
+        .padding(.top, 4)
     }
 
-    private func volumeCard(_ volume: VolumeSummary) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(volume.name)
+    /// Карточка папки: имя, происхождение (кто создал и чей контейнер),
+    /// размер. У папок без хозяина — кнопка удаления прямо на карточке.
+    private func volumeCard(_ row: VolumeRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(row.title)
                 .font(.caption.monospaced())
                 .lineLimit(2)
-            Spacer(minLength: 0)
-            Text(usageLabel(volume))
+            Text(row.originText)
                 .font(.caption2)
-                .foregroundStyle(usedNames.contains(volume.name) ? .secondary : .tertiary)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+            Text(row.sizeText)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: ServiceCardView.cardHeight, alignment: .topLeading)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if selecting {
-                Image(systemName: selected.contains(volume.id) ? "checkmark.circle.fill" : "circle")
+                Image(systemName: selected.contains(row.id) ? "checkmark.circle.fill" : "circle")
                     .font(.footnote)
-                    .foregroundStyle(selected.contains(volume.id) ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected.contains(row.id) ? Color.accentColor : Color.secondary)
                     .padding(6)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if row.isUnnamed && !selecting {
+                Button {
+                    pendingDelete = row.volume
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.footnote)
+                        .padding(8)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Удалить \(row.title)")
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture {
-            if selecting { toggleSelection(volume) }
+            if selecting { toggleSelection(row.volume) }
         }
         .contextMenu {
             if !selecting {
                 Button {
-                    pendingReset = volume
+                    pendingReset = row.volume
                 } label: {
                     Label("Сбросить данные", systemImage: "arrow.counterclockwise")
                 }
                 Button(role: .destructive) {
-                    pendingDelete = volume
+                    pendingDelete = row.volume
                 } label: {
                     Label("Удалить", systemImage: "trash")
                 }
