@@ -284,13 +284,14 @@ final class AppModel {
     var enginePhase: String?
 
     /// Сколько секунд ждём `dockerd` — для строки «среда загружается · 42 с»
-    /// на карточке. Один источник с `enginePhase`.
+    /// в баннере над списком. Один источник с `enginePhase`.
     private(set) var engineWaitingSeconds: Int?
 
     /// Версия Docker API, которую отдал демон. nil — он ещё не ответил.
     private(set) var dockerVersion: String?
 
-    /// Строка карточки, пока среда не готова к работе.
+    /// Строка баннера над списком, пока среда не готова к работе. В карточках
+    /// контейнеров её нет: среда одна на приложение (`t_c2846e49`).
     ///
     /// Счётчик секунд не имеет права молчать до бесконечности: как только
     /// прогресса нет дольше ``BootWatch/Limits/stallLimit``, строка меняется на
@@ -369,15 +370,9 @@ final class AppModel {
     private(set) var bootProgressQuiet = false
     private var bootProgressQuietTask: Task<Void, Never>?
 
-    /// Показывать ли на экране, что среда поднимается (баннер и строки карточек).
+    /// Показывать ли на экране, что среда поднимается (баннер над списком).
     var engineProgressVisible: Bool {
         BootBanner.isVisible(state: engineState, quiet: bootProgressQuiet)
-    }
-
-    /// Строка «среда загружается · N с» для карточки: `nil`, пока прогресс
-    /// скрыт. Иначе карточки мигают тем же словом, что и баннер.
-    var engineCardLoadingLabel: String? {
-        engineProgressVisible ? engineLoadingLabel : nil
     }
 
     /// Прогресс скрыт на время возврата из фона: гость снимается с паузы, а
@@ -969,8 +964,11 @@ final class AppModel {
         let hostPort: Int?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
         let name: String
-        /// Среда ещё поднимается: состояние контейнера пока неизвестно.
-        let engineReady: Bool
+        /// Можно ли запускать контейнер: среда одна на приложение, и до её
+        /// готовности кнопке «Запустить» нечего делать. Вместе с ответом
+        /// приходит причина (`StartBlock.hint`) — карточка не выдумывает текст
+        /// и не пересказывает состояние среды.
+        let startBlock: StartBlock
         /// Порт уже отвечает — только тогда показываем ссылку и статус «работает».
         let reachable: Bool
         /// Контейнер останавливается прямо сейчас.
@@ -1009,7 +1007,7 @@ final class AppModel {
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
                     name: container?.displayName ?? service.resolvedName,
-                    engineReady: engineState == .ready,
+                    startBlock: StartBlock.of(engineState),
                     reachable: reachableServiceIDs.contains(service.id)
                         || servicePorts[service.id] == nil,
                     stopping: stoppingServiceIDs.contains(service.id),
@@ -1032,7 +1030,7 @@ final class AppModel {
                     url: nil,
                     hostPort: nil,
                     name: container.displayName,
-                    engineReady: engineState == .ready,
+                    startBlock: StartBlock.of(engineState),
                     reachable: true,
                     stopping: false,
                     suspended: isSuspended,
@@ -2227,8 +2225,8 @@ final class AppModel {
         }
 
         guard engineState == .ready else {
-            // Среда ещё не готова — карточки и так пишут «среда загружается»,
-            // но огонь по демону должен идти: в сценарии «пауза отменилась
+            // Среда ещё не готова — об этом говорит баннер над списком, но
+            // огонь по демону должен идти: в сценарии «пауза отменилась
             // сама» его никто не возобновил, и ожидание не закончится никогда.
             restartDockerWaitIfBooting()
             return
