@@ -259,7 +259,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         memoryMB: Int,
         serviceID: String,
         imagePresent: Bool,
-        replaceContainerID: String?
+        replaceContainerID: String?,
+        options: ContainerOptions?
     ) async throws -> String {
         let client = try await connectedClient()
 
@@ -267,24 +268,24 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         // `No such image`, если его нет. Решение «скачать» принимает приложение,
         // где есть и кэш имён, и карточка прогресса.
         _ = imagePresent
-        var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
-        var exposed: [String: [String: String]] = [:]
-        for mapping in ports where mapping.proto == .tcp {
-            let key = "\(mapping.containerPort)/tcp"
-            bindings[key] = [.init(hostIP: "", hostPort: "\(mapping.hostPort)")]
-            exposed[key] = [:]
+        // Тело запроса собирает ядро (`ContainerCreateSpec`): там же живут
+        // порты, память и параметры `docker run`. Хост только отправляет.
+        let config: CreateContainerRequest
+        do {
+            config = try ContainerCreateSpec(
+                image: image,
+                environment: environment,
+                ports: ports,
+                volumes: volumes,
+                memoryMB: memoryMB,
+                options: options,
+                labels: ["stead.service": serviceID]
+            ).request()
+        } catch {
+            // Кривое значение параметра: ошибка с именем параметра, до демона
+            // запрос не уходит.
+            throw Self.friendly(error, image: image, options: options)
         }
-        let config = CreateContainerRequest(
-            image: image,
-            environment: environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
-            exposedPorts: exposed,
-            hostConfig: .init(
-                memoryBytes: memoryMB > 0 ? Int64(memoryMB) * 1_000_000 : nil,
-                portBindings: bindings,
-                binds: volumes
-            ),
-            labels: ["stead.service": serviceID]
-        )
         // Контейнер с тем же именем от прошлой попытки заставит docker ответить
         // 409, поэтому его надо убрать — но только свой. Чей это контейнер,
         // решает приложение: у хоста нет списка сервисов, и поиск по имени
@@ -299,7 +300,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         do {
             id = try await retrying { try await client.createContainer(config, name: name) }
         } catch {
-            throw Self.friendly(error, image: image)
+            throw Self.friendly(error, image: image, options: options)
         }
         try await retrying { try await client.startContainer(id: id) }
         return id
@@ -307,7 +308,10 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     /// Понятный текст вместо сырого NSURLError: пользователю нужен ответ
     /// «что делать», а не домен ошибки CFNetwork.
-    private static func friendly(_ error: Error, image: String) -> Error {
+    ///
+    /// Когда заданы расширенные параметры, отказ движка называет их: без этого
+    /// «движок ответил 400» не говорит, какой из двадцати параметров не принят.
+    private static func friendly(_ error: Error, image: String, options: ContainerOptions?) -> Error {
         if isConnectionLost(error) {
             return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите")
         }
@@ -315,7 +319,22 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         if text.contains("No such image") {
             return HostError.startFailed("образ \(image) не скачался. Проверьте сеть и скачайте его во вкладке «Образы»")
         }
+        // Значение параметра проверено до демона — сюда доходит только отказ
+        // движка. Параметр не выкидываем молча: контейнер не создаётся, а
+        // человек видит имена заданных параметров и текст движка.
+        if let options, !options.isEmpty, isRejection(error) {
+            let names = options.assignedKeys.map(\.rawValue).joined(separator: ", ")
+            return HostError.startFailed(
+                "движок не принял параметры (\(names)): \(text). Убери или исправь их в настройках контейнера"
+            )
+        }
         return error
+    }
+
+    /// Отказ по содержимому запроса, а не обрыв связи: 400/500 от демона.
+    private static func isRejection(_ error: Error) -> Bool {
+        guard case DockerClientError.unexpectedStatus(let code, _) = error else { return false }
+        return code >= 400
     }
 
     /// Повторяет операцию, если связь с демоном оборвалась. hostfwd под

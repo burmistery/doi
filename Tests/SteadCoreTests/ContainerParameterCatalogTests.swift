@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import XCTest
+@testable import SteadCore
+
+/// Каталог параметров: у каждого пункта есть объяснение, опасные помечены, а
+/// мёртвых пунктов — тех, что ничего не настраивают — нет.
+final class ContainerParameterCatalogTests: XCTestCase {
+    func testBasicBlockHasSixFields() {
+        XCTAssertEqual(ContainerParameterCatalog.basic.count, 6)
+        let ids = Set(ContainerParameterCatalog.basic.map(\.id))
+        XCTAssertEqual(ids, ["image", "name", "ports", "volumes", "environment", "start-after-create"])
+        XCTAssertTrue(ContainerParameterCatalog.basic.allSatisfy(\.isBasic))
+    }
+
+    func testAdvancedBlockHasTwentyFourParameters() {
+        XCTAssertEqual(ContainerParameterCatalog.advanced.count, 24)
+        XCTAssertTrue(ContainerParameterCatalog.advanced.allSatisfy { !$0.isBasic })
+        XCTAssertEqual(ContainerParameterCatalog.all.count, 30)
+    }
+
+    func testEveryAdvancedParameterMapsToARealOption() {
+        let keys = Set(ContainerOptions.Key.allCases.map(\.rawValue))
+        for parameter in ContainerParameterCatalog.advanced {
+            let key = ContainerParameterCatalog.parameter(id: parameter.id)?.key
+            XCTAssertNotNil(key, "у пункта «\(parameter.title)» нет поля модели")
+            XCTAssertEqual(key?.rawValue, parameter.id, "идентификатор должен совпадать с флагом")
+        }
+        // И наоборот: каждое поле модели есть в форме — иначе параметр можно
+        // задать из кода, но не из интерфейса.
+        let catalogIDs = Set(ContainerParameterCatalog.advanced.map(\.id))
+        XCTAssertEqual(keys, catalogIDs)
+    }
+
+    func testEveryParameterHasShortHelp() {
+        for parameter in ContainerParameterCatalog.all {
+            let sentences = parameter.help
+                .split(whereSeparator: { $0 == "." || $0 == "!" || $0 == "?" })
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            XCTAssertFalse(parameter.help.isEmpty, "у «\(parameter.title)» нет объяснения")
+            XCTAssertLessThanOrEqual(
+                sentences.count, 4,
+                "у «\(parameter.title)» объяснение длиннее четырёх предложений"
+            )
+            // Текст для человека, а не выдержка из документации ядра.
+            for word in ["cgroup", "namespace", "seccomp"] {
+                XCTAssertFalse(
+                    parameter.help.lowercased().contains(word),
+                    "в объяснении «\(parameter.title)» есть слово \(word)"
+                )
+            }
+        }
+    }
+
+    func testRiskyParametersAreMarked() {
+        let risky = Set(ContainerParameterCatalog.advanced.filter(\.risky).map(\.id))
+        for id in ["privileged", "cap-add", "security-opt", "read-only", "sysctl"] {
+            XCTAssertTrue(risky.contains(id), "«\(id)» ослабляет защиту и должен быть помечен")
+        }
+        // Безобидные — не помечаем: иначе пометка перестаёт что-то значить.
+        for id in ["dns", "hostname", "workdir", "cpus"] {
+            XCTAssertFalse(risky.contains(id), "«\(id)» не опасен")
+        }
+    }
+
+    func testIDsAreUnique() {
+        let ids = ContainerParameterCatalog.all.map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count)
+    }
+
+    func testEveryKeyHasAHumanTitle() {
+        for key in ContainerOptions.Key.allCases {
+            let title = ContainerParameterCatalog.title(for: key)
+            XCTAssertFalse(title.isEmpty)
+            XCTAssertNotEqual(title, key.rawValue, "название должно быть человеческим: \(key.rawValue)")
+        }
+    }
+
+    func testGroupsAreNotEmpty() {
+        for group in ContainerParameter.Group.allCases where group != .basic {
+            XCTAssertFalse(
+                ContainerParameterCatalog.parameters(in: group).isEmpty,
+                "группа «\(group.title)» пустая"
+            )
+        }
+    }
+}
