@@ -41,6 +41,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 "$ROOT/scripts/device_gate.py" require scripts/session-preflight.sh "$@" || exit $?
+
 say() { printf '%s\n' "$*"; }
 hdr() { printf '\n— %s\n' "$*"; }
 

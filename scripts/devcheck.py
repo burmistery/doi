@@ -49,6 +49,9 @@ NOISE = re.compile(r"INFO Trying again")
 SHOTS = ROOT / "dist/shots"
 SNAPSHOTS = ROOT / "dist/backups"
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 
 def die(msg: str) -> "NoReturn":
     print(f"ОШИБКА: {msg}", file=sys.stderr)
@@ -56,6 +59,9 @@ def die(msg: str) -> "NoReturn":
 
 
 def pmd3(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    # Дверь к телефону одна на все вызовы pymobiledevice3: библиотекой (qa-walk)
+    # и своим main() этот модуль тоже пользуются, гейт нужен в самом низу.
+    require_device_ok("scripts/devcheck.py", list(args))
     if not PMD3.exists():
         die(f"нет pymobiledevice3: {PMD3} (pip install pymobiledevice3 в ~/.local/pymd3)")
     proc = subprocess.run([str(PMD3), *args], capture_output=True, text=True)
@@ -163,6 +169,7 @@ def screen_state() -> dict:
     «Passcode field, 0 of 4 values entered», «1, Plays Sound, Keyboard Key»,
     «Use Passcode». По ним и выбирается ветка — по факту, а не по предположению.
     """
+    require_device_ok("scripts/devcheck.py", ["a11y-state"])
     proc = subprocess.run(
         [str(PMD3_PYTHON), str(A11Y_STATE)], capture_output=True, text=True, timeout=120
     )
@@ -609,6 +616,7 @@ def cmd_backup(args: list[str]) -> int:
     if not script.exists():
         die(f"нет {script}")
     dest = Path(args[0]).expanduser() if args else SNAPSHOTS / time.strftime("%Y-%m-%d-%H%M%S") / "docker-data.img"
+    require_device_ok("scripts/devcheck.py", ["backup"])
     print(f"==> снимок диска данных в {dest}", flush=True)
     proc = subprocess.run([str(python), str(script), str(dest), *args[1:]])
     return proc.returncode
@@ -651,6 +659,9 @@ def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
+    # Дверь к телефону: режим из ~/.hermes/stead-device-mode (off по умолчанию).
+    # Отказ — до разбора команды, чтобы ни одна подкоманда не проскочила.
+    require_device_ok("scripts/devcheck.py", sys.argv[1:])
     command = COMMANDS.get(sys.argv[1])
     if command is None:
         die(f"неизвестная команда {sys.argv[1]}; есть: {', '.join(sorted(COMMANDS))}")

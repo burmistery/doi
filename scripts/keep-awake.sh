@@ -32,6 +32,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 "$ROOT/scripts/device_gate.py" require scripts/keep-awake.sh "$@" || exit $?
+
 [ -x "$DEVCHECK" ] || [ -f "$DEVCHECK" ] || { echo "нет $DEVCHECK" >&2; exit 1; }
 
 started=$(date +%s)

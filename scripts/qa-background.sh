@@ -15,6 +15,8 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 "$ROOT/scripts/device_gate.py" require scripts/qa-background.sh "$@" || exit $?
 STAMP=$(date +%Y%m%d-%H%M%S)
 OUT="$ROOT/dist/qa/${STAMP}-background"
 mkdir -p "$OUT"
