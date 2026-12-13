@@ -57,6 +57,16 @@ struct LogsScreen: View {
         }
         .navigationTitle("Логи")
         .navigationBarTitleDisplayMode(.inline)
+        // Поиск — системный: `.searchable` даёт поле в панели навигации, крестик
+        // очистки, озвучку и поведение как в остальных iOS-приложениях. Своя
+        // строка «лупа + TextField + крестик» повторяла это вручную.
+        .searchable(
+            text: $filter.query,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Поиск по журналу"
+        )
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -173,34 +183,14 @@ struct LogsScreen: View {
     // MARK: - Фильтр
 
     private var filterBar: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("поиск по запуску", text: $filter.query)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .accessibilityLabel("Поиск по журналу")
-                if !filter.query.isEmpty {
-                    Button {
-                        filter.query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .accessibilityLabel("Сбросить поиск")
-                }
-            }
-            HStack {
-                Toggle("Только ошибки", isOn: $filter.onlyErrors)
-                    .toggleStyle(.switch)
-                    .font(.footnote)
-                Spacer()
-                Text(counter)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+        HStack {
+            Toggle("Только ошибки", isOn: $filter.onlyErrors)
+                .toggleStyle(.switch)
+                .font(.footnote)
+            Spacer()
+            Text(counter)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
         .padding(.horizontal)
         .padding(.bottom, 8)
@@ -347,25 +337,17 @@ struct LogsScreen: View {
     // MARK: - Пустое состояние
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "doc.text.magnifyingglass")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text("Логов нет")
-                .font(.headline)
+        ContentUnavailableView {
+            Label("Логов нет", systemImage: "doc.text.magnifyingglass")
+        } description: {
             Text("Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске Docker.")
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+        } actions: {
             NavigationLink {
                 StateFactsView()
             } label: {
                 Label("Состояние", systemImage: "gauge.with.dots.needle.bottom.50percent")
-                    .font(.footnote)
             }
         }
-        .padding(.horizontal, 32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Данные

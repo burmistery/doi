@@ -257,7 +257,6 @@ struct ContainersView: View {
             }
         }
         .toolbar { containerToolbar }
-        .safeAreaInset(edge: .bottom) { selectionBar }
     }
 
     /// Шторки, диалоги и алерты экрана.
@@ -481,18 +480,12 @@ struct ContainersView: View {
     private var content: some View {
         ScrollView {
             if model.cards.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "shippingbox")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Пока пусто. Нажми «+» и введи имя образа — например nginx:alpine.")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                ContentUnavailableView {
+                    Label("Пока пусто", systemImage: "shippingbox")
+                } description: {
+                    Text("Нажми «+» и введи имя образа — например nginx:alpine.")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-                .padding(.horizontal, 32)
+                .padding(.top, 40)
             } else if visibleCards.isEmpty {
                 SearchEmptyView(query: searchText, filter: filter.rawValue) {
                     searchText = ""
@@ -732,46 +725,46 @@ struct ContainersView: View {
                 .accessibilityLabel("Настройки контейнеров")
             }
         }
+        if selecting {
+            selectionToolbar
+        }
     }
 
-    /// Нижняя панель выбранных карточек — отдельным `@ViewBuilder` по той же
-    /// причине.
-    @ViewBuilder
-    private var selectionBar: some View {
-        if selecting {
-            HStack(spacing: 8) {
-                Button {
-                    model.startBatch(selectedServices)
-                } label: {
-                    Label("Запустить выбранное", systemImage: "play.fill")
-                }
-                .disabled(selected.isEmpty)
-                .accessibilityLabel("Запустить выбранное")
-
-                Button {
-                    showingGroupPicker = true
-                } label: {
-                    Label("В группу", systemImage: "rectangle.3.group")
-                }
-                .disabled(selected.isEmpty)
-                .accessibilityLabel("Добавить выбранные в группу")
-
-                Button(role: .destructive) {
-                    // Массовое удаление — только через подтверждение с
-                    // числом и списком: отмена ничего не удаляет.
-                    pendingBatchDelete = selectedCards
-                } label: {
-                    Label("Удалить", systemImage: "trash")
-                }
-                .disabled(selected.isEmpty)
-                .accessibilityLabel("Удалить выбранные")
+    /// Нижняя панель выбранных карточек — системная (`bottomBar`), а не свой
+    /// ряд кнопок с фоном `.bar`: панель сама держит высоту, отступы и вид над
+    /// вкладками, как в остальных iOS-приложениях.
+    @ToolbarContentBuilder
+    private var selectionToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .bottomBar) {
+            Button {
+                model.startBatch(selectedServices)
+            } label: {
+                Label("Запустить выбранное", systemImage: "play.fill")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            .background(.bar)
+            .disabled(selected.isEmpty)
+            .accessibilityLabel("Запустить выбранное")
+
+            Spacer()
+
+            Button {
+                showingGroupPicker = true
+            } label: {
+                Label("В группу", systemImage: "rectangle.3.group")
+            }
+            .disabled(selected.isEmpty)
+            .accessibilityLabel("Добавить выбранные в группу")
+
+            Spacer()
+
+            Button(role: .destructive) {
+                // Массовое удаление — только через подтверждение с
+                // числом и списком: отмена ничего не удаляет.
+                pendingBatchDelete = selectedCards
+            } label: {
+                Label("Удалить", systemImage: "trash")
+            }
+            .disabled(selected.isEmpty)
+            .accessibilityLabel("Удалить выбранные")
         }
     }
 
@@ -1547,18 +1540,12 @@ struct ImagesView: View {
             }
 
             if model.imageRows.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "square.stack.3d.up")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Образов нет. Скачайте образ кнопкой «+» — Docker для этого не нужен.")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                ContentUnavailableView {
+                    Label("Образов нет", systemImage: "square.stack.3d.up")
+                } description: {
+                    Text("Скачайте образ кнопкой «+» — Docker для этого не нужен.")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-                .padding(.horizontal, 32)
+                .padding(.top, 40)
             } else if visibleImages.isEmpty {
                 SearchEmptyView(query: searchText, filter: filter.rawValue) {
                     searchText = ""
@@ -1987,18 +1974,12 @@ struct VolumesView: View {
     var body: some View {
         ScrollView {
             if model.volumes.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "externaldrive")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Папок с данными нет. Нажми «+» и создай папку — данные в ней останутся, даже если контейнер пересоздать.")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                ContentUnavailableView {
+                    Label("Папок с данными нет", systemImage: "externaldrive")
+                } description: {
+                    Text("Нажми «+» и создай папку — данные в ней останутся, даже если контейнер пересоздать.")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-                .padding(.horizontal, 32)
+                .padding(.top, 40)
             } else if namedRows.isEmpty && unnamedRows.isEmpty {
                 SearchEmptyView(query: searchText, filter: filter.rawValue) {
                     searchText = ""
@@ -2346,9 +2327,7 @@ struct SettingsView: View {
             }
 
             Section("Docker") {
-                HStack {
-                    Text("Docker")
-                    Spacer()
+                LabeledContent("Docker") {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
@@ -2567,29 +2546,23 @@ struct ErrorDetailsView: View {
 ///
 /// Раньше ветка была только для «объектов нет вообще», и на пустом результате
 /// поиска под строкой оставался чёрный экран без выхода.
+///
+/// Теперь это системный `ContentUnavailableView`: заголовок, объяснение и
+/// кнопка выхода — штатная типографика, центрирование, Dynamic Type и
+/// VoiceOver достаются бесплатно. Свой блок повторял его вручную.
 struct SearchEmptyView: View {
     let query: String
     let filter: String
     let onReset: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text("Ничего не найдено")
-                .font(.footnote)
-                .foregroundStyle(.primary)
+        ContentUnavailableView {
+            Label("Ничего не найдено", systemImage: "magnifyingglass")
+        } description: {
             Text(message)
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+        } actions: {
             Button("Сбросить поиск", action: onReset)
-                .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
-        .padding(.horizontal, 32)
     }
 
     private var message: String {

@@ -37,14 +37,19 @@ struct RegistryAccountsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("registry-server")
-                HStack(spacing: 8) {
+                // Частые серверы — системным выпадающим списком, а не рядом
+                // своих кнопок: в форме это привычный `Menu`, он сам рисует
+                // подпись, стрелку и поведение iOS.
+                Menu {
                     ForEach(common, id: \.self) { host in
                         Button(host) { server = host }
-                            .font(.caption2)
-                            .buttonStyle(.bordered)
                             .accessibilityIdentifier("registry-preset-\(host)")
                     }
+                } label: {
+                    Label("Обычные серверы", systemImage: "chevron.up.chevron.down")
+                        .font(.callout)
                 }
+                .accessibilityIdentifier("registry-presets")
                 TextField("Логин", text: $login)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

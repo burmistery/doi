@@ -83,15 +83,12 @@ struct ParameterPickerView: View {
             }
             .overlay {
                 if visible.isEmpty {
-                    VStack(spacing: 6) {
-                        Text("Такого параметра нет")
-                            .font(.callout)
+                    ContentUnavailableView {
+                        Label("Такого параметра нет", systemImage: "magnifyingglass")
+                    } description: {
                         Text("Попробуй другое слово — например, «dns» или «память».")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
+                    .background(.background)
                 }
             }
         }
