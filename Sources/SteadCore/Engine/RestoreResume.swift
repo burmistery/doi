@@ -93,6 +93,11 @@ public struct RestoreResume: Equatable, Sendable {
         /// предел для медленной флеш-памяти, а не рабочий срок.
         public var loadLimit: TimeInterval
         /// Сколько ждём первого ответа QMP вообще.
+        ///
+        /// Монитор отвечает приветствием, как только запустился главный цикл, —
+        /// это доли секунды. 15 с здесь запас на медленный старт библиотеки, а
+        /// не рабочий срок: держать очередь движка дольше незачем, гость в это
+        /// время не отвечает и по делу не работает.
         public var answerLimit: TimeInterval
         /// Сколько раз посылаем `cont`, если гость остаётся в паузе.
         public var resumeAttempts: Int
@@ -105,7 +110,7 @@ public struct RestoreResume: Equatable, Sendable {
 
         public init(
             loadLimit: TimeInterval = 30,
-            answerLimit: TimeInterval = 30,
+            answerLimit: TimeInterval = 15,
             resumeAttempts: Int = 3,
             attemptGap: TimeInterval = 1,
             confirmLimit: TimeInterval = 5,
