@@ -346,11 +346,9 @@ struct LogsScreen: View {
     }
 
     static func duration(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded())
-        if total < 60 { return "\(total) с" }
-        let minutes = total / 60
-        if minutes < 60 { return "\(minutes) мин \(total % 60) с" }
-        return "\(minutes / 60) ч \(minutes % 60) мин"
+        // Формат один на всё приложение: «40 с», «1 мин 05 с». Ширина подписи
+        // не скачет от смены значения — см. `Elapsed`.
+        Elapsed.text(Int(seconds.rounded()))
     }
 }
 
@@ -377,10 +375,23 @@ struct StateFactsView: View {
         }
     }
 
-    private var runText: String {
-        guard let id = model.runLog.currentRunID,
-              let run = model.runLog.run(id: id) else { return "запуска не было" }
-        return "№\(id) · идёт \(LogsScreen.duration(run.duration()))"
+    /// Текущий запуск: пока он не закрыт, его длительность тикает сама — от
+    /// метки старта, а не от обновления экрана (дефект 13.12: цифра шла
+    /// рывками вместе с проверками).
+    @ViewBuilder
+    private var runRow: some View {
+        if let id = model.runLog.currentRunID, let run = model.runLog.run(id: id) {
+            if run.endedAt == nil {
+                TickingText(anchor: run.startedAt) { now in
+                    "№\(id) · идёт \(Elapsed.text(Int(run.duration(now: now))))"
+                }
+                .monospacedDigit()
+            } else {
+                Text(verbatim: "№\(id) · длился \(LogsScreen.duration(run.duration()))")
+            }
+        } else {
+            Text("запуска не было")
+        }
     }
 
     private var guestText: String {
@@ -406,9 +417,9 @@ struct StateFactsView: View {
         List {
             Section("Среда") {
                 LabeledContent("Движок") {
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+                    EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
-                LabeledContent("Запуск", value: runText)
+                LabeledContent("Запуск") { runRow }
                 LabeledContent("Гость", value: guestText)
                 LabeledContent("Место", value: spaceText)
                 LabeledContent("Демон", value: daemonText)

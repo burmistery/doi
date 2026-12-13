@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import XCTest
+@testable import SteadCore
+
+/// Секундомер экрана: значение считается от опорной метки, а не числом тиков.
+///
+/// Дефект 13.12: «среда загружается · N с» обновлялась вместе с опросом раз в
+/// 3 секунды — цифра шла рывками. Тесты держат два свойства, которые это
+/// лечат: редкие «замеры» не задерживают счёт, а пауза в фоне не съедает
+/// накопленное время.
+final class StopwatchTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+
+    private func at(_ seconds: TimeInterval) -> Date {
+        start.addingTimeInterval(seconds)
+    }
+
+    // MARK: - Формат подписи
+
+    func testFormatStaysShortUntilMinute() {
+        XCTAssertEqual(Elapsed.text(0), "0 с")
+        XCTAssertEqual(Elapsed.text(9), "9 с")
+        XCTAssertEqual(Elapsed.text(40), "40 с")
+        XCTAssertEqual(Elapsed.text(59), "59 с")
+    }
+
+    func testFormatSwitchesToMinutesWithPaddedSeconds() {
+        XCTAssertEqual(Elapsed.text(60), "1 мин 00 с")
+        XCTAssertEqual(Elapsed.text(65), "1 мин 05 с")
+        XCTAssertEqual(Elapsed.text(119), "1 мин 59 с")
+        XCTAssertEqual(Elapsed.text(600), "10 мин 00 с")
+    }
+
+    func testFormatHours() {
+        XCTAssertEqual(Elapsed.text(3600), "1 ч 00 мин")
+        XCTAssertEqual(Elapsed.text(3720), "1 ч 02 мин")
+    }
+
+    func testFormatDoesNotGrowByDigitsInsideMinute() {
+        // Секунды внутри минуты — два знака у всех значений: ширина подписи не
+        // скачет, а с моноширинными цифрами не дёргаются и сами знаки.
+        let widths = Set((0...59).map { Elapsed.text(60 + $0).count })
+        XCTAssertEqual(widths.count, 1, "ширина «N мин SS с» должна быть одинаковой, а получилась \(widths)")
+    }
+
+    func testNegativeIsClampedToZero() {
+        XCTAssertEqual(Elapsed.text(-5), "0 с")
+        XCTAssertEqual(Stopwatch(startedAt: start).seconds(at: at(-30)), 0)
+    }
+
+    // MARK: - Нет дрейфа: значение от метки, а не от числа тиков
+
+    func testValueComesFromAnchorNotFromTicks() {
+        var watch = Stopwatch(startedAt: start)
+        // Два «опроса» с пропуском в 30 секунд и ни одного тика между ними:
+        // цифра всё равно честная, потому что считается от метки.
+        XCTAssertEqual(watch.seconds(at: at(0)), 0)
+        XCTAssertEqual(watch.seconds(at: at(3)), 3)
+        XCTAssertEqual(watch.seconds(at: at(33)), 33)
+        // И повторный замер на том же моменте даёт то же число: накопления нет.
+        XCTAssertEqual(watch.seconds(at: at(33)), 33)
+        _ = watch.elapsed(at: at(33))
+    }
+
+    func testEveryTickAddsExactlyOneSecond() {
+        var watch = Stopwatch(startedAt: start)
+        var previous = watch.seconds(at: at(0))
+        // 10 замеров подряд ровно через секунду: соседние значения отличаются на 1.
+        for tick in 1...10 {
+            let value = watch.seconds(at: at(Double(tick)))
+            XCTAssertEqual(value - previous, 1, "тик \(tick): \(previous) → \(value)")
+            previous = value
+        }
+        _ = watch
+    }
+
+    func testMissedTicksDoNotShiftTheValue() {
+        // Тик отображения пропущен (экран был занят): на следующем тике значение
+        // равно реально прошедшему времени, а не числу пришедших тиков.
+        var watch = Stopwatch(startedAt: start)
+        XCTAssertEqual(watch.seconds(at: at(0)), 0)
+        XCTAssertEqual(watch.seconds(at: at(1)), 1)
+        XCTAssertEqual(watch.seconds(at: at(4)), 4)
+    }
+
+    func testFractionalAnchorTicksStayOnWholeSeconds() {
+        // Метка не обязана быть целой: тики идут от неё, и значение — целые
+        // секунды от старта, без «полсекунды туда, полсекунды сюда».
+        var watch = Stopwatch(startedAt: start)
+        XCTAssertEqual(watch.seconds(at: start.addingTimeInterval(0.4)), 0)
+        XCTAssertEqual(watch.seconds(at: start.addingTimeInterval(0.99)), 0)
+        XCTAssertEqual(watch.seconds(at: start.addingTimeInterval(1.0)), 1)
+        _ = watch
+    }
+
+    func testTickAnchorDoesNotMove() {
+        var watch = Stopwatch(startedAt: start)
+        let anchor = watch.tickAnchor
+        watch.pause(at: at(12))
+        watch.resume(at: at(70))
+        XCTAssertEqual(watch.tickAnchor, anchor, "фаза тиков не должна зависеть от опросов и пауз")
+    }
+
+    // MARK: - Пауза честная
+
+    func testPauseFreezesAndResumeContinues() {
+        var watch = Stopwatch(startedAt: start)
+        watch.pause(at: at(10))
+        XCTAssertFalse(watch.isRunning)
+        // 60 секунд в фоне: счётчик активной загрузки стоит.
+        XCTAssertEqual(watch.seconds(at: at(70)), 10)
+        watch.resume(at: at(70))
+        // После возврата счёт продолжается с накопленного, а не с нуля.
+        XCTAssertEqual(watch.seconds(at: at(75)), 15)
+        XCTAssertEqual(watch.seconds(at: at(80)), 20)
+    }
+
+    func testPauseIsIdempotentAndResumeToo() {
+        var watch = Stopwatch(startedAt: start)
+        watch.pause(at: at(5))
+        watch.pause(at: at(50))
+        XCTAssertEqual(watch.seconds(at: at(60)), 5)
+        watch.resume(at: at(60))
+        watch.resume(at: at(65))
+        XCTAssertEqual(watch.seconds(at: at(70)), 15)
+    }
+
+    // MARK: - Подписи подъёма
+
+    private func ticker(attempt: Int = 1) -> BootTicker {
+        BootTicker(
+            timer: Stopwatch(startedAt: start),
+            progressAt: start,
+            stallLimit: 60,
+            attempt: attempt
+        )
+    }
+
+    func testBannerShowsElapsedNotPollCount() {
+        let ticker = self.ticker()
+        XCTAssertEqual(ticker.bannerText(at: at(0)), "среда загружается · 0 с")
+        XCTAssertEqual(ticker.bannerText(at: at(1)), "среда загружается · 1 с")
+        XCTAssertEqual(ticker.bannerText(at: at(2)), "среда загружается · 2 с")
+        XCTAssertEqual(ticker.bannerText(at: at(3)), "среда загружается · 3 с")
+        XCTAssertEqual(ticker.bannerText(at: at(40)), "среда загружается · 40 с")
+        XCTAssertEqual(ticker.bannerText(at: at(59)), "среда загружается · 59 с")
+    }
+
+    func testBannerKeepsGrowingPastMinuteWhileProgressGoesOn() {
+        var ticker = self.ticker()
+        // Прогресс есть на исходе минуты: слово остаётся «загружается», а
+        // цифра переходит в минуты без рывка.
+        ticker.progressAt = at(60)
+        XCTAssertEqual(ticker.bannerText(at: at(61)), "среда загружается · 1 мин 01 с")
+        XCTAssertEqual(ticker.bannerText(at: at(65)), "среда загружается · 1 мин 05 с")
+    }
+
+    func testStallSwitchesTheWordNotTheNumber() {
+        var ticker = self.ticker()
+        // Прогресс был на 30-й секунде: тишина считается от него.
+        ticker.progressAt = at(30)
+        XCTAssertEqual(ticker.kind(at: at(89)), .loading)
+        XCTAssertEqual(ticker.bannerText(at: at(89)), "среда загружается · 1 мин 29 с")
+        XCTAssertEqual(ticker.kind(at: at(90)), .stalled)
+        XCTAssertEqual(ticker.bannerText(at: at(90)), "нет ответа 1 мин 00 с…")
+        XCTAssertEqual(ticker.bannerText(at: at(95)), "нет ответа 1 мин 05 с…")
+    }
+
+    func testBadgeNamesAttemptAndTicks() {
+        let ticker = self.ticker(attempt: 3)
+        XCTAssertEqual(ticker.badgeText(at: at(42)), "загрузка · 42 с (попытка 3)")
+        XCTAssertEqual(ticker.badgeText(at: at(43)), "загрузка · 43 с (попытка 3)")
+    }
+
+    func testPausedTickerKeepsTheNumber() {
+        var ticker = self.ticker()
+        ticker.timer.pause(at: at(20))
+        XCTAssertEqual(ticker.waited(at: at(40)), 20)
+        XCTAssertEqual(ticker.bannerText(at: at(40)), "среда загружается · 20 с")
+        ticker.timer.resume(at: at(40))
+        XCTAssertEqual(ticker.bannerText(at: at(41)), "среда загружается · 21 с")
+    }
+
+    func testTickerAnchorIsTheStopwatchAnchor() {
+        let ticker = self.ticker()
+        XCTAssertEqual(ticker.tickAnchor, start)
+    }
+}
