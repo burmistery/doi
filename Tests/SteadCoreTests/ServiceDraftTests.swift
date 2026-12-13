@@ -91,4 +91,76 @@ final class ServiceDraftTests: XCTestCase {
         XCTAssertEqual(ServiceDraft.title(from: "redis"), "redis")
         XCTAssertEqual(ServiceDraft.title(from: "registry:5000/app"), "app")
     }
+
+    // MARK: - Архитектура образа
+
+    func testDraftWithAMD64ImageIsRejectedBeforeDownload() {
+        let draft = ServiceDraft(image: "hello-world:latest")
+        let platforms = ImagePlatformInfo(variants: ["linux/amd64"])
+
+        XCTAssertThrowsError(try draft.verifyArchitecture(platforms)) { error in
+            guard case .unsupportedArchitecture(let image, let architecture)? = error as? ServiceDraftError else {
+                return XCTFail("ожидали отказ по архитектуре, пришло: \(error)")
+            }
+            XCTAssertEqual(image, "hello-world:latest")
+            XCTAssertEqual(architecture, "amd64")
+            // Текст для человека: образ, архитектура, что делать. Без сырого
+            // Docker и без «no matching manifest».
+            let text = "\(error)"
+            XCTAssertTrue(text.contains("hello-world:latest"), text)
+            XCTAssertTrue(text.contains("amd64"), text)
+            XCTAssertTrue(text.contains("arm64"), text)
+            XCTAssertFalse(text.lowercased().contains("manifest"), text)
+        }
+    }
+
+    func testDraftWithARM64ImagePasses() {
+        let draft = ServiceDraft(image: "nginx:alpine")
+        XCTAssertNoThrow(try draft.verifyArchitecture(ImagePlatformInfo(variants: ["linux/arm64"])))
+        // Список вариантов: docker возьмёт arm64-сборку, отказывать не за что.
+        XCTAssertNoThrow(
+            try draft.verifyArchitecture(ImagePlatformInfo(variants: ["linux/amd64", "linux/arm64"]))
+        )
+        // Реестр промолчал — не повод запрещать скачивание.
+        XCTAssertNoThrow(try draft.verifyArchitecture(ImagePlatformInfo(variants: [])))
+    }
+
+    func testPlatformForAnotherOSIsRejected() {
+        let draft = ServiceDraft(image: "app:1.0")
+        XCTAssertThrowsError(try draft.verifyArchitecture(ImagePlatformInfo(os: "windows", architecture: "arm64")))
+    }
+
+    func testPlatformParsesRegistryAnswer() throws {
+        let distribution = """
+        {
+          "Descriptor": {"mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
+                         "platform": {"architecture": "unknown", "os": "unknown"}},
+          "Platforms": [{"architecture": "amd64", "os": "linux", "features": []},
+                        {"architecture": "arm64", "os": "linux", "variant": "v8"}]
+        }
+        """
+        let info = try XCTUnwrap(ImagePlatformInfo.parse(Data(distribution.utf8)))
+        XCTAssertEqual(info.variants, ["linux/amd64", "linux/arm64"])
+        XCTAssertEqual(info.runsOnPhone, true)
+
+        let single = try XCTUnwrap(
+            ImagePlatformInfo.parse(Data(#"{"Architecture":"amd64","Os":"linux"}"#.utf8))
+        )
+        XCTAssertEqual(single.runsOnPhone, false)
+        XCTAssertEqual(single.foreignArchitecture, "amd64")
+
+        let manifestList = try XCTUnwrap(
+            ImagePlatformInfo.parse(Data(#"{"manifests":[{"platform":{"architecture":"arm","os":"linux"}}]}"#.utf8))
+        )
+        XCTAssertEqual(manifestList.foreignArchitecture, "arm")
+    }
+
+    func testPlatformIgnoresAnswersWithoutArchitecture() {
+        // Только служебные записи аттестаций — это не архитектура образа.
+        XCTAssertNil(
+            ImagePlatformInfo.parse(Data(#"{"Platforms":[{"architecture":"unknown","os":"unknown"}]}"#.utf8))
+        )
+        XCTAssertNil(ImagePlatformInfo.parse(Data("не json".utf8)))
+        XCTAssertNil(ImagePlatformInfo.parse(Data(#"{"Descriptor":{"digest":"sha256:abc"}}"#.utf8)))
+    }
 }
