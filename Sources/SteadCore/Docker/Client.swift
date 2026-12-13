@@ -80,9 +80,19 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
 
 public struct DockerClient: Sendable {
     private let transport: DockerTransport
+    /// Пауза перед повтором прерванной передачи, в зависимости от номера
+    /// попытки. В приложении — 2 и 4 секунды (номер попытки × 2): демон не
+    /// качает уже распакованные слои, так что пауза даёт hostfwd остыть, а не
+    /// тратит время зря. Параметром она стала ради проверок: тест на повторы
+    /// не должен спать по-настоящему (`docs/dev.md`).
+    private let retryPause: @Sendable (Int) -> Duration
 
-    public init(transport: DockerTransport) {
+    public init(
+        transport: DockerTransport,
+        retryPause: @escaping @Sendable (Int) -> Duration = { .seconds($0 * 2) }
+    ) {
         self.transport = transport
+        self.retryPause = retryPause
     }
 
     public func ping() async throws {
@@ -147,7 +157,7 @@ public struct DockerClient: Sendable {
                 // Повтор — новое состояние, а не откат: вторая попытка
                 // начинается честно с нуля и называет себя словами.
                 progress?(PullProgress(attempt: attempt + 1))
-                try? await Task.sleep(for: .seconds(attempt * 2))
+                try? await Task.sleep(for: retryPause(attempt))
             }
         }
         throw lastError ?? DockerClientError.emptyResponse
