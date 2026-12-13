@@ -30,6 +30,10 @@ env:
   XCODEGEN_VERSION: "2.44.1"
   XCODEGEN_SHA256: a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73
   XCODE_VERSION: "26.6"
+  # Тот же тулчейн Swift, что у разработчика (swift.org 6.4.2): Xcode 26.6
+  # приносит более старый компилятор, на котором цек-то и падает тайпчек.
+  SWIFT_TOOLCHAIN_VERSION: "6.4.2"
+  SWIFT_TOOLCHAIN_PKG: https://download.swift.org/swift-6.4.2-release/xcode/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE-osx.pkg
 
 jobs:
   core:
@@ -90,6 +94,23 @@ jobs:
           sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Swift ${SWIFT_TOOLCHAIN_VERSION} (swift.org)
+        # Версия закреплена адресом пакета. Компилятор из Xcode 26.6 на этом
+        # коде уходит в type-check timeout; swift.org-тулчейн его берёт.
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/swift.pkg" "$SWIFT_TOOLCHAIN_PKG"
+          sudo installer -pkg "$RUNNER_TEMP/swift.pkg" -target /
+          TC="/Library/Developer/Toolchains/swift-${SWIFT_TOOLCHAIN_VERSION}-RELEASE.xctoolchain"
+          if [ ! -d "$TC" ]; then
+            echo "::error::тулчейн не установился: $TC"
+            ls /Library/Developer/Toolchains
+            exit 1
+          fi
+          ID="$(defaults read "$TC/Info.plist" CFBundleIdentifier)"
+          echo "toolchain: $TC ($ID)"
+          "$TC/usr/bin/swift" --version
+          echo "TOOLCHAINS=$ID" >> "$GITHUB_ENV"
 
       - name: XcodeGen (версия закреплена)
         run: |
