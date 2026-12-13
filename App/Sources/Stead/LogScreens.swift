@@ -364,6 +364,7 @@ struct StateFactsView: View {
     @State private var cpuPercent: Double?
     @State private var thermal = ProcessInfo.processInfo.thermalState
     @State private var showingDetails = false
+    @State private var showingResetConfirmation = false
 
     private var engineText: String {
         switch model.engineState {
@@ -439,7 +440,21 @@ struct StateFactsView: View {
                 DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
                     LabeledContent("Распаковка среды", value: model.guestStatus)
                     Button("Собрать заново") { Task { await model.runDiagnostics() } }
-                    Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
+                    // Кнопка говорит, что снимает, а что нет — до нажатия, а не
+                    // после. Так её и «поймали» 13.12: сброс считался безобидным,
+                    // а унёс 64 ГиБ контейнеров, образов и томов.
+                    Button {
+                        showingResetConfirmation = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Удалить распакованное")
+                            Text("Удалит системный образ среды (guest.img) — распакуется заново. Контейнеры, образы и тома останутся.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .foregroundStyle(.red)
                     if showingDetails {
                         let qemu = model.engineLogTail()
                         if !qemu.isEmpty {
@@ -492,9 +507,24 @@ struct StateFactsView: View {
                         }
                     }
                 }
+            } footer: {
+                // Футер отвечает на вопрос «что от этого останется» рядом с самой
+                // кнопкой: день потери данных начался с того, что последствия
+                // сброса нигде не были написаны.
+                Text("Останется: docker-data.img (контейнеры, образы, тома), журналы запусков, настройки.")
             }
         }
         .navigationTitle("Состояние")
+        .confirmationDialog(
+            "Удалить распакованное?",
+            isPresented: $showingResetConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Удалится системный образ среды guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и тома останутся. Лучше делать это при остановленной среде.")
+        }
         .task {
             // Замеры обновляются, пока экран открыт: CPU и термальное состояние
             // — то, что меняется поминутно.

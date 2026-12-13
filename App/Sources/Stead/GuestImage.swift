@@ -1,5 +1,6 @@
 import CZlib
 import Foundation
+import SteadCore
 import os
 
 private let imageLog = Logger(subsystem: "dev.stead.app", category: "image")
@@ -17,6 +18,7 @@ enum GuestImage {
         case cannotCreate(String)
         case decompressionFailed(String)
         case corruptManifest
+        case dataDiskUnreadable(String)
 
         var description: String {
             switch self {
@@ -28,18 +30,22 @@ enum GuestImage {
                 return "не удалось распаковать образ среды: \(reason)"
             case .corruptManifest:
                 return "карта диска данных повреждена"
+            case .dataDiskUnreadable(let path):
+                return GuestDisk.Failure.dataDiskUnreadable(path).description
             }
         }
     }
 
-    static let diskFileName = "guest.img"
-    static let dataFileName = "docker-data.img"
+    // Имена — из `GuestDisk`: сброс «распакованного» живёт в SteadCore и обязан
+    // знать, какой файл трогать нельзя, теми же словами, что и распаковка.
+    static let diskFileName = GuestDisk.diskFileName
+    static let dataFileName = GuestDisk.dataFileName
     static let compressedAsset = "guest.img.zlib"
     static let dataStreamAsset = "data.img.zlib"
     static let dataMapAsset = "data.img.map.json"
     static let kernelAsset = "vmlinuz"
     static let initramfsAsset = "initramfs-virt"
-    static let stampFileName = "image.stamp"
+    static let stampFileName = GuestDisk.stampFileName
 
     static func kernelURL() throws -> URL {
         guard let url = Bundle.main.url(forResource: kernelAsset, withExtension: nil) else {
@@ -163,13 +169,24 @@ enum GuestImage {
     }
 
     /// Диск данных: разреженный файл с уже готовой ext4.
+    ///
+    /// Здесь один раз уже стёрли всё, что было: при `allocatedSize == 0` файл
+    /// считался отсутствующим, удалялся и разворачивался из шаблона заново
+    /// (13.12.2026, вместе с 64 ГиБ контейнеров, образов и томов). Поэтому:
+    /// существующий файл не удаляется никогда, а «есть содержимое, нет блоков»
+    /// — это сбой чтения и ошибка, а не повод начать с чистого листа.
     static func dataDiskURL() throws -> URL {
         let directory = try workingDirectory()
         let target = directory.appendingPathComponent(dataFileName)
-        if allocatedSize(of: target) > 0 {
+        switch GuestDisk.state(of: target) {
+        case .ready:
             return target
+        case .unreadable:
+            imageLog.error("диск данных есть, но блоки не читаются — не трогаю")
+            throw PrepareError.dataDiskUnreadable(target.path)
+        case .missing, .empty:
+            break
         }
-        try? FileManager.default.removeItem(at: target)
         guard let streamURL = Bundle.main.url(forResource: dataStreamAsset, withExtension: nil),
               let mapURL = Bundle.main.url(forResource: dataMapAsset, withExtension: nil) else {
             throw PrepareError.missingAsset(dataStreamAsset)
@@ -182,8 +199,12 @@ enum GuestImage {
         let reader = try InflateReader(url: streamURL)
         defer { reader.close() }
 
-        guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
-            throw PrepareError.cannotCreate(target.path)
+        // Пустой файл — не removeItem, а запись поверх: тот же inode, и «сброс»
+        // не превращается в пересоздание диска.
+        if !FileManager.default.fileExists(atPath: target.path) {
+            guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
+                throw PrepareError.cannotCreate(target.path)
+            }
         }
         let output = try FileHandle(forWritingTo: target)
         defer { try? output.close() }

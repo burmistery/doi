@@ -2380,12 +2380,19 @@ final class AppModel {
         return lines
     }
 
-    /// Сброс: удаляет распакованное, чтобы распаковка прошла заново.
+    /// Сброс распакованного: снимает только `guest.img` и `image.stamp`, чтобы
+    /// распаковка прошла заново.
+    ///
+    /// Каталог среды целиком удалять нельзя: рядом лежит `docker-data.img` —
+    /// 64 ГиБ контейнеров, образов и томов. Так их и потеряли 13.12.2026.
+    /// Правило и защита по имени — в `GuestDisk.resetUnpacked`, там же тесты.
     func resetGuest() {
         guard let directory = GuestImage.guestDirectory() else { return }
-        try? FileManager.default.removeItem(at: directory)
-        guestStatus = "сброшена"
-        guestLog.notice("каталог среды удалён")
+        let removed = GuestDisk.resetUnpacked(in: directory)
+        guestStatus = removed.isEmpty ? "сбрасывать нечего" : "сброшена"
+        guestLog.notice(
+            "сброс: снято \(removed.joined(separator: ", "), privacy: .public); диск данных не тронут"
+        )
         Task { await runDiagnostics() }
     }
 
