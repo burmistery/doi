@@ -40,6 +40,8 @@ struct ContainersView: View {
     @State private var searchText = ""
     @State private var filter: CardFilter = .all
     @State private var showingGroupPicker = false
+    @State private var showingFailureLogs = false
+    @State private var failureDetail: String?
     @State private var renamingGroup: ServiceGroup?
     @State private var renameText = ""
     @State private var deletingGroup: ServiceGroup?
@@ -128,7 +130,7 @@ struct ContainersView: View {
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
-            engineLoading: model.engineLoadingLabel,
+            engineLoading: model.engineCardLoadingLabel,
             onStart: {
                 if let service = card.service { model.start(service) }
             },
@@ -177,7 +179,12 @@ struct ContainersView: View {
     private var chrome: some View {
         content
         .navigationTitle("Контейнеры")
-        .safeAreaInset(edge: .top) { engineFailedBanner }
+        .safeAreaInset(edge: .top) {
+            VStack(spacing: 0) {
+                engineBootingBanner
+                engineFailedBanner
+            }
+        }
         .searchable(text: $searchText, prompt: "Имя или образ")
         .task {
             // Опрос, пока вкладка открыта: контейнер может упасть сам, и без
@@ -291,6 +298,11 @@ struct ContainersView: View {
             Button("Удалить", role: .destructive) {
                 if let service = card.service {
                     model.deleteCustomService(id: service.id)
+                } else if let id = card.containerID {
+                    // Контейнер без сервиса («работает без сервиса») — осиротевшая
+                    // запись: удаление обязано работать и для неё, иначе карточка
+                    // остаётся с красной корзиной без объяснений.
+                    Task { await model.removeContainer(id: id, title: card.name) }
                 }
                 pendingDelete = nil
             }
@@ -414,25 +426,79 @@ struct ContainersView: View {
         }
     }
 
-    /// Среда не поднялась: причина словами и выход — «Перезапустить».
-    /// Баннер, а не алерт: экран остаётся доступным, карточки видны.
+    /// Среда поднимается: экран живой, и это надо сказать словами.
+    ///
+    /// Замер 13.12 (`scripts/measure/boot-ui.py`, `docs/ui-during-boot.md`):
+    /// вкладки и настройки отвечают на `t+10 с`, пока гость грузится, — мёртв
+    /// не интерфейс, а только содержимое, которое спрашивает демона. Из этого
+    /// экрана этого не видно: три карточки пишут «среда загружается · N с», и
+    /// кажется, что приложение зависло. Баннер говорит две вещи, которых не
+    /// хватало: сколько уже ждём и что остальным пользоваться можно.
+    @ViewBuilder
+    private var engineBootingBanner: some View {
+        // Условие — не голое `.booting`: при возврате из фона состояние проходит
+        // через него за 300 мс, и баннер мигал на живом экране (``BootBanner``).
+        if model.engineProgressVisible {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.engineLoadingLabel)
+                        .font(.footnote.weight(.semibold))
+                    Text("Можно пользоваться другими разделами: «Образы», «Тома», «Настройки».")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+        }
+    }
+
+    /// Среда не поднялась: причина словами и два выхода — «Перезапустить» и
+    /// «Показать логи». Баннер, а не алерт: экран остаётся доступным, карточки видны.
+    ///
+    /// Текст разделён на три уровня, как просил владелец: заголовок одной строкой
+    /// (что случилось), совет (что сделать) и техническая деталь за
+    /// «Подробнее» — она же всегда лежит в журнале запуска, поэтому её можно
+    /// показать и скопировать.
     @ViewBuilder
     private var engineFailedBanner: some View {
         if model.engineState == .failed {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                     Text("Среда не запустилась")
                         .font(.subheadline.weight(.semibold))
                 }
-                Text(model.loadError ?? "Загрузка остановилась. Попробуй перезапустить движок.")
+                Text(model.bootFailure?.headline ?? "загрузка остановилась")
+                    .font(.footnote.weight(.medium))
+                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить среду.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Button("Перезапустить движок") {
-                    Task { await model.restart() }
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button("Перезапустить среду") {
+                        Task { await model.restart() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("restartEnvironment")
+                    Button("Показать логи") {
+                        showingFailureLogs = true
+                    }
+                    .font(.footnote)
+                    .accessibilityIdentifier("showBootLogs")
+                    if let detail = model.bootFailure?.detail {
+                        Button("Подробнее") { failureDetail = detail }
+                            .font(.footnote)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .font(.footnote)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
@@ -440,6 +506,17 @@ struct ContainersView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.red, lineWidth: 2))
             .padding(.horizontal, 12)
             .padding(.top, 8)
+            .sheet(isPresented: $showingFailureLogs) {
+                BootFailureLogView()
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { failureDetail != nil },
+                    set: { if !$0 { failureDetail = nil } }
+                )
+            ) {
+                ErrorDetailsView(text: failureDetail ?? "")
+            }
         }
     }
 
@@ -570,8 +647,10 @@ struct ServiceCardView: View {
     let busy: Bool
     let phase: String?
     /// Строка «среда загружается · 42 с»: секунды берутся из модели, чтобы
-    /// карточка и бейдж не расходились.
-    let engineLoading: String
+    /// карточка и бейдж не расходились. `nil` — прогресс сейчас скрыт
+    /// (мгновенный возврат из фона, ``BootBanner``): карточка показывает своё
+    /// прежнее состояние, а не мигает словом «загружается».
+    let engineLoading: String?
     let onStart: () -> Void
     let onStop: () -> Void
     let onLogs: () -> Void
@@ -793,7 +872,7 @@ struct ServiceCardView: View {
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if card.suspended { return "среда на паузе" }
-        if !card.engineReady { return engineLoading }
+        if !card.engineReady, let engineLoading { return engineLoading }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
@@ -1157,6 +1236,11 @@ struct ImagesView: View {
             }
         }
         .navigationTitle("Образы")
+        // Список предложений — производная от состояния, поэтому при каждом
+        // входе во вкладку он пересчитывается вместе с образами: «скачал и
+        // снова удалил образ» не должен оставлять список без предложения.
+        .task { await model.refreshEngineState() }
+        .refreshable { await model.refreshEngineState() }
         .searchable(text: $searchText, prompt: "Имя образа")
         .toolbar {
             if !selecting {
@@ -1798,9 +1882,12 @@ struct VolumesView: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var address = LocalNetwork.address()
-    @State private var notifyOnPause = PauseNotifier.isEnabled
 
     var body: some View {
+        // `@Bindable` — чтобы переключатель писал прямо в модель: только так
+        // его состояние и экран идут от одного значения. Своя копия (@State или
+        // замыкание `get` от модели) отставала, и тумблер выглядел мёртвым.
+        @Bindable var model = model
         List {
             Section("Адрес телефона") {
                 if let address {
@@ -1836,13 +1923,28 @@ struct SettingsView: View {
                 Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе со средой, поэтому открывай сервисы в самом Stead, а не в Safari.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("Уведомлять о приостановке", isOn: $notifyOnPause)
-                    .onChange(of: notifyOnPause) { _, value in
-                        Task {
-                            await model.setNotifyOnPause(value)
-                            notifyOnPause = model.notifyOnPause
-                        }
+                // Чтение в теле — это подписка экрана на изменение значения.
+                let notifyOn = model.notifyOnPause
+                Toggle("Уведомлять о приостановке", isOn: $model.notifyOnPause)
+                    .onChange(of: notifyOn) { _, value in
+                        // Разрешение спрашиваем после того, как тумблер уже
+                        // сдвинулся: диалог системы не должен подвешивать экран.
+                        notifyLog.notice("toggle tapped → \(value, privacy: .public)")
+                        Task { await model.setNotifyOnPause(value) }
                     }
+                if let explanation = model.notifyExplanation {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(explanation)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("Открыть настройки iOS") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.footnote)
+                    }
+                }
             }
 
             Section("Диагностика") {
@@ -1851,89 +1953,11 @@ struct SettingsView: View {
 
         }
         .navigationTitle("Настройки")
+        // Разрешение могли поменять в «Настройках» iOS, пока Stead был свёрнут:
+        // текст под тумблером обязан это учитывать.
+        .task { await model.refreshNotifyExplanation() }
     }
 }
-
-struct DiagnosticsView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        List {
-            // Один источник правды на все три вопроса: работает ли движок,
-            // ответил ли демон, распаковалась ли среда. Раньше единственная
-            // строка «Среда» отвечала на второй вопрос словами третьего.
-            //
-            // Этот раздел — первый, а не последний: под ним лежит сырой qemu.log
-            // в сотню строк, и раньше до трёх строк доходили только прокруткой
-            // через него (на устройстве — вообще не дошли).
-            Section("Среда") {
-                LabeledContent("Движок") {
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
-                }
-                LabeledContent("Docker") {
-                    Text(model.dockerVersion.map { "отвечает, API \($0)" } ?? "не отвечает")
-                        .font(.callout.monospaced())
-                        .foregroundStyle(model.dockerVersion == nil ? .secondary : .primary)
-                }
-                LabeledContent("Распаковка среды", value: model.guestStatus)
-            }
-
-            Section {
-                Button("Собрать заново") { Task { await model.runDiagnostics() } }
-                Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
-            } footer: {
-                Text("Удаление заставляет приложение распаковать образ среды с нуля — это и есть повторная попытка.")
-            }
-
-            Section("Что видит приложение") {
-                if model.diagnostics.isEmpty {
-                    Text("ещё не собиралось")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(model.diagnostics.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.footnote.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-
-            if !model.running.isEmpty {
-                Section("Запущенные сервисы") {
-                    ForEach(model.running) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(item.title)  \(item.shortContainerID)")
-                                .font(.callout.monospaced())
-                            Text(item.url?.absoluteString ?? "порт не опубликован")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(item.url == nil ? .secondary : .primary)
-                        }
-                    }
-                }
-            }
-
-            Section("Docker API") {
-                if model.dockerAPILog.isEmpty {
-                    Text("пока пусто: запросов к демону не было")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(model.dockerAPILog.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.caption2.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-                Button("Обновить лог") { model.refreshDockerLog() }
-            }
-        }
-        .navigationTitle("Диагностика")
-        .onAppear {
-            Task { await model.runDiagnostics() }
-            model.refreshDockerLog()
-        }
-    }
-}
-
 
 struct ResourcesView: View {
     @Environment(AppModel.self) private var model
@@ -1984,12 +2008,12 @@ struct DiagnosticsHubView: View {
     var body: some View {
         List {
             NavigationLink {
-                DiagnosticsView()
+                StateFactsView()
             } label: {
                 Label("Состояние", systemImage: "gauge.with.dots.needle.bottom.50percent")
             }
             NavigationLink {
-                LogsView()
+                LogsScreen()
             } label: {
                 Label("Логи", systemImage: "doc.text.magnifyingglass")
             }
@@ -1998,123 +2022,63 @@ struct DiagnosticsHubView: View {
     }
 }
 
-/// Логи движка и Docker — отдельный экран, а не главный список.
-///
-/// Разделены намеренно: «Движок» отвечает на вопрос «как загружаются QEMU,
-/// Alpine и dockerd», «Docker» — «что приложение просит у демона и что он
-/// отвечает». Смешивать их в одном потоке бесполезно: у них разный ритм и
-/// разный адресат.
-struct LogsView: View {
-    @Environment(AppModel.self) private var model
-    @State private var tab = Tab.engine
-    @State private var engineLines: [String] = []
-    @State private var consoleLines: [String] = []
-    @State private var qemuLines: [String] = []
-    @State private var dockerLines: [String] = []
-    @State private var guestDockerLines: [String] = []
-    @State private var apiLines: [String] = []
-    @State private var showingClearConfirmation = false
-
-    enum Tab: String, CaseIterable {
-        case engine = "Движок"
-        case docker = "Docker"
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker("Раздел", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-
-            List {
-                switch tab {
-                case .engine:
-                    section("Шаги запуска", engineLines)
-                    section("QEMU (stderr)", qemuLines)
-                    section("Консоль гостя", consoleLines)
-                case .docker:
-                    section("Запросы приложения к Docker", apiLines)
-                    section("dockerd в госте", guestDockerLines)
-                }
-            }
-            .listStyle(.plain)
-        }
-        .navigationTitle("Логи")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    refresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .accessibilityLabel("Обновить")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // Очистка журнала — в меню, а не иконкой рядом с «Обновить»:
-                // одно случайное нажатие стирало журнал, по которому разбираются
-                // с остальными проблемами.
-                Menu {
-                    Button(role: .destructive) {
-                        showingClearConfirmation = true
-                    } label: {
-                        Label("Очистить логи…", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("Ещё")
-            }
-        }
-        .confirmationDialog(
-            "Очистить логи?",
-            isPresented: $showingClearConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Очистить", role: .destructive) {
-                model.clearLogs()
-                refresh()
-            }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            Text("Журнал QEMU, консоли гостя и запросов к Docker будет стёрт. Восстановить его нельзя.")
-        }
-        .task { refresh() }
-    }
-
-    @ViewBuilder
-    private func section(_ title: String, _ lines: [String]) -> some View {
-        Section(title) {
-            if lines.isEmpty {
-                Text("пусто")
-                    .foregroundStyle(.secondary)
-                    .font(.footnote)
-            } else {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.caption2.monospaced())
-                        .textSelection(.enabled)
-                }
-            }
-        }
-    }
-
-    private func refresh() {
-        engineLines = Array(model.launchLog.suffix(200))
-        qemuLines = model.engineLogTail()
-        consoleLines = model.guestConsoleTail()
-        model.refreshDockerLog()
-        apiLines = model.dockerAPILog
-        guestDockerLines = model.guestDockerLogTail()
-    }
-}
-
 /// Сырой текст ошибки: домен, код, адрес демона.
 ///
 /// Отдельный экран, а не текст в алерте: в алерте важен ответ «что делать», а
 /// код нужен редко и мешает. Здесь его можно выделить и скопировать.
+/// Хвост журнала того запуска, который не поднялся: кнопка «Показать логи» из
+/// баннера отказа. Показываем именно последний запуск целиком с его номером —
+/// не «все логи», иначе причина снова теряется среди старых строк.
+struct BootFailureLogView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    /// Упавший запуск: последний в журнале (закрытые запуски идут по убыванию).
+    private var runID: Int? {
+        model.runLog.currentRunID ?? model.runLog.runs.first?.id
+    }
+
+    private var lines: [String] {
+        guard let runID else { return [] }
+        return model.runLog.tail(of: runID, limit: 200)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if lines.isEmpty {
+                    Text("Журнал запуска пуст")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                } else {
+                    Text(lines.joined(separator: "\n"))
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+            }
+            .navigationTitle(runID.map { "Логи запуска №\($0)" } ?? "Логи запуска")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Закрыть") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(copied ? "Скопировано" : "Копировать") {
+                        UIPasteboard.general.string = lines.joined(separator: "\n")
+                        copied = true
+                    }
+                    .disabled(lines.isEmpty)
+                }
+            }
+        }
+    }
+}
+
 struct ErrorDetailsView: View {
     let text: String
     @Environment(\.dismiss) private var dismiss

@@ -106,6 +106,27 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(volume.name, "data")
     }
 
+    func testImagePlatformIsAskedBeforeDownload() async throws {
+        // Реестр отвечает списком вариантов: спрашиваем манифест, а не слои.
+        let expected = DockerRequest(method: "GET", path: "/distribution/hello-world:latest/json")
+        let body = Data(
+            #"{"Platforms":[{"architecture":"amd64","os":"linux"},{"architecture":"arm64","os":"linux"}]}"#.utf8
+        )
+        let transport = FakeTransport(responses: [expected: DockerResponse(status: 200, body: body)])
+        let client = DockerClient(transport: transport)
+        let platforms = try await client.imagePlatform(reference: "hello-world:latest")
+        XCTAssertEqual(platforms?.runsOnPhone, true)
+    }
+
+    func testImagePlatformIsNilWhenRegistryDoesNotAnswer() async throws {
+        // Старый API, закрытый реестр, нет образа — проверять нечем, и это не
+        // повод останавливать скачивание: демон ответил 404.
+        let transport = FakeTransport(responses: [:])
+        let client = DockerClient(transport: transport)
+        let platforms = try await client.imagePlatform(reference: "nginx:alpine")
+        XCTAssertNil(platforms)
+    }
+
     func testPingFailureSurfacesStatus() async {
         let transport = FakeTransport(responses: [:])
         let client = DockerClient(transport: transport)

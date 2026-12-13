@@ -92,11 +92,77 @@ int stead_qemu_is_available(void)
 
 struct stead_qemu {
     pthread_t thread;
+    /// Отметка «поток движка вышел». Нужна ограниченной остановке: `quit` может
+    /// не дойти (QMP-монитор уже не принимает), и тогда ждать `pthread_join`
+    /// без предела — значит навсегда занять очередь движка.
+    pthread_mutex_t lock;
+    pthread_cond_t finished_signal;
+    int finished;
     char log_path[PATH_MAX];
     int docker_port;
     int monitor_port;
     int started;
 };
+
+/// Предел ожидания остановки движка. Продублирован в SteadCore
+/// (`EngineStop.timeout`): там он объяснён человеку, здесь — исполняется.
+#define STEAD_STOP_TIMEOUT_MS 5000
+
+/// Движок, который ещё жив в этом процессе. Второй QEMU поднимать нельзя: он
+/// занял бы те же порты (QMP-монитор и hostfwd Docker API), а на занятом порту
+/// QEMU вызывает `exit()` — это смерть приложения, а не ошибка запуска.
+static pthread_mutex_t g_running_lock = PTHREAD_MUTEX_INITIALIZER;
+static stead_qemu *g_running;
+
+/// Аргументы потока QEMU вместе с указателем на сам экземпляр: поток должен
+/// отметить своё завершение, иначе остановка ждёт его вечно.
+struct run_context {
+    stead_qemu *instance;
+    int argc;
+    char *argv[];
+};
+
+/// Поток движка вышел — будим ожидающих остановку и снимаем регистрацию.
+static void mark_engine_finished(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&instance->lock);
+    instance->finished = 1;
+    pthread_cond_broadcast(&instance->finished_signal);
+    pthread_mutex_unlock(&instance->lock);
+
+    pthread_mutex_lock(&g_running_lock);
+    if (g_running == instance) {
+        g_running = NULL;
+    }
+    pthread_mutex_unlock(&g_running_lock);
+}
+
+/// Ждёт выхода потока движка не дольше `timeout_ms`. 1 — вышел, 0 — нет.
+static int wait_for_engine_exit(stead_qemu *instance, int timeout_ms)
+{
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec += 1;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    pthread_mutex_lock(&instance->lock);
+    while (!instance->finished) {
+        int rc = pthread_cond_timedwait(&instance->finished_signal, &instance->lock, &deadline);
+        if (rc == ETIMEDOUT) {
+            break;
+        }
+    }
+    int finished = instance->finished;
+    pthread_mutex_unlock(&instance->lock);
+    return finished;
+}
 
 /// Каталог для файлов, которые движку нужно писать: сокет QMP и его stderr.
 /// Бандл приложения доступен только на чтение, поэтому всё уходит туда же,
@@ -112,19 +178,25 @@ static void work_directory_for(const char *console_path, char *out, size_t size)
     }
 }
 
-static void *run_qemu(void *context)
+static void *run_qemu(void *opaque)
 {
-    int argc = *(int *)context;
-    char **argv = (char **)((char **)context + 1);
+    struct run_context *context = (struct run_context *)opaque;
+    stead_qemu *instance = context->instance;
+    int argc = context->argc;
+    char **argv = context->argv;
 
     void *handle = load_engine();
     if (handle == NULL) {
+        // Движок не загрузился: отметить выход обязательно, иначе остановка
+        // сочтёт поток застрявшим и откажет в следующем запуске.
+        mark_engine_finished(instance);
         return NULL;
     }
     qemu_init_fn qemu_init = (qemu_init_fn)dlsym(handle, "qemu_init");
     qemu_main_loop_fn qemu_main_loop = (qemu_main_loop_fn)dlsym(handle, "qemu_main_loop");
     if (qemu_init == NULL || qemu_main_loop == NULL) {
         set_error("в движке нет qemu_init/qemu_main_loop");
+        mark_engine_finished(instance);
         return NULL;
     }
 
@@ -142,6 +214,7 @@ static void *run_qemu(void *context)
 
     qemu_init(argc, argv);
     qemu_main_loop();
+    mark_engine_finished(instance);
     return NULL;
 }
 
@@ -229,9 +302,35 @@ stead_qemu *stead_qemu_start(const char *kernel,
         return NULL;
     }
 
+    // Движок от прошлой попытки не вышел за предел остановки: второй QEMU в
+    // этом процессе поднимать нельзя — он занял бы те же порты, а на занятом
+    // порту QEMU вызывает exit(). Честный отказ, а не смерть приложения.
+    pthread_mutex_lock(&g_running_lock);
+    stead_qemu *running = g_running;
+    pthread_mutex_unlock(&g_running_lock);
+    if (running != NULL) {
+        char message[STEAD_ERROR_MAX];
+        snprintf(message, sizeof(message),
+                 "движок не остановился (таймаут %d с) — закройте приложение и откройте заново",
+                 STEAD_STOP_TIMEOUT_MS / 1000);
+        set_error(message);
+        return NULL;
+    }
+
     stead_qemu *instance = calloc(1, sizeof(stead_qemu));
     if (instance == NULL) {
         set_error("нет памяти под состояние движка");
+        return NULL;
+    }
+    if (pthread_mutex_init(&instance->lock, NULL) != 0) {
+        set_error("не удалось создать замок состояния движка");
+        free(instance);
+        return NULL;
+    }
+    if (pthread_cond_init(&instance->finished_signal, NULL) != 0) {
+        set_error("не удалось создать сигнал завершения движка");
+        pthread_mutex_destroy(&instance->lock);
+        free(instance);
         return NULL;
     }
     instance->docker_port = docker_port;
@@ -314,16 +413,20 @@ stead_qemu *stead_qemu_start(const char *kernel,
     for (int index = 0; index < argc; index++) {
         strings_bytes += strlen(args[index]) + 1;
     }
-    void *context = calloc(1, sizeof(int) + argv_bytes + strings_bytes);
+    void *context = calloc(1, sizeof(struct run_context) + argv_bytes + strings_bytes);
     if (context == NULL) {
         set_error("нет памяти под аргументы QEMU");
+        pthread_cond_destroy(&instance->finished_signal);
+        pthread_mutex_destroy(&instance->lock);
         free(instance);
         return NULL;
     }
 
-    *(int *)context = argc;
-    char **argv = (char **)((char **)context + 1);
-    char *cursor = (char *)argv + argv_bytes;
+    struct run_context *run = (struct run_context *)context;
+    run->instance = instance;
+    run->argc = argc;
+    char **argv = run->argv;
+    char *cursor = (char *)context + sizeof(struct run_context) + argv_bytes;
     for (int index = 0; index < argc; index++) {
         size_t length = strlen(args[index]) + 1;
         memcpy(cursor, args[index], length);
@@ -334,10 +437,15 @@ stead_qemu *stead_qemu_start(const char *kernel,
     if (pthread_create(&instance->thread, NULL, run_qemu, context) != 0) {
         set_error("не удалось запустить поток QEMU");
         free(context);
+        pthread_cond_destroy(&instance->finished_signal);
+        pthread_mutex_destroy(&instance->lock);
         free(instance);
         return NULL;
     }
     instance->started = 1;
+    pthread_mutex_lock(&g_running_lock);
+    g_running = instance;
+    pthread_mutex_unlock(&g_running_lock);
     return instance;
 }
 
@@ -378,6 +486,17 @@ int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms)
     return -1;
 }
 
+int stead_qemu_is_alive(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        return 0;
+    }
+    pthread_mutex_lock(&instance->lock);
+    int alive = !instance->finished;
+    pthread_mutex_unlock(&instance->lock);
+    return alive;
+}
+
 int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule)
 {
     if (instance == NULL || rule == NULL) {
@@ -403,6 +522,25 @@ int stead_qemu_savevm(stead_qemu *instance)
                        "{\"command-line\":\"savevm stead\"}}\n");
 }
 
+/// Перезагрузка гостя без пересоздания движка: `system_reset` в QMP.
+///
+/// Нужна «Перезапустить среду» из состояния `failed`, когда движок жив:
+/// второй `qemu_init` в том же процессе невозможен — QEMU вызывает `abort()`
+/// («ran out of space in drive_config_groups», крэш 13.12 12:26), а сброс
+/// машины начинает загрузку с того же процесса и того же образа.
+int stead_qemu_reset(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        set_error("движок не запущен");
+        return -1;
+    }
+    if (!stead_qemu_is_alive(instance)) {
+        set_error("движок уже завершился — перезагрузка невозможна");
+        return -1;
+    }
+    return qmp_command(instance->monitor_port, "{\"execute\":\"system_reset\"}\n");
+}
+
 int stead_qemu_pause(stead_qemu *instance)
 {
     if (instance == NULL) {
@@ -421,14 +559,41 @@ int stead_qemu_resume(stead_qemu *instance)
     return qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
 }
 
-void stead_qemu_stop(stead_qemu *instance)
+int stead_qemu_stop(stead_qemu *instance)
 {
     if (instance == NULL) {
-        return;
+        return 0;
     }
     if (instance->started) {
+        // `quit` может не дойти: QMP-монитор уже не принимает подключение, и
+        // тогда поток QEMU не выйдет сам. Ждём его с пределом — без предела
+        // `pthread_join` занимал очередь движка навсегда, и приложение не могло
+        // ни остановиться, ни загрузиться заново (замер 13.12).
         qmp_command(instance->monitor_port, "{\"execute\":\"quit\"}\n");
+        if (!wait_for_engine_exit(instance, STEAD_STOP_TIMEOUT_MS)) {
+            char message[STEAD_ERROR_MAX];
+            snprintf(message, sizeof(message), "движок не остановился (таймаут %d с)",
+                     STEAD_STOP_TIMEOUT_MS / 1000);
+            set_error(message);
+            fprintf(stderr, "Stead: %s\n", message);
+            // Экземпляр не освобождаем: поток всё ещё может в него писать.
+            // Переиспользовать его нельзя — второй движок не поднять (порты).
+            return -1;
+        }
         pthread_join(instance->thread, NULL);
     }
+    pthread_cond_destroy(&instance->finished_signal);
+    pthread_mutex_destroy(&instance->lock);
     free(instance);
+    // Движок выгружается: его статические таблицы (например
+    // drive_config_groups в vl.c) рассчитаны на один `qemu_init` за жизнь
+    // процесса, и второй запуск в той же загруженной библиотеке зовёт
+    // abort() — крэш 13.12 12:26 при нажатии «Перезапустить среду».
+    // dlclose даёт следующему dlopen чистые глобальные переменные, поэтому
+    // запуск после отказа честно работает.
+    if (g_handle != NULL) {
+        dlclose(g_handle);
+        g_handle = NULL;
+    }
+    return 0;
 }

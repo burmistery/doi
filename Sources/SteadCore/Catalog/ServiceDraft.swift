@@ -60,6 +60,8 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     case badName(String)
     /// Имя контейнера занято другим сервисом: значение, название занявшего.
     case nameTaken(String, String)
+    /// Образ собран для другой архитектуры: ссылка на образ, архитектура.
+    case unsupportedArchitecture(String, String)
 
     public var description: String {
         switch self {
@@ -75,6 +77,12 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "имя «\(value)»: только строчные латинские буквы, цифры и - _ . ; начинаться должно с буквы или цифры"
         case .nameTaken(let value, let owner):
             return "имя «\(value)» уже занято сервисом «\(owner)» — выбери другое"
+        case .unsupportedArchitecture(let image, let architecture):
+            // Коротко и без терминов Docker: что за образ, какая архитектура,
+            // что делать. Эмуляции в продукте нет — это наше решение, и оно
+            // называется вслух, чтобы отказ не выглядел поломкой.
+            return "образ «\(image)» не запустится на iPhone: он собран для \(architecture). "
+                + "Возьми arm64-вариант образа или подожди: эмуляцию мы ещё не добавили"
         }
     }
 }
@@ -131,6 +139,9 @@ extension ServiceDraft {
             volumes: parsedVolumes,
             environment: parsedEnvironment,
             memoryLimitMB: max(memoryMB, 16),
+            // Заявка, а не проверка: с образом это поле не сверяется, потому что
+            // архитектура известна только реестру. Настоящая проверка — до
+            // скачивания (`ImagePlatformInfo.verify`), здесь только метка.
             architectures: ["linux/arm64"],
             origin: .custom,
             registry: registry.isEmpty ? nil : registry,

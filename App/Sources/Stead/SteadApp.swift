@@ -91,11 +91,28 @@ struct RootView: View {
             presenting: model.downloadOffer
         ) { offer in
             Button("Скачать") {
-                Task { await model.confirmDownloadAndStart(offer) }
+                model.beginDownloadAndStart(offer)
             }
             Button("Отмена", role: .cancel) { model.dismissDownloadOffer() }
         } message: { offer in
             Text("Образ \(offer.reference) не скачан в госте. Скачать его и запустить \(offer.serviceTitle)?")
+        }
+        // Неудачное удаление: причина словами и рабочая кнопка «Повторить».
+        // Красная кнопка без объяснения — то, из-за чего человек жал второй раз.
+        .alert(
+            "Не удалось удалить",
+            isPresented: Binding(
+                get: { model.deleteFailure != nil },
+                set: { if !$0 { model.dismissDeleteFailure() } }
+            ),
+            presenting: model.deleteFailure
+        ) { failure in
+            Button("Повторить") {
+                Task { await model.retryDelete(failure) }
+            }
+            Button("Закрыть", role: .cancel) { model.dismissDeleteFailure() }
+        } message: { failure in
+            Text("\(failure.message). Как только среда ответит, удаление пройдёт с первого раза.")
         }
         .alert(
             "Не удалось выполнить действие",

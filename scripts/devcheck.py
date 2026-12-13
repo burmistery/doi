@@ -11,13 +11,15 @@
     ./scripts/devcheck.py press home        аппаратная кнопка
     ./scripts/devcheck.py type "nginx"      ввод текста (раскладка телефона!)
     ./scripts/devcheck.py key backspace 3   служебные клавиши
-    ./scripts/devcheck.py unlock "1234"     разбудить телефон и ввести код разблокировки
+    ./scripts/devcheck.py unlock "1234"     разбудить и ввести код (или STEAD_PASSCODE=1234)
+    ./scripts/devcheck.py state             что сейчас на экране: поле кода / Use Passcode / погашен
     ./scripts/devcheck.py find-color #34c759   где на экране кнопка такого цвета
     ./scripts/devcheck.py a11y              дерево доступности (что за элементы)
     ./scripts/devcheck.py log --grep POST   журнал запросов приложения к Docker API
     ./scripts/devcheck.py wait-log RE       ждать строку в журнале (таймаут 90 с)
     ./scripts/devcheck.py api /containers/json   правда от dockerd внутри гостя
     ./scripts/devcheck.py launch | pid | kill
+    ./scripts/devcheck.py backup [файл]     снимок диска данных (только занятые блоки)
 
 Переменные: STEAD_BUNDLE (bundle id на устройстве), PMD3 (путь к
 pymobiledevice3), STEAD_GUEST_PORT (порт Docker API в гостя, 23750).
@@ -44,6 +46,7 @@ GUEST_API_PORT = int(os.environ.get("STEAD_GUEST_PORT", "23750"))
 GUEST_DIR = "Library/Application Support/Guest"
 NOISE = re.compile(r"INFO Trying again")
 SHOTS = ROOT / "dist/shots"
+SNAPSHOTS = ROOT / "dist/backups"
 
 
 def die(msg: str) -> "NoReturn":
@@ -145,13 +148,50 @@ def cmd_key(args: list[str]) -> int:
 
 
 UNLOCK_DELAYS = ("--inter-delay", "0.1", "--char-delay", "0.06")
+PMD3_PYTHON = Path(os.environ.get("PMD3_PYTHON", str(PMD3.parent / "python")))
+A11Y_STATE = ROOT / "scripts/a11y-state.py"
+SWIPE_UP = (32768, 60000, 32768, 28000)
 
 
-def _passcode_field_visible() -> bool | None:
-    """Видно ли на экране поле ввода кода: ряд ровных светлых колец.
+def screen_state() -> dict:
+    """Состояние локскрина по дереву доступности.
 
-    None — посчитать нечем (нет Pillow), тогда команда не гадает, а просит снимок.
+    Рамок элементов сервис на iOS 27 не отдаёт (`AXFrame` = null), поэтому
+    координаты для касаний из дерева не берутся. Зато подписи отдаются целиком:
+    «Passcode field, 0 of 4 values entered», «1, Plays Sound, Keyboard Key»,
+    «Use Passcode». По ним и выбирается ветка — по факту, а не по предположению.
     """
+    proc = subprocess.run(
+        [str(PMD3_PYTHON), str(A11Y_STATE)], capture_output=True, text=True, timeout=120
+    )
+    for line in reversed(proc.stdout.strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                continue
+    tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["нет ответа"]
+    return {"state": "error", "error": tail[0][:300], "locked": None, "captions": [],
+            "entered": None, "wrong_code": False, "emergency": False, "total_digits": None}
+
+
+def _wake() -> None:
+    pmd3("developer", "core-device", "hid", "button", "lock")
+
+
+def _key(name: str) -> None:
+    pmd3("developer", "core-device", "universal-hid-service", "key", name)
+
+
+def _swipe_up() -> None:
+    x1, y1, x2, y2 = SWIPE_UP
+    pmd3("developer", "core-device", "universal-hid-service", "drag",
+         str(x1), str(y1), str(x2), str(y2), "--steps", "20", "--duration", "0.4")
+
+
+def _brightness() -> float | None:
+    """Средняя яркость свежего снимка: 0 — экран погашен."""
     shot = SHOTS / "unlock-probe.png"
     shot.parent.mkdir(parents=True, exist_ok=True)
     pmd3("developer", "core-device", "screen-capture", "screenshot", str(shot))
@@ -160,71 +200,130 @@ def _passcode_field_visible() -> bool | None:
     except ImportError:  # pragma: no cover
         return None
     image = Image.open(shot).convert("L")
-    width, height = image.size
-    data = image.tobytes()
-    left, right = int(width * 0.15), int(width * 0.85)
-    for y in range(int(height * 0.15), int(height * 0.6), 2):
-        row = y * width
-        runs: list[tuple[int, int]] = []
-        start = -1
-        for x in range(left, right):
-            bright = data[row + x] > 190
-            if bright and start < 0:
-                start = x
-            elif not bright and start >= 0:
-                runs.append((start, x - start))
-                start = -1
-        if start >= 0:
-            runs.append((start, right - start))
-        rings = [r for r in runs if 6 <= r[1] <= max(8, int(width * 0.035))]
-        if 4 <= len(rings) <= 8:
-            xs = [r[0] for r in rings]
-            gaps = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
-            if gaps and max(gaps) - min(gaps) <= 8 and width * 0.05 <= gaps[0] <= width * 0.12:
-                return True
-    return False
+    return sum(image.tobytes()) / max(1, len(image.tobytes()))
+
+
+def _to_keypad(state: dict) -> dict:
+    """Довести экран до клавиатуры кода: по одному действию, с проверкой после каждого.
+
+    Ни одного касания по координатам: рамок в дереве нет, а «ткнуть в центр» —
+    это шанс попасть в «Экстренный вызов». Поэтому только безопасные действия:
+    Delete железной клавиатурой (поднимает поле кода, ничего не стирая), свайп
+    вверх, кнопка Home.
+    """
+    actions = (("key", "backspace"), ("swipe", ""), ("press", "home"), ("key", "backspace"))
+    for kind, arg in actions:
+        if state["state"] == "keypad":
+            return state
+        if state["state"] == "unlocked":
+            return state
+        if kind == "key":
+            _key(arg)
+        elif kind == "swipe":
+            _swipe_up()
+        else:
+            pmd3("developer", "core-device", "hid", "button", "home")
+        time.sleep(1.5)
+        state = screen_state()
+    return state
+
+
+def _unlock_once(code: str) -> str | None:
+    """Одна полная попытка. None — разблокировано, иначе причина отказа."""
+    state = screen_state()
+    if state["state"] in ("off", "error"):
+        _wake()
+        time.sleep(1.5)
+        state = screen_state()
+    if state["state"] == "unlocked":
+        return None
+    if state["state"] in ("off", "error"):
+        return "screen_off"
+    state = _to_keypad(state)
+    if state["state"] == "unlocked":
+        return None
+    if state["state"] != "keypad":
+        return "passcode_prompt" if state["state"] in ("passcode", "biometric") else "no_keypad"
+    # Поле уже с частью цифр — печатать поверх нельзя: уйдёт не тот код.
+    if state["entered"]:
+        _key("backspace")
+        time.sleep(0.4)
+        state = screen_state()
+        if state["state"] != "keypad":
+            return "no_keypad"
+        if state["entered"]:
+            _key("backspace")
+            time.sleep(0.4)
+            state = screen_state()
+    total = state["total_digits"]
+    if total and len(code) != total:
+        print(f"unlock: код из {len(code)} цифр, а локскрин ждёт {total} — не ввожу, "
+              "попытка не сгорела", file=sys.stderr)
+        return "code_length"
+    # Сначала все цифры, кроме последней: пока поле не заполнено, iOS его не
+    # отправляет, и по счётчику «N of M values entered» видно, доехали ли нажатия.
+    # Так отказ «неверный код» не путается с «цифры не дошли» (та беда не сжигает
+    # попытку, а неверный код сжигает — повторять его нельзя).
+    head, last = code[:-1], code[-1]
+    arrived = None
+    if head:
+        pmd3("developer", "core-device", "universal-hid-service", "type", head, *UNLOCK_DELAYS)
+        time.sleep(1.0)
+        mid = screen_state()
+        if mid["state"] == "unlocked":
+            return None
+        arrived = mid.get("entered")
+        if arrived is not None and arrived != len(head):
+            print(f"unlock: доехало {arrived} из {len(head)} цифр — поле не отправлено, "
+                  "попытка не сгорела", file=sys.stderr)
+            return "no_keypad"
+    # Последняя цифра отправляет код.
+    pmd3("developer", "core-device", "universal-hid-service", "type", last, *UNLOCK_DELAYS)
+    time.sleep(1.8)
+    after = screen_state()
+    if after["state"] == "unlocked":
+        brightness = _brightness()
+        if brightness is None or brightness > 8:
+            return None
+        return "screen_off"
+    if after["wrong_code"]:
+        return "wrong_code"
+    if after["state"] in ("off", "error"):
+        return "screen_off"
+    if arrived is not None:
+        # Цифры подтверждённо доехали, код ушёл целиком, а экран закрыт: код неверный.
+        return "wrong_code"
+    return "no_keypad"
 
 
 def cmd_unlock(args: list[str]) -> int:
     """Разбудить телефон и ввести код разблокировки.
 
-    Пакет цифр без задержки теряет нажатия: клавиатура кода ещё доезжает, а
-    первое нажатие уходит в анимацию. Поэтому команда сама поднимает клавиатуру,
-    выжидает и печатает цифры с задержкой 0.1 с — на этом сценарий разблокировки
-    воспроизводился стабильно.
+    Состояние локскрина сначала читается деревом доступности, и ветка выбирается
+    по факту: поле кода есть — вводим; видна только кнопка «Use Passcode» —
+    поднимаем клавиатуру железным Delete и проверяем снова; экран погашен —
+    будим. После ввода результат проверяется ещё раз: «ок» без разблокированного
+    экрана не печатается, неудача всегда даёт ненулевой код и причину.
+
+    Неверный код не повторяется: попытки на телефоне считаются, и при включённом
+    «Стирать данные» перебор стирает телефон.
     """
-    if not args:
-        die('нужен код разблокировки: unlock "1234"')
-    code = args[0].strip()
+    code = (args[0] if args else os.environ.get("STEAD_PASSCODE", "")).strip()
+    if not code:
+        die('нужен код разблокировки: unlock "1234" или STEAD_PASSCODE=1234')
     if not code.isdigit():
         die("код состоит только из цифр")
-    # 1. Экран мог быть выключен — будим и ждём, пока покажется локскрин.
-    pmd3("developer", "core-device", "hid", "button", "lock")
-    time.sleep(1.5)
-    # 2. Delete на пустом поле поднимает клавиатуру кода и ничего не стирает.
-    pmd3("developer", "core-device", "universal-hid-service", "key", "backspace")
-    time.sleep(2.0)
-    if _passcode_field_visible() is False:
-        # Нажатие ушло в спящий экран — повторяем будильник и клавиатуру.
-        pmd3("developer", "core-device", "hid", "button", "lock")
-        time.sleep(1.5)
-        pmd3("developer", "core-device", "universal-hid-service", "key", "backspace")
-        time.sleep(2.0)
-    # 3. Все цифры одним вызовом: 0.1 с между цифрами, 0.06 с на нажатие.
-    pmd3("developer", "core-device", "universal-hid-service", "type", code, *UNLOCK_DELAYS)
-    time.sleep(2.0)
-    visible = _passcode_field_visible()
-    if visible is False:
-        print("разблокировано")
-        return 0
-    if visible is None:
-        print("код отправлен, но проверить экран нечем (нет Pillow) — сделай shot")
-        return 0
-    print(
-        "поле ввода кода всё ещё на экране: цифры могли не доехать. "
-        "Повтори unlock; если не помогает — key backspace 4 и ввод заново",
-        file=sys.stderr,
-    )
+    reason = "no_keypad"
+    for attempt in range(1, 4):
+        reason = _unlock_once(code)
+        if reason is None:
+            print("разблокировано")
+            return 0
+        if reason in ("wrong_code", "code_length"):
+            break
+        if attempt < 3:
+            time.sleep(1.0)
+    print(f"unlock: fail, reason={reason}", file=sys.stderr)
     return 1
 
 
@@ -444,6 +543,36 @@ def cmd_kill(_args: list[str]) -> int:
     return 0
 
 
+def cmd_backup(args: list[str]) -> int:
+    """Снимок диска данных: снимает занятые блоки, не 64 ГиБ.
+
+    Сама работа — в guest-snapshot.py: ей нужен pymobiledevice3 как библиотека
+    (поблочное чтение по смещениям), а он стоит в venv рядом с PMD3. Поэтому
+    запускаем его тем интерпретатором, а не своим.
+    """
+    python = PMD3.parent / "python"
+    if not python.exists():
+        die(f"нет интерпретатора pymobiledevice3: {python} (жду рядом с {PMD3})")
+    script = ROOT / "scripts" / "guest-snapshot.py"
+    if not script.exists():
+        die(f"нет {script}")
+    dest = Path(args[0]).expanduser() if args else SNAPSHOTS / time.strftime("%Y-%m-%d-%H%M%S") / "docker-data.img"
+    print(f"==> снимок диска данных в {dest}", flush=True)
+    proc = subprocess.run([str(python), str(script), str(dest), *args[1:]])
+    return proc.returncode
+
+
+def cmd_state(_args: list[str]) -> int:
+    """Что сейчас на экране — по дереву доступности, без догадок."""
+    state = screen_state()
+    print(json.dumps({key: state.get(key) for key in (
+        "state", "locked", "entered", "total_digits", "wrong_code", "emergency", "error")},
+        ensure_ascii=False))
+    for caption in state.get("captions") or []:
+        print(f"  {caption[:140]}")
+    return 0 if state.get("state") != "error" else 1
+
+
 COMMANDS = {
     "doctor": cmd_doctor,
     "shot": cmd_shot,
@@ -453,6 +582,7 @@ COMMANDS = {
     "type": cmd_type,
     "key": cmd_key,
     "a11y": cmd_a11y,
+    "state": cmd_state,
     "log": cmd_log,
     "wait-log": cmd_wait_log,
     "api": cmd_api,
@@ -461,6 +591,7 @@ COMMANDS = {
     "pid": cmd_pid,
     "kill": cmd_kill,
     "unlock": cmd_unlock,
+    "backup": cmd_backup,
 }
 
 

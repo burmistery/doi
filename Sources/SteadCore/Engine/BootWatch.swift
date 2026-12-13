@@ -3,74 +3,146 @@
 
 import Foundation
 
-/// Правило «когда ждать `dockerd` перестаёт быть честным».
+/// Сторож подъёма: «зависание ≠ загрузка».
 ///
-/// Гость под интерпретатором TCI загружается около двух минут (замеры: холодная
-/// загрузка 110 с и 127 с). Всё, что длится в разы дольше, — это зависшая
-/// загрузка: экран обязан сказать «среда не поднялась» и дать кнопку повтора, а
-/// не крутить «среда загружается · N с» неопределённо долго (так он висел на
-/// «0 с», пока ожидание стояло в запросе, который не возвращался).
+/// Гость под интерпретатором TCI загружается около двух минут (замеры: 110 с и
+/// 127 с). Прежняя версия этого правила ждала пятнадцать минут и судила о
+/// вставшей загрузке только по консоли гостя. Владелец получил обратное: экран
+/// крутил «среда загружается · N с» больше десяти минут без единой ошибки —
+/// при том, что процесс движка мог уже умереть, а образ — не открыться.
 ///
-/// Два признака вставшей загрузки: гость перестал печатать в консоль (обычная
-/// загрузка печатает строки OpenRC и `stead-status`) либо истёк жёсткий предел.
+/// Теперь у сторожа три срока и один источник правды — прогресс:
+///
+/// * нет ни одного нового признака `stallLimit` (60 с) → баннер обязан
+///   сказать «нет ответа», счётчик секунд дальше молчать не имеет права;
+/// * нет прогресса `hardLimit` (180 с) → `failed` с причиной. Штатный подъём
+///   укладывается в 130 с, поэтому порог с запасом;
+/// * общий предел `absoluteLimit` (как раз на «грузится вечно, но шевелится»).
+///
+/// Прогрессом считается всё, что доказывает работу: новые строки консоли гостя,
+/// рост `qemu.log`, смена этапа (`preparing` → движок запущен → ждём docker) и
+/// ответ демона. Смерть процесса движка проверяется первым делом: мёртвый
+/// движок — это не «медленно», а отказ.
 public struct BootWatch: Equatable, Sendable {
     public struct Limits: Equatable, Sendable {
-        /// За это время демон обязан ответить. Впятеро больше замеренной
-        /// загрузки: медленный телефон не должен получать ложную ошибку.
+        /// Сколько тишины превращает «загружается» в «нет ответа».
+        public var stallLimit: TimeInterval
+        /// Сколько тишины превращает попытку в `failed`.
         public var hardLimit: TimeInterval
-        /// Сколько гость может молчать в консоли, прежде чем загрузка считается
-        /// вставшей. Тоже с запасом: между строками OpenRC бывают минуты.
-        public var silenceLimit: TimeInterval
+        /// Предел всего ожидания, даже если признаки прогресса есть.
+        public var absoluteLimit: TimeInterval
 
-        public init(hardLimit: TimeInterval = 900, silenceLimit: TimeInterval = 600) {
+        public init(
+            stallLimit: TimeInterval = 60,
+            hardLimit: TimeInterval = 180,
+            absoluteLimit: TimeInterval = 600
+        ) {
+            self.stallLimit = stallLimit
             self.hardLimit = hardLimit
-            self.silenceLimit = silenceLimit
+            self.absoluteLimit = absoluteLimit
+        }
+    }
+
+    /// Признаки того, что подъём идёт. Любое изменение — прогресс.
+    public struct Progress: Equatable, Sendable {
+        /// Размер `console.log` гостя. `nil` — файла ещё нет.
+        public var consoleSize: UInt64?
+        /// Размер `qemu.log`: движок пишет туда свои шаги и отказы.
+        public var engineLogSize: UInt64?
+        /// Счётчик этапа приложения: 0 — распаковка, 1 — движок запущен,
+        /// 2 — ждём docker. Меняется только по делу.
+        public var stage: Int
+        /// Демон ответил хотя бы раз.
+        public var dockerAnswered: Bool
+
+        public init(
+            consoleSize: UInt64? = nil,
+            engineLogSize: UInt64? = nil,
+            stage: Int = 0,
+            dockerAnswered: Bool = false
+        ) {
+            self.consoleSize = consoleSize
+            self.engineLogSize = engineLogSize
+            self.stage = stage
+            self.dockerAnswered = dockerAnswered
+        }
+    }
+
+    /// Один замер: жив ли движок и какие признаки прогресса он оставил.
+    public struct Sample: Equatable, Sendable {
+        public var engineAlive: Bool
+        public var exit: EngineExit?
+        public var progress: Progress
+
+        public init(engineAlive: Bool, exit: EngineExit? = nil, progress: Progress = .init()) {
+            self.engineAlive = engineAlive
+            self.exit = exit
+            self.progress = progress
         }
     }
 
     public enum Verdict: Equatable, Sendable {
         /// Ждём дальше: столько секунд уже прошло.
         case waiting(seconds: Int)
-        /// Ждать больше нечего: причина для экрана.
-        case failed(reason: String)
+        /// Тишина дольше `stallLimit`: ещё не отказ, но счётчик секунд молчать
+        /// больше не может — экран говорит «нет ответа N с…».
+        case stalled(seconds: Int, silent: Int)
+        /// Ждать больше нечего: причина для экрана, попытку надо останавливать.
+        case failed(BootFailure)
     }
 
     public let started: Date
     public let limits: Limits
-    /// Когда консоль гостя последний раз менялась. `nil` — консоли нет, и
-    /// судить о молчании не по чему: действует только жёсткий предел.
-    public private(set) var consoleChangedAt: Date?
-    private var lastConsoleSize: UInt64?
+    /// Когда последний раз появлялся признак прогресса.
+    public private(set) var lastProgressAt: Date
+    public private(set) var lastProgress: Progress
+    /// Причина отказа, замеченная по ходу подъёма (например, строка лога).
+    public private(set) var detected: BootFailure?
 
     public init(started: Date, limits: Limits = Limits()) {
         self.started = started
         self.limits = limits
-        self.consoleChangedAt = nil
-        self.lastConsoleSize = nil
+        self.lastProgressAt = started
+        self.lastProgress = Progress()
+        self.detected = nil
     }
 
-    /// Отмечает размер `console.log` гостя. Возвращает `true`, если гость
-    /// напечатал что-то новое с прошлого наблюдения.
-    ///
-    /// `nil` — файла консоли нет: тогда молчание не считается остановкой.
+    /// Учитывает свежий замер. Возвращает `true`, если замечен прогресс.
+    @discardableResult
+    public mutating func observe(_ sample: Sample, at now: Date) -> Bool {
+        let previous = lastProgress
+        lastProgress = sample.progress
+
+        if sample.progress.dockerAnswered, !previous.dockerAnswered {
+            lastProgressAt = now
+            return true
+        }
+        if sample.progress.stage != previous.stage {
+            lastProgressAt = now
+            return true
+        }
+        if let size = sample.progress.consoleSize, size != previous.consoleSize {
+            lastProgressAt = now
+            return true
+        }
+        if let size = sample.progress.engineLogSize, size != previous.engineLogSize {
+            lastProgressAt = now
+            return true
+        }
+        return false
+    }
+
+    /// Старое наблюдение только за консолью: оставлено читаемым для места, где
+    /// других сигналов нет (юнит-тесты и разбор логов).
     @discardableResult
     public mutating func observeConsole(size: UInt64?, at now: Date) -> Bool {
-        guard let size else { return false }
-        let previous = lastConsoleSize
-        lastConsoleSize = size
-        if let previous {
-            guard size != previous else { return false }
-            consoleChangedAt = now
-            return true
-        }
-        if size > 0 {
-            consoleChangedAt = now
-            return true
-        }
-        // Файл есть, но пуст: отсчёт молчания идёт от начала ожидания, иначе
-        // полностью неподнявшийся гость молчал бы «вечно» и никогда не падал.
-        consoleChangedAt = started
-        return false
+        observe(Sample(engineAlive: true, progress: Progress(consoleSize: size)), at: now)
+    }
+
+    /// Причина отказа, найденная снаружи (сканер лога, проверка образа).
+    /// Останавливает ожидание с первой же проверки вердикта.
+    public mutating func detect(_ failure: BootFailure) {
+        if detected == nil { detected = failure }
     }
 
     /// Сколько секунд длится ожидание на момент `now`.
@@ -78,26 +150,52 @@ public struct BootWatch: Equatable, Sendable {
         Int(max(0, now.timeIntervalSince(started)))
     }
 
-    public func verdict(at now: Date) -> Verdict {
-        let waited = now.timeIntervalSince(started)
-        if waited >= limits.hardLimit {
-            return .failed(reason: Self.minutes(
-                limits.hardLimit,
-                "Среда загружается уже %@, но Docker так и не ответил."
+    /// Сколько секунд тишины на момент `now`.
+    public func silence(at now: Date) -> Int {
+        Int(max(0, now.timeIntervalSince(lastProgressAt)))
+    }
+
+    public func verdict(at now: Date, engineAlive: Bool = true, exit: EngineExit? = nil) -> Verdict {
+        if let failure = detected {
+            return .failed(failure)
+        }
+        if !engineAlive {
+            let kind: BootFailure.Kind
+            switch exit {
+            case .code(let value)?:
+                kind = .engineExited(code: value, signal: nil)
+            case .signal(let value)?:
+                kind = .engineExited(code: nil, signal: value)
+            case nil:
+                kind = .engineExited(code: nil, signal: nil)
+            }
+            return .failed(BootFailure(
+                kind: kind,
+                detail: exit.map { "движок завершился: \($0.description)" }
             ))
         }
-        if let consoleChangedAt, now.timeIntervalSince(consoleChangedAt) >= limits.silenceLimit {
-            return .failed(reason: Self.minutes(
-                limits.silenceLimit,
-                "Гость перестал отвечать: консоль молчит %@ — загрузка встала."
+        let waited = now.timeIntervalSince(started)
+        let silent = now.timeIntervalSince(lastProgressAt)
+        if silent >= limits.hardLimit {
+            return .failed(BootFailure(
+                kind: .progressTimeout(seconds: Int(limits.hardLimit)),
+                detail: exitDetail(exit)
             ))
+        }
+        if waited >= limits.absoluteLimit {
+            return .failed(BootFailure(
+                kind: .tookTooLong(seconds: Int(limits.absoluteLimit)),
+                detail: "ждали \(Int(waited)) с, прогресс был \(silence(at: now)) с назад"
+            ))
+        }
+        if silent >= limits.stallLimit {
+            return .stalled(seconds: elapsed(at: now), silent: Int(silent))
         }
         return .waiting(seconds: elapsed(at: now))
     }
 
-    private static func minutes(_ interval: TimeInterval, _ format: String) -> String {
-        let value = Int(interval / 60)
-        let text = RussianPlural.form(value, one: "минуту", few: "минуты", many: "минут")
-        return String(format: format, "\(value) \(text)")
+    private func exitDetail(_ exit: EngineExit?) -> String? {
+        guard let exit else { return nil }
+        return "движок: завершился (\(exit.description))"
     }
 }

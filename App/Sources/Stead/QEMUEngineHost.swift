@@ -79,12 +79,13 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, 2, port) else {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
-            if stead_qemu_wait_ready(started, 90_000) != 0 {
-                let message = String(cString: stead_qemu_last_error())
-                stead_qemu_stop(started)
-                throw HostError.notReady(message)
-            }
+            // Готовность здесь НЕ ждём: прежний `stead_qemu_wait_ready(90_000)`
+            // держал очередь движка до полутора минут, и всё это время приложение
+            // не могло ни спросить «жив ли движок», ни заметить, что он умер.
+            // Ожидание ведёт сторож подъёма в `AppModel`: он опрашивает демон,
+            // консоль, лог и живость процесса, поэтому видит и прогресс, и отказ.
             instance = started
+            engineInitialised = true
             client = DockerClient(
                 transport: LoggingDockerTransport(
                     inner: LoopbackDockerTransport(port: dockerPort),
@@ -94,12 +95,81 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
     }
 
+    func engineLiveness() async -> EngineLiveness {
+        let snapshot: (OpaquePointer?, UInt64?, Bool) = await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                lock.lock()
+                let current = instance
+                let initialised = engineInitialised
+                lock.unlock()
+                let size = Self.engineLogSize()
+                continuation.resume(returning: (current, size, initialised))
+            }
+        }
+        guard let current = snapshot.0 else {
+            return EngineLiveness(alive: nil, logSize: snapshot.1, everStarted: snapshot.2)
+        }
+        return EngineLiveness(
+            alive: stead_qemu_is_alive(current) == 1,
+            logSize: snapshot.1,
+            everStarted: snapshot.2
+        )
+    }
+
+    /// Движок уже загружался в этом процессе. Второй `qemu_init` в той же
+    /// библиотеке QEMU не переживает: статические таблицы (drive_config_groups)
+    /// рассчитаны на один запуск, и повторный зовёт `abort()` — крэш 13.12
+    /// 12:26 при нажатии «Перезапустить среду» после смерти движка.
+    private var engineInitialised = false
+
+    /// Размер `qemu.log`: движок пишет туда свои шаги, а перед фатальным
+    /// `exit()` — причину.
+    static func engineLogSize() -> UInt64? {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log"),
+              let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let size = values.fileSize, size >= 0 else { return nil }
+        return UInt64(size)
+    }
+
+    /// Хвост `qemu.log` для разбора причины.
+    static func engineLogTail(lines: Int = 40) -> [String] {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").suffix(lines).map(String.init)
+    }
+
+    /// Перезагружает гостя, не пересоздавая движок: `system_reset`.
+    /// Живой движок после отказа (зависшая загрузка, отказ в госте) — это
+    /// единственный способ начать заново: второй `qemu_init` в том же процессе
+    /// QEMU завершает abort()'ом.
+    func reset() async throws {
+        try await runBlocking { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { throw HostError.engineMissing }
+            if stead_qemu_reset(instance) != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+            }
+        }
+    }
+
     func stop() async throws {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
             if let instance {
-                stead_qemu_stop(instance)
+                // Остановка ограничена по времени: движок, который не ответил
+                // `quit` и не вышел, бросаем (переиспользовать его нельзя —
+                // второй QEMU в том же процессе занял бы те же порты), а не
+                // ждём вечно, заклинив очередь движка.
+                if stead_qemu_stop(instance) != 0 {
+                    let message = String(cString: stead_qemu_last_error())
+                    self.instance = nil
+                    client = nil
+                    throw HostError.startFailed(
+                        message.isEmpty ? EngineStop.timeoutMessage() : message
+                    )
+                }
             }
             instance = nil
             client = nil
@@ -353,6 +423,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {
         let client = try await connectedClient()
         try await client.pullImage(reference: reference, progress: progress)
+    }
+
+    /// Архитектура образа по данным реестра — до скачивания слоёв.
+    func imagePlatform(reference: String) async throws -> ImagePlatformInfo? {
+        let client = try await connectedClient()
+        return try await client.imagePlatform(reference: reference)
     }
 
     /// Удаляет образ из гостя.

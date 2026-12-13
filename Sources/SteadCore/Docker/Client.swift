@@ -107,6 +107,21 @@ public struct DockerClient: Sendable {
         return try decode([ImageSummary].self, from: response)
     }
 
+    /// Архитектура образа, о которой знает реестр, — без скачивания слоёв.
+    ///
+    /// `GET /distribution/{name}/json` (docker `distribution inspect`) ходит в
+    /// реестр сам демон: авторизацию он берёт из своей конфигурации, а ответ —
+    /// пара килобайт вместо сотен мегабайт слоёв. `nil` — спросить не удалось
+    /// (старый API, закрытый реестр, нет образа): тогда проверять нечем, и
+    /// скачивание не останавливаем.
+    public func imagePlatform(reference: String) async throws -> ImagePlatformInfo? {
+        let response = try await transport.send(
+            DockerRequest(method: "GET", path: "/distribution/\(reference)/json")
+        )
+        guard response.status == 200 else { return nil }
+        return ImagePlatformInfo.parse(response.body)
+    }
+
     /// Скачивает образ, если его нет. `docker create` сам этого не делает: он
     /// отвечает 404 на отсутствующий образ, в отличие от CLI.
     ///
