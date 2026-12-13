@@ -3713,7 +3713,7 @@ final class AppModel {
             let stored = try await pullFromRegistry(reference: reference)
             // Ключ набора — каноническая ссылка (см. `knownImages`).
             knownImages.insert(ImageName.key(reference))
-            storedImages.removeAll { $0.reference == stored.reference }
+            storedImages.removeAll { ImageName.same($0.reference, stored.reference) }
             storedImages.append(stored)
             reloadStoredImages()
             saveCachedImages()

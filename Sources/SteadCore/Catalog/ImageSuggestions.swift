@@ -27,7 +27,8 @@ public struct ImageSuggestion: Identifiable, Equatable, Sendable {
     /// Строка опознаётся образом, а не сервисом: у двух сервисов с одним образом
     /// это одна и та же строка списка, и подпись второго не делает её другой.
     public static func == (lhs: ImageSuggestion, rhs: ImageSuggestion) -> Bool {
-        lhs.reference == rhs.reference
+        // Сравнение — по канонической ссылке: `nginx` и `nginx:latest` один образ.
+        ImageName.same(lhs.reference, rhs.reference)
     }
 }
 
