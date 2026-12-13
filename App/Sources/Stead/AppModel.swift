@@ -867,6 +867,9 @@ final class AppModel {
         // Отказ проверки уже сформулирован словами для человека (например,
         // образ собран для другой архитектуры) — переписывать его незачем.
         if let draft = error as? ServiceDraftError { return draft.description }
+        // Значение расширенного параметра не прошло проверку: текст уже
+        // называет параметр по-человечески.
+        if let option = error as? ContainerOptionError { return option.description }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
@@ -978,11 +981,26 @@ final class AppModel {
         let suspended: Bool
         /// Группа, в которую входит сервис. nil — карточка в общем списке.
         let groupID: String?
+        /// Строка «задано: DNS 1.1.1.1 · ещё 2»: только заданные параметры,
+        /// пустые не занимают место в карточке. nil — параметров нет.
+        let optionsSummary: String?
 
         var isRunning: Bool { !stopping && (state?.isRunning ?? false) }
         /// Работает и уже отвечает на запросы.
         var isServing: Bool { isRunning && reachable && !suspended }
         var isOrphan: Bool { service == nil }
+    }
+
+    /// Что показать в карточке из расширенных параметров: не больше двух
+    /// значений и счётчик остальных. Сырые флаги и пустые параметры — не
+    /// показываем: карточка отвечает на вопрос «что задано», а не «что есть».
+    static func optionsSummary(_ options: ContainerOptions?) -> String? {
+        guard let options else { return nil }
+        let labels = options.assignedKeys.compactMap { options.shortLabel(for: $0) }
+        guard !labels.isEmpty else { return nil }
+        let shown = labels.prefix(2).joined(separator: ", ")
+        let rest = labels.count - min(labels.count, 2)
+        return rest > 0 ? "задано: \(shown) · ещё \(rest)" : "задано: \(shown)"
     }
 
     /// Карточки: все сервисы плюс контейнеры, у которых сервиса нет.
@@ -1012,7 +1030,8 @@ final class AppModel {
                         || servicePorts[service.id] == nil,
                     stopping: stoppingServiceIDs.contains(service.id),
                     suspended: isSuspended,
-                    groupID: groupID(for: service.id)
+                    groupID: groupID(for: service.id),
+                    optionsSummary: Self.optionsSummary(service.options)
                 )
             )
         }
@@ -1034,7 +1053,8 @@ final class AppModel {
                     reachable: true,
                     stopping: false,
                     suspended: isSuspended,
-                    groupID: nil
+                    groupID: nil,
+                    optionsSummary: nil
                 )
             )
         }
@@ -1755,7 +1775,8 @@ final class AppModel {
                     memoryMB: service.memoryLimitMB,
                     serviceID: service.id,
                     imagePresent: true,
-                    replaceContainerID: replaceContainerID
+                    replaceContainerID: replaceContainerID,
+                    options: service.options
                 )
             } catch {
                 guard Self.isMissingImage(error) else { throw error }
@@ -1961,8 +1982,23 @@ final class AppModel {
             service.ports.joined(separator: ","),
             service.volumes.joined(separator: ","),
             service.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
-            String(service.memoryLimitMB)
+            String(service.memoryLimitMB),
+            // Параметры входят в отпечаток: иначе «сохранил DNS, а контейнер
+            // остался прежним» — молчаливая потеря настройки.
+            Self.fingerprint(of: service.options)
         ].joined(separator: "|")
+    }
+
+    /// Отпечаток параметров: стабильный порядок ключей, чтобы один и тот же
+    /// набор всегда давал одну строку.
+    private static func fingerprint(of options: ContainerOptions?) -> String {
+        guard let options, !options.isEmpty else { return "" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(options) {
+            return String(decoding: data, as: UTF8.self)
+        }
+        return options.assignedKeys.map(\.rawValue).joined(separator: ",")
     }
 
     private func saveBindings() {
@@ -2536,7 +2572,8 @@ final class AppModel {
 
     /// Добавляет пользовательский сервис: проверяет ввод, сохраняет на диск.
     /// Ошибки проверки возвращаются текстом — форма показывает их под полем.
-    func addCustomService(_ draft: ServiceDraft) throws {
+    @discardableResult
+    func addCustomService(_ draft: ServiceDraft) throws -> CatalogService {
         let service = try draft.makeService(id: "custom-\(UUID().uuidString.prefix(8).lowercased())")
         try validateName(of: service, ignoringID: nil)
         customServices.append(service)
@@ -2545,6 +2582,7 @@ final class AppModel {
             throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
         }
         note("сервис \(service.title): добавлен пользователем")
+        return service
     }
 
     /// Имя контейнера не должно совпадать с именем другого сервиса.
@@ -2598,10 +2636,12 @@ final class AppModel {
             volumes: service.volumes,
             environment: service.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
             memoryMB: service.memoryLimitMB,
-            containerName: name
+            containerName: name,
+            // Копия несёт параметры: иначе «клон с DNS» тихо терял бы DNS.
+            options: service.options,
+            startAfterCreate: service.startsAfterCreate
         )
-        try addCustomService(draft)
-        guard let created = customServices.last else { throw ServiceDraftError.badName(name) }
+        let created = try addCustomService(draft)
         note("сервис \(service.title): клонирован как \(name)")
         return created
     }

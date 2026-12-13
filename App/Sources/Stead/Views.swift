@@ -692,6 +692,15 @@ struct ServiceCardView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
+            // Заданные расширенные параметры — одной строкой и только они:
+            // «задано: DNS 1.1.1.1 · ещё 2». Пустые место не занимают.
+            if let summary = card.optionsSummary {
+                Text(summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
 
             Spacer(minLength: 0)
 

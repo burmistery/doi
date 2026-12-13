@@ -44,6 +44,17 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var hardStop: Bool
     /// Оболочка для терминала: в Alpine обычно нет bash, есть busybox sh.
     public var shell: String?
+    /// Параметры `docker run` сверх обычной формы: DNS, права, лимиты.
+    ///
+    /// Опционально и дописано в конец: старые записи `custom-services.json` без
+    /// этого ключа читаются как `nil`, и список сервисов не теряется.
+    public var options: ContainerOptions?
+    /// Запускать контейнер сразу после сохранения. `nil` в старых записях —
+    /// значит «да»: так ведёт себя ``startsAfterCreate``.
+    public var startAfterCreate: Bool?
+
+    /// Запускать ли контейнер сразу после создания.
+    public var startsAfterCreate: Bool { startAfterCreate ?? true }
 
     /// Оболочка терминала: по умолчанию `/bin/sh`.
     public var resolvedShell: String {
@@ -94,7 +105,9 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         containerName: String? = nil,
         interactive: Bool = false,
         hardStop: Bool = false,
-        shell: String? = nil
+        shell: String? = nil,
+        options: ContainerOptions? = nil,
+        startAfterCreate: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -112,6 +125,8 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.interactive = interactive
         self.hardStop = hardStop
         self.shell = shell
+        self.options = options
+        self.startAfterCreate = startAfterCreate
     }
 }
 
