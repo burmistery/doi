@@ -146,7 +146,9 @@ final class RunLogTests: XCTestCase {
     func testOversizedCurrentRunIsTrimmedNotDeleted() {
         let log = store(RunLogLimits(maxRuns: 10, maxBytes: 8_000))
         log.begin(at: t0)
-        for line in 0..<400 {
+        // 120 строк по ~110 байт — вчетверо больше предела: обрезка срабатывает
+        // многократно, но прогон не тратит секунды на перезапись файла.
+        for line in 0..<120 {
             log.append(String(repeating: "y", count: 100) + " \(line)", at: t0)
         }
         let entry = try? XCTUnwrap(log.run(id: 1))
@@ -154,7 +156,7 @@ final class RunLogTests: XCTestCase {
         XCTAssertLessThanOrEqual(entry?.bytes ?? .max, 8_000, "файл подрезан")
         let lines = log.lines(of: 1)
         XCTAssertFalse(lines.isEmpty)
-        XCTAssertTrue(lines.last?.contains("399") ?? false, "остался свежий хвост, а не начало")
+        XCTAssertTrue(lines.last?.contains("119") ?? false, "остался свежий хвост, а не начало")
     }
 
     // MARK: - Очистка

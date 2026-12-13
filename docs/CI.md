@@ -59,13 +59,15 @@ gh api "repos/burmistery/stead/actions/caches?per_page=100" --jq '.actions_cache
 
 | Job | Runner | Что проверяет |
 |---|---|---|
-| `core` — «Ядро и тесты (Linux)» | `ubuntu-24.04`, контейнер `swift:6.4.2` | `swift test` пакета `SteadCore`: 104 теста. Отдельный шаг разбирает лог и валит прогон, если итоговой строки XCTest нет или не прошёл ни один тест |
+| `core` — «Ядро и тесты (Linux)» | `ubuntu-24.04`, контейнер `swift:6.4.2` | `swift test` пакета `SteadCore`: 289 тестов (быстрый набор, тот же, что `./scripts/test.sh --fast`). Отдельный шаг разбирает лог и валит прогон, если итоговой строки XCTest нет или не прошёл ни один тест |
 | `app` — «Приложение (iOS, без подписи)» | `macos-26`, Xcode 26.6 | `xcodegen generate` → `xcodebuild` под `generic/platform=iOS` → проверка бандла (arm64, бандл-id, версия) → `.ipa` → `swift test` на macOS → артефакт |
 | `tag` — «Тег версии (main)» | `ubuntu-24.04` | только на push в `main`: после зелёной сборки ставит тег `v<MARKETING_VERSION>` из `project.yml`. Уже существует — не двигает и не падает |
 
 `core` и `app` — обязательные проверки PR: ruleset `gitflow` не даёт смержить PR
 без обоих зелёными. На push в `feature/*` идёт только `core` (быстро, Linux):
 macOS-сборка там стоила бы 20 минут runner'а без пользы — полная сборка будет на PR.
+Локально те же два набора — `./scripts/test.sh --fast` и `./scripts/test.sh`
+(цифры и правила в `docs/dev.md`).
 
 Сборка идёт **на чистом runner'е**: ни `App/Frameworks/`, ни гостевых образов
 там нет и быть не может — они не в git (см. `.gitignore`). Поэтому CI
