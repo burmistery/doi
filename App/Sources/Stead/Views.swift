@@ -1264,6 +1264,19 @@ struct ImagesView: View {
                 .padding([.horizontal, .top], 12)
             }
 
+            if model.images.contains(where: { ImageCatalog.isStoredID($0.id) }) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "iphone")
+                        .foregroundStyle(.tint)
+                    Text("Скачано на iPhone, в движок попадёт при запуске среды.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+            }
+
             if model.images.isEmpty {
                 emptyImagesState
             } else if visibleImages.isEmpty {
@@ -1436,6 +1449,9 @@ struct ImagesView: View {
     private func deleteMessage(for image: ImageSummary) -> String {
         let names = model.containerNames(using: image)
         let reference = image.repoTags.first.map(shortReference) ?? image.id
+        if ImageCatalog.isStoredID(image.id) {
+            return "\(reference) будет удалён с iPhone. Понадобится — скачается заново."
+        }
         guard !names.isEmpty else {
             return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
         }
@@ -1477,7 +1493,11 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
+            if ImageCatalog.isStoredID(image.id) {
+                Text("на iPhone, ждёт движка")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())
                     .foregroundStyle(.tertiary)
