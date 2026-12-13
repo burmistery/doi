@@ -63,7 +63,9 @@ else
         [ -n "$rel" ] || continue
         [ -e "$REF/App/$rel" ] || continue
         mkdir -p "$(dirname "$APP/$rel")"
-        cp -a --reflink=auto "$REF/App/$rel" "$APP/$rel"
+        # --reflink=auto есть только у GNU cp: на macOS копируем байтами.
+        cp -a --reflink=auto "$REF/App/$rel" "$APP/$rel" 2>/dev/null ||
+            cp -a "$REF/App/$rel" "$APP/$rel"
         copied+=("$rel")
     done <<< "$now"
 
