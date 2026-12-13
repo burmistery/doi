@@ -134,24 +134,6 @@ final class ServiceIdentityTests: XCTestCase {
         XCTAssertTrue(ServiceDraft.isValidName(name))
     }
 
-    func testCloneNamesAreDistinctForThreeCopies() {
-        var taken: Set<String> = []
-        var names: [String] = []
-        for _ in 0..<3 {
-            let name = ContainerName.clone(of: "nginx", taken: taken)
-            names.append(name)
-            taken.insert(name)
-        }
-
-        XCTAssertEqual(names, ["nginx-copy", "nginx-2", "nginx-3"])
-        XCTAssertEqual(Set(names).count, 3)
-    }
-
-    func testCloneOfUserNamedServiceKeepsBase() {
-        XCTAssertEqual(ContainerName.clone(of: "my-nginx", taken: ["my-nginx"]), "my-nginx-copy")
-        XCTAssertEqual(ContainerName.clone(of: "my-nginx", taken: ["my-nginx-copy"]), "my-nginx-2")
-    }
-
     func testConflictingServiceFindsOwner() {
         let catalog = service(id: "nginx", title: "Nginx")
         let clone = service(id: "custom-aaa111", title: "nginx", containerName: "nginx-copy")

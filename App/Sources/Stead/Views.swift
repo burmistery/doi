@@ -34,6 +34,9 @@ struct ContainersView: View {
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
     @State private var pendingRemove: AppModel.ServiceCard?
+    /// Сервис, для которого открыта шторка клонирования: имя копии видно и
+    /// правится до создания.
+    @State private var pendingClone: CatalogService?
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var cloneError: String?
@@ -152,11 +155,7 @@ struct ContainersView: View {
             },
             onClone: {
                 guard let service = card.service else { return }
-                do {
-                    try model.cloneService(service)
-                } catch {
-                    cloneError = "\(error)"
-                }
+                pendingClone = service
             },
             onResetData: { pendingReset = card },
             onRemove: { pendingRemove = card },
@@ -281,6 +280,9 @@ struct ContainersView: View {
         }
         .sheet(item: $editing) { service in
             ServiceFormView(editing: service)
+        }
+        .sheet(item: $pendingClone) { service in
+            CloneServiceView(service: service) { cloneError = $0 }
         }
         .sheet(item: $opened) { card in
             ContainerDetailView(card: card)
