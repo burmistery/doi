@@ -46,9 +46,12 @@ public struct VolumeRow: Identifiable, Equatable, Sendable {
     /// Имя-хеш из docker человеку ничего не говорит.
     public var isAnonymous: Bool { VolumeNaming.isAnonymous(volume.name) }
 
-    /// Безымянную папку показываем словами: имени у неё нет.
+    /// Безымянную папку показываем словами: имени у неё нет. Если известен
+    /// контейнер — называем по нему, иначе «без имени».
     public var title: String {
-        isAnonymous ? "Папка без имени" : volume.name
+        guard isAnonymous else { return volume.name }
+        if case .automatic(let owner) = origin, let owner { return "Папка контейнера \(owner)" }
+        return "Папка без имени"
     }
 
     /// Строка «откуда взялась» — ответ на «я её не создавал».
@@ -100,6 +103,12 @@ public enum VolumeSizeText {
 public enum VolumeNaming {
     /// Потолок docker на имя тома; длиннее — отказ демона.
     public static let maxLength = 255
+
+    /// Имя, которое человек ввёл, приведённое к тому, что примет docker.
+    /// Пустое — вводить нечего.
+    public static func sanitizedName(_ raw: String) -> String {
+        slug(raw)
+    }
 
     /// Имя-хеш, которое Docker даёт анонимному тому (64 символа hex).
     ///
@@ -219,9 +228,14 @@ public struct VolumeInventory: Equatable, Sendable {
             let mountedBy = (owners[volume.name] ?? []).sorted()
             let origin: VolumeOrigin
             if VolumeNaming.isAnonymous(volume.name) && originRaw != VolumeLabels.originUser {
-                // Имя-хеш переименовать нельзя: показываем отдельной группой,
-                // даже если контейнер её ещё монтирует.
-                origin = .anonymous(container: mountedBy.first ?? containerHint)
+                // Имя-хеш переименовать нельзя. Если папку монтирует живой
+                // контейнер — это его данные: показываем в основном списке под
+                // понятной подписью. Без хозяина — отдельная группа.
+                if let live = mountedBy.first {
+                    origin = .automatic(owner: live)
+                } else {
+                    origin = .anonymous(container: nil)
+                }
             } else if originRaw == VolumeLabels.originAutomatic || serviceID != nil {
                 if let live = mountedBy.first {
                     origin = .automatic(owner: live)
@@ -288,5 +302,107 @@ public enum VolumePlan {
                 && labels[VolumeLabels.service] == serviceID
                 && labels[VolumeLabels.mount] == destination
         }
+    }
+}
+
+/// Папка, которую контейнер получил не от человека: её создал Docker по
+/// `VOLUME` образа, а приложение «усыновило» её — дало читаемое имя и запомнило
+/// настоящее. Docker переименовать том не умеет, поэтому читаемое имя живёт в
+/// нашей записи, а монтируется всегда настоящий `dockerName`.
+public struct AdoptedVolume: Codable, Equatable, Sendable {
+    /// Читаемое имя для человека и настроек контейнера.
+    public var displayName: String
+    /// Настоящее имя тома в Docker.
+    public var dockerName: String
+    /// Путь внутри контейнера.
+    public var destination: String
+
+    public init(displayName: String, dockerName: String, destination: String) {
+        self.displayName = displayName
+        self.dockerName = dockerName
+        self.destination = destination
+    }
+}
+
+extension VolumeNaming {
+    /// Читаемое имя для усыновлённой папки: `<контейнер>-<куда>`.
+    ///
+    /// `memos` + `/var/opt/memos` → `memos-data` (последний кусок пути совпал с
+    /// именем контейнера, и повторять его бессмысленно); `nginx` +
+    /// `/usr/share/nginx/html` → `nginx-html`; `db` + `/var/lib/postgresql/data`
+    /// → `db-data`.
+    public static func displayName(container: String, destination: String) -> String {
+        let base = slug(container)
+        let components = destination
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map { slug(String($0)) }
+            .filter { !$0.isEmpty }
+        let tail: String
+        if components.contains("data") {
+            tail = "data"
+        } else if let last = components.last, last != base, last != "lib", last != "var" {
+            tail = last
+        } else {
+            tail = "data"
+        }
+        let name = base.isEmpty ? tail : "\(base)-\(tail)"
+        return name.count <= maxLength ? name : String(name.prefix(maxLength))
+    }
+}
+
+public extension VolumePlan {
+    /// Кого усыновить: тома контейнера, которых нет в определении сервиса и
+    /// которые завёл Docker сам (`VOLUME` образа или пропущенное монтирование).
+    ///
+    /// Свои чужие папки не трогаем: именованный том, созданный человеком в
+    /// другом месте, — не наш, и «усыновление» переписало бы его хозяина.
+    static func adoptions(
+        serviceID: String,
+        containerName: String,
+        specVolumes: [String],
+        mounts: [ContainerMount],
+        volumes: [VolumeSummary],
+        existing: [AdoptedVolume]
+    ) -> [AdoptedVolume] {
+        let covered = Set(specVolumes.compactMap { destination(of: $0) })
+        let known = Set(existing.map(\.destination))
+        let byName = Dictionary(
+            volumes.map { ($0.name, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var result: [AdoptedVolume] = []
+        for mount in mounts {
+            guard let name = mount.name, !name.isEmpty,
+                  let path = mount.destination, !path.isEmpty,
+                  (mount.type ?? "volume") == "volume"
+            else { continue }
+            guard !covered.contains(path), !known.contains(path) else { continue }
+            let labels = byName[name]?.labels ?? [:]
+            let ours = labels[VolumeLabels.origin] == VolumeLabels.originAutomatic
+                && labels[VolumeLabels.service] == serviceID
+            // Анонимный том Docker — точно «создан сам»; чужой именованный не
+            // наш, его не переименовываем.
+            guard ours || VolumeNaming.isAnonymous(name) else { continue }
+            result.append(
+                AdoptedVolume(
+                    displayName: VolumeNaming.displayName(container: containerName, destination: path),
+                    dockerName: name,
+                    destination: path
+                )
+            )
+        }
+        return result
+    }
+
+    /// Что монтировать: определение сервиса плюс усыновлённые папки на путях,
+    /// которых в определении нет. Настоящее имя тома подставляется здесь —
+    /// человек видит читаемое, Docker получает своё.
+    static func binds(spec: [String], adopted: [AdoptedVolume]) -> [String] {
+        var result = spec
+        let covered = Set(spec.compactMap { destination(of: $0) })
+        for volume in adopted where !covered.contains(volume.destination) {
+            result.append("\(volume.dockerName):\(volume.destination)")
+        }
+        return result
     }
 }

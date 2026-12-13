@@ -166,7 +166,7 @@ struct ServiceFormView: View {
                 Section {
                     volumeRows(values: $volumes)
                 } header: {
-                    Text("Папка")
+                    Text("Папки с данными")
                 } footer: {
                     if !missingVolumes.isEmpty {
                         Text("Папки с данными «\(missingVolumes.joined(separator: "», «"))» нет — создам при сохранении.")
@@ -296,6 +296,15 @@ struct ServiceFormView: View {
     @ViewBuilder
     private func volumeRows(values: Binding<[String]>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            // Папки, которые контейнер получил сам: Docker создал их по
+            // `VOLUME` образа. Показываем их здесь, чтобы человек видел, что
+            // монтируется, мог переименовать запись и не искал их в «Данных»
+            // (`t_68dbd0bf`).
+            if let service = editing {
+                ForEach(model.adoptedVolumes(for: service.id), id: \.destination) { volume in
+                    AdoptedVolumeRow(serviceID: service.id, volume: volume, owner: service.resolvedName)
+                }
+            }
             ForEach(values.wrappedValue.indices, id: \.self) { index in
                 HStack(spacing: 8) {
                     TextField("имя:/путь", text: values[index])
@@ -816,5 +825,55 @@ struct ServiceFormView: View {
     private static func initialList(_ values: [String]?) -> [String] {
         guard let values, !values.isEmpty else { return [""] }
         return values
+    }
+}
+
+/// Папка, которую контейнер получил сам: имя читаемое, путь настоящий.
+///
+/// Docker переименовать том не умеет, поэтому здесь меняется только подпись, а
+/// монтируется всегда настоящий том (его помнит приложение).
+struct AdoptedVolumeRow: View {
+    let serviceID: String
+    let volume: AdoptedVolume
+    let owner: String
+
+    @Environment(AppModel.self) private var model
+    @State private var name: String
+    @FocusState private var editing: Bool
+
+    init(serviceID: String, volume: AdoptedVolume, owner: String) {
+        self.serviceID = serviceID
+        self.volume = volume
+        self.owner = owner
+        _name = State(initialValue: volume.displayName)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Название", text: $name)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+                    .focused($editing)
+                    .onSubmit { rename() }
+                Text("\(volume.destination) · создана автоматически для \(owner) · \(model.volumeSizeText(volume.dockerName))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if editing {
+                Button("Сохранить") { rename() }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+            }
+        }
+        .onChange(of: volume.displayName) { _, value in
+            if !editing { name = value }
+        }
+    }
+
+    private func rename() {
+        editing = false
+        model.renameAdoptedVolume(serviceID: serviceID, destination: volume.destination, to: name)
     }
 }

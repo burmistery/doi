@@ -285,3 +285,112 @@ private final class VolumeFakeTransport: DockerTransport, @unchecked Sendable {
         return response
     }
 }
+
+/// Усыновление папок, которые Docker создал сам: у них остаётся хеш, но
+/// человек видит читаемое имя, а контейнер при пересоздании mounts тот же том.
+final class VolumeAdoptionTests: XCTestCase {
+    private let anon = String(repeating: "ab12cd", count: 10) + "ffff"
+
+    func testDisplayNameIsReadable() {
+        XCTAssertEqual(VolumeNaming.displayName(container: "memos", destination: "/data"), "memos-data")
+        XCTAssertEqual(
+            VolumeNaming.displayName(container: "memos", destination: "/var/opt/memos"),
+            "memos-data"
+        )
+        XCTAssertEqual(
+            VolumeNaming.displayName(container: "nginx", destination: "/usr/share/nginx/html"),
+            "nginx-html"
+        )
+        XCTAssertEqual(
+            VolumeNaming.displayName(container: "db", destination: "/var/lib/postgresql/data"),
+            "db-data"
+        )
+    }
+
+    func testAnonymousVolumeOfLiveContainerIsShownWithOwner() {
+        let container = ContainerSummary(
+            id: "c1",
+            names: ["/memos"],
+            image: "memos:stable",
+            state: .running,
+            mounts: [ContainerMount(type: "volume", name: anon, destination: "/var/opt/memos")]
+        )
+        let inventory = VolumeInventory.build(volumes: [VolumeSummary(name: anon)], containers: [container])
+        XCTAssertEqual(inventory.named.count, 1)
+        XCTAssertEqual(inventory.named.first?.title, "Папка контейнера memos")
+        XCTAssertEqual(inventory.named.first?.originText, "создана автоматически для memos")
+        XCTAssertFalse(inventory.named.first?.title.contains("ab12cd") ?? true)
+    }
+
+    func testAnonymousVolumeIsAdopted() {
+        let volumes = [VolumeSummary(name: anon)]
+        let mounts = [ContainerMount(type: "volume", name: anon, destination: "/var/opt/memos")]
+        let adopted = VolumePlan.adoptions(
+            serviceID: "svc",
+            containerName: "memos",
+            specVolumes: [],
+            mounts: mounts,
+            volumes: volumes,
+            existing: []
+        )
+        XCTAssertEqual(adopted.count, 1)
+        XCTAssertEqual(adopted.first?.displayName, "memos-data")
+        XCTAssertEqual(adopted.first?.dockerName, anon)
+        XCTAssertEqual(adopted.first?.destination, "/var/opt/memos")
+    }
+
+    func testAdoptionSkipsCoveredAndForeignVolumes() {
+        let mounts = [
+            ContainerMount(type: "volume", name: "mine", destination: "/data"),
+            ContainerMount(type: "volume", name: "foreign", destination: "/other"),
+            ContainerMount(type: "bind", name: nil, destination: "/srv"),
+        ]
+        let adopted = VolumePlan.adoptions(
+            serviceID: "svc",
+            containerName: "web",
+            specVolumes: ["mine:/data"],
+            mounts: mounts,
+            volumes: [VolumeSummary(name: "foreign", labels: [VolumeLabels.origin: VolumeLabels.originUser])],
+            existing: []
+        )
+        XCTAssertTrue(adopted.isEmpty)
+    }
+
+    func testAdoptionIsStableAcrossRuns() {
+        let mounts = [ContainerMount(type: "volume", name: anon, destination: "/data")]
+        let first = VolumePlan.adoptions(
+            serviceID: "svc", containerName: "memos", specVolumes: [],
+            mounts: mounts, volumes: [VolumeSummary(name: anon)], existing: []
+        )
+        let second = VolumePlan.adoptions(
+            serviceID: "svc", containerName: "memos", specVolumes: [],
+            mounts: mounts, volumes: [VolumeSummary(name: anon)], existing: first
+        )
+        XCTAssertEqual(first.count, 1)
+        XCTAssertTrue(second.isEmpty, "повторный запуск не усыновляет ту же папку заново")
+    }
+
+    func testOurAutomaticVolumeIsAdoptedToo() {
+        let volume = VolumeSummary(
+            name: "memos-var-opt-memos-ab12",
+            labels: VolumePlan.labels(serviceID: "svc", container: "memos", destination: "/var/opt/memos")
+        )
+        let mounts = [ContainerMount(type: "volume", name: volume.name, destination: "/var/opt/memos")]
+        let adopted = VolumePlan.adoptions(
+            serviceID: "svc", containerName: "memos", specVolumes: [],
+            mounts: mounts, volumes: [volume], existing: []
+        )
+        XCTAssertEqual(adopted.first?.displayName, "memos-data")
+    }
+
+    func testBindsUseRealVolumeName() {
+        let adopted = [AdoptedVolume(displayName: "memos-data", dockerName: anon, destination: "/var/opt/memos")]
+        let binds = VolumePlan.binds(spec: ["mine:/data"], adopted: adopted)
+        XCTAssertEqual(binds, ["mine:/data", "\(anon):/var/opt/memos"])
+    }
+
+    func testBindsDoNotDuplicateCoveredPath() {
+        let adopted = [AdoptedVolume(displayName: "memos-data", dockerName: anon, destination: "/data")]
+        XCTAssertEqual(VolumePlan.binds(spec: ["mine:/data"], adopted: adopted), ["mine:/data"])
+    }
+}

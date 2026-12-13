@@ -104,6 +104,7 @@ final class AppModel {
         loadCachedContainers()
         loadPorts()
         loadBindings()
+        loadAdoptedVolumes()
         // Прошлый процесс мог оставить запуск открытым (приложение убили, среду
         // не остановив): закрываем причиной, иначе список вечно показывает
         // «текущий» запуск, которого уже нет.
@@ -2425,6 +2426,9 @@ final class AppModel {
         if let fetchedVolumes = try? await host.volumes() {
             volumes = fetchedVolumes.sorted { $0.name < $1.name }
         }
+        // Папки, которые Docker завёл сам, запоминаем под читаемыми именами:
+        // иначе они навсегда останутся хешами (`t_68dbd0bf`).
+        adoptAutomaticVolumes()
         if let fetchedImages = try? await host.images() {
             imagesFetchNoteSent = false
             let fromEngine = fetchedImages.filter { image in
@@ -2610,6 +2614,12 @@ final class AppModel {
                 destination: destination,
                 in: volumes
             ) {
+                adoptRecord(
+                    serviceID: service.id,
+                    dockerName: existing.name,
+                    destination: destination,
+                    containerName: containerName
+                )
                 bindings.append("\(existing.name):\(destination)")
                 continue
             }
@@ -2629,6 +2639,12 @@ final class AppModel {
                 )
                 volumes.append(created)
                 bindings.append("\(name):\(destination)")
+                adoptRecord(
+                    serviceID: service.id,
+                    dockerName: name,
+                    destination: destination,
+                    containerName: containerName
+                )
                 note("папка с данными \(name): создана автоматически для \(containerName)")
             } catch {
                 note("папка с данными для \(destination): не удалось создать — \(Self.reason(for: error))")
@@ -2798,7 +2814,10 @@ final class AppModel {
                     image: reference,
                     name: name,
                     ports: ports,
-                    volumes: service.volumes + automaticVolumes,
+                    volumes: VolumePlan.binds(
+                        spec: service.volumes + automaticVolumes,
+                        adopted: adoptedVolumeRecords[service.id] ?? []
+                    ),
                     environment: service.environment,
                     memoryMB: service.memoryLimitMB,
                     serviceID: service.id,
@@ -3077,6 +3096,93 @@ final class AppModel {
               let data = try? Data(contentsOf: url),
               let stored = try? JSONDecoder().decode([String: ContainerBinding].self, from: data) else { return }
         bindings = stored
+    }
+
+    /// Усыновлённые папки: их завёл Docker сам (`VOLUME` образа), а приложение
+    /// запомнило читаемое имя и привязку к сервису (`t_68dbd0bf`). Docker том
+    /// переименовать не умеет, поэтому настоящее имя живёт здесь.
+    private(set) var adoptedVolumeRecords: [String: [AdoptedVolume]] = [:]
+
+    private func saveAdoptedVolumes() {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("adopted-volumes.json"),
+              let data = try? JSONEncoder().encode(adoptedVolumeRecords) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func loadAdoptedVolumes() {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("adopted-volumes.json"),
+              let data = try? Data(contentsOf: url),
+              let stored = try? JSONDecoder().decode([String: [AdoptedVolume]].self, from: data)
+        else { return }
+        adoptedVolumeRecords = stored
+    }
+
+    /// Папки, которые контейнер получил сам: показываются в настройках
+    /// контейнера с пометкой «создан автоматически» и монтируются повторно.
+    func adoptedVolumes(for serviceID: String) -> [AdoptedVolume] {
+        adoptedVolumeRecords[serviceID] ?? []
+    }
+
+    /// Размер папки для подписи в настройках.
+    func volumeSizeText(_ dockerName: String) -> String {
+        let volume = volumes.first { $0.name == dockerName }
+        return VolumeSizeText.format(volume?.sizeBytes ?? volumeSizes[dockerName])
+    }
+
+    /// Переименовывает усыновлённую папку. Меняется только то, что видит
+    /// человек: настоящее имя тома в Docker остаётся прежним.
+    func renameAdoptedVolume(serviceID: String, destination: String, to raw: String) {
+        let name = VolumeNaming.sanitizedName(raw)
+        guard !name.isEmpty else { return }
+        var records = adoptedVolumeRecords[serviceID] ?? []
+        guard let index = records.firstIndex(where: { $0.destination == destination }) else { return }
+        records[index].displayName = name
+        adoptedVolumeRecords[serviceID] = records
+        saveAdoptedVolumes()
+        note("папка с данными \(destination): теперь называется \(name)")
+    }
+
+    /// Запоминает папку как усыновлённую: с этого момента она есть в
+    /// настройках контейнера и монтируется повторно, а не создаётся заново.
+    private func adoptRecord(serviceID: String, dockerName: String, destination: String, containerName: String) {
+        var records = adoptedVolumeRecords[serviceID] ?? []
+        guard !records.contains(where: { $0.dockerName == dockerName || $0.destination == destination }) else { return }
+        records.append(
+            AdoptedVolume(
+                displayName: VolumeNaming.displayName(container: containerName, destination: destination),
+                dockerName: dockerName,
+                destination: destination
+            )
+        )
+        adoptedVolumeRecords[serviceID] = records
+        saveAdoptedVolumes()
+    }
+
+    /// Усыновляет папки, которые Docker завёл контейнеру сам, — иначе имя
+    /// осталось бы хешем, а каждое пересоздание плодило бы новый том.
+    private func adoptAutomaticVolumes() {
+        let owners = ownership
+        var changed = false
+        for container in containers {
+            guard let serviceID = owners.serviceByContainer[container.id],
+                  let service = allServices.first(where: { $0.id == serviceID })
+            else { continue }
+            let found = VolumePlan.adoptions(
+                serviceID: serviceID,
+                containerName: container.displayName,
+                specVolumes: service.volumes,
+                mounts: container.mounts,
+                volumes: volumes,
+                existing: adoptedVolumeRecords[serviceID] ?? []
+            )
+            guard !found.isEmpty else { continue }
+            adoptedVolumeRecords[serviceID, default: []].append(contentsOf: found)
+            changed = true
+            for volume in found {
+                note("папка с данными \(volume.displayName): найдена у контейнера \(container.displayName)")
+            }
+        }
+        if changed { saveAdoptedVolumes() }
     }
 
     /// Образы, которые удаляются прямо сейчас: демон отвечает секундами, и
