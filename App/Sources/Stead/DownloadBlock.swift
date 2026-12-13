@@ -41,7 +41,7 @@ struct DownloadBlock: View {
             Image(systemName: download.failure == nil ? "arrow.down.circle" : "exclamationmark.triangle.fill")
                 .font(.footnote)
                 .foregroundStyle(download.failure == nil ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.orange))
-            Text(Self.shortReference(reference))
+            Text(ContainerPrefill.banner(reference))
                 .font(.caption.monospaced())
                 .lineLimit(1)
             Spacer(minLength: 0)
@@ -126,14 +126,6 @@ struct DownloadBlock: View {
             parts.append("попытка \(snapshot.attempt)")
         }
         return parts.isEmpty ? "ждём ответ реестра" : parts.joined(separator: " · ")
-    }
-
-    static func shortReference(_ reference: String) -> String {
-        // Длинные адреса режем с начала: важно имя образа, а не реестр.
-        guard let slash = reference.lastIndex(of: "/"), reference.distance(from: reference.startIndex, to: slash) > 14 else {
-            return reference
-        }
-        return String(reference[reference.index(after: slash)...])
     }
 
     static func megabytes(_ bytes: Int64) -> String {
