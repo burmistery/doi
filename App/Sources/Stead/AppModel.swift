@@ -40,6 +40,8 @@ final class AppModel {
     /// Загрузки, которым нужен вход в реестр: у отказа будет кнопка входа.
     private(set) var downloadSignInTitles: [String: String] = [:]
     var engineState: EngineState = .stopped
+    /// Настройка «HTTPS для контейнеров»: профиль CA, прокси и проверка.
+    let https = HttpsController()
     var catalog: Catalog = Catalog(services: [])
     /// Сервисы, добавленные пользователем: хранятся на диске, переживают
     /// перезапуск и запускаются тем же путём, что и каталожные.
@@ -2499,6 +2501,24 @@ final class AppModel {
             !alive.contains(item.containerID) && !stoppingServiceIDs.contains(item.id)
         }
         refreshReachability()
+        syncHttpsProxies()
+    }
+
+    /// Запущенные контейнеры, которым нужен https-адрес.
+    var httpsContainers: [HttpsContainer] {
+        cards.compactMap { card in
+            guard card.state?.isRunning == true, let port = card.hostPort else { return nil }
+            return HttpsContainer(id: card.id, name: card.name, hostPort: port)
+        }
+    }
+
+    /// Приводит https-прокси в соответствие с запущенными контейнерами.
+    ///
+    /// Зовётся после каждого обновления списка и при переключении настройки:
+    /// контейнер запустили — прокси появился, остановили — исчез. Порт и
+    /// сертификат при этом не меняются, пока контейнер жив.
+    func syncHttpsProxies() {
+        https.sync(containers: httpsContainers)
     }
 
     /// Удаляет контейнеры, которым больше не соответствует ни один сервис.

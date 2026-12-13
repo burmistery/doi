@@ -2369,6 +2369,15 @@ struct SettingsView: View {
                 NavigationLink("Состояние и логи") { DiagnosticsHubView() }
             }
 
+            Section("HTTPS") {
+                // Переключатель живёт на своём экране: включать HTTPS молча
+                // нельзя, сначала профиль и «Полное доверие».
+                NavigationLink("HTTPS для контейнеров") { HttpsSettingsView() }
+                Text(model.https.enabled ? "включено" : "выключено")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
         }
         .navigationTitle("Настройки")
         // Разрешение могли поменять в «Настройках» iOS, пока Stead был свёрнут:
