@@ -95,6 +95,16 @@ protocol EngineHosting: Sendable {
     /// фазу. Доля в нём в рамках одной попытки не убывает.
     func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws
 
+    /// Импортирует образ из `docker-archive` в демон (`docker load`) и
+    /// подтверждает его `docker image inspect`.
+    ///
+    /// Нужен там, где образ уже лежит в хранилище iPhone: скачивать его заново
+    /// нельзя, а без этой операции он в Docker не попадал вовсе (`t_969daa28`).
+    func importImage(archive: URL, reference: String) async throws
+
+    /// Есть ли образ в демоне. `true` — можно запускать контейнер сразу.
+    func hasImage(reference: String) async throws -> Bool
+
     /// Архитектура образа по данным реестра — до скачивания. `nil` — спросить
     /// не удалось (старый API движка, закрытый реестр): проверять нечем.
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo?
@@ -165,6 +175,11 @@ struct StubEngineHost: EngineHosting {
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
     func removeVolume(name: String) async throws {}
     func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {}
+    /// Заглушка ничего не импортирует: среды нет, а обещать загрузку нельзя.
+    func importImage(archive: URL, reference: String) async throws {}
+    /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:
+    /// на этом ответе приложение только решает, импортировать ли образ.
+    func hasImage(reference: String) async throws -> Bool { false }
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo? { nil }
     func engineLiveness() async -> EngineLiveness { EngineLiveness(alive: true, logSize: 0) }
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {

@@ -1649,7 +1649,9 @@ struct ImagesView: View {
     }
 
     private func imageCard(_ image: ImageSummary) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let reference = image.repoTags.first ?? ""
+        let status = model.imageStatus(for: reference)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(image.repoTags.first.map(shortReference) ?? "<none>")
                     .font(.caption.monospaced())
@@ -1670,10 +1672,24 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            if ImageCatalog.isStoredID(image.id) {
-                Text("скачан на iPhone, ждёт Docker")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            // Статус образа — факт, а не обещание: «в хранилище» значит, что в
+            // Docker его ещё нет; «загружен в Docker» — что демон это
+            // подтвердил (`docker image inspect`).
+            if let title = status.title {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.caption2)
+                        .foregroundStyle(status.canRetryImport ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                        .lineLimit(2)
+                        .accessibilityIdentifier("image-status-\(image.id)")
+                    if status.canRetryImport {
+                        Button("Повторить импорт") {
+                            model.retryImport(reference)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
             } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())

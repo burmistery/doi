@@ -1163,6 +1163,14 @@ final class AppModel {
                 if cameFromRestore {
                     Task { await stopContainersAfterRestore() }
                 }
+                // Среда готова: забираем из хранилища iPhone образы, которых в
+                // ней нет (скачанные при выключенном движке). Список образов
+                // сначала обновляем — иначе очередь импортировала бы то, что
+                // уже загружено вчерашней сессией.
+                Task { [weak self] in
+                    await self?.refreshEngineState()
+                    self?.importQueuedImagesAtEngineStart()
+                }
                 return
             }
             do {
@@ -1732,6 +1740,12 @@ final class AppModel {
             // грузится, список из него и считается правдой: иначе предложение
             // «скачать» появлялось бы для образов, которые никуда не пропадали.
             knownImages.formUnion(cached.flatMap { $0.repoTags })
+            // Снимок смешанный: в нём и строки движка, и строки хранилища
+            // (`oci:`). Движку принадлежат только первые — иначе скачанный на
+            // iPhone образ считался бы уже загруженным в Docker.
+            engineImageTags.formUnion(
+                cached.filter { !ImageCatalog.isStoredID($0.id) }.flatMap { $0.repoTags }
+            )
         }
         // Образы на самом телефоне читаются без движка и дополняют снимок.
         reloadStoredImages()
@@ -1859,6 +1873,7 @@ final class AppModel {
                 // Убранный образ больше не «есть в госте» — иначе предложение
                 // скачать его не вернулось бы (дефект 1).
                 knownImages.subtract(image.repoTags)
+                engineImageTags.subtract(image.repoTags)
                 note("убран неиспользуемый образ: \(image.repoTags.first ?? image.id)")
             } catch {
                 failed = error
@@ -1992,6 +2007,7 @@ final class AppModel {
         // иначе сервис, которому он нужен, никогда не получит предложения
         // скачать его заново.
         knownImages.subtract(tags)
+        engineImageTags.subtract(tags)
         await refreshEngineState()
     }
 
@@ -2301,13 +2317,13 @@ final class AppModel {
             // обновление списка, ни смена вкладки не могут стереть строку
             // качающегося образа.
             images = ImageCatalog.merge(stored: storedImages, engine: fromEngine)
-            knownImages = Set(fromEngine.flatMap { $0.repoTags })
-                .union(storedImages.map(\.reference))
+            engineImageTags = Set(fromEngine.flatMap { $0.repoTags })
+            knownImages = engineImageTags.union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
             images = ImageCatalog.merge(stored: storedImages, engine: retry)
-            knownImages = Set(retry.flatMap { $0.repoTags })
-                .union(storedImages.map(\.reference))
+            engineImageTags = Set(retry.flatMap { $0.repoTags })
+            knownImages = engineImageTags.union(storedImages.map(\.reference))
             saveCachedImages()
         }
         let alive = Set(fetched.map { $0.id })
@@ -2563,8 +2579,24 @@ final class AppModel {
                 )
             } catch {
                 guard Self.isMissingImage(error) else { throw error }
-                // Образа нет: не качаем молча, а спрашиваем. Пользователь мог
-                // ошибиться в имени — тогда скачивание только добавит мусор.
+                // Демон сказал «нет образа» — но это не значит «нет нигде».
+                // Скачанный на iPhone образ импортируется, и контейнер
+                // запускается сам: предлагать скачивание для него нельзя
+                // (`t_969daa28`).
+                let plan = ImageImport.plan(
+                    reference: reference,
+                    engine: engineReferences,
+                    stored: storedReferences
+                )
+                if plan == .importFromStore {
+                    record("образа \(reference) нет в Docker — импортирую из хранилища iPhone", for: service.id)
+                    note("сервис \(service.title): импортирую образ \(reference) из хранилища")
+                    servicePhases[service.id] = "импортирую образ…"
+                    importStoredImage(reference, thenStart: service.id)
+                    return
+                }
+                // Образа нет нигде: не качаем молча, а спрашиваем. Пользователь
+                // мог ошибиться в имени — тогда скачивание только добавит мусор.
                 record("образа \(reference) нет в госте — спрашиваю про скачивание", for: service.id)
                 // Архитектуру узнаём ещё до вопроса о скачивании: `amd64`-образ
                 // тянется сотнями мегабайт и падает на старте сырым текстом
@@ -2691,6 +2723,12 @@ final class AppModel {
     /// удалении образа. Иначе «предложить скачать» не возвращалось после
     /// «скачал → удалил образ» (`t_f41db789`, дефект 1).
     private var knownImages: Set<String> = []
+    /// Образы, которые подтвердил демон (`/images/json`).
+    ///
+    /// Отдельно от `knownImages`: там объединение движка и хранилища, и по нему
+    /// нельзя решить, загружен ли образ в Docker. Именно этот набор отвечает на
+    /// вопрос «запускать сразу или импортировать» (`ImageImport.plan`).
+    private var engineImageTags: Set<String> = []
     /// Привязка сервиса к его контейнеру. Нужна, чтобы при повторном запуске не
     /// создавать контейнер заново: вместе с ним пропадали анонимные тома, то есть
     /// аккаунты и настройки внутри сервиса.
@@ -3206,7 +3244,8 @@ final class AppModel {
             storedImages.append(stored)
             reloadStoredImages()
             saveCachedImages()
-            note("образ \(reference): скачан на iPhone — в Docker попадёт при запуске")
+            note("образ \(reference): скачан на iPhone")
+            importAfterDownload(reference)
         } catch {
             guard !Self.isCancellation(error) else {
                 note("образ \(reference): скачивание отменено")
@@ -3240,6 +3279,7 @@ final class AppModel {
             // Образ лёг в гостя — это изменение состояния машины, даже если
             // контейнер ещё не создан.
             markGuestChanged(.images)
+            engineImageTags.insert(reference)
         } catch {
             if let serviceID { servicePhases[serviceID] = nil }
             // Отмена — не ошибка: либо человек нажал «отменить», либо сервис
@@ -3474,6 +3514,166 @@ final class AppModel {
             // второе предложение «скачать» — вторая строка того же образа.
             downloading: Set(downloads.records.map(\.reference))
         ).map { MissingImage(reference: $0.reference, serviceTitle: $0.serviceTitle) }
+    }
+
+    // MARK: - Импорт образа из хранилища в Docker
+
+    /// Что происходит с импортом по каждому образу. `docker load` — операция
+    /// длинная (сотни мегабайт идут через hostfwd), и её состояние должно быть
+    /// видно в интерфейсе, а не угадываться по молчанию.
+    private(set) var importStates: [String: ImageImportState] = [:]
+    /// Очередь импорта: грузим по одному образу — параллельные загрузки в гостя
+    /// под TCI только мешают друг другу, а прогресс перестаёт быть понятным.
+    private var importQueue: [String] = []
+    private var importTask: Task<Void, Never>?
+    /// Чей запуск ждёт импорта: после `docker load` этот сервис запускается сам.
+    private var importThenStart: [String: String] = [:]
+
+    /// Образы, которые лежат в хранилище iPhone.
+    var storedReferences: Set<String> {
+        Set(storedImages.map(\.reference))
+    }
+
+    /// Образы, подтверждённые демоном. Список движка — его правда; отдельно от
+    /// `knownImages`, где смешаны движок и хранилище.
+    var engineReferences: Set<String> {
+        engineImageTags
+    }
+
+    /// Честный статус образа: где он и что с ним происходит прямо сейчас.
+    func imageStatus(for reference: String) -> ImageStatus {
+        ImageImport.status(
+            reference: reference,
+            engine: engineReferences,
+            stored: storedReferences,
+            importState: importStates[reference] ?? .idle
+        )
+    }
+
+    /// Ставит образ в очередь импорта. `serviceID` — чей запуск ждёт образ: он
+    /// продолжится сам, как только `docker load` пройдёт.
+    func importStoredImage(_ reference: String, thenStart serviceID: String? = nil) {
+        guard !reference.isEmpty else { return }
+        if let serviceID { importThenStart[reference] = serviceID }
+        if importStates[reference] == .importing || importQueue.contains(reference) { return }
+        importStates[reference] = .importing
+        importQueue.append(reference)
+        pumpImportQueue()
+    }
+
+    /// «Повторить импорт»: тот же путь, но начатый человеком.
+    func retryImport(_ reference: String) {
+        importStates[reference] = .idle
+        importStoredImage(reference)
+    }
+
+    private func pumpImportQueue() {
+        guard importTask == nil, !importQueue.isEmpty else { return }
+        let reference = importQueue.removeFirst()
+        importTask = Task { [weak self] in
+            await self?.runImport(reference)
+            self?.importTask = nil
+            self?.pumpImportQueue()
+        }
+    }
+
+    /// `docker load` одного образа из хранилища iPhone и проверка, что демон его
+    /// увидел. Отказ остаётся статусом с причиной — «загружен» вслепую не
+    /// ставится, иначе следующий запуск снова упрётся в «нет образа».
+    private func runImport(_ reference: String) async {
+        let serviceID = importThenStart.removeValue(forKey: reference)
+        guard engineState == .ready else {
+            // Грузить некому: образ остаётся в хранилище и уедет в Docker при
+            // старте среды — очередь там и сработает.
+            importStates[reference] = .idle
+            if let serviceID { servicePhases[serviceID] = nil }
+            note("образ \(reference): импорт отложен — Docker не запущен")
+            return
+        }
+        let started = Date()
+        var archive: URL?
+        do {
+            guard let layout = ImageStore.layout() else {
+                throw DockerArchiveError.io("хранилище на iPhone недоступно")
+            }
+            let file = try makeImportArchive(layout: layout, reference: reference)
+            archive = file
+            note("образ \(reference): импортирую в Docker")
+            try await host.importImage(archive: file, reference: reference)
+            importStates[reference] = .loaded
+            knownImages.insert(reference)
+            engineImageTags.insert(reference)
+            // `docker load` меняет состояние машины: снимок до него образом не
+            // содержит.
+            markGuestChanged(.images)
+            note(String(
+                format: "образ %@: docker load — загружен за %.1f с",
+                reference,
+                Date().timeIntervalSince(started)
+            ))
+            if let file = archive {
+                try? FileManager.default.removeItem(at: file)
+                archive = nil
+            }
+            if let serviceID { servicePhases[serviceID] = nil }
+            await refreshEngineState()
+            // Запуск, который ждал образ, продолжается сам: человек нажал
+            // «Запустить», а не «запустить и потом ещё раз запустить».
+            if let serviceID, let service = allServices.first(where: { $0.id == serviceID }) {
+                note("сервис \(service.title): образ загружен — запускаю контейнер")
+                start(service)
+            }
+        } catch {
+            if let archive { try? FileManager.default.removeItem(at: archive) }
+            let reason = Self.reason(for: error)
+            importStates[reference] = .failed(reason: reason)
+            note("образ \(reference): ошибка импорта — \(reason)")
+            if let serviceID {
+                servicePhases[serviceID] = nil
+                record("импорт образа не удался: \(reason)", for: serviceID)
+            }
+        }
+    }
+
+    /// docker-archive для одного образа в каталоге хранилища: файл удаляется
+    /// сразу после загрузки, а `Store/tmp` чистится при старте приложения.
+    private func makeImportArchive(layout: ImageLayout, reference: String) throws -> URL {
+        try layout.prepare()
+        let url = layout.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString).tar")
+        _ = try DockerArchive.write(layout: layout, reference: reference, to: url)
+        return url
+    }
+
+    /// Среда только что ответила: забираем из хранилища всё, чего в ней нет.
+    ///
+    /// Это и есть очередь «импортировать при старте»: образ, скачанный при
+    /// выключенном движке, попадает в Docker сам, без единого нажатия.
+    func importQueuedImagesAtEngineStart() {
+        // Новая среда — новая попытка: прошлый отказ не приговор, но и
+        // повторять его бесконечно нельзя — импорт идёт ровно один раз за старт.
+        for (reference, state) in importStates {
+            if case .failed = state { importStates[reference] = .idle }
+        }
+        let queue = ImageImport.queuedForEngineStart(
+            references: storedImages.map(\.reference),
+            engine: engineReferences,
+            states: importStates
+        )
+        guard !queue.isEmpty else { return }
+        note("образы: в очереди на импорт — \(queue.count) (\(queue.joined(separator: ", ")))")
+        for reference in queue {
+            importStoredImage(reference)
+        }
+    }
+
+    /// Скачали в хранилище — сразу в Docker, если движок запущен. Иначе образ
+    /// остаётся «в хранилище» и уедет в среду при её старте.
+    private func importAfterDownload(_ reference: String) {
+        guard engineState == .ready else {
+            note("образ \(reference): заберу в Docker при следующем запуске")
+            return
+        }
+        importStoredImage(reference)
     }
 
     /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.

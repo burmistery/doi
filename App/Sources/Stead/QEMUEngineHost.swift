@@ -462,6 +462,26 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await client.pullImage(reference: reference, progress: progress)
     }
 
+    /// Импортирует образ из `docker-archive` в гостя: `docker load` и проверка
+    /// `docker image inspect`.
+    ///
+    /// Проверка обязательна: демон отвечает 200 и на неудачную загрузку, а
+    /// «статус загружен» при отсутствующем образе — это снова «запустить и
+    /// получить предложение скачать».
+    func importImage(archive: URL, reference: String) async throws {
+        let client = try await connectedClient()
+        try await client.loadImage(fileAt: archive)
+        guard try await client.hasImage(reference: reference) else {
+            throw DockerClientError.imageNotLoaded(reference: reference)
+        }
+    }
+
+    /// Есть ли образ в демоне (`docker image inspect`).
+    func hasImage(reference: String) async throws -> Bool {
+        let client = try await connectedClient()
+        return try await client.hasImage(reference: reference)
+    }
+
     /// Архитектура образа по данным реестра — до скачивания слоёв.
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo? {
         let client = try await connectedClient()
