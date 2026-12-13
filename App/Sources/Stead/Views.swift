@@ -1629,7 +1629,7 @@ struct ImagesView: View {
 
     private func deleteMessage(for image: ImageSummary) -> String {
         let names = model.containerNames(using: image)
-        let reference = image.repoTags.first.map(shortReference) ?? image.id
+        let reference = image.repoTags.first.map(ContainerPrefill.display) ?? image.id
         if ImageCatalog.isStoredID(image.id) {
             return "\(reference) будет удалён с iPhone. Понадобится — скачается заново."
         }
@@ -1658,7 +1658,7 @@ struct ImagesView: View {
     private func imageCard(_ image: ImageSummary) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(image.repoTags.first.map(shortReference) ?? "<none>")
+                Text(image.repoTags.first.map(ContainerPrefill.display) ?? "<none>")
                     .font(.caption.monospaced())
                     .lineLimit(2)
                 Spacer(minLength: 0)
@@ -1720,10 +1720,10 @@ struct ImagesView: View {
         }
     }
 
-    private func shortReference(_ tag: String) -> String {
-        tag
-            .replacingOccurrences(of: "docker.io/library/", with: "")
-            .replacingOccurrences(of: "docker.io/", with: "")
+    /// Время скачивания как `0:35`: секунды на глазах растут, а «35 с» в
+    /// баннере читается как «осталось».
+    private static func clock(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     /// Строка «Нужно скачать»: вынесена из `body`, иначе проверка типов на
@@ -1734,7 +1734,7 @@ struct ImagesView: View {
             Image(systemName: "arrow.down.circle")
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
-                Text(shortReference(missing.reference))
+                Text(ContainerPrefill.display(missing.reference))
                     .font(.caption.monospaced())
                     .lineLimit(1)
                 Text(missing.serviceTitle)

@@ -751,7 +751,7 @@ struct ServiceFormView: View {
         for image in model.images {
             guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else { continue }
             for tag in image.repoTags {
-                let short = Self.shortReference(tag)
+                let short = ContainerPrefill.display(tag)
                 guard !short.isEmpty, !short.hasPrefix("<none>"), !seen.contains(short) else { continue }
                 seen.insert(short)
                 result.append(short)
@@ -770,12 +770,6 @@ struct ServiceFormView: View {
             found.append(name)
         }
         return found
-    }
-
-    private static func shortReference(_ tag: String) -> String {
-        tag
-            .replacingOccurrences(of: "docker.io/library/", with: "")
-            .replacingOccurrences(of: "docker.io/", with: "")
     }
 
     private func cleaned(_ values: [String]) -> [String] {

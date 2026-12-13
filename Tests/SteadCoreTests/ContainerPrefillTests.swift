@@ -45,21 +45,30 @@ final class ContainerPrefillTests: XCTestCase {
         XCTAssertEqual(ContainerPrefill.image(from: summary), "redis:7")
     }
 
-    // MARK: - Форма без движка
+    // MARK: - Короткая ссылка вне поля формы
 
-    /// Подстановка — не запрос: среда в любом состоянии даёт то же поле.
-    func testPrefillDoesNotDependOnEngineState() {
-        let summary = ImageSummary(
-            id: "sha256:abc",
-            repoTags: ["docker.io/library/nginx:alpine"],
-            sizeBytes: 1
-        )
-        let prefilled = ContainerPrefill.image(from: summary)
-        for state in [EngineState.stopped, .preparing, .booting, .ready, .paused, .failed] {
-            // Ни одна ветка кода не спрашивает состояние среды: значение — одно.
-            XCTAssertEqual(prefilled, "nginx:alpine", "среда \(state.rawValue) не должна менять подстановку")
-        }
+    /// Подпись образа на экранах: реестр снят, тег не дописан — строка говорит
+    /// только то, что лежит в списке.
+    func testDisplayStripsHubPrefixAndKeepsTagAsIs() {
+        XCTAssertEqual(ContainerPrefill.display("docker.io/library/nginx"), "nginx")
+        XCTAssertEqual(ContainerPrefill.display("docker.io/bitnami/redis:7"), "bitnami/redis:7")
+        XCTAssertEqual(ContainerPrefill.display("ghcr.io/acme/app:1.2.3"), "ghcr.io/acme/app:1.2.3")
+        // Висячий образ показывается как есть: пустая подпись читается как
+        // пропавшая строка, а решает про `<none>` вызывающий.
+        XCTAssertEqual(ContainerPrefill.display("<none>:<none>"), "<none>:<none>")
     }
+
+    /// Баннер скачивания: узкая строка, длинный адрес режется до имени образа.
+    func testBannerCutsLongRegistryPath() {
+        XCTAssertEqual(ContainerPrefill.banner("docker.io/library/nginx:alpine"), "nginx:alpine")
+        XCTAssertEqual(ContainerPrefill.banner("nginx:alpine"), "nginx:alpine")
+        XCTAssertEqual(
+            ContainerPrefill.banner("registry.example.com:5000/team/service:1"),
+            "service:1"
+        )
+    }
+
+    // MARK: - Форма без движка
 
     /// Заполненная форма сохраняется локально: черновик не ходит в движок.
     func testFilledFormSavesWithoutEngine() throws {
