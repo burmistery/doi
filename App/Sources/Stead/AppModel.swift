@@ -1878,6 +1878,26 @@ final class AppModel {
         /// Сервис, ради которого идёт загрузка. nil — скачали кнопкой: такую
         /// загрузку удаление контейнера не отменяет, она не его.
         var serviceID: String?
+        /// Когда байты последний раз росли. По этой метке видно паузу: демон
+        /// отдаёт байты пачками, и между ними процент не должен выглядеть
+        /// зависшим.
+        var bytesGrewAt: Date
+
+        init(
+            serviceTitle: String,
+            started: Date,
+            snapshot: PullProgress? = nil,
+            failure: String? = nil,
+            serviceID: String? = nil,
+            bytesGrewAt: Date? = nil
+        ) {
+            self.serviceTitle = serviceTitle
+            self.started = started
+            self.snapshot = snapshot
+            self.failure = failure
+            self.serviceID = serviceID
+            self.bytesGrewAt = bytesGrewAt ?? started
+        }
 
         /// Доля скачанного для индикатора. `nil` — размеры слоёв ещё неизвестны.
         /// Монотонность держит `apply(_:)`, а не вид.
@@ -1886,8 +1906,12 @@ final class AppModel {
             return snapshot.fraction
         }
 
-        /// Идёт ли загрузка прямо сейчас (не закончилась отказом).
-        var isRunning: Bool { failure == nil }
+        /// Байты не растут дольше порога, хотя идёт скачивание: процент
+        /// показывать нечестно, надо назвать фазу.
+        func isStalled(at now: Date) -> Bool {
+            guard let snapshot else { return false }
+            return snapshot.bytesAreStalled(now: now, since: bytesGrewAt)
+        }
 
         /// Кто начал скачивание: словами, а не служебным «вручную».
         var sourceLabel: String {
@@ -1896,33 +1920,21 @@ final class AppModel {
 
         /// Принимает новый снимок прогресса.
         ///
-        /// Проценты никогда не убывают: снимок хранится по максимуму. Рост
-        /// знаменателя (нашли новые слои) не откатывает число — он отмечается
-        /// как «размер уточняется». Новая попытка (`attempt`) — не откат, а
-        /// явно новое состояние: она начинается с нуля честно.
+        /// Проценты никогда не убывают: снимки сводятся по максимуму
+        /// (`PullProgress.merged(with:)`). Рост знаменателя (нашли новые слои)
+        /// не откатывает число — он отмечается как «размер уточняется». Новая
+        /// попытка (`attempt`) — не откат, а явно новое состояние: она
+        /// начинается с нуля честно.
         mutating func apply(_ next: PullProgress) {
             guard let current = snapshot else {
                 snapshot = next
+                bytesGrewAt = Date()
                 return
             }
-            // Снимки разных попыток не смешиваются: у каждой своя шкала отсчёта.
-            // Свежая попытка заменяет состояние целиком (честный ноль, «попытка N»),
-            // а запоздавший снимок прошлой — выбрасывается. Смешать их нельзя:
-            // прошлый поднял бы проценты и байты, а следующий честный снимок новой
-            // попытки уронил бы проценты обратно — тот самый скачок назад, который
-            // эта карточка и убирает (события идут своими задачами и обгоняют друг
-            // друга).
-            guard next.attempt == current.attempt else {
-                if next.attempt > current.attempt { snapshot = next }
-                return
+            let merged = current.merged(with: next)
+            if merged.attempt != current.attempt || merged.downloadedBytes > current.downloadedBytes {
+                bytesGrewAt = Date()
             }
-            var merged = next
-            merged.fraction = max(current.fraction, next.fraction)
-            merged.downloadedBytes = max(current.downloadedBytes, next.downloadedBytes)
-            merged.totalBytes = max(current.totalBytes, next.totalBytes)
-            merged.layersDone = max(current.layersDone, next.layersDone)
-            merged.layersKnown = max(current.layersKnown, next.layersKnown)
-            merged.sizeRefined = current.sizeRefined || next.sizeRefined
             snapshot = merged
         }
     }
@@ -2473,9 +2485,25 @@ final class AppModel {
     }
 
     /// Повтор после отказа: запись снимаем и начинаем честно с нуля.
+    ///
+    /// Если образ качали ради сервиса («Скачать и запустить»), повтор — это
+    /// продолжение того же действия: контекст сервиса сохраняется, и после
+    /// успеха сервис запускается. Иначе после «Повторить» блок писал бы «по
+    /// запросу», а сервис, ради которого нажимали, так и стоял бы.
     func retryDownload(_ reference: String) {
-        guard downloading[reference]?.failure != nil else { return }
+        guard let failed = downloading[reference], failed.failure != nil else { return }
         downloading[reference] = nil
+        if let serviceID = failed.serviceID,
+           let service = allServices.first(where: { $0.id == serviceID }) {
+            beginDownloadAndStart(
+                DownloadOffer(
+                    reference: reference,
+                    serviceID: service.id,
+                    serviceTitle: failed.serviceTitle.isEmpty ? service.title : failed.serviceTitle
+                )
+            )
+            return
+        }
         downloadImage(image: reference)
     }
 
