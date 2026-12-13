@@ -274,6 +274,39 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
         }
     }
 
+    /// Убирает значение параметра.
+    ///
+    /// Нужно форме: пункт, который человек убрал из расширенного блока, не
+    /// должен остаться в теле `POST /containers/create` невидимым.
+    public mutating func clear(_ key: Key) {
+        switch key {
+        case .hostname: hostname = nil
+        case .user: user = nil
+        case .workdir: workdir = nil
+        case .entrypoint: entrypoint = nil
+        case .cmd: cmd = nil
+        case .health: health = nil
+        case .capAdd: capAdd = []
+        case .capDrop: capDrop = []
+        case .privileged: privileged = nil
+        case .securityOpt: securityOpt = []
+        case .readOnlyRootfs: readOnlyRootfs = nil
+        case .dns: dns = []
+        case .dnsSearch: dnsSearch = []
+        case .dnsOptions: dnsOptions = []
+        case .extraHosts: extraHosts = []
+        case .initProcess: initProcess = nil
+        case .stopSignal: stopSignal = nil
+        case .tmpfs: tmpfs = []
+        case .ulimits: ulimits = []
+        case .sysctls: sysctls = []
+        case .cpus: cpus = nil
+        case .pidsLimit: pidsLimit = nil
+        case .shmSize: shmSize = nil
+        case .restart: restart = nil
+        }
+    }
+
     /// Заданные параметры в порядке каталога.
     public var assignedKeys: [Key] {
         Key.allCases.filter(isSet)

@@ -198,16 +198,12 @@ final class ServiceDraftTests: XCTestCase {
         }
     }
 
-    func testStartAfterCreateDefaultsToTrue() throws {
-        XCTAssertTrue(ServiceDraft(image: "nginx").startAfterCreate)
+    /// «Запускать сразу» убрано из формы вместе с полем модели: контейнер
+    /// создаётся остановленным, а запуск — отдельное действие.
+    func testDraftHasNoStartAfterCreateField() throws {
         let service = try ServiceDraft(image: "nginx").makeService(id: "x")
-        XCTAssertEqual(service.startAfterCreate, true)
-        XCTAssertTrue(service.startsAfterCreate)
-    }
-
-    func testStartAfterCreateCanBeTurnedOff() throws {
-        let service = try ServiceDraft(image: "nginx", startAfterCreate: false).makeService(id: "x")
-        XCTAssertEqual(service.startAfterCreate, false)
-        XCTAssertFalse(service.startsAfterCreate)
+        let json = try JSONEncoder().encode(service)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        XCTAssertNil(object["startAfterCreate"])
     }
 }

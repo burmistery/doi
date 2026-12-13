@@ -1844,10 +1844,26 @@ final class AppModel {
         }
     }
 
-    /// Сервис занят: стартует, останавливается или уже существует контейнер.
-    func isRunning(serviceID: String) -> Bool {
-        if running.contains(where: { $0.id == serviceID }) { return true }
-        return ownership.containerByService[serviceID] != nil
+    /// Фактическое состояние контейнера сервиса: то, что видно в настройках.
+    ///
+    /// Не путать с «у сервиса есть контейнер»: остановленный контейнер — это
+    /// тоже контейнер, но назвать его запущенным нельзя, и настройки у него
+    /// менять можно. Раньше настройки отвечали именно на второй вопрос, и
+    /// владелец видел «запущен» у остановленного контейнера.
+    func runtimeState(serviceID: String) -> ContainerRuntimeState {
+        let containerID = ownership.containerByService[serviceID]
+        let container = containerID.flatMap { id in containers.first { $0.id == id } }
+        let launched = running.contains { $0.id == serviceID }
+        return ContainerRuntime.state(
+            engineReady: engineState == .ready,
+            containerExists: container != nil || launched,
+            containerIsRunning: (container?.state.isRunning ?? false) || launched
+        )
+    }
+
+    /// Контейнер сервиса жив прямо сейчас — та же правда, что на карточке.
+    func isContainerLive(serviceID: String) -> Bool {
+        runtimeState(serviceID: serviceID) == .running
     }
 
     /// Кто чей контейнер: разбор текущего снимка гостя (правила — в
@@ -2025,26 +2041,28 @@ final class AppModel {
         }
 
         do {
-            // «80» значит «дай мне любой свободный порт снаружи»: держать на
-            // телефоне тот же номер, что внутри контейнера, незачем — он может
-            // быть занят другим сервисом.
+            // Свежий снимок гостя: он нужен и для портов, и для имён. Один
+            // запрос на запуск, а не по одному на каждый порт.
+            let live = (try? await host.containers()) ?? containers
+            let livePorts = Set(live.flatMap { $0.publicPorts })
+            // «80» значит «тот же номер, если свободен, иначе ближайший»: держать
+            // на телефоне тот же порт, что внутри контейнера, удобно — адрес
+            // предсказуем, а занятый соседним сервисом получает соседний номер.
             var allocated = Set<Int>()
             var ports: [PortMapping] = []
             for raw in service.ports {
                 var mapping = try PortMapping.parse(raw)
                 if !raw.contains(":") {
-                    mapping.hostPort = await freeHostPort(
-                        excluding: allocated,
+                    mapping.hostPort = hostPort(
+                        preferring: mapping.hostPort,
+                        avoiding: allocated,
                         serviceID: service.id,
-                        preferring: mapping.hostPort
+                        alsoOccupied: livePorts
                     )
                 }
                 allocated.insert(mapping.hostPort)
                 ports.append(mapping)
             }
-            // Свежий снимок гостя: имя могли занять между сохранением сервиса и
-            // запуском, и кэш `containers` тут не годится.
-            let live = (try? await host.containers()) ?? containers
             let owners = ContainerOwnership.resolve(
                 services: allServices,
                 containers: live,
@@ -2355,24 +2373,33 @@ final class AppModel {
 
     private(set) var bindings: [String: ContainerBinding] = [:]
 
-    /// Порт на телефоне для сервиса.
+    /// Порт на телефоне для сервиса: тот же номер, что внутри, если свободен,
+    /// иначе ближайший свободный (`80` занят → `81` или `79`).
     ///
-    /// Сначала пробуем тот же номер, что внутри контейнера (`80` → `80:80`):
-    /// так адрес предсказуем. Если он занят — берём случайный свободный из пула
-    /// 8000–9999, чтобы не упираться в соседние сервисы.
-    func freeHostPort(excluding taken: Set<Int>, serviceID: String? = nil, preferring preferred: Int? = nil) async -> Int {
-        var used = taken
+    /// Занятость — из последнего снимка контейнеров и из настроек сервисов, то
+    /// есть из памяти. Под TCI один запрос списка контейнеров — это сетевой
+    /// раунд-трип к демону в госте; на каждое нажатие в поле порта он и делал
+    /// ввод невыносимым («слишком долго ищет свободные порты»). Снимок обновляют
+    /// опрос карточки (раз в 15 с) и каждое действие.
+    ///
+    /// Отвечает мгновенно — без обращения к движку: правило — `PortPicker`.
+    /// `extra` — свежий снимок контейнеров, когда он уже под рукой (запуск).
+    func hostPort(
+        preferring preferred: Int,
+        avoiding taken: Set<Int> = [],
+        serviceID: String? = nil,
+        alsoOccupied extra: Set<Int> = []
+    ) -> Int {
+        var used = Set(containers.flatMap { $0.publicPorts })
+        // Свой порт не считается занятым: сервис перезапускают на том же номере.
         used.formUnion(servicePorts.filter { $0.key != (serviceID ?? "") }.values)
-        if let live = try? await host.containers() {
-            used.formUnion(live.flatMap { $0.publicPorts })
+        used.formUnion(taken)
+        used.formUnion(extra)
+        if let port = PortPicker.nearestFree(preferred: preferred, taken: used) {
+            return port
         }
-
-        let candidate = preferred ?? serviceID.flatMap { servicePorts[$0] }
-        if let candidate, !used.contains(candidate) {
-            return candidate
-        }
-
-        for port in (8000...9999).shuffled() where !used.contains(port) {
+        // Рядом всё занято — далёкий порт из пула, как раньше.
+        for port in 8000...9999 where !used.contains(port) {
             return port
         }
         var port = 10_000
@@ -2986,16 +3013,6 @@ final class AppModel {
         ).map { MissingImage(reference: $0.reference, serviceTitle: $0.serviceTitle) }
     }
 
-    /// Подсказывает свободный порт на телефоне для формы настроек.
-    func suggestHostPort(
-        for serviceID: String?,
-        preferring preferred: Int,
-        avoiding taken: Set<Int> = []
-    ) async -> Int {
-        await freeHostPort(excluding: taken, serviceID: serviceID, preferring: preferred)
-    }
-
-
     /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.
     ///
     /// Под TCI демон отвечает на stop/remove десятки секунд, и раньше кнопка
@@ -3095,26 +3112,29 @@ final class AppModel {
 
     /// Клонирует сервис: тот же образ и настройки, но своё имя и свои порты.
     ///
-    /// `name` приходит из шторки: предзаполнено предложением
-    /// (`proposedCloneName`), но человек может написать своё. Занятость и
-    /// допустимость имени проверяет `ServiceDraft` при сохранении — набор
-    /// имён мог устареть, пока шторка была открыта.
+    /// Имя выдаёт приложение (`proposedCloneName` — `<имя>-<id4>-copy`), шторки с
+    /// предзаполненным именем больше нет: владелец просил клонировать сразу.
+    /// Переименовать копию можно потом, в настройках, как любой контейнер.
     ///
     /// Порты сдвигаются на первый свободный: копия с тем же host-портом упадёт на
     /// «address already in use», и пользователь получит непонятную ошибку вместо
     /// второго контейнера.
     @discardableResult
-    func cloneService(_ service: CatalogService, name: String) throws -> CatalogService {
+    func cloneService(_ service: CatalogService) throws -> CatalogService {
+        let name = proposedCloneName(for: service)
         let usedPorts = Set(
             allServices.flatMap { $0.ports.compactMap { try? PortMapping.parse($0) }.map { $0.hostPort } }
-        )
+        ).union(containers.flatMap { $0.publicPorts })
         var ports: [String] = []
+        var allocated = Set<Int>()
         for raw in service.ports {
             guard let mapping = try? PortMapping.parse(raw) else { continue }
-            var port = mapping.hostPort + 1
-            while usedPorts.contains(port) || ports.contains(where: { $0.hasPrefix("\(port):") }) {
-                port += 1
-            }
+            let preferred = min(mapping.hostPort + 1, PortPicker.validPorts.upperBound)
+            let port = PortPicker.nearestFree(
+                preferred: preferred,
+                taken: usedPorts.union(allocated)
+            ) ?? preferred
+            allocated.insert(port)
             let proto = mapping.proto == .tcp ? "" : "/udp"
             ports.append("\(port):\(mapping.containerPort)\(proto)")
         }
@@ -3128,8 +3148,7 @@ final class AppModel {
             memoryMB: service.memoryLimitMB,
             containerName: name,
             // Копия несёт параметры: иначе «клон с DNS» тихо терял бы DNS.
-            options: service.options,
-            startAfterCreate: service.startsAfterCreate
+            options: service.options
         )
         let created = try addCustomService(draft)
         note("контейнер \(service.title): клонирован как \(name)")
@@ -3200,13 +3219,17 @@ final class AppModel {
     ///
     /// Править можно только остановленный: конфигурация контейнера в docker
     /// неизменяема, для новых значений его пришлось бы пересоздавать — это уже
-    /// не «правка», а другой запуск, и решать его должен пользователь.
+    /// не «правка», а другой запуск, и решать его должен пользователь. Поэтому
+    /// запрет называет причину словами, а не просто гасит кнопку.
     func updateCustomService(id: String, draft: ServiceDraft) throws {
         guard let index = customServices.firstIndex(where: { $0.id == id }) else {
             throw ServiceDraftError.badEnvironment("контейнер не найден")
         }
-        guard !isRunning(serviceID: id) else {
-            throw ServiceDraftError.badEnvironment("сначала останови контейнер")
+        let state = runtimeState(serviceID: id)
+        guard state.allowsSettingsEdit else {
+            throw ServiceDraftError.badEnvironment(
+                "контейнер \(state.title) — сначала останови его: docker не меняет настройки живого контейнера"
+            )
         }
         let updated = try draft.makeService(id: id)
         try validateName(of: updated, ignoringID: id)
@@ -3430,17 +3453,10 @@ final class AppModel {
         pumpBatch()
     }
 
-    /// Контейнер сервиса жив прямо сейчас. `isRunning(serviceID:)` отвечает на
-    /// другой вопрос — «есть ли у сервиса контейнер», и остановленный тоже
-    /// считается, поэтому для очереди запуска он не годится.
+    /// Контейнер сервиса жив прямо сейчас: очередь запуска не берёт занятый.
     private func hasLiveContainer(_ serviceID: String) -> Bool {
-        if running.contains(where: { $0.id == serviceID }) { return true }
-        if stoppingServiceIDs.contains(serviceID) { return true }
-        guard let containerID = ownership.containerByService[serviceID],
-              let container = containers.first(where: { $0.id == containerID }) else {
-            return false
-        }
-        return container.state.isRunning
+        isContainerLive(serviceID: serviceID)
+            || stoppingServiceIDs.contains(serviceID)
     }
 
     private func pumpBatch() {
