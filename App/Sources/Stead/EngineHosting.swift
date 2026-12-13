@@ -64,9 +64,13 @@ protocol EngineHosting: Sendable {
     /// Удаляет образ из гостя.
     func removeImage(id: String) async throws
 
-    /// Тома гостя: именованное хранилище, переживающее контейнеры.
+    /// Тома приложения: каталоги в песочнице, переживающие контейнеры.
     func volumes() async throws -> [VolumeSummary]
     func createVolume(name: String) async throws -> VolumeSummary
+    /// Сбрасывает данные тома, оставляя сам том: каталог на месте, содержимое
+    /// стёрто. Удалять и создавать заново нельзя — гость монтирует общий
+    /// проброс один раз на запуск движка.
+    func resetVolume(name: String) async throws
     func removeVolume(name: String) async throws
 
     /// Выполняет команду в контейнере.
@@ -132,6 +136,7 @@ struct StubEngineHost: EngineHosting {
     func removeImage(id: String) async throws {}
     func volumes() async throws -> [VolumeSummary] { [] }
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
+    func resetVolume(name: String) async throws {}
     func removeVolume(name: String) async throws {}
     func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {}
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo? { nil }

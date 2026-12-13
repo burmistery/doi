@@ -53,6 +53,19 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     func start(budget: SectionBudget) async throws {
         stead_qemu_set_library_dir(Self.libraryDirectory)
+        // Тома приложения: каталог песочницы уходит в гостя одним `-virtfs`.
+        // Путь nil (песочница недоступна) — движок поднимется без проброса,
+        // но контейнеры с томами тогда не создадутся; честнее не запускать
+        // вовсе, чем терять данные тома в пустом каталоге.
+        guard let volumeStore = ImageStore.volumeStore() else {
+            throw HostError.startFailed("не удалось открыть хранилище томов")
+        }
+        do {
+            try volumeStore.prepare()
+        } catch {
+            throw HostError.startFailed("\(error)")
+        }
+        stead_qemu_set_volumes_dir(volumeStore.directory.path)
 
         // Сначала проверяем движок: распаковывать образ среды ради сообщения
         // «движок не вкомпилирован» бессмысленно.
@@ -270,13 +283,24 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         _ = imagePresent
         // Тело запроса собирает ядро (`ContainerCreateSpec`): там же живут
         // порты, память и параметры `docker run`. Хост только отправляет.
+        // Тома приложения — каталоги в песочнице, гость видит их одним общим
+        // пробросом (`-virtfs`, `/mnt/stead-volumes`). Поэтому `data:/data`
+        // уходит в docker bind'ом `/mnt/stead-volumes/data:/data`, а не
+        // именованным томом. Чужие имена (старые docker-тома из
+        // `docker-data.img`) не трогаем: их перенос — отдельный этап, и
+        // подмена пути молча потеряла бы данные.
+        let storedNames = Set((ImageStore.volumeStore()?.list() ?? []).map(\.name))
+        let binds = volumes.map { raw in
+            let name = raw.split(separator: ":", maxSplits: 1).first.map(String.init) ?? raw
+            return storedNames.contains(name) ? VolumeBind.guestBind(raw) : raw
+        }
         let config: CreateContainerRequest
         do {
             config = try ContainerCreateSpec(
                 image: image,
                 environment: environment,
                 ports: ports,
-                volumes: volumes,
+                volumes: binds,
                 memoryMB: memoryMB,
                 options: options,
                 labels: ["stead.service": serviceID]
@@ -410,20 +434,45 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
     }
 
-    /// Тома гостя.
+    /// Тома приложения.
+    ///
+    /// Хозяин тома — приложение, а не docker: том это каталог
+    /// `Store/volumes/<имя>/` на iPhone, и его список читается с диска. Поэтому
+    /// список есть и при выключенном движке, а `docker volume ls` таких томов
+    /// не показывает — это записано в решении (`docs/iphone-side-data.md`, 3.2).
     func volumes() async throws -> [VolumeSummary] {
-        let client = try await connectedClient()
-        return try await retrying { try await client.listVolumes() }
+        try volumeStore().summaries()
     }
 
     func createVolume(name: String) async throws -> VolumeSummary {
-        let client = try await connectedClient()
-        return try await retrying { try await client.createVolume(name: name) }
+        let volume = try volumeStore().create(name: name)
+        return VolumeSummary(
+            name: volume.name,
+            driver: "stead",
+            mountpoint: (try? volumeStore().directory(for: volume.name).path),
+            createdAt: volume.createdAt,
+            labels: ["stead.storage": "iphone"]
+        )
     }
 
     func removeVolume(name: String) async throws {
-        let client = try await connectedClient()
-        try await retrying { try await client.removeVolume(name: name, force: true) }
+        try volumeStore().remove(name: name)
+    }
+
+    /// Сброс: каталог остаётся, содержимое пропадает. Именно сброс, а не
+    /// удаление с созданием заново: гость смонтировал общий проброс при запуске
+    /// движка, и на заново созданный каталог bind контейнера уже не встанет.
+    func resetVolume(name: String) async throws {
+        try volumeStore().reset(name: name)
+    }
+
+    /// Хранилище томов в песочнице. Песочница недоступна только в вырожденном
+    /// случае (нет каталога приложения) — тогда честная ошибка, а не пустой список.
+    private func volumeStore() throws -> VolumeStore {
+        guard let store = ImageStore.volumeStore() else {
+            throw HostError.notReady("хранилище томов недоступно: нет каталога песочницы")
+        }
+        return store
     }
 
     /// Образы, уже лежащие в госте.

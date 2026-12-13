@@ -742,12 +742,20 @@ struct ServiceFormView: View {
     }
 
     /// Тома из формы, которых в госте нет: их создаём перед сохранением.
+    ///
+    /// Тома, которые уже были у сервиса, не трогаем: старый docker-том живёт
+    /// в `docker-data.img` и ещё не перенесён (этап 5). Создание пустого
+    /// каталога с тем же именем молча подменило бы bind'ом его данные.
     private var missingVolumes: [String] {
         let existing = Set(model.volumes.map { $0.name })
+        let alreadyMine = Set((editing?.volumes ?? []).compactMap { raw in
+            raw.split(separator: ":", maxSplits: 1).first.map(String.init)
+        })
         var found: [String] = []
         for raw in cleaned(volumes) {
             let name = raw.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
-            guard !name.isEmpty, !existing.contains(name), !found.contains(name) else { continue }
+            guard !name.isEmpty, !existing.contains(name), !alreadyMine.contains(name),
+                  !found.contains(name) else { continue }
             found.append(name)
         }
         return found

@@ -142,6 +142,38 @@ INIT
         chmod +x /etc/init.d/stead-lockdown
         rc-update add stead-lockdown default
 
+        # Тома приложения: QEMU пробрасывает каталог песочницы одним `-virtfs`,
+        # гость монтирует его как /mnt/stead-volumes. Отказ монтирования — не
+        # повод валить runlevel: среда поднимается и без томов.
+        cat > /etc/init.d/stead-volumes <<"INIT"
+#!/sbin/openrc-run
+description="Stead volumes (9p from the iPhone sandbox)"
+depend() { need localmount; before docker stead-docker; }
+
+start() {
+    modprobe 9p 2>/dev/null
+    modprobe 9pnet 2>/dev/null
+    modprobe 9pnet_virtio 2>/dev/null
+    mkdir -p /mnt/stead-volumes || return 1
+    mountpoint -q /mnt/stead-volumes && return 0
+    ebegin "монтирую тома приложения"
+    if mount -t 9p -o trans=virtio,version=9p2000.L,msize=262144 steadvol /mnt/stead-volumes; then
+        eend 0
+        return 0
+    fi
+    eend 1
+    ewarn "тома приложения не смонтированы: гость поднялся без них"
+    return 0
+}
+
+stop() {
+    mountpoint -q /mnt/stead-volumes && umount /mnt/stead-volumes 2>/dev/null
+    return 0
+}
+INIT
+        chmod +x /etc/init.d/stead-volumes
+        rc-update add stead-volumes default
+
         # Корень монтируется только для чтения: система не меняется во время
         # работы, образ можно проверять по digest и подменять целиком.
         # Всё изменяемое уезжает в tmpfs или на диск данных.

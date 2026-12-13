@@ -21,6 +21,14 @@ typedef struct stead_qemu stead_qemu;
 /// Sets the directory that holds the engine dylibs (the app bundle).
 void stead_qemu_set_library_dir(const char *directory);
 
+/// Sets the directory of app-owned volumes (one shared 9p export).
+///
+/// Passed by the app (`Store/volumes` in the sandbox): the guest sees the whole
+/// directory as `/mnt/stead-volumes`, each volume is a subdirectory. NULL (or a
+/// never-set value) starts QEMU without `-virtfs`: the guest still boots, it
+/// just has no volumes.
+void stead_qemu_set_volumes_dir(const char *directory);
+
 stead_qemu *stead_qemu_start(const char *kernel,
                          const char *initramfs,
                          const char *disk,

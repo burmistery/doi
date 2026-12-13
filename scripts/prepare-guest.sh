@@ -61,11 +61,13 @@ install -m 0755 "$ROOT/guest/init/stead-data" "$ROOTFS/etc/init.d/stead-data"
 install -m 0755 "$ROOT/guest/init/stead-lockdown" "$ROOTFS/etc/init.d/stead-lockdown"
 install -m 0755 "$ROOT/guest/init/stead-docker" "$ROOTFS/etc/init.d/stead-docker"
 install -m 0755 "$ROOT/guest/init/stead-status" "$ROOTFS/etc/init.d/stead-status"
+install -m 0755 "$ROOT/guest/init/stead-volumes" "$ROOTFS/etc/init.d/stead-volumes"
 mkdir -p "$ROOTFS/etc/runlevels/default"
 ln -sfn /etc/init.d/stead-data "$ROOTFS/etc/runlevels/default/stead-data"
 ln -sfn /etc/init.d/stead-lockdown "$ROOTFS/etc/runlevels/default/stead-lockdown"
 ln -sfn /etc/init.d/stead-docker "$ROOTFS/etc/runlevels/default/stead-docker"
 ln -sfn /etc/init.d/stead-status "$ROOTFS/etc/runlevels/default/stead-status"
+ln -sfn /etc/init.d/stead-volumes "$ROOTFS/etc/runlevels/default/stead-volumes"
 # Штатный сервис docker не должен стартовать параллельно со stead-docker.
 rm -f "$ROOTFS/etc/runlevels/default/docker" "$ROOTFS/etc/runlevels/boot/docker"
 
@@ -78,6 +80,8 @@ debugfs -R "stat /usr/bin/dockerd" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: re
     || { echo "ОШИБКА: в образе нет /usr/bin/dockerd" >&2; exit 1; }
 debugfs -R "stat /etc/init.d/stead-data" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
     || { echo "ОШИБКА: в образе нет stead-data" >&2; exit 1; }
+debugfs -R "stat /etc/init.d/stead-volumes" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
+    || { echo "ОШИБКА: в образе нет stead-volumes" >&2; exit 1; }
 
 echo "==> сжимаю системный образ"
 python3 - "$SYSTEM_IMG" "$OUT/guest.img.zlib" <<'PY'

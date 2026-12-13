@@ -74,8 +74,12 @@ final class AppModel {
         self.runLog = RunLogStore(directory: logsDirectory)
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
+        // Хранилище на телефоне: каталоги, чистка недокачанных хвостов и список
+        // образов, скачанных без движка.
+        ImageStore.prepare()
         loadCachedImages()
         loadCachedContainers()
+        reloadStoredVolumes()
         loadPorts()
         loadBindings()
         // Прошлый процесс мог оставить запуск открытым (приложение убили, среду
@@ -948,6 +952,9 @@ final class AppModel {
     private(set) var containers: [ContainerSummary] = []
     /// Образы, уже скачанные в гостя.
     private(set) var images: [ImageSummary] = []
+    /// Образы, скачанные на сам iPhone (`Store/oci`). Их видно и без движка:
+    /// это и есть смысл хранилища.
+    private(set) var storedImages: [StoredImage] = []
     /// Тома гостя.
     private(set) var volumes: [VolumeSummary] = []
 
@@ -1068,14 +1075,45 @@ final class AppModel {
     /// прошлый список, а не «образов нет». Сами образы живут в госте — здесь
     /// только их имена и размеры.
     func loadCachedImages() {
-        guard let url = Self.imagesCacheURL,
-              let data = try? Data(contentsOf: url),
-              let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) else { return }
-        if images.isEmpty { images = cached }
-        // Снимок с диска — это последнее подтверждение демона. Пока среда
-        // грузится, список из него и считается правдой: иначе предложение
-        // «скачать» появлялось бы для образов, которые никуда не пропадали.
-        knownImages.formUnion(cached.flatMap { $0.repoTags })
+        if let url = Self.imagesCacheURL,
+           let data = try? Data(contentsOf: url),
+           let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) {
+            if images.isEmpty { images = cached }
+            // Снимок с диска — это последнее подтверждение демона. Пока среда
+            // грузится, список из него и считается правдой: иначе предложение
+            // «скачать» появлялось бы для образов, которые никуда не пропадали.
+            knownImages.formUnion(cached.flatMap { $0.repoTags })
+        }
+        // Образы на самом телефоне читаются без движка и дополняют снимок.
+        reloadStoredImages()
+    }
+
+    /// Перечитывает `Store/oci` и подмешивает скачанное на iPhone к строкам
+    /// движка. Источник правды для этих строк — индекс хранилища, движок о них
+    /// пока не знает (`docker load` — этап 4).
+    func reloadStoredImages() {
+        guard let catalog = ImageStore.catalog() else { return }
+        let loaded: [StoredImage]
+        do {
+            loaded = try catalog.load()
+        } catch {
+            // Битый индекс — ошибка, а не «образов нет»: говорим вслух, но
+            // список движка не трогаем.
+            note("список образов iPhone: \(error)")
+            return
+        }
+        storedImages = loaded
+        let engineRows = images.filter { !ImageCatalog.isStoredID($0.id) }
+        images = ImageCatalog.merge(stored: loaded, engine: engineRows)
+        knownImages.formUnion(loaded.map(\.reference))
+    }
+
+    /// Перечитывает томы с диска. Том — каталог `Store/volumes/<имя>/`, поэтому
+    /// список виден и без движка: он нужен форме сервиса и вкладке «Тома», а
+    /// `docker volume ls` такие тома не показывает.
+    func reloadStoredVolumes() {
+        guard let store = ImageStore.volumeStore() else { return }
+        volumes = store.summaries().sorted { $0.name < $1.name }
     }
 
     private func saveCachedImages() {
@@ -1151,6 +1189,8 @@ final class AppModel {
         let inUse = Set(containers.map { $0.image })
         let victims = images.filter { image in
             guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else { return false }
+            // Скачанные на iPhone убираются по одной: здесь чистка движка.
+            guard !ImageCatalog.isStoredID(image.id) else { return false }
             let tags = Set(image.repoTags)
             if !tags.isDisjoint(with: wanted) { return false }
             if !tags.isDisjoint(with: inUse) { return false }
@@ -1184,10 +1224,9 @@ final class AppModel {
         await refreshEngineState()
     }
 
-    /// Сбрасывает том: удаляет и создаёт пустой. Данные внутри пропадают.
+    /// Сбрасывает том: данные пропадают, каталог остаётся пустым.
     func resetVolume(name: String) async {
-        try? await host.removeVolume(name: name)
-        _ = try? await host.createVolume(name: name)
+        try? await host.resetVolume(name: name)
         note("том \(name): данные сброшены")
         await refreshEngineState()
     }
@@ -1257,6 +1296,13 @@ final class AppModel {
             return
         }
 
+        // Образ, скачанный на iPhone, лежит в хранилище телефона, а не в движке:
+        // удалять его нужно там же, и движок для этого не нужен.
+        if ImageCatalog.isStoredID(image.id) {
+            deleteStoredImage(reference: image.repoTags.first ?? "")
+            return
+        }
+
         let imagesBefore = images
         let tags = Set(image.repoTags)
         deletingImageIDs.insert(image.id)
@@ -1287,6 +1333,21 @@ final class AppModel {
         // скачать его заново.
         knownImages.subtract(tags)
         await refreshEngineState()
+    }
+
+    /// Удаляет образ из хранилища iPhone вместе с его блобами (общие с другими
+    /// образами слои остаются — это считает `ImageLayout`).
+    private func deleteStoredImage(reference: String) {
+        guard !reference.isEmpty, let layout = ImageStore.layout() else { return }
+        do {
+            try layout.removeImage(reference: reference)
+            note("образ \(reference): удалён с iPhone")
+        } catch {
+            fail("Не удалось удалить образ \(reference): \(error)", error: error)
+            return
+        }
+        reloadStoredImages()
+        saveCachedImages()
     }
 
     /// Контейнеры, которые живут из этого образа (по тегу или по id).
@@ -1540,27 +1601,31 @@ final class AppModel {
     /// Перечитывает контейнеры и образы. Вызывается после каждого действия и по
     /// кнопке «обновить»: под эмуляцией состояние меняется медленно и асинхронно.
     func refreshEngineState() async {
+        // Тома читаются с диска и видны без движка; остальное — только от демона.
+        reloadStoredVolumes()
         guard engineState == .ready else { return }
         guard let fetched = try? await host.containers() else { return }
         containers = fetched
         // Демон ответил — значит среда жива, и «на паузе» больше не правда.
         isSuspended = false
         saveCachedContainers()
-        if let fetchedVolumes = try? await host.volumes() {
-            volumes = fetchedVolumes.sorted { $0.name < $1.name }
-        }
         if let fetchedImages = try? await host.images() {
-            images = fetchedImages.filter { image in
+            let fromEngine = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)
                     && !image.repoTags.contains(where: { tag in
                         deletingImageIDs.contains("tag:\(tag)")
                     })
             }
-            knownImages = Set(images.flatMap { $0.repoTags })
+            // Строки движка — его правда; скачанные на iPhone дополняют список:
+            // образ может лежать в хранилище и ещё не быть в движке.
+            images = ImageCatalog.merge(stored: storedImages, engine: fromEngine)
+            knownImages = Set(fromEngine.flatMap { $0.repoTags })
+                .union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
-            images = retry
+            images = ImageCatalog.merge(stored: storedImages, engine: retry)
             knownImages = Set(retry.flatMap { $0.repoTags })
+                .union(storedImages.map(\.reference))
             saveCachedImages()
         }
         let alive = Set(fetched.map { $0.id })
@@ -2308,22 +2373,16 @@ final class AppModel {
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
             do {
-                // Архитектура — до скачивания: `amd64`-образ иначе тянется
-                // целиком и падает на старте сырым текстом Docker.
-                try await self.ensureImageRunsOnPhone(reference: reference)
-                try await self.host.pullImage(reference: reference) { [weak self] snapshot in
-                    Task { @MainActor [weak self] in
-                        self?.applyProgress(snapshot, to: reference)
-                    }
-                }
+                // Образ качается напрямую из реестра в хранилище телефона, а не
+                // через `dockerd`: при выключенной среде `docker pull` невозможен
+                // (`connectedClient()` бросает `engineMissing`), а образ нужен.
+                let stored = try await self.pullFromRegistry(reference: reference)
                 self.knownImages.insert(reference)
-                if !self.images.contains(where: { $0.repoTags.contains(reference) }) {
-                    self.images.append(
-                        ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
-                    )
-                }
+                self.storedImages.removeAll { $0.reference == stored.reference }
+                self.storedImages.append(stored)
+                self.reloadStoredImages()
                 self.saveCachedImages()
-                self.note("образ \(reference): скачан")
+                self.note("образ \(reference): скачан на iPhone — в движок попадёт при запуске")
             } catch is CancellationError {
                 self.note("образ \(reference): скачивание отменено")
             } catch {
@@ -2349,8 +2408,28 @@ final class AppModel {
         }
     }
 
-    /// Проверка архитектуры до скачивания: `amd64`-образ не запустится на
-    /// телефоне, а качается целиком. Реестр говорит это заранее — манифестом,
+    /// Скачивает образ в хранилище iPhone по OCI Distribution API.
+    ///
+    /// Движок здесь не участвует: `RegistryClient` сам ходит за токеном,
+    /// манифестом и слоями, проверяет платформу (`amd64` отклоняется словами до
+    /// скачивания) и контрольные суммы. Сеть — `URLSessionRegistryTransport`.
+    private func pullFromRegistry(reference: String) async throws -> StoredImage {
+        guard let layout = ImageStore.layout() else {
+            throw RegistryError.badReference("хранилище на iPhone недоступно")
+        }
+        let client = RegistryClient(
+            transport: URLSessionRegistryTransport(),
+            availableBytes: { ImageStore.availableBytes() }
+        )
+        return try await client.pull(reference: reference, into: layout) { [weak self] snapshot in
+            Task { @MainActor [weak self] in
+                self?.applyProgress(snapshot, to: reference)
+            }
+        }
+    }
+
+    /// Проверка архитектуры до предложения скачать: `amd64`-образ не запустится
+    /// на телефоне, а качается целиком. Реестр говорит это заранее — манифестом,
     /// без слоёв.
     ///
     /// Неудачный запрос — не отказ: `/distribution` есть не во всяком движке, и
@@ -2365,6 +2444,7 @@ final class AppModel {
     /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
     private static func downloadFailure(reference: String, error: Error) -> String {
         if let draft = error as? ServiceDraftError { return draft.description }
+        if let registry = error as? RegistryError { return registry.description }
         return "Не удалось скачать \(reference): \(Self.reason(for: error))"
     }
 
