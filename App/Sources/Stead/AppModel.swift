@@ -166,7 +166,9 @@ final class AppModel {
 
         engineState = .preparing
         bootFailure = nil
-        bootStalledSeconds = nil
+        // Новый подъём — новый счётчик: накопленное время прошлой попытки к
+        // нему отношения не имеет.
+        bootTicker = nil
         bootStage = 0
         // Настоящий подъём: прогресс показывается сразу, паузы возврата здесь нет.
         showBootProgressNow()
@@ -251,7 +253,7 @@ final class AppModel {
             // нового `qemu_init` — QEMU его в том же образе библиотеки не
             // переживает (abort на drive_config_groups, крэши 13.12).
             bootFailure = nil
-            bootStalledSeconds = nil
+            bootTicker = nil
             do {
                 try await host.reset()
                 // Гость мог стоять на паузе после отказа: снимаем её, иначе
@@ -289,10 +291,8 @@ final class AppModel {
         launchStarted = false
         engineState = .stopped
         bootFailure = nil
-        bootStalledSeconds = nil
+        bootTicker = nil
         dockerVersion = nil
-        enginePhase = nil
-        engineWaitingSeconds = nil
         // Автоматический перезапуск не стирает экранный журнал: строки «почему
         // QMP не ответил» — то, ради чего человек смотрит «Диагностику».
         if resetAutomaticBudget { launchLog.removeAll() }
@@ -302,12 +302,17 @@ final class AppModel {
     /// Порт, который QEMU пробрасывает на Docker API гостя.
     private let dockerPort = 23750
 
-    /// Состояние ожидания, которое видно на экране: спиннер и текст.
-    var enginePhase: String?
+    /// Секундомеры подъёма: пока идёт ожидание демона, здесь опорные метки.
+    ///
+    /// Цифра на экране считается от них («сейчас − метка») и обновляется своим
+    /// таймером во вью. Опрос демона лишь сдвигает метки, а идёт он раз в 3 с:
+    /// раньше подпись тикала ровно с его частотой — секундомер шёл рывками
+    /// (дефект 13.12).
+    private(set) var bootTicker: BootTicker?
 
-    /// Сколько секунд ждём `dockerd` — для строки «среда загружается · 42 с»
-    /// в баннере над списком. Один источник с `enginePhase`.
-    private(set) var engineWaitingSeconds: Int?
+    /// Метка для тикающей подписи: `nil` — секунды сейчас не показываются
+    /// (нет ожидания демона, среда готова или отказала).
+    var bootTickAnchor: Date? { bootTicker?.tickAnchor }
 
     /// Версия Docker API, которую отдал демон. nil — он ещё не ответил.
     private(set) var dockerVersion: String?
@@ -315,10 +320,12 @@ final class AppModel {
     /// Строка баннера над списком, пока среда не готова к работе. В карточках
     /// контейнеров её нет: среда одна на приложение (`t_c2846e49`).
     ///
-    /// Счётчик секунд не имеет права молчать до бесконечности: как только
-    /// прогресса нет дольше ``BootWatch/Limits/stallLimit``, строка меняется на
+    /// Секунды считаются на момент показа (`now`), а не берутся из состояния,
+    /// которое обновляет опрос: иначе цифра шла бы рывками раз в 3 секунды.
+    /// Счётчик не имеет права и молчать до бесконечности: как только прогресса
+    /// нет дольше ``BootWatch/Limits/stallLimit``, строка меняется на
     /// «нет ответа N с…» — по ней видно, что приложение не просто «работает».
-    var engineLoadingLabel: String {
+    func engineLoadingLabel(at now: Date) -> String {
         if engineState == .failed {
             if let failure = bootFailure { return "Docker не запустился: \(failure.headline)" }
             return "Docker не запустился"
@@ -327,9 +334,8 @@ final class AppModel {
         // Пока идёт автоматический перезапуск, секунды загрузки ничего не
         // объясняют: человек должен видеть, что происходит и сколько ждать.
         if let restart = engineRestartNote { return restart }
-        if let silent = bootStalledSeconds { return "нет ответа \(silent) с…" }
-        guard let seconds = engineWaitingSeconds else { return "Docker загружается" }
-        return "Docker загружается · \(seconds) с"
+        guard let ticker = bootTicker else { return "Docker загружается" }
+        return ticker.bannerText(at: now)
     }
 
     /// Сколько ждём `dockerd`. Гость идёт под интерпретатором TCI: загрузка
@@ -355,10 +361,6 @@ final class AppModel {
     /// Почему среда не поднялась: причина словами для баннера и «Подробнее».
     /// `nil` — отказа нет (ждём, готово или ещё не начинали).
     private(set) var bootFailure: BootFailure?
-
-    /// Сколько секунд тишины на момент последней проверки: пока не предел, это
-    /// ещё не отказ, но баннер обязан это сказать («нет ответа 60 с…»).
-    private(set) var bootStalledSeconds: Int?
 
     /// Этап подъёма для сторожа: смена этапа — признак прогресса.
     /// 0 — готовим образ, 1 — движок запущен, 2 — ждём демон.
@@ -433,6 +435,17 @@ final class AppModel {
         dockerWaitTask = nil
     }
 
+    /// Замораживает секундомер подъёма на время фона: гость стоит, и цифра
+    /// стоит — на накопленном значении, а не на нуле и не рывком потом.
+    ///
+    /// Тишина тоже замирает: «нет ответа» не должно набегать за погашенный
+    /// экран, где прогресса не бывает по определению.
+    private func freezeBootTicker() {
+        let frozenAt = Date()
+        bootTicker?.timer.pause(at: frozenAt)
+        bootTicker?.progressAt = frozenAt
+    }
+
     /// Опрос демона отменён уходом в фон, а среда ещё грузится: без новой
     /// задачи `.booting` не может ни стать `.ready`, ни упасть по ``BootWatch``.
     private func restartDockerWaitIfBooting() {
@@ -458,8 +471,7 @@ final class AppModel {
         note("возврат: Docker не отвечает — перезапускаю (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
         engineState = .preparing
         loadError = nil
-        enginePhase = nil
-        engineWaitingSeconds = nil
+        bootTicker = nil
         dockerVersion = nil
         await restart(resetAutomaticBudget: false)
         return true
@@ -474,7 +486,26 @@ final class AppModel {
     /// `failed` с причиной, а не ещё один круг молчаливого счётчика.
     func checkDocker() async {
         let limits = bootWatchLimits
-        var watch = BootWatch(started: Date(), limits: limits)
+        let resumedAt = Date()
+        // Секундомер ожидания живёт в модели: так он переживает паузу в фоне —
+        // после возврата счёт продолжается с накопленного, а не с нуля.
+        if bootTicker == nil {
+            bootTicker = BootTicker(
+                timer: Stopwatch(startedAt: resumedAt),
+                progressAt: resumedAt,
+                stallLimit: limits.stallLimit,
+                attempt: 1
+            )
+        } else {
+            bootTicker?.timer.resume(at: resumedAt)
+            bootTicker?.stallLimit = limits.stallLimit
+        }
+        // Сторож получает старт, сдвинутый на уже накопленное время: его
+        // пределы и цифра на экране обязаны говорить об одном и том же.
+        var watch = BootWatch(
+            started: resumedAt.addingTimeInterval(-(bootTicker?.timer.elapsed(at: resumedAt) ?? 0)),
+            limits: limits
+        )
         var attempts = 0
         if limits.stallLimit != BootWatch.Limits().stallLimit
             || limits.hardLimit != BootWatch.Limits().hardLimit {
@@ -486,9 +517,10 @@ final class AppModel {
         var lastLoggedSilence = -1
         while true {
             if Task.isCancelled {
-                // Приложение ушло в фон: секунды не должны замирать на экране.
-                enginePhase = nil
-                engineWaitingSeconds = nil
+                // Приложение ушло в фон: гость стоит, и счётчик активной
+                // загрузки замирает на накопленном. После возврата он
+                // продолжается с этого же значения — не рывком и не с нуля.
+                freezeBootTicker()
                 return
             }
             attempts += 1
@@ -517,23 +549,31 @@ final class AppModel {
                 at: now
             )
 
+            // Метки для подписи на экране: сколько ждём демона и с какого
+            // момента нет прогресса. Цифру по ним считает и тикает вью раз в
+            // секунду, а опрос приходит раз в три и метки только сдвигает.
+            if var ticker = bootTicker {
+                // Тишина считается от возврата на экран, если прогресса после
+                // него ещё не было: в фоне прогресса не бывает по определению,
+                // и «нет ответа» не должно набегать за погашенный экран.
+                ticker.progressAt = max(watch.lastProgressAt, resumedAt)
+                ticker.attempt = attempts
+                bootTicker = ticker
+            }
+
             switch watch.verdict(at: now, engineAlive: alive) {
             case .failed(let failure):
                 bootFailed(failure)
                 return
             case .stalled(let seconds, let silent):
-                engineWaitingSeconds = seconds
-                bootStalledSeconds = silent
-                enginePhase = "нет ответа \(silent) с…"
+                // Слова и цифру на экране собирает `bootTicker` на момент
+                // показа; здесь только журнал — по нему видно историю.
                 if silent != lastLoggedSilence {
                     lastLoggedSilence = silent
                     note("сторож: нет признаков прогресса \(silent) с (ждали \(seconds) с)")
                 }
-            case .waiting(let seconds):
-                bootStalledSeconds = nil
+            case .waiting:
                 lastLoggedSilence = -1
-                engineWaitingSeconds = seconds
-                enginePhase = "загрузка · \(seconds) с (попытка \(attempts))"
             }
 
             // Пока ждём — показываем последнюю строку консоли гостя: видно,
@@ -548,9 +588,7 @@ final class AppModel {
             }
 
             if let version = await probeDocker() {
-                enginePhase = nil
-                engineWaitingSeconds = nil
-                bootStalledSeconds = nil
+                bootTicker = nil
                 engineRestartNote = nil
                 bootFailure = nil
                 dockerVersion = version
@@ -566,9 +604,9 @@ final class AppModel {
             do {
                 try await Task.sleep(nanoseconds: 3_000_000_000)
             } catch {
-                // Отмена — это уход в фон, а не ошибка.
-                enginePhase = nil
-                engineWaitingSeconds = nil
+                // Отмена — это уход в фон, а не ошибка: цифра замирает, чтобы
+                // продолжиться с этого же значения после возврата.
+                freezeBootTicker()
                 return
             }
         }
@@ -660,9 +698,7 @@ final class AppModel {
     /// в том же процессе поднять нельзя).
     private func bootFailed(_ failure: BootFailure) {
         stopDockerWait()
-        enginePhase = nil
-        engineWaitingSeconds = nil
-        bootStalledSeconds = nil
+        bootTicker = nil
         engineRestartNote = nil
         dockerVersion = nil
         bootFailure = failure
@@ -2537,9 +2573,9 @@ final class AppModel {
             }
             parkedInBackground = .paused
             // «Готова» в фоне — неправда: VCPU стоят, и демон не отвечает.
+            // Счётчик подъёма остаётся на паузе (его заморозил `freezeBootTicker`
+            // до паузы гостя) и продолжается после возврата.
             engineState = .paused
-            enginePhase = nil
-            engineWaitingSeconds = nil
             note("гость на паузе")
         case .keptRunning:
             // Экран потерян, но приложение вот-вот вернётся (или это
@@ -2555,6 +2591,8 @@ final class AppModel {
             dockerVersion = nil
             enginePhase = nil
             engineWaitingSeconds = nil
+            // Гостя нет — числа ожидания тоже: подъём начнётся заново.
+            bootTicker = nil
             note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — Docker выгружен")
         }
     }
@@ -2623,6 +2661,7 @@ final class AppModel {
             loadError = "Docker не снялся с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
             enginePhase = nil
             engineWaitingSeconds = nil
+            bootTicker = nil
             dockerVersion = nil
             note("возврат: пауза не снялась — Docker не поднялся, нужен перезапуск приложения")
             return
@@ -3666,14 +3705,15 @@ final class AppModel {
         parkedInBackground = .none
         engineState = .stopped
         dockerVersion = nil
-        enginePhase = nil
-        engineWaitingSeconds = nil
+        bootTicker = nil
     }
 
     func changeResources(memoryMB: Int, cpus: Int) {
         budget = SectionBudget(guestMemoryMB: memoryMB)
         engineState = .preparing
         dockerVersion = nil
+        // Смена ресурсов — новый подъём, то есть и новый счётчик секунд.
+        bootTicker = nil
         stopDockerWait()
         // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
         beginRun("перезапуск с новыми ресурсами")
