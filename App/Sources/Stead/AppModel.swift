@@ -3157,7 +3157,7 @@ final class AppModel {
                 )
                 serviceError = "\(service.resolvedDisplayName): \(reason)"
                 flash("Docker не запустился: \(reason)")
-                record("Docker не поднялся — \(reason); «Повторить» поднимет среду заново", for: service.id)
+                record("Docker не поднялся — \(reason); «Повторить» поднимет Docker заново", for: service.id)
                 note("сервис \(service.resolvedDisplayName): Docker не поднялся — \(reason)")
                 return
             }
@@ -4923,6 +4923,9 @@ final class AppModel {
         idleStopTask = nil
         idleStop.cancel()
         guard engineState == .ready else { return }
+        // Второй заход (таймер и «Остановить сейчас» совпали) не должен гасить
+        // ту же машину дважды: снимок уже снимается первым.
+        guard !isStoppingEngine else { return }
         // Пока шла пауза, контейнер могли запустить снова.
         let running = (try? await host.containers())?.filter { $0.state.isRunning } ?? []
         guard running.isEmpty else {
