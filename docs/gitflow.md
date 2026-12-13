@@ -37,18 +37,107 @@ release/x.y.z ──────────────────────
 
 ## Порядок одной доработки
 
+0. **Спека раньше кода** (`openspec/changes/<change-id>/`): `proposal.md` — зачем,
+   `specs/` — дельта требований, `tasks.md` — задачи; `design.md` — если решение
+   неочевидно. Проверка: `openspec validate --all --strict --no-interactive`.
+   Мелкая правка (опечатка, текст, версия, комментарий) change-папки не требует —
+   это явно написано в шаблоне PR.
 1. Карточка `architect-plan`: архитектор пишет техплан комментарием.
 2. `dev` создаёт `feature/<task-id>-<slug>` **от `develop`**, работает в ней.
 3. `dev` открывает PR в `develop` (`gh pr create --base develop`) и кладёт ссылку в
    карточку. Прямые коммиты в `develop` запрещены ruleset'ом.
-4. CI на PR: `Ядро и тесты (Linux)` + `Приложение (iOS, без подписи)` + `architect-review`.
-   Без трёх зелёных проверок merge невозможен — это и есть гейт.
+4. CI на PR: `Ядро и тесты (Linux)` + `Приложение (iOS, без подписи)` +
+   `OpenSpec (спеки)` + `architect-review`. Без четырёх зелёных проверок merge
+   невозможен — это и есть гейт.
 5. Карточка `architect-review`: архитектор читает дифф и публикует вердикт **в PR**
    (`gh pr review`), а не только в карточке.
 6. `APPROVE` → мержит тот, кто дал вердикт: `gh pr merge <n> --squash --delete-branch`.
    `REQUEST CHANGES` → `dev` дописывает в той же ветке; PR не переоткрывается, а
    вердикт публикуется заново.
 7. Фича попадает в ближайший QA-батч — тестирование **не** на каждую фичу.
+
+## Спеки через OpenSpec
+
+Спеки — обычные, инструментом OpenSpec. Кастомного формата в репозитории нет, и
+создавать его заново нельзя (решение —
+[`docs/decisions/0008-specs-via-openspec.md`](decisions/0008-specs-via-openspec.md)).
+
+| Что | Где | Команда |
+|---|---|---|
+| спеки возможностей | `openspec/specs/<capability>/spec.md` | `openspec list --specs` |
+| изменения (change-папки) | `openspec/changes/<change-id>/` | `openspec list` |
+| архив завершённых | `openspec/changes/archive/<YYYY-MM-DD>-<id>/` | `openspec list --archived` |
+| история решений (ADR) | `docs/decisions/` | — |
+
+### Установка и обновление (на машине)
+
+```sh
+node -v                                  # нужен >= 22.20.0
+npm install -g @fission-ai/openspec@latest
+openspec --version
+openspec update                          # обновить инструкции/навыки для агентов
+```
+
+В репозитории OpenSpec уже инициализирован (`openspec/config.yaml`, язык артефактов
+— `ru`). Повторный `openspec init` не нужен; он перезаписывает конфигурацию.
+
+### Как создать изменение (до кода)
+
+```sh
+git checkout -b feature/<task-id>-<slug> origin/develop
+openspec new change <change-id>          # создаёт openspec/changes/<change-id>/
+$EDITOR openspec/changes/<change-id>/proposal.md   # Why / What Changes / Capabilities / Impact
+$EDITOR openspec/changes/<change-id>/specs/<capability>/spec.md  # ## ADDED Requirements
+$EDITOR openspec/changes/<change-id>/design.md     # решения, риски — если неочевидно
+$EDITOR openspec/changes/<change-id>/tasks.md      # задачи с проверкой в каждой
+openspec validate <change-id> --strict --no-interactive
+```
+
+Правила содержания:
+
+- `## ADDED Requirements` / `## MODIFIED Requirements` — требования формата
+  `### Requirement: …` + текст с `MUST`/`SHALL` (≤ 500 символов) + хотя бы один
+  `#### Scenario:` с `WHEN`/`THEN`.
+- Новая возможность — новая папка в `openspec/specs/<capability>/`; существующая —
+  дельта в change-папке, а не правка спеки напрямую.
+- `tasks.md` — задача = одно проверяемое действие с командой или сценарием
+  проверки. Пустые галочки `[ ]` значат «не сделано»; `openspec validate --archived`
+  проверяет, что архивный change не имеет незакрытых задач.
+- Идентификатор `<change-id>` — латиница через дефис, по смыслу доработки
+  (`download-images-without-engine`), не по номеру карточки.
+
+### Как проверить и как это ловит CI
+
+```sh
+openspec validate --all --strict --no-interactive    # ровно то, что делает CI
+openspec status                                      # какие артефакты change заполнены
+openspec doctor                                      # здоровье корня OpenSpec
+openspec show <change-id> --json                     # посмотреть, что распознано
+```
+
+Проверка `OpenSpec (спеки)` в `.github/workflows/ci.yml` — обязательная, без неё PR
+не мержится. Ветки, созданные до появления этой проверки, получают её после
+merge `develop` в ветку (или нового push).
+
+### Как архивировать после merge
+
+```sh
+openspec archive <change-id> --yes
+git switch -c chore/archive-<change-id> && git commit -am "archive: <change-id>"
+```
+
+`openspec archive` переносит change-папку в `openspec/changes/archive/<YYYY-MM-DD>-<id>/`
+и вливает дельту в `openspec/specs/`. Архив не удаляется: он объясняет, почему
+требование появилось.
+
+### Что ревьюер проверяет в спеке
+
+- есть `openspec/changes/<id>/` с `proposal.md`, `specs/`, `tasks.md` — или в PR
+  явно написано, почему не требуется;
+- требования в дельте не переписывают смысл существующих, а дополняют их;
+- каждое требование имеет сценарий, который можно проверить;
+- `tasks.md` обновлён: галочки соответствуют сделанному, а не желаемому;
+- новое решение «почему так» положено в `docs/decisions/`, а не в спеку.
 
 ## Ревью — в PR, а не в карточке
 
@@ -217,7 +306,7 @@ Ruleset `gitflow` (Settings → Rules → Rulesets), ветки `main` и `devel
 | `deletion` | удалить ветку нельзя |
 | `non_fast_forward` | `git push --force` отклоняется |
 | `pull_request` | любой коммит — только через PR; `required_approving_review_count: 0`, потому что при одном аккаунте GitHub не даёт одобрить свой PR (см. «три варианта») |
-| `required_status_checks` | merge без зелёных `Ядро и тесты (Linux)`, `Приложение (iOS, без подписи)` и `architect-review` невозможен |
+| `required_status_checks` | merge без зелёных `Ядро и тесты (Linux)`, `Приложение (iOS, без подписи)`, `OpenSpec (спеки)` и `architect-review` невозможен |
 
 Проверка на живом факте: попытка `git push origin main` отклоняется, PR с падающими
 тестами не мержится, PR без свежего вердикта не мержится (`gh pr merge` отвечает
@@ -227,6 +316,31 @@ Ruleset `gitflow` (Settings → Rules → Rulesets), ветки `main` и `devel
 владелец репозитория с admin-токеном. Аварийный путь один — снять ruleset руками
 (Settings → Rules) и вернуть после: это осознанное действие человека, а не «тихий
 force-push».
+
+## Где работают боты
+
+Ветка — не место работы, место работы — отдельное дерево. `~/Projects/Stead` —
+рабочая копия владельца: боты в ней не работают и не сбрасывают её.
+
+| Что | Где | Кто |
+|---|---|---|
+| дерево владельца | `~/Projects/Stead` (ветка `main`) | владелец |
+| дерево карточки | `~/.hermes/worktrees/stead/<task-id>/Stead` | `dev`, `dev2`, `dev3`, `qa`, `architect`, `scrum` |
+| ветка карточки | `feature/<task-id>-<slug>` от `origin/develop` | автор работы |
+
+Хук `reference-transaction` в дереве владельца отменяет переключение ветки и
+`git worktree add` без маркера: бот, оказавшийся в основном дереве, не должен менять
+его состояние. Выход — одна команда, она печатается в самом отказе:
+
+```sh
+cd ~/Projects/Stead && HERMES_ALLOW_WORKTREE_ADD=1 \
+  git worktree add -b feature/<task-id>-<slug> ~/.hermes/worktrees/stead/<task-id>/Stead origin/develop
+```
+
+Карточка, созданная с воркспейсом в дереве владельца, переводится в своё дерево
+стражем `create_task` (`kanban.owner_trees` + `kanban.worktree_root`); хвост старых
+карточек добивает крон `guard-owner-tree` каждые 15 минут. Решение и его границы —
+`docs/decisions/0005-bot-workspaces-outside-projects.md`.
 
 ## Мелкие правила, которые экономят время
 

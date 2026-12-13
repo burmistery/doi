@@ -34,6 +34,9 @@ struct ContainersView: View {
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
     @State private var pendingRemove: AppModel.ServiceCard?
+    /// Сервис, для которого открыта шторка клонирования: имя копии видно и
+    /// правится до создания.
+    @State private var pendingClone: CatalogService?
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var cloneError: String?
@@ -152,11 +155,7 @@ struct ContainersView: View {
             },
             onClone: {
                 guard let service = card.service else { return }
-                do {
-                    try model.cloneService(service)
-                } catch {
-                    cloneError = "\(error)"
-                }
+                pendingClone = service
             },
             onResetData: { pendingReset = card },
             onRemove: { pendingRemove = card },
@@ -182,6 +181,7 @@ struct ContainersView: View {
             VStack(spacing: 0) {
                 engineBootingBanner
                 engineFailedBanner
+                snapshotUnavailableBanner
             }
         }
         .searchable(text: $searchText, prompt: "Имя или образ")
@@ -281,6 +281,9 @@ struct ContainersView: View {
         }
         .sheet(item: $editing) { service in
             ServiceFormView(editing: service)
+        }
+        .sheet(item: $pendingClone) { service in
+            CloneServiceView(service: service) { cloneError = $0 }
         }
         .sheet(item: $opened) { card in
             ContainerDetailView(card: card)
@@ -527,6 +530,38 @@ struct ContainersView: View {
             ) {
                 ErrorDetailsView(text: failureDetail ?? "")
             }
+        }
+    }
+
+    /// Восстановление после закрытия не состоится — причина словами на экране.
+    ///
+    /// Владелец: «система молча уходит в холодный старт». Здесь причина названа
+    /// до ожидания, а не после: слова человеческие, машинные детали (формат
+    /// дисков, файл, байты) остаются в журнале и «Диагностике»
+    /// (`openspec/specs/ui-terminology/spec.md`).
+    @ViewBuilder
+    private var snapshotUnavailableBanner: some View {
+        if model.showsSnapshotNotice, let notice = model.snapshotNotice {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(notice)
+                        .font(.footnote.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("После закрытия приложения Docker запустится заново — это около двух минут.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .accessibilityIdentifier("snapshotUnavailable")
         }
     }
 
