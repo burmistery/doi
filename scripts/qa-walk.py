@@ -32,6 +32,7 @@
     api /containers/json <имя>  запрос к dockerd внутри гостя: провал = провал
     api? /containers/json <имя> то же, но информационно: гость не поднят — не провал
     diff <кадр> <кадр>          изменился ли экран между кадрами (пиксели, без модели)
+    vision <кадр> [вопрос]      что видно на кадре: локальная VLM (ollama на iGPU)
     log --grep POST <имя>       хвост журнала запросов приложения
     wait-log 'POST /containers/.*/start' 90
     sleep 2                     пауза для анимаций, не для ожидания API
@@ -56,6 +57,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shlex
 import sys
@@ -154,6 +156,60 @@ def api(path: str, tries: int = API_TRIES) -> str:
         if attempt < tries:
             time.sleep(API_WAIT)
     raise RuntimeError(f"гость не ответил за {tries} попытки: {last}")
+
+
+VLM_MODEL = os.environ.get("STEAD_VLM", "qwen2.5vl:3b")
+VLM_URL = os.environ.get("STEAD_VLM_URL", "http://127.0.0.1:11434/api/generate")
+VLM_PROMPT = (
+    "Это скриншот приложения на iPhone. Перечисли дословно только то, что видно на экране: "
+    "заголовок, подписи кнопок и вкладок, названия элементов списка. Одна строка — один элемент. "
+    "Ничего не добавляй и не придумывай; чего не видно — не пиши."
+)
+
+
+def describe_shot(shots: dict[str, Path], label: str, question: str | None = None) -> dict:
+    """Локальная VLM читает снимок и возвращает текст: единственный способ увидеть
+    на экране то, чего нет в дереве доступности (вёрстка, наложения, текст в браузере).
+
+    Модель локальная (ollama на iGPU), поэтому снимок не уходит наружу. Модель,
+    адрес и вопрос переопределяются переменными STEAD_VLM, STEAD_VLM_URL и
+    аргументом шага. Ответ — текст: он попадает в index.md и не требует второго
+    обращения к модели при разборе.
+    """
+    import base64
+    import urllib.request
+
+    if label not in shots:
+        raise RuntimeError(f"нет кадра «{label}» среди снятых в этом прогоне")
+    png = shots[label]
+    try:
+        from PIL import Image
+        rgb = png.with_name(png.name + ".rgb.png")
+        Image.open(png).convert("RGB").save(rgb)  # iOS отдаёт 16-битный RGBA, VLM ждёт 8-бит
+        payload = rgb
+    except Exception:  # noqa: BLE001 — без PIL отправляем как есть
+        payload = png
+    body = json.dumps({
+        "model": VLM_MODEL,
+        "prompt": question or VLM_PROMPT,
+        "images": [base64.b64encode(payload.read_bytes()).decode()],
+        "stream": False,
+        "options": {"temperature": 0, "num_predict": 400},
+    }).encode()
+    request = urllib.request.Request(VLM_URL, data=body, headers={"Content-Type": "application/json"})
+    started = time.time()
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            text = json.load(response).get("response", "").strip()
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(
+            f"локальная VLM не ответила ({type(exc).__name__}): "
+            "нужен запущенный `OLLAMA_IGPU_ENABLE=1 ollama serve`"
+        ) from exc
+    finally:
+        if payload != png:
+            payload.unlink(missing_ok=True)
+    return {"модель": VLM_MODEL, "сек": round(time.time() - started, 1), "текст": text}
 
 
 def compare_shots(shots: dict[str, Path], a: str, b: str, tolerance: int = 12) -> dict:
@@ -444,6 +500,8 @@ def write_index(r: Run, route: Path, total: float, sheet: Path | None) -> None:
         png = s.get("png") or (s.get("after") or {}).get("png") or ""
         if s.get("error"):
             verdict = f"FAIL — {s['error']}"
+        elif s.get("vision"):
+            verdict = f"текст {len(s['vision']['текст'])} симв., {s['vision']['сек']} с"
         elif s.get("diff"):
             verdict = s["diff"]["вывод"]
         elif s.get("ok") is True:
@@ -471,6 +529,10 @@ def write_index(r: Run, route: Path, total: float, sheet: Path | None) -> None:
             blocks.append(("docker API", s["api"]))
         if s.get("log"):
             blocks.append(("журнал", "\n".join(s["log"])))
+        if s.get("vision"):
+            v = s["vision"]
+            blocks.append((f"что видно на кадре (локальная VLM {v['модель']}, {v['сек']} с)",
+                           v["текст"]))
         if s.get("diff"):
             blocks.append(("сравнение кадров",
                            "\n".join(f"{k}: {v}" for k, v in s["diff"].items())))
