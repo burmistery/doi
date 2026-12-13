@@ -4,6 +4,12 @@
 import XCTest
 @testable import SteadCore
 
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+
 /// Причина отказа сохранения состояния обязана быть **названной**: карточка
 /// требует один понятный код на каждый случай (нет места, оборвано, нет qcow2,
 /// таймаут). Эти тесты держат набор кодов и то, что они доезжают до журнала.
@@ -71,6 +77,19 @@ final class SnapshotSaveFailureTests: XCTestCase {
         XCTAssertEqual(error.detail, "состояние снимается дольше 25 с")
         XCTAssertTrue(error.description.hasPrefix("timeout: "))
         XCTAssertTrue(error.description.contains("состояние снимается дольше 25 с"))
+    }
+
+    /// Атомарная замена не удалась: `errno` обязан стать кодом причины, а не
+    /// `unknown`. Иначе по журналу не понять, повторять попытку (оборванная
+    /// запись) или разбираться с диском (нет места).
+    func testCommitErrorMapsErrnoToFailureCode() {
+        #if canImport(Glibc) || canImport(Darwin)
+        XCTAssertEqual(SnapshotCommitError(errorNumber: ENOSPC).failure, .noSpace)
+        XCTAssertEqual(SnapshotCommitError(errorNumber: EACCES).failure, .writeFailed)
+        let described = SnapshotCommitError(errorNumber: ENOSPC).description
+        XCTAssertTrue(described.hasPrefix("не удалось заменить файл состояния: "))
+        XCTAssertTrue(described.contains("errno \(ENOSPC)"))
+        #endif
     }
 
     /// Журнал: код первым, затем причина, затем ответ движка.
