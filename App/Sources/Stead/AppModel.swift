@@ -1591,6 +1591,15 @@ final class AppModel {
         startFailures[serviceID]
     }
 
+    /// Сервис сейчас лечат: «Пересоздать» или «Сбросить состояние» идёт.
+    /// Второе нажатие по тем же кнопкам ничего не делает — иначе два лечения
+    /// шли бы по одному контейнеру наперегонки.
+    private var recoveringServiceIDs: Set<String> = []
+
+    func isRecovering(serviceID: String) -> Bool {
+        recoveringServiceIDs.contains(serviceID)
+    }
+
     /// Текст для «Подробностей»: причина, совет и журнал попытки целиком.
     func startFailureDetails(for serviceID: String) -> String? {
         guard let failure = startFailures[serviceID] else { return nil }
@@ -2638,7 +2647,9 @@ final class AppModel {
     /// лечит контейнер, а не стирает данные. Идемпотентно: повторное нажатие —
     /// в том числе после частичного прохода — продолжает с того же места.
     func recreateService(_ service: CatalogService) async {
-        guard !busyServiceIDs.contains(service.id) else { return }
+        guard !busyServiceIDs.contains(service.id), !recoveringServiceIDs.contains(service.id) else { return }
+        recoveringServiceIDs.insert(service.id)
+        defer { recoveringServiceIDs.remove(service.id) }
         // Свежий снимок: остаток мог исчезнуть, пока человек читал причину.
         await refreshEngineState()
         let config = ContainerConfig(service: service)
@@ -2680,7 +2691,9 @@ final class AppModel {
     /// нет, незаконченная остановка, повисшая на карточке фаза. Так же лечится
     /// причина «среда не отвечает»: после подъёма среды тот же запуск проходит.
     func resetServiceState(_ service: CatalogService) async {
-        guard !busyServiceIDs.contains(service.id) else { return }
+        guard !busyServiceIDs.contains(service.id), !recoveringServiceIDs.contains(service.id) else { return }
+        recoveringServiceIDs.insert(service.id)
+        defer { recoveringServiceIDs.remove(service.id) }
         startFailures[service.id] = nil
         serviceError = nil
         servicePhases[service.id] = nil

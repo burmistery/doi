@@ -129,6 +129,7 @@ struct ContainersView: View {
         ServiceCardView(
             card: card,
             busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
+            recovering: model.isRecovering(serviceID: card.id),
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
@@ -659,6 +660,10 @@ struct ServiceCardView: View {
 
     let card: AppModel.ServiceCard
     let busy: Bool
+    /// Идёт лечение: «Пересоздать» или «Сбросить состояние». Кнопок в этом
+    /// состоянии нет — только прогресс и фаза, иначе второе нажатие выглядело
+    /// бы как «отменить запуск».
+    let recovering: Bool
     let phase: String?
     /// Строка «среда загружается · 42 с»: секунды берутся из модели, чтобы
     /// карточка и бейдж не расходились. `nil` — прогресс сейчас скрыт
@@ -715,7 +720,13 @@ struct ServiceCardView: View {
             HStack(spacing: 8) {
                 // Пока идёт запуск, кнопка тоже «остановить»: пользователь
                 // может передумать, пока качается образ или создаётся контейнер.
-                if card.service == nil, card.containerID != nil {
+                if recovering {
+                    // Идёт пересоздание или сброс: показываем прогресс, а не
+                    // кнопку, которую можно нажать второй раз.
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Идёт пересоздание")
+                } else if card.service == nil, card.containerID != nil {
                     // Контейнер без сервиса: остаётся только убрать его.
                     Button {
                         onRemove()
@@ -924,6 +935,7 @@ struct ServiceCardView: View {
     private var statusText: String {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.hasFailed { return "не удалось запустить" }
+        if recovering { return phase ?? "пересоздаю…" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if card.suspended { return "среда на паузе" }
