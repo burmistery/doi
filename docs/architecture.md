@@ -11,8 +11,11 @@
 │ Обёртки приложения: движок, веб-просмотр,     │  App/Sources/Stead/QEMUEngineHost.swift,
 │ хранилища                                     │  EngineHosting.swift, BrowserView.swift
 ├──────────────────────────────────────────────┤
-│ SteadCore: compose, docker, движок, бюджет,   │  Sources/SteadCore (только Foundation)
-│ снапшоты, группы                              │
+│ SteadCore: compose, docker, OCI, движок,      │  Sources/SteadCore (только Foundation)
+│ бюджет, снапшоты, группы                      │
+├──────────────────────────────────────────────┤
+│ Store: образы и метаданные на iPhone          │  Library/Application Support/Store
+│ (OCI-layout), читается без движка             │
 ├──────────────────────────────────────────────┤
 │ QEMUShim: C-интерфейс к QEMU                  │  App/Sources/QEMUShim
 ├──────────────────────────────────────────────┤
@@ -47,6 +50,16 @@ docker-сущности. Приложение не изобретает форм
 (`Sources/SteadCore/Docker/Client.swift` — тонкий HTTP-клиент к сокету докера
 внутри гостя).
 
+**Данные о сущностях — на iPhone, движок — только исполнение.** Образы, скачанные
+приложением, лежат в OCI image layout в песочнице (`Sources/SteadCore/OCI/`,
+`App/Sources/Stead/ImageStore.swift`): реестр отдаёт блобы как есть, приложение их
+не переупаковывает и не распаковывает — формат не изобретается, используется
+штатный. Скачивание идёт напрямую по OCI Distribution API, без `dockerd`, поэтому
+работает при остановленном движке; в движок образы попадают загрузкой отдельным
+этапом (`docs/iphone-side-data.md`). Список образов — объединение хранилища и
+ответа демона (`Sources/SteadCore/OCI/ImageCatalog.swift`): при выключенной среде
+скачанное всё равно видно.
+
 **Доступ только к контейнерам.** Гостевая система скрыта: нет оболочки хоста, нет
 файловых путей, нет выбора дистрибутива. Пользователь видит сервисы и ресурсы.
 
@@ -74,8 +87,9 @@ docker-сущности. Приложение не изобретает форм
 | `Sources/SteadCore/Catalog/` | каталог сервисов, черновик сервиса и проверка архитектуры образа, подсказки образов, принадлежность контейнера |
 | `Sources/SteadCore/Groups/` | группы сервисов (`ServiceGroup.swift`) |
 | `Sources/SteadCore/YAML/` | минимальный разборщик YAML (`MiniYAML.swift`) — без внешних зависимостей |
+| `Sources/SteadCore/OCI/` | OCI image layout на диске (`ImageLayout.swift`), клиент реестра (`RegistryClient.swift`, `RegistryTransport.swift`), свой SHA-256 (`SHA256.swift`), объединённый список образов (`ImageCatalog.swift`) |
 | `Sources/SteadCore/ServiceAddress.swift` | loopback-адрес сервиса и адрес для другого устройства |
-| `App/Sources/Stead/` | экраны (`Views.swift`, `AddServiceView.swift`, `GroupViews.swift`, `LogScreens.swift`), `AppModel.swift`, веб-просмотр (`BrowserView.swift`), движок (`QEMUEngineHost.swift`, `EngineHosting.swift`), хранилища (`CustomServiceStore.swift`, `ServiceGroupStore.swift`) |
+| `App/Sources/Stead/` | экраны (`Views.swift`, `AddServiceView.swift`, `GroupViews.swift`, `LogScreens.swift`), `AppModel.swift`, веб-просмотр (`BrowserView.swift`), движок (`QEMUEngineHost.swift`, `EngineHosting.swift`), хранилище образов (`ImageStore.swift`, сеть реестра — `URLSessionRegistryTransport.swift`), хранилища (`CustomServiceStore.swift`, `ServiceGroupStore.swift`) |
 | `App/Sources/QEMUShim/` | C-шов к QEMU: `include/QEMUShim.h`, `shim.c` |
 | `App/Sources/CZlib/` | zlib отдельным модулем (распаковка гостевого образа) |
 | `guest/build.sh` | сборка гостевого образа |

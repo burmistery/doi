@@ -1206,6 +1206,23 @@ struct ImagesView: View {
 
     var body: some View {
         ScrollView {
+            if model.engineState != .ready, !model.storedImages.isEmpty {
+                // Движок остановлен, а образы на телефоне есть — говорим это
+                // словами, а не пустым списком.
+                HStack(spacing: 8) {
+                    Image(systemName: "iphone")
+                        .foregroundStyle(.tint)
+                    Text("Скачанное лежит на iPhone. В движок образы попадут после запуска среды.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .padding([.horizontal, .top], 12)
+            }
+
             if !model.missingImages.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Нужно скачать")
@@ -1400,6 +1417,9 @@ struct ImagesView: View {
     private func deleteMessage(for image: ImageSummary) -> String {
         let names = model.containerNames(using: image)
         let reference = image.repoTags.first.map(shortReference) ?? image.id
+        if image.id.hasPrefix("store-") {
+            return "\(reference) будет удалён с iPhone. Понадобится — скачается заново."
+        }
         guard !names.isEmpty else {
             return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
         }
@@ -1435,11 +1455,20 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.tint)
             } else {
-                Text(image.sizeBytes > 0
-                     ? ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)
-                     : "? Б")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(image.sizeBytes > 0
+                         ? ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)
+                         : "? Б")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if model.isStoredOnIphone(image) {
+                        // Образ лежит на iPhone, а не только в движке: это видно,
+                        // чтобы удаление и запуск не выглядели загадкой.
+                        Text("на iPhone")
+                            .font(.caption2)
+                            .foregroundStyle(.tint)
+                    }
+                }
             }
             if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))

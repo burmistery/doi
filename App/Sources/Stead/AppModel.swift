@@ -76,6 +76,10 @@ final class AppModel {
         self.groups = ServiceGroupStore.load()
         loadCachedImages()
         loadCachedContainers()
+        // Недокачанные `.part`-файлы после убийства процесса никому не нужны:
+        // их место в хранилище важнее, чем надежда доехать с середины.
+        ImageStore.cleanupTemporaryFiles()
+        loadStoredImages()
         loadPorts()
         loadBindings()
         // Прошлый процесс мог оставить запуск открытым (приложение убили, среду
@@ -948,6 +952,9 @@ final class AppModel {
     private(set) var containers: [ContainerSummary] = []
     /// Образы, уже скачанные в гостя.
     private(set) var images: [ImageSummary] = []
+    /// Образы, скачанные на iPhone в OCI-layout (`Store/oci`). Читаются без
+    /// движка, поэтому вкладка «Образы» не пуста при остановленной среде.
+    private(set) var storedImages: [StoredImage] = []
     /// Тома гостя.
     private(set) var volumes: [VolumeSummary] = []
 
@@ -1110,6 +1117,53 @@ final class AppModel {
         GuestImage.guestDirectory()?.appendingPathComponent("images.cache.json")
     }
 
+    /// Перечитывает образы из хранилища iPhone (`Store/oci`).
+    ///
+    /// Источник правды — `index.json` OCI-layout. Пустое хранилище — пустой
+    /// список, а не ошибка; битый индекс не стирает уже показанное.
+    func loadStoredImages() {
+        guard let layout = ImageStore.layout(), let stored = try? layout.images() else { return }
+        storedImages = stored
+        rebuildImages()
+    }
+
+    /// Объединяет движок и хранилище в один список для вкладки «Образы».
+    ///
+    /// Скачанное на iPhone видно всегда, даже при остановленном движке. Если
+    /// образ есть и там, и там — строка одна: удаление из одного места не
+    /// должно выглядеть как «образ пропал».
+    private func rebuildImages() {
+        let transient = images.filter { $0.id.hasPrefix("pending-") || $0.id.hasPrefix("downloading-") }
+        let engine = images.filter { image in
+            !image.id.hasPrefix("store-") && !transient.contains(image)
+        }
+        let entries = ImageCatalog.merge(stored: storedImages, engine: engine)
+        images = transient + entries.map { entry in
+            ImageSummary(id: entry.id, repoTags: [entry.reference], sizeBytes: entry.sizeBytes)
+        }
+        knownImages.formUnion(storedImages.map(\.reference))
+    }
+
+    /// Лежит ли образ в хранилище iPhone: на карточке это видно плашкой.
+    func isStoredOnIphone(_ image: ImageSummary) -> Bool {
+        if image.id.hasPrefix("store-") { return true }
+        guard let reference = image.repoTags.first else { return false }
+        return storedImages.contains { $0.reference == reference }
+    }
+
+    /// Удаляет образ из хранилища iPhone. `nil` — удалено.
+    private func removeStoredImage(reference: String) -> Error? {
+        guard let layout = ImageStore.layout() else {
+            return RegistryError.storage("каталог Store недоступен")
+        }
+        do {
+            _ = try layout.removeImage(reference: reference)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
     /// Создаёт том. Тома живут в госте и переживают контейнеры: сюда кладут
     /// данные, которые должны остаться после пересоздания.
     func createVolume(name raw: String) async {
@@ -1151,13 +1205,19 @@ final class AppModel {
         let inUse = Set(containers.map { $0.image })
         let victims = images.filter { image in
             guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else { return false }
+            // Образы iPhone-хранилища чистятся отдельно: у них нет id движка,
+            // и `docker rmi` по ним не пройдёт.
+            guard !image.id.hasPrefix("store-") else { return false }
             let tags = Set(image.repoTags)
             if !tags.isDisjoint(with: wanted) { return false }
             if !tags.isDisjoint(with: inUse) { return false }
             if inUse.contains(image.id) { return false }
             return true
         }
-        guard !victims.isEmpty else {
+        let storedVictims = storedImages.filter { image in
+            !wanted.contains(image.reference) && !inUse.contains(image.reference)
+        }
+        guard !victims.isEmpty || !storedVictims.isEmpty else {
             note("неиспользуемых образов нет")
             return
         }
@@ -1176,11 +1236,21 @@ final class AppModel {
                 failed = error
             }
         }
+        for image in storedVictims {
+            if let error = removeStoredImage(reference: image.reference) {
+                failed = failed ?? error
+                continue
+            }
+            storedImages.removeAll { $0.reference == image.reference }
+            knownImages.remove(image.reference)
+            note("убран неиспользуемый образ: \(image.reference) с iPhone")
+        }
         if let failed {
             images = before
             saveCachedImages()
             fail("Не удалось убрать образ: \(Self.reason(for: failed))", error: failed)
         }
+        rebuildImages()
         await refreshEngineState()
     }
 
@@ -1257,6 +1327,14 @@ final class AppModel {
             return
         }
 
+        // Образ, скачанный на iPhone, живёт в `Store/oci`: движку его удалять
+        // нечего, он о нём и не знает. Строка с id движка удаляется из движка,
+        // копия в хранилище при этом остаётся (и снова появится в списке).
+        if image.id.hasPrefix("store-") {
+            await deleteStoredImage(image)
+            return
+        }
+
         let imagesBefore = images
         let tags = Set(image.repoTags)
         deletingImageIDs.insert(image.id)
@@ -1287,6 +1365,21 @@ final class AppModel {
         // скачать его заново.
         knownImages.subtract(tags)
         await refreshEngineState()
+    }
+
+    /// Удаляет образ из хранилища iPhone и перечитывает объединённый список.
+    private func deleteStoredImage(_ image: ImageSummary) async {
+        let reference = image.repoTags.first ?? image.id
+        if let error = removeStoredImage(reference: reference) {
+            fail("Не удалось удалить образ \(reference): \(Self.reason(for: error))", error: error)
+            return
+        }
+        storedImages.removeAll { $0.reference == reference }
+        knownImages.remove(reference)
+        images.removeAll { $0.id == image.id }
+        rebuildImages()
+        saveCachedImages()
+        note("образ \(reference): удалён с iPhone")
     }
 
     /// Контейнеры, которые живут из этого образа (по тегу или по id).
@@ -1556,11 +1649,13 @@ final class AppModel {
                         deletingImageIDs.contains("tag:\(tag)")
                     })
             }
-            knownImages = Set(images.flatMap { $0.repoTags })
+            loadStoredImages()
+            knownImages = Set(images.flatMap { $0.repoTags }).union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
             images = retry
-            knownImages = Set(retry.flatMap { $0.repoTags })
+            loadStoredImages()
+            knownImages = Set(images.flatMap { $0.repoTags }).union(storedImages.map(\.reference))
             saveCachedImages()
         }
         let alive = Set(fetched.map { $0.id })
@@ -2308,22 +2403,35 @@ final class AppModel {
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
             do {
-                // Архитектура — до скачивания: `amd64`-образ иначе тянется
-                // целиком и падает на старте сырым текстом Docker.
-                try await self.ensureImageRunsOnPhone(reference: reference)
-                try await self.host.pullImage(reference: reference) { [weak self] snapshot in
-                    Task { @MainActor [weak self] in
-                        self?.applyProgress(snapshot, to: reference)
+                // Скачивание идёт прямо в реестр, без `dockerd`: движок может
+                // быть остановлен, а образ всё равно ложится на iPhone в
+                // OCI-layout. Манифест заодно говорит архитектуру — отдельная
+                // проверка через `/distribution` больше не нужна.
+                guard let client = ImageStore.registryClient() else {
+                    throw RegistryError.storage("каталог Store недоступен")
+                }
+                let stored = try await client.pull(
+                    reference,
+                    availableBytes: ImageStore.freeSpaceBytes(),
+                    progress: { [weak self] snapshot in
+                        Task { @MainActor [weak self] in
+                            self?.applyProgress(snapshot, to: reference)
+                        }
                     }
-                }
+                )
+                self.storedImages.removeAll { $0.reference == stored.reference }
+                self.storedImages.append(stored)
                 self.knownImages.insert(reference)
-                if !self.images.contains(where: { $0.repoTags.contains(reference) }) {
-                    self.images.append(
-                        ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
-                    )
+                self.downloading[reference] = nil
+                self.images.removeAll {
+                    $0.id == "downloading-\(reference)" || $0.id == "pending-\(reference)"
                 }
+                self.rebuildImages()
                 self.saveCachedImages()
-                self.note("образ \(reference): скачан")
+                self.downloadTasks[reference] = nil
+                self.note("образ \(reference): скачан на iPhone")
+                await self.refreshEngineState()
+                return
             } catch is CancellationError {
                 self.note("образ \(reference): скачивание отменено")
             } catch {
