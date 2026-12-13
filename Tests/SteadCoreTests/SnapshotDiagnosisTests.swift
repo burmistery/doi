@@ -101,12 +101,31 @@ final class SnapshotDiagnosisTests: XCTestCase {
             partialBytes: 512_000_000,
             manifest: nil
         )
-        XCTAssertEqual(diagnosis.primary, .partialStateOnly(bytes: 512_000_000))
+        XCTAssertEqual(
+            diagnosis.primary,
+            .partialStateOnly(bytes: 512_000_000, lastSaveFailure: nil)
+        )
         XCTAssertTrue(diagnosis.technical?.contains("512 МБ") == true)
         XCTAssertEqual(
             diagnosis.notice,
             "Восстановление недоступно: прошлое сохранение оборвалось на середине"
         )
+    }
+
+    /// `interrupted` — не приговор без причины: строка называет и оборванный
+    /// файл, и то, чем кончилась прошлая попытка (`код=bg-expired`, …).
+    func testInterruptedNamesWhyTheAttemptEnded() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: nil,
+            partialBytes: 64_000_000,
+            manifest: nil,
+            lastSaveFailure: "код=bg-expired; система не дала фонового времени на запись"
+        )
+        XCTAssertEqual(diagnosis.primary?.code, "interrupted")
+        let technical = try? XCTUnwrap(diagnosis.technical)
+        XCTAssertTrue(technical?.contains("64 МБ") == true)
+        XCTAssertTrue(technical?.contains("bg-expired") == true)
     }
 
     func testEmptyStateFileIsNamedAsEmpty() {
@@ -212,7 +231,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
             .engineCannotSave,
             .noStateFile(lastSaveFailure: "QMP не ответил"),
             .noStateFile(lastSaveFailure: nil),
-            .partialStateOnly(bytes: 123),
+            .partialStateOnly(bytes: 123, lastSaveFailure: nil),
+            .partialStateOnly(bytes: 123, lastSaveFailure: "код=write-failed; запись оборвалась"),
             .emptyStateFile(bytes: 0),
             .stateWithoutManifest,
             .unreadableManifest("bad json"),
@@ -272,8 +292,24 @@ final class SnapshotDiagnosisTests: XCTestCase {
                 .hasPrefix("snapshot.restore: состояние поднято из vmstate.bin")
         )
         XCTAssertTrue(
-            SnapshotJournal.restoreRefused(.partialStateOnly(bytes: 10))
+            SnapshotJournal.restoreRefused(.partialStateOnly(bytes: 10, lastSaveFailure: nil))
                 .hasPrefix("snapshot.restore: отказ — код=interrupted; есть только недописанный")
+        )
+        // Сирота прошлой записи: убрана перед новой попыткой, а не
+        // переиспользована частично записанной.
+        XCTAssertTrue(
+            SnapshotJournal.stalePartialRemoved(bytes: 64_000_000)
+                .hasPrefix("snapshot.save: убираю недописанный vmstate.bin.part (64 МБ)")
+        )
+        // Повтор после отказа — один автоматический, и он назван в журнале.
+        XCTAssertTrue(
+            SnapshotJournal.saveRetry(.writeFailed, attempt: 2, of: 2)
+                .hasPrefix("snapshot.save: повтор — код=write-failed; попытка 2 из 2")
+        )
+        // На старте `interrupted` — не приговор: `.part` убрали и смотрим снова.
+        XCTAssertTrue(
+            SnapshotJournal.restoreRetry(afterRemoving: 64_000_000, reason: "код=write-failed")
+                .hasPrefix("snapshot.restore: повтор — недописанный vmstate.bin.part (64 МБ) удалён")
         )
         XCTAssertTrue(
             SnapshotJournal.coldBoot(.noStateFile(lastSaveFailure: nil))

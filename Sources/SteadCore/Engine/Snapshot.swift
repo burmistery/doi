@@ -3,6 +3,12 @@
 
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 /// Everything that has to match for a snapshot to be restorable.
 ///
 /// QEMU saves the whole machine: a snapshot taken by a different build, with a
@@ -285,9 +291,32 @@ public struct SnapshotStore: Sendable {
 
     /// Недописанный файл становится готовым. Вызывается только после того, как
     /// состояние действительно снято.
+    ///
+    /// Замена — одно `rename(2)`: готовый файл подменяется целиком и атомарно,
+    /// поэтому окна «старого уже нет, нового ещё нет» не существует. Прежний
+    /// порядок (`removeItem` + `moveItem`) такое окно оставлял, и приложение,
+    /// убитое посреди него, оставляло только `vmstate.bin.part` — следующий
+    /// запуск отвечал `код=interrupted` без возможности восстановиться.
+    /// Переименование в том же каталоге атомарно и на APFS, и на ext4.
     public func commit() throws {
-        try? FileManager.default.removeItem(at: stateURL)
-        try FileManager.default.moveItem(at: partialURL, to: stateURL)
+        if rename(partialURL.path, stateURL.path) != 0 {
+            throw SnapshotCommitError(errorNumber: errno)
+        }
+    }
+
+    /// Убирает недописанный файл прошлой попытки и говорит, сколько байт было.
+    ///
+    /// Перед новой записью частичный файл не переиспользуется: движок пишет с
+    /// начала, но проверить, что он дописал всё, нечем. `nil` — убирать было
+    /// нечего.
+    @discardableResult
+    public func removePartial() -> Int64? {
+        guard let bytes = partialBytes else {
+            try? FileManager.default.removeItem(at: partialURL)
+            return nil
+        }
+        try? FileManager.default.removeItem(at: partialURL)
+        return bytes
     }
 
     /// Снимок не подошёл: его файлы не должны пережить решение, иначе

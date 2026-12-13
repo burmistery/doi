@@ -424,12 +424,24 @@ final class AppModel {
         }
         let diagnosis = makeDiagnosis(store: store)
         snapshotDiagnosis = diagnosis
+        // `.part` — сирота прошлого оборванного снятия. Из неё не восстановиться,
+        // но и приговором она быть не должна: убираем её и проверяем ещё раз
+        // (один автоматический повтор). Если рядом лежал целый снимок, второй
+        // заход его найдёт и восстановит; если нет — причина будет названа
+        // честно, с прошлой попыткой, а не «interrupted» без объяснения.
+        var effective = diagnosis
+        if case .partialStateOnly(let bytes, _) = diagnosis.primary {
+            let removed = store.removePartial() ?? bytes
+            note(SnapshotJournal.restoreRetry(afterRemoving: removed, reason: diagnosis.primary?.technical))
+            effective = makeDiagnosis(store: store)
+            snapshotDiagnosis = effective
+        }
         // Причины сохранения называются всегда: «почему состояние не
         // снимается» — не догадка владельца, а строка журнала.
-        for blocker in diagnosis.saveBlockers {
+        for blocker in effective.saveBlockers {
             note(SnapshotJournal.saveRefused(blocker))
         }
-        guard let primary = diagnosis.primary else {
+        guard let primary = effective.primary else {
             restoreStartedAt = Date()
             restoredFromSnapshot = true
             note(SnapshotJournal.restored(file: SnapshotFiles.stateName))
@@ -528,45 +540,91 @@ final class AppModel {
             return
         }
         let started = Date()
-        do {
-            try await host.saveState(to: store.partialURL)
-            let bytes = store.partialBytes ?? 0
-            // Файл становится настоящим только после того, как движок его
-            // дописал: `.part` → `vmstate.bin` — переименование в том же
-            // каталоге, поэтому снимок либо есть целиком, либо его нет.
-            try store.commit()
-            try store.writeManifest(
-                SnapshotManifest(
-                    fingerprint: currentFingerprint,
-                    memoryMB: budget.guestMemoryMB,
-                    cpuCount: 2,
-                    diskSizeGB: dataDiskSizeGB
+        // Съёмок максимум две: первая и один автоматический повтор. Повтор не
+        // «на всякий случай», а по правилу `SnapshotRetry`: только оборванная
+        // запись и только если остатка фонового времени хватает на целую
+        // попытку (25 с в движке).
+        var attempt = 1
+        let totalAttempts = 2
+        while true {
+            // Недописанный файл прошлой попытки не переиспользуем: убираем его
+            // до вызова движка и говорим об этом журналу. Движок и сам чистит
+            // путь, но решение «старое выброшено» должно быть видно в логе.
+            if let stale = store.removePartial() {
+                note(SnapshotJournal.stalePartialRemoved(bytes: stale))
+            }
+            do {
+                try await host.saveState(to: store.partialURL)
+                let bytes = store.partialBytes ?? 0
+                // Файл становится настоящим только после того, как движок его
+                // дописал: `.part` → `vmstate.bin` — одно атомарное
+                // переименование, поэтому снимок либо есть целиком, либо нет.
+                try store.commit()
+                try store.writeManifest(
+                    SnapshotManifest(
+                        fingerprint: currentFingerprint,
+                        memoryMB: budget.guestMemoryMB,
+                        cpuCount: 2,
+                        diskSizeGB: dataDiskSizeGB
+                    )
                 )
-            )
-            let seconds = Date().timeIntervalSince(started)
-            store.writeAttempt(
-                SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds)
-            )
-            note(SnapshotJournal.saved(file: SnapshotFiles.stateName, bytes: bytes, seconds: seconds))
-        } catch {
-            // Недописанный файл не оставляем: из него не восстановиться, а
-            // следующий запуск принял бы его за снимок.
-            try? FileManager.default.removeItem(at: store.partialURL)
-            let typed = error as? SnapshotSaveError
-            let failure = typed?.failure ?? .unknown
-            let detail = typed?.detail ?? "\(error)"
-            store.writeAttempt(
-                SnapshotAttempt(
-                    result: .failed,
-                    reason: failure.technical,
-                    code: failure.rawValue,
-                    bytes: nil
+                // Временных файлов после переименования быть не должно; всё,
+                // что осталось, — сирота прошлых попыток.
+                store.removePartial()
+                let seconds = Date().timeIntervalSince(started)
+                store.writeAttempt(
+                    SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds)
                 )
-            )
-            note(SnapshotJournal.saveFailed(failure, detail: detail))
+                note(SnapshotJournal.saved(file: SnapshotFiles.stateName, bytes: bytes, seconds: seconds))
+                break
+            } catch {
+                // Недописанный файл не оставляем: из него не восстановиться, а
+                // следующий запуск принял бы его за снимок.
+                store.removePartial()
+                let typed = error as? SnapshotSaveError
+                let failure = typed?.failure
+                    ?? (error as? SnapshotCommitError)?.failure
+                    ?? .unknown
+                let detail = typed?.detail ?? "\(error)"
+                store.writeAttempt(
+                    SnapshotAttempt(
+                        result: .failed,
+                        reason: failure.technical,
+                        code: failure.rawValue,
+                        bytes: nil
+                    )
+                )
+                let elapsed = Date().timeIntervalSince(started)
+                if SnapshotRetry.shouldRetry(
+                    failure,
+                    alreadyRetried: attempt >= totalAttempts,
+                    remainingBackgroundSeconds: Self.backgroundTimeRemaining,
+                    attemptSeconds: elapsed
+                ) {
+                    attempt += 1
+                    note(SnapshotJournal.saveRetry(failure, attempt: attempt, of: totalAttempts))
+                    continue
+                }
+                note(SnapshotJournal.saveFailed(failure, detail: detail))
+                break
+            }
         }
         // Экран показывает причину: после успеха её нет, после отказа — есть.
         snapshotDiagnosis = makeDiagnosis(store: store)
+    }
+
+    /// Сколько фонового времени осталось. `nil` — система не сообщает (не iOS)
+    /// или запас уже посчитан как бесконечный (`backgroundTimeRemaining`).
+    ///
+    /// Нужно правилу повтора: второй заход имеет смысл только тогда, когда в
+    /// остатке помещается целая съёмка, иначе он гарантированно оставит `.part`.
+    private static var backgroundTimeRemaining: Double? {
+        #if canImport(UIKit)
+        let remaining = UIApplication.shared.backgroundTimeRemaining
+        return remaining.isFinite ? remaining : nil
+        #else
+        return nil
+        #endif
     }
 
     /// Просит у системы фоновое время на паузу гостя и запись состояния.

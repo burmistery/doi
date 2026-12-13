@@ -88,8 +88,10 @@ public enum SnapshotBlocker: Equatable, Sendable {
     case engineCannotSave
     /// Ни готового файла состояния, ни недописанного нет.
     case noStateFile(lastSaveFailure: String?)
-    /// Есть только `.part`: снятие оборвалось на середине.
-    case partialStateOnly(bytes: Int64)
+    /// Есть только `.part`: снятие оборвалось на середине. `lastSaveFailure` —
+    /// чем кончилась прошлая попытка, если она успела записать причину: без неё
+    /// `interrupted` выглядел приговором без объяснения.
+    case partialStateOnly(bytes: Int64, lastSaveFailure: String?)
     /// Файл состояния есть, но пуст.
     case emptyStateFile(bytes: Int64)
     /// Файл состояния есть, а отпечатка сборки к нему нет.
@@ -122,8 +124,10 @@ public enum SnapshotBlocker: Equatable, Sendable {
                 return "файла состояния нет (vmstate.bin отсутствует)"
             }
             return "файла состояния нет (vmstate.bin отсутствует); прошлая попытка сохранить: \(last)"
-        case .partialStateOnly(let bytes):
-            return "есть только недописанный vmstate.bin.part (\(bytes / 1_000_000) МБ): снятие состояния не закончилось"
+        case .partialStateOnly(let bytes, let last):
+            let head = "есть только недописанный vmstate.bin.part (\(bytes / 1_000_000) МБ): снятие состояния не закончилось"
+            guard let last, !last.isEmpty else { return head }
+            return "\(head); прошлая попытка: \(last)"
         case .emptyStateFile(let bytes):
             return "файл состояния пуст (\(bytes) байт)"
         case .stateWithoutManifest:
@@ -276,7 +280,7 @@ public enum SnapshotGate {
         case (nil, nil):
             restore.append(.noStateFile(lastSaveFailure: lastSaveFailure))
         case (nil, .some(let bytes)):
-            restore.append(.partialStateOnly(bytes: bytes))
+            restore.append(.partialStateOnly(bytes: bytes, lastSaveFailure: lastSaveFailure))
         case (.some(let bytes), _):
             if bytes <= 0 {
                 restore.append(.emptyStateFile(bytes: bytes))
@@ -331,6 +335,29 @@ public enum SnapshotJournal {
 
     public static func saveSkipped(_ reason: String, code: String = "skipped") -> String {
         "snapshot.save: пропущен — код=\(code); \(reason)"
+    }
+
+    /// Перед новой съёмкой убран недописанный файл прошлой попытки.
+    ///
+    /// Пишется всегда, когда такой файл был: иначе «попытка не удалась» и
+    /// «попытки не было» снова сливаются в одно.
+    public static func stalePartialRemoved(bytes: Int64) -> String {
+        "snapshot.save: убираю недописанный \(SnapshotFiles.partialName) (\(bytes / 1_000_000) МБ) — прошлая запись оборвалась"
+    }
+
+    /// Повтор съёмки после отказа: он один, и он назван в журнале, чтобы по
+    /// логу было видно — приложение пыталось, а не сдалось.
+    public static func saveRetry(_ failure: SnapshotSaveFailure, attempt: Int, of total: Int) -> String {
+        "snapshot.save: повтор — код=\(failure.rawValue); попытка \(attempt) из \(total)"
+    }
+
+    /// На старте: `.part` — сирота, из неё не восстановиться, но и приговором
+    /// она быть не должна. Убрали и проверили ещё раз.
+    public static func restoreRetry(afterRemoving bytes: Int64, reason: String?) -> String {
+        var line = "snapshot.restore: повтор — недописанный \(SnapshotFiles.partialName) (\(bytes / 1_000_000) МБ) удалён, проверяю снова"
+        guard let reason, !reason.isEmpty else { return line }
+        line += "; было: \(reason)"
+        return line
     }
 
     public static func restored(file: String) -> String {

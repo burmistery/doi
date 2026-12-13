@@ -4,6 +4,12 @@
 import XCTest
 @testable import SteadCore
 
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+
 /// Причина отказа сохранения состояния обязана быть **названной**: карточка
 /// требует один понятный код на каждый случай (нет места, оборвано, нет qcow2,
 /// таймаут). Эти тесты держат набор кодов и то, что они доезжают до журнала.
@@ -12,7 +18,8 @@ final class SnapshotSaveFailureTests: XCTestCase {
     /// без этого он молча станет `unknown` и «причина не названа».
     private let everyFailure: [SnapshotSaveFailure] = [
         .timeout, .noSpace, .engineRefused, .engineGone,
-        .writeFailed, .needsQcow2, .backgroundExpired, .cancelled, .unknown,
+        .writeFailed, .needsQcow2, .backgroundExpired, .busy, .engineStale,
+        .cancelled, .unknown,
     ]
 
     func testEveryFailureHasCodeTechnicalAndHumanText() {
@@ -57,6 +64,8 @@ final class SnapshotSaveFailureTests: XCTestCase {
         XCTAssertEqual(SnapshotSaveFailure(token: "write-failed"), .writeFailed)
         XCTAssertEqual(SnapshotSaveFailure(token: "need-qcow2"), .needsQcow2)
         XCTAssertEqual(SnapshotSaveFailure(token: "cancelled"), .cancelled)
+        XCTAssertEqual(SnapshotSaveFailure(token: "busy"), .busy)
+        XCTAssertEqual(SnapshotSaveFailure(token: "engine-stale"), .engineStale)
         XCTAssertEqual(SnapshotSaveFailure(token: "что-то новое"), .unknown)
         XCTAssertEqual(SnapshotSaveFailure(token: ""), .unknown)
     }
@@ -68,6 +77,19 @@ final class SnapshotSaveFailureTests: XCTestCase {
         XCTAssertEqual(error.detail, "состояние снимается дольше 25 с")
         XCTAssertTrue(error.description.hasPrefix("timeout: "))
         XCTAssertTrue(error.description.contains("состояние снимается дольше 25 с"))
+    }
+
+    /// Атомарная замена не удалась: `errno` обязан стать кодом причины, а не
+    /// `unknown`. Иначе по журналу не понять, повторять попытку (оборванная
+    /// запись) или разбираться с диском (нет места).
+    func testCommitErrorMapsErrnoToFailureCode() {
+        #if canImport(Glibc) || canImport(Darwin)
+        XCTAssertEqual(SnapshotCommitError(errorNumber: ENOSPC).failure, .noSpace)
+        XCTAssertEqual(SnapshotCommitError(errorNumber: EACCES).failure, .writeFailed)
+        let described = SnapshotCommitError(errorNumber: ENOSPC).description
+        XCTAssertTrue(described.hasPrefix("не удалось заменить файл состояния: "))
+        XCTAssertTrue(described.contains("errno \(ENOSPC)"))
+        #endif
     }
 
     /// Журнал: код первым, затем причина, затем ответ движка.
@@ -116,7 +138,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
             .savevmNeedsQcow2(disks: ["guest.img"]),
             .engineCannotSave,
             .noStateFile(lastSaveFailure: nil),
-            .partialStateOnly(bytes: 1024),
+            .partialStateOnly(bytes: 1024, lastSaveFailure: "код=timeout; недописан"),
             .emptyStateFile(bytes: 0),
             .stateWithoutManifest,
             .unreadableManifest("bad json"),
