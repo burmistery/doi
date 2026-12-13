@@ -41,7 +41,7 @@ public enum ContainerRemovalRules {
                     return .failed("контейнер ещё удаляется: повтори через пару секунд")
                 }
                 return .failed(reason(for: error))
-            case .decoding, .emptyResponse:
+            case .decoding, .emptyResponse, .imageNotUsable:
                 return .failed(reason(for: error))
             }
         }
