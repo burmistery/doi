@@ -109,8 +109,10 @@ struct ContainersView: View {
         await model.refreshEngineState()
     }
 
-    @ViewBuilder
-    private func cardView(_ card: AppModel.ServiceCard) -> some View {
+    /// Возвращает конкретный тип, а не `some View`: в `GroupBlockView` эта
+    /// функция передаётся замыканием, и с непрозрачным типом компилятор
+    /// уходил в type-check timeout на большом view-builder'е.
+    private func cardView(_ card: AppModel.ServiceCard) -> ServiceCardView {
         ServiceCardView(
             card: card,
             busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
