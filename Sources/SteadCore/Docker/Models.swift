@@ -94,21 +94,78 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
     }
 }
 
+/// Строка списка образов.
+///
+/// Сюда же положены два признака «где образ лежит» — в хранилище iPhone и/или в
+/// Docker. Раньше список собирался из двух источников и признак был один,
+/// зашитый в id (`oci:<digest>`), поэтому образ, попавший в Docker мимо
+/// приложения (`docker build`, `docker load`, прошлые версии), в списке не
+/// появлялся вовсе (`t_7d63356c`): его строка либо терялась, либо считалась
+/// «скачанной на iPhone».
 public struct ImageSummary: Codable, Equatable, Sendable {
     public var id: String
     public var repoTags: [String]
     public var sizeBytes: Int64
+    /// Digest'ы манифестов, известные движку (`RepoDigests`): по ним строка
+    /// движка сходится со строкой хранилища. `Id` для этого не годится — это
+    /// digest конфига, а не манифеста.
+    public var repoDigests: [String]
+    /// Образ лежит в хранилище iPhone (`Store/oci`).
+    public var inStore: Bool
+    /// Образ есть в Docker (гость).
+    public var inDocker: Bool
 
-    public init(id: String, repoTags: [String], sizeBytes: Int64) {
+    public init(
+        id: String,
+        repoTags: [String],
+        sizeBytes: Int64,
+        repoDigests: [String] = [],
+        inStore: Bool = false,
+        inDocker: Bool = true
+    ) {
         self.id = id
         self.repoTags = repoTags
         self.sizeBytes = sizeBytes
+        self.repoDigests = repoDigests
+        self.inStore = inStore
+        self.inDocker = inDocker
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case repoTags = "RepoTags"
         case sizeBytes = "Size"
+        case repoDigests = "RepoDigests"
+        case inStore
+        case inDocker
+    }
+
+    /// Чтение снисходительное, и это не украшение: движок отдаёт `"RepoTags":
+    /// null` и `"RepoDigests": null` для образов без тегов (висячие слои после
+    /// `docker build`, `<none>` после прошлых версий). Строгое чтение валило
+    /// весь ответ `/images/json` целиком — и в списке не появлялось ни одного
+    /// образа движка, включая только что созданный контейнером (`memos`).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        repoTags = try container.decodeIfPresent([String].self, forKey: .repoTags) ?? []
+        sizeBytes = try container.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
+        repoDigests = try container.decodeIfPresent([String].self, forKey: .repoDigests) ?? []
+        inStore = try container.decodeIfPresent(Bool.self, forKey: .inStore) ?? false
+        inDocker = try container.decodeIfPresent(Bool.self, forKey: .inDocker) ?? true
+    }
+
+    /// Digest'ы манифестов строки: из `RepoDigests` (`nginx@sha256:…` → `sha256:…`).
+    public var manifestDigests: Set<String> {
+        Set(repoDigests.compactMap { digest in
+            guard let at = digest.lastIndex(of: "@") else { return digitDigest(digest) }
+            return digitDigest(String(digest[digest.index(after: at)...]))
+        })
+    }
+
+    private func digitDigest(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        return text.hasPrefix("sha256:") ? text : nil
     }
 }
 

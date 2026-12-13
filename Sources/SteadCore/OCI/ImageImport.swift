@@ -35,6 +35,11 @@ public enum ImageImportState: Equatable, Sendable {
 /// Статус — производная от наблюдаемого состояния (что ответил демон, что лежит
 /// в хранилище, что происходит с импортом), а не сохранённый флаг: иначе UI
 /// показывал бы «в хранилище» для образа, который уже загружен, и наоборот.
+///
+/// Здесь же два признака места — «в хранилище» и/или «в Docker» (`t_7d63356c`):
+/// раздел «Образы» показывает всё, что реально доступно, и одна строка может
+/// лежать сразу в двух местах. Подпись и признаки — одна модель, а не третья
+/// реализация рядом с импортом.
 public struct ImageStatus: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         /// Нет ни в демоне, ни в хранилище.
@@ -50,15 +55,27 @@ public struct ImageStatus: Equatable, Sendable {
     }
 
     public var phase: Phase
-    /// Подпись для строки списка. `nil` — говорить нечего (образ только в демоне).
+    /// Подпись для строки списка. `nil` — говорить нечего (образа нет нигде).
     public var title: String?
     /// Причина отказа импорта — только у `.importFailed`.
     public var failureReason: String?
+    /// Образ лежит в хранилище iPhone.
+    public var inStore: Bool
+    /// Образ есть в Docker.
+    public var inDocker: Bool
 
-    public init(phase: Phase, title: String?, failureReason: String? = nil) {
+    public init(
+        phase: Phase,
+        title: String?,
+        failureReason: String? = nil,
+        inStore: Bool = false,
+        inDocker: Bool = false
+    ) {
         self.phase = phase
         self.title = title
         self.failureReason = failureReason
+        self.inStore = inStore
+        self.inDocker = inDocker
     }
 
     /// Предложение скачать — единственный случай, когда образа нет нигде.
@@ -67,6 +84,22 @@ public struct ImageStatus: Equatable, Sendable {
     public var canRetryImport: Bool { phase == .importFailed }
     /// Импорт уже идёт: второй раз его не запускаем.
     public var isImporting: Bool { phase == .importing }
+
+    /// Признаки места словами: «в хранилище», «в Docker» или оба.
+    /// `nil` — образа нет нигде.
+    public var presence: String? {
+        ImageStatus.presence(inStore: inStore, inDocker: inDocker)
+    }
+
+    /// Те же слова без строки списка: ими пользуются и правила, и интерфейс.
+    public static func presence(inStore: Bool, inDocker: Bool) -> String? {
+        switch (inStore, inDocker) {
+        case (true, true): return "в хранилище · в Docker"
+        case (true, false): return "в хранилище"
+        case (false, true): return "в Docker"
+        case (false, false): return nil
+        }
+    }
 }
 
 /// Правила «где образ и что с ним делать». Ядро без SwiftUI и без движка —
@@ -99,27 +132,58 @@ public enum ImageImport {
         stored: Set<String>,
         importState: ImageImportState = .idle
     ) -> ImageStatus {
-        if engine.contains(reference) {
-            // Про образ, который просто лежит в демоне, говорить нечего.
+        status(
+            reference: reference,
+            inStore: stored.contains(reference),
+            inDocker: engine.contains(reference),
+            importState: importState
+        )
+    }
+
+    /// То же по признакам места строки списка: они уже посчитаны при сведении
+    /// хранилища и движка (`ImageCatalog.merge`), и второй раз гадать по тегам
+    /// незачем.
+    public static func status(
+        reference: String,
+        inStore: Bool,
+        inDocker: Bool,
+        importState: ImageImportState = .idle
+    ) -> ImageStatus {
+        if inDocker {
+            // В Docker образ есть — значит, запускать можно сразу; подпись
+            // называет место (одно или оба), а не действие.
             return ImageStatus(
                 phase: .loaded,
-                title: stored.contains(reference) ? "загружен в Docker" : nil
+                title: ImageStatus.presence(inStore: inStore, inDocker: true),
+                inStore: inStore,
+                inDocker: true
             )
         }
         switch importState {
         case .failed(let reason):
-            return ImageStatus(phase: .importFailed, title: "ошибка импорта: \(reason)", failureReason: reason)
+            return ImageStatus(
+                phase: .importFailed,
+                title: "ошибка импорта: \(reason)",
+                failureReason: reason,
+                inStore: inStore,
+                inDocker: false
+            )
         case .importing:
-            return ImageStatus(phase: .importing, title: "импортирую образ…")
+            return ImageStatus(
+                phase: .importing,
+                title: "импортирую образ…",
+                inStore: inStore,
+                inDocker: false
+            )
         case .idle, .loaded:
             // `.loaded` без образа в демоне — рассинхрон (образ удалили из
             // Docker руками). Правду говорит демон: образ снова в хранилище.
             break
         }
-        guard stored.contains(reference) else {
+        guard inStore else {
             return ImageStatus(phase: .missing, title: nil)
         }
-        return ImageStatus(phase: .stored, title: "в хранилище")
+        return ImageStatus(phase: .stored, title: "в хранилище", inStore: true, inDocker: false)
     }
 
     /// Что импортировать сразу после готовности среды.

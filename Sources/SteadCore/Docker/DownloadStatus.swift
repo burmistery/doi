@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import Foundation
+
+/// Слова о загрузке образа — одна модель на всё приложение.
+///
+/// Строка списка образов, блок прогресса во вкладке «Образы» и карточка
+/// контейнера говорят одно и то же: состояние берётся из одной записи
+/// (`ImageDownload`), а подписи — отсюда. Третьей реализации статусов быть не
+/// должно (`t_f9169416`, `t_7d63356c`): именно из-за неё «начал качать — две
+/// минуты тишины» и «скачалось, а конца не видно».
+///
+/// Состояния по порядку: `получаю манифест…` → `скачивается слой N из M — X из
+/// Y МБ` → `распаковка` → `сохранение` → `готов`. Долгая тишина до манифеста
+/// называется вслух (`нет ответа от registry, ждём`), отказ — `ошибка` с
+/// причиной, а не пустота.
+public enum DownloadStatus {
+    /// Короткий статус строки списка образов.
+    ///
+    /// Пишет, где загрузка стоит прямо сейчас, с первого же мига: до ответа
+    /// реестра это `получаю манифест…`, а не пустая строка.
+    public static func short(_ download: ImageDownload) -> String {
+        switch download.state {
+        case .done:
+            return "готов"
+        case .failed:
+            return "ошибка"
+        case .interrupted:
+            return percent(download).map { "прервано на \($0)" } ?? "прервано"
+        case .stalled:
+            return waitingForManifest(download) ? manifestWait : stallWait
+        case .running:
+            break
+        }
+        guard let snapshot = download.snapshot else { return manifest }
+        switch snapshot.phase {
+        case .starting:
+            return manifest
+        case .downloading:
+            guard snapshot.layersKnown > 0 else { return manifest }
+            let layer = "скачивается слой \(currentLayer(snapshot)) из \(snapshot.layersKnown)"
+            guard snapshot.hasBytes else { return layer }
+            return "\(layer) — \(megabytes(snapshot.downloadedBytes)) из \(megabytes(snapshot.totalBytes))"
+        case .extracting:
+            return "распаковка"
+        case .registering:
+            return "сохранение"
+        }
+    }
+
+    /// Что происходит словами для блока прогресса: та же правда, но короче —
+    /// байты и слои блок показывает отдельной строкой (`facts`).
+    public static func detail(_ download: ImageDownload) -> String {
+        switch download.state {
+        case .done:
+            return "готов"
+        case .failed:
+            return "ошибка"
+        case .interrupted:
+            return "прервано, можно продолжить"
+        case .stalled:
+            return waitingForManifest(download) ? manifestWait : stallWait
+        case .running:
+            break
+        }
+        guard let snapshot = download.snapshot else { return manifest }
+        switch snapshot.phase {
+        case .starting:
+            return manifest
+        case .downloading:
+            guard snapshot.layersKnown > 0 else { return manifest }
+            return "скачивается слой \(currentLayer(snapshot)) из \(snapshot.layersKnown)"
+        case .extracting:
+            guard snapshot.layersKnown > 0 else { return "распаковка" }
+            return "распаковка слоя \(currentLayer(snapshot)) из \(snapshot.layersKnown)"
+        case .registering:
+            return "сохранение образа"
+        }
+    }
+
+    /// Опора на реальность: байты и слои, а не только проценты.
+    public static func facts(_ download: ImageDownload) -> String {
+        guard let snapshot = download.snapshot else { return "ждём ответ реестра" }
+        var parts: [String] = []
+        if snapshot.hasBytes {
+            // Байты и знаменатель — одна и та же сумма слоёв: когда качать
+            // нечего, числа совпадают (28 из 28), а не «27 из 28 при 96 %».
+            parts.append("скачано \(megabytes(snapshot.downloadedBytes)) из \(megabytes(snapshot.totalBytes))")
+        }
+        if snapshot.layersKnown > 0 {
+            parts.append("слоёв \(min(snapshot.layersDone, snapshot.layersKnown)) из \(snapshot.layersKnown)")
+        }
+        if snapshot.sizeRefined {
+            parts.append("размер уточняется")
+        }
+        if download.attempt > 1 {
+            parts.append("попытка \(download.attempt)")
+        }
+        return parts.isEmpty ? "ждём ответ реестра" : parts.joined(separator: " · ")
+    }
+
+    /// Проценты по записи: только когда есть за что зацепиться и это честно
+    /// проценты скачивания (не распаковка и не запись образа).
+    public static func percent(_ download: ImageDownload) -> String? {
+        guard let snapshot = download.snapshot, snapshot.hasBytes, snapshot.phase == .downloading else {
+            return nil
+        }
+        return "\(Int((snapshot.fraction * 100).rounded(.down))) %"
+    }
+
+    /// Слой, который качается сейчас: номер по порядку, не больше общего числа.
+    public static func currentLayer(_ snapshot: PullProgress) -> Int {
+        min(snapshot.layersDone + 1, max(snapshot.layersKnown, 1))
+    }
+
+    /// Манифест ещё не пришёл: ни размеров, ни слоёв. От этого зависит, что
+    /// говорить про тишину — «нет ответа от registry» или «нет данных».
+    public static func waitingForManifest(_ download: ImageDownload) -> Bool {
+        guard let snapshot = download.snapshot else { return true }
+        return snapshot.phase == .starting
+    }
+
+    public static func megabytes(_ bytes: Int64) -> String {
+        let mb = Double(bytes) / (1024 * 1024)
+        if mb >= 10 { return "\(Int(mb.rounded())) МБ" }
+        if mb >= 1 { return String(format: "%.1f МБ", mb) }
+        return "\(max(0, Int(Double(bytes) / 1024))) КБ"
+    }
+
+    static let manifest = "получаю манифест…"
+    static let manifestWait = "нет ответа от registry, ждём"
+    static let stallWait = "нет данных, ждём"
+}

@@ -1970,10 +1970,14 @@ final class AppModel {
             return
         }
 
-        // Образ, скачанный на iPhone, лежит в хранилище телефона, а не в движке:
-        // удалять его нужно там же, и движок для этого не нужен.
+        // Образ из хранилища iPhone лежит не в движке: удалять его нужно там же,
+        // и движок для этого не нужен. Строка только в хранилище — это
+        // единственный случай, когда Docker вообще не участвует.
+        let inStore = image.inStore || ImageCatalog.isStoredID(image.id)
         if ImageCatalog.isStoredID(image.id) {
-            deleteStoredImage(reference: image.repoTags.first ?? "")
+            if let reference = storedReference(for: image) ?? image.repoTags.first {
+                deleteStoredImage(reference: reference)
+            }
             return
         }
 
@@ -2003,12 +2007,27 @@ final class AppModel {
             fail("Не удалось удалить образ: \(Self.reason(for: failed))", error: failed)
             return
         }
+        // Образ лежал в двух местах — убираем и копию в хранилище телефона:
+        // иначе строка осталась бы в списке после «удалено» (и заняла бы место).
+        if inStore, let reference = storedReference(for: image) ?? image.repoTags.first {
+            deleteStoredImage(reference: reference)
+        }
         // Образа в госте больше нет — и «мы точно знаем, что он есть» тоже нет:
         // иначе сервис, которому он нужен, никогда не получит предложения
         // скачать его заново.
         knownImages.subtract(tags)
         engineImageTags.subtract(tags)
         await refreshEngineState()
+    }
+
+    /// Строка хранилища, которая соответствует этой строке списка: по digest
+    /// манифеста, а если движок digest'а не знает — по имени образа.
+    private func storedReference(for image: ImageSummary) -> String? {
+        let digests = image.manifestDigests
+        if let match = storedImages.first(where: { digests.contains($0.digest) }) {
+            return match.reference
+        }
+        return storedImages.first { image.repoTags.contains($0.reference) }?.reference
     }
 
     /// Удаляет образ из хранилища iPhone вместе с его блобами (общие с другими
@@ -2304,6 +2323,7 @@ final class AppModel {
             volumes = fetchedVolumes.sorted { $0.name < $1.name }
         }
         if let fetchedImages = try? await host.images() {
+            imagesFetchNoteSent = false
             let fromEngine = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)
                     && !image.repoTags.contains(where: { tag in
@@ -2321,10 +2341,19 @@ final class AppModel {
             knownImages = engineImageTags.union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
+            imagesFetchNoteSent = false
             images = ImageCatalog.merge(stored: storedImages, engine: retry)
             engineImageTags = Set(retry.flatMap { $0.repoTags })
             knownImages = engineImageTags.union(storedImages.map(\.reference))
             saveCachedImages()
+        } else {
+            // Список движка не прочитался — это не «образов нет», а «мы их не
+            // видим». Молчать нельзя: именно из-за молчаливой ошибки ответа
+            // `/images/json` образ `memos` не попадал в раздел «Образы».
+            if !imagesFetchNoteSent {
+                imagesFetchNoteSent = true
+                note("список образов Docker не прочитался: в списке только хранилище iPhone")
+            }
         }
         let alive = Set(fetched.map { $0.id })
         // Записи о запущенном держим только пока контейнер существует.
@@ -2729,6 +2758,9 @@ final class AppModel {
     /// нельзя решить, загружен ли образ в Docker. Именно этот набор отвечает на
     /// вопрос «запускать сразу или импортировать» (`ImageImport.plan`).
     private var engineImageTags: Set<String> = []
+    /// О том, что список образов Docker не прочитался, сказали уже один раз:
+    /// опрос идёт раз в 15 с, и повторять это в журнал каждый раз незачем.
+    private var imagesFetchNoteSent = false
     /// Привязка сервиса к его контейнеру. Нужна, чтобы при повторном запуске не
     /// создавать контейнер заново: вместе с ним пропадали анонимные тома, то есть
     /// аккаунты и настройки внутри сервиса.
@@ -3426,13 +3458,23 @@ final class AppModel {
         saveDownloads()
     }
 
-    /// Образ скачан: запись уходит, строку «скачивается» заменяет обычная строка
-    /// хранилища или движка.
+    /// Образ скачан: запись ещё несколько секунд говорит «готов», а строку
+    /// «скачивается» заменяет обычная строка хранилища или движка.
+    ///
+    /// «Готов» виден глазами: без него загрузка молча превращалась в готовый
+    /// образ, и конца у неё не было (`t_7d63356c`). Держим недолго и убираем
+    /// сами — сообщение о том, что всё уже произошло, не должно висеть.
     private func finishDownload(_ reference: String) {
-        downloads.finish(reference)
+        downloads.complete(reference, at: Date())
         downloadTasks[reference] = nil
         downloadChannels[reference] = nil
         saveDownloads()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.downloads.record(reference)?.state == .done else { return }
+            self.downloads.finish(reference)
+            self.saveDownloads()
+        }
     }
 
     /// Задача загрузки отменена. Причина важна: сторож прервал — запись с
@@ -3547,6 +3589,23 @@ final class AppModel {
             engine: engineReferences,
             stored: storedReferences,
             importState: importStates[reference] ?? .idle
+        )
+    }
+
+    /// То же для строки списка: признаки места берутся у самой строки — они
+    /// уже сведены по digest в `ImageCatalog.merge`, и тег переименованного
+    /// образа не должен решать, есть ли образ в хранилище.
+    func imageStatus(for image: ImageSummary) -> ImageStatus {
+        let reference = image.repoTags.first ?? image.id
+        // Импорт помнят по имени, которым образ лежит в хранилище: у строки,
+        // сведённой по digest, тег движка может быть другим.
+        let storedRef = storedReference(for: image) ?? reference
+        let state = importStates[reference] ?? importStates[storedRef] ?? .idle
+        return ImageImport.status(
+            reference: reference,
+            inStore: image.inStore,
+            inDocker: image.inDocker,
+            importState: state
         )
     }
 

@@ -188,7 +188,7 @@ struct ContainersView: View {
     /// показывает вкладка «Образы» — из одной модели загрузок.
     private func downloadPhase(for card: AppModel.ServiceCard) -> String? {
         guard let download = model.download(for: card.subtitle) else { return nil }
-        return DownloadWords.short(download)
+        return DownloadStatus.short(download)
     }
 
     var body: some View {
@@ -1623,11 +1623,16 @@ struct ImagesView: View {
     private func deleteMessage(for image: ImageSummary) -> String {
         let names = model.containerNames(using: image)
         let reference = image.repoTags.first.map(shortReference) ?? image.id
-        if ImageCatalog.isStoredID(image.id) {
+        if image.inStore && image.inDocker {
+            // Образ лежит в двух местах сразу: молча удалять половину — врать
+            // «удалено», поэтому говорим прямо, что уйдёт и то и другое.
+            return "\(reference) удалится и из хранилища iPhone, и из Docker. Понадобится — скачается заново."
+        }
+        if image.inStore || ImageCatalog.isStoredID(image.id) {
             return "\(reference) будет удалён с iPhone. Понадобится — скачается заново."
         }
         guard !names.isEmpty else {
-            return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
+            return "\(reference) будет удалён из Docker. Понадобится — скачается заново."
         }
         return "\(names.joined(separator: ", ")). Они продолжат работать, но перезапустить их без образа не получится — образ скачается заново."
     }
@@ -1650,7 +1655,7 @@ struct ImagesView: View {
 
     private func imageCard(_ image: ImageSummary) -> some View {
         let reference = image.repoTags.first ?? ""
-        let status = model.imageStatus(for: reference)
+        let status = model.imageStatus(for: image)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(image.repoTags.first.map(shortReference) ?? "<none>")
@@ -1661,7 +1666,7 @@ struct ImagesView: View {
             if let download = model.download(rowID: image.id) {
                 // Проценты и состояние — из общей модели загрузок: та же
                 // правда, что в блоке прогресса и на карточке контейнера.
-                Text(verbatim: DownloadWords.short(download))
+                Text(verbatim: DownloadStatus.short(download))
                     .font(.caption2)
                     .foregroundStyle(download.state == .running ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.orange))
                     .accessibilityIdentifier("image-download-\(download.reference)")
@@ -1672,9 +1677,10 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            // Статус образа — факт, а не обещание: «в хранилище» значит, что в
-            // Docker его ещё нет; «загружен в Docker» — что демон это
-            // подтвердил (`docker image inspect`).
+            // Статус образа — одной строкой из одной модели (`ImageStatus`):
+            // «в хранилище», «в Docker», «в хранилище · в Docker», «импортирую
+            // образ…», «ошибка импорта: …». Признак места и состояние импорта
+            // не рисуются двумя разными строками.
             if let title = status.title {
                 HStack(spacing: 8) {
                     Text(title)

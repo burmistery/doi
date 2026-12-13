@@ -99,21 +99,65 @@ public struct ImageCatalog: Sendable {
 
     /// Объединяет хранилище с ответом движка.
     ///
-    /// Источник у каждой строки честно свой: образы, которые есть в движке,
-    /// приходят от него (он знает и про `docker build`), а скачанные на iPhone —
-    /// из индекса. Строка хранилища получает id `oci:<digest>`: по нему видно,
-    /// что образ ещё не в движке, и удалять его нужно из хранилища.
+    /// Строка — одна на образ, даже если он лежит в двух местах: сводим по
+    /// digest манифеста (`RepoDigests` движка против digest'а хранилища), при
+    /// совпадении — строка движка с двумя признаками «в хранилище» и «в Docker».
+    /// По тегу сводим только там, где digest'а нет вовсе.
+    ///
+    /// Образ, который есть только в Docker (`docker build`, `docker load`,
+    /// прошлые версии), обязан быть в списке: это ровно случай `memos`, который
+    /// «контейнером принят и работает, а в разделе образов его нет».
+    ///
+    /// Строка только из хранилища получает id `oci:<digest>`: по нему видно,
+    /// что удалять её нужно из хранилища, а не из движка.
     public static func merge(stored: [StoredImage], engine: [ImageSummary]) -> [ImageSummary] {
-        var result = engine
-        var present = Set(engine.flatMap { $0.repoTags })
-        for image in stored where present.insert(image.reference).inserted {
+        var result = engine.map { image -> ImageSummary in
+            var row = image
+            // Движок — источник правды про «есть в Docker»; признак хранилища
+            // выставит проход по индексу.
+            row.inDocker = true
+            row.inStore = false
+            return row
+        }
+
+        // Индексы: digest манифеста и имя образа. Номер строки, а не сама
+        // строка: признак «в хранилище» дописывается в тот же элемент.
+        var byDigest: [String: Int] = [:]
+        var byTag: [String: Int] = [:]
+        for (index, row) in result.enumerated() {
+            for digest in row.manifestDigests where byDigest[digest] == nil {
+                byDigest[digest] = index
+            }
+            for tag in row.repoTags where byTag[tag] == nil {
+                byTag[tag] = index
+            }
+        }
+
+        for image in stored {
+            let digest = image.digest.trimmingCharacters(in: .whitespaces)
+            if let index = byDigest[digest] ?? byTag[image.reference] {
+                result[index].inStore = true
+                if !result[index].repoTags.contains(image.reference) {
+                    result[index].repoTags.append(image.reference)
+                }
+                if !result[index].repoDigests.contains(digest) {
+                    result[index].repoDigests.append(digest)
+                }
+                continue
+            }
+            // Только в хранилище: движок об этом образе до `docker load` не знает.
             result.append(
                 ImageSummary(
-                    id: "oci:\(image.digest)",
+                    id: "oci:\(digest)",
                     repoTags: [image.reference],
-                    sizeBytes: image.sizeBytes
+                    sizeBytes: image.sizeBytes,
+                    repoDigests: digest.isEmpty ? [] : [digest],
+                    inStore: true,
+                    inDocker: false
                 )
             )
+            if !digest.isEmpty { byDigest[digest] = result.count - 1 }
+            byTag[image.reference] = result.count - 1
         }
         return result
     }

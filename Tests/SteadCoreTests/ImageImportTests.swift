@@ -45,7 +45,9 @@ final class ImageImportTests: XCTestCase {
     func testStatusLoadedWhenEngineConfirms() {
         let status = ImageImport.status(reference: reference, engine: [reference], stored: [reference])
         XCTAssertEqual(status.phase, .loaded)
-        XCTAssertEqual(status.title, "загружен в Docker")
+        XCTAssertEqual(status.title, "в хранилище · в Docker")
+        XCTAssertTrue(status.inStore)
+        XCTAssertTrue(status.inDocker)
         XCTAssertFalse(status.canDownload)
         XCTAssertFalse(status.canRetryImport)
     }
@@ -87,7 +89,7 @@ final class ImageImportTests: XCTestCase {
             reference: reference, engine: [reference], stored: [reference], importState: .loaded
         )
         XCTAssertEqual(status.phase, .loaded)
-        XCTAssertEqual(status.title, "загружен в Docker")
+        XCTAssertEqual(status.title, "в хранилище · в Docker")
     }
 
     func testStatusFailedImportShowsReasonAndRetry() {
@@ -117,11 +119,13 @@ final class ImageImportTests: XCTestCase {
         XCTAssertNil(status.failureReason)
     }
 
-    /// Образ только в демоне — говорить про него нечего.
+    /// Образ только в демоне — так и говорим: «в Docker».
     func testStatusIsSilentForEngineOnlyImage() {
         let status = ImageImport.status(reference: reference, engine: [reference], stored: [])
         XCTAssertEqual(status.phase, .loaded)
-        XCTAssertNil(status.title)
+        XCTAssertEqual(status.title, "в Docker")
+        XCTAssertFalse(status.inStore)
+        XCTAssertTrue(status.inDocker)
     }
 
     func testStatusMissingHasNoTitleButCanBeDownloaded() {

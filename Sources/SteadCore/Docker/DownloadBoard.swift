@@ -26,6 +26,10 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
         /// Отказ с причиной (образ не для arm64, нет места): причина и прогресс
         /// остаются на месте, пока человек не закроет запись.
         case failed
+        /// Образ скачан: строка списка уже стала настоящим образом, а запись
+        /// ещё несколько секунд говорит «готов» — иначе загрузка молча
+        /// превращается в готовый образ и человек не видит конца (`t_7d63356c`).
+        case done
     }
 
     /// Имя образа так, как его просили скачать (`nginx:alpine`). Ключ записи:
@@ -169,9 +173,10 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     /// Прогресс остаётся: уже скачанные слои лежат в хранилище, а показанные
     /// байты и проценты — точка, с которой продолжаем. Новая попытка, а не
     /// новая запись: второй строки того же образа не появляется.
+    /// Скачанный образ (`done`) загрузкой не считается — начинается заново.
     @discardableResult
     public mutating func resume(_ reference: String, at date: Date) -> ImageDownload? {
-        guard var existing = record(reference), !existing.isRunning else { return nil }
+        guard var existing = record(reference), existing.canResume else { return nil }
         existing.attempt += 1
         existing.state = .running
         existing.message = nil
@@ -187,7 +192,7 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
         guard var existing = record(reference) else { return }
         existing.apply(progress)
         existing.lastDataAt = date
-        if existing.state != .failed { existing.state = .running }
+        if existing.state != .failed, existing.state != .done { existing.state = .running }
         replace(existing)
     }
 
@@ -237,6 +242,19 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
         records.removeAll { $0.reference == reference }
     }
 
+    /// Образ скачан, но запись пока остаётся — со статусом «готов».
+    ///
+    /// Строку списка такая запись не рисует (`rows` её пропускает): настоящий
+    /// образ уже в списке, и вторая строка была бы дублем. Через несколько
+    /// секунд вызывающий её убирает (`finish`).
+    public mutating func complete(_ reference: String, at date: Date) {
+        guard var existing = record(reference) else { return }
+        existing.state = .done
+        existing.lastDataAt = date
+        existing.message = nil
+        replace(existing)
+    }
+
     /// Отказ с причиной: запись остаётся, чтобы причина была видна.
     public mutating func fail(_ reference: String, message: String, at date: Date) {
         guard var existing = record(reference) else { return }
@@ -267,8 +285,10 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
 
     /// После перезапуска приложения задач загрузки нет: всё, что шло, стало
     /// «прервано» с сохранённым прогрессом. Пустоты не бывает — строка и кнопка
-    /// «Продолжить» на месте.
+    /// «Продолжить» на месте. Записи «готов» убираются: образ уже в списке, а
+    /// «готов» из прошлого запуска — сообщение ни о чём.
     public mutating func restoreAfterRelaunch() {
+        records.removeAll { $0.state == .done }
         for index in records.indices where records[index].isRunning {
             records[index].state = .interrupted
             records[index].message = "приложение перезапускалось — загрузка прервана"
@@ -287,14 +307,19 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     public func rows(present known: [ImageSummary] = []) -> [ImageSummary] {
         let present = Set(known.flatMap(\.repoTags))
         return records
-            .filter { $0.state != .failed }
+            .filter { $0.state != .failed && $0.state != .done }
             .filter { !present.contains($0.reference) }
             .sorted { $0.startedAt < $1.startedAt }
             .map {
                 ImageSummary(
                     id: Self.rowID($0.reference),
                     repoTags: [$0.reference],
-                    sizeBytes: 0
+                    sizeBytes: 0,
+                    // Строка идущей загрузки — не образ ни в хранилище, ни в
+                    // Docker: признаков у неё нет, иначе карточка обещала бы
+                    // «в Docker» до того, как образ там оказался.
+                    inStore: false,
+                    inDocker: false
                 )
             }
     }
