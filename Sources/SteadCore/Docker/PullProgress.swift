@@ -7,9 +7,9 @@ import Foundation
 ///
 /// Одно значение вместо голой доли — чтобы интерфейс мог показать опору на
 /// реальность («скачано 42 из 118 МБ, слоёв 3 из 7»), а не только проценты.
-public struct PullProgress: Equatable, Sendable {
+public struct PullProgress: Equatable, Sendable, Codable {
     /// Что сейчас делает демон. Байты есть только на `downloading`.
-    public enum Phase: String, Sendable {
+    public enum Phase: String, Codable, Sendable {
         /// Ни размеров, ни слоёв ещё нет: ждём первый ответ реестра.
         case starting
         /// Идёт скачивание слоёв — есть байты.

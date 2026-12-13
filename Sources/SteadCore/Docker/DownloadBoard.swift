@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import Foundation
+
+/// Одна загрузка образа. Единственный источник правды о ней.
+///
+/// Раньше состояние загрузки жило в двух местах: запись в модели и отдельная
+/// строка «скачивается» в списке образов. Строку приходилось руками вставлять и
+/// руками убирать, и любое обновление списка (или перезапуск интерфейса) могло
+/// стереть её, пока загрузка ещё шла: строка пропадала из всех списков, а образ
+/// потом появлялся уже скачанным (`t_f9169416`). Теперь запись — одна, в ядре, а
+/// все места рисуются из неё: `DownloadBoard.rows(present:)` для списка образов,
+/// сама запись для блока прогресса и карточки контейнера.
+public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
+    /// Что с загрузкой прямо сейчас.
+    public enum State: String, Codable, Sendable {
+        /// Идут байты.
+        case running
+        /// Байты не приходят дольше `DownloadBoard.stallAfter`: «нет данных,
+        /// ждём». Загрузка при этом жива — обрывать её рано.
+        case stalled
+        /// Тишина дольше `DownloadBoard.interruptAfter` или обрыв задачи:
+        /// прогресс сохранён, человек может продолжить.
+        case interrupted
+        /// Отказ с причиной (образ не для arm64, нет места): причина и прогресс
+        /// остаются на месте, пока человек не закроет запись.
+        case failed
+    }
+
+    /// Имя образа так, как его просили скачать (`nginx:alpine`). Ключ записи:
+    /// вторая запись на тот же образ не создаётся.
+    public var reference: String
+    /// Название сервиса, который начал загрузку. Пусто — скачали кнопкой.
+    public var serviceTitle: String
+    /// Сервис, ради которого идёт загрузка. nil — скачали кнопкой: такую
+    /// загрузку удаление контейнера не отменяет, она не его.
+    public var serviceID: String?
+    /// Когда началась эта попытка: по этому времени считается время в блоке.
+    public var startedAt: Date
+    /// Когда последний раз пришли новости (байты, смена фазы). От неё считается
+    /// тишина: «нет данных, ждём» и «прервано».
+    public var lastDataAt: Date
+    public var state: State
+    /// Последний снимок прогресса: байты, слои, фаза. Проценты не убывают.
+    public var progress: PullProgress?
+    /// Причина отказа или обрыва словами.
+    public var message: String?
+    /// Номер попытки, с единицы. Продолжение после обрыва — новая попытка, но
+    /// уже скачанное не теряется.
+    public var attempt: Int
+
+    public var id: String { reference }
+
+    public init(
+        reference: String,
+        serviceTitle: String = "",
+        serviceID: String? = nil,
+        startedAt: Date,
+        lastDataAt: Date? = nil,
+        state: State = .running,
+        progress: PullProgress? = nil,
+        message: String? = nil,
+        attempt: Int = 1
+    ) {
+        self.reference = reference
+        self.serviceTitle = serviceTitle
+        self.serviceID = serviceID
+        self.startedAt = startedAt
+        self.lastDataAt = lastDataAt ?? startedAt
+        self.state = state
+        self.progress = progress
+        self.message = message
+        self.attempt = attempt
+    }
+
+    // Имена, которыми загрузку зовёт интерфейс: одно значение — одна правда.
+
+    public var snapshot: PullProgress? { progress }
+    public var started: Date { startedAt }
+    /// Идёт ли загрузка прямо сейчас (байты идут или ждём их).
+    public var isRunning: Bool { state == .running || state == .stalled }
+    /// Загрузка остановлена, но её можно продолжить с сохранённого места.
+    public var canResume: Bool { state == .interrupted || state == .failed }
+    /// Почему загрузка не удалась. nil — отказа не было.
+    public var failure: String? { state == .failed ? message : nil }
+
+    /// Кто начал скачивание: словами, а не служебным «вручную».
+    public var sourceLabel: String {
+        serviceTitle.isEmpty ? "по запросу" : "для «\(serviceTitle)»"
+    }
+
+    /// Принимает снимок прогресса.
+    ///
+    /// Проценты и байты никогда не убывают: снимок хранится по максимуму. Рост
+    /// знаменателя (нашли новые слои) число не откатывает — он отмечается как
+    /// «размер уточняется». Продолжение после обрыва — та же шкала: уже
+    /// показанное не должно исчезнуть, иначе человек решит, что качает заново.
+    public mutating func apply(_ next: PullProgress) {
+        var merged = next
+        merged.attempt = attempt
+        guard let current = progress else {
+            progress = merged
+            return
+        }
+        merged.fraction = max(current.fraction, next.fraction)
+        merged.downloadedBytes = max(current.downloadedBytes, next.downloadedBytes)
+        merged.totalBytes = max(current.totalBytes, next.totalBytes)
+        merged.layersDone = max(current.layersDone, next.layersDone)
+        merged.layersKnown = max(current.layersKnown, next.layersKnown)
+        merged.sizeRefined = current.sizeRefined || next.sizeRefined
+        progress = merged
+    }
+}
+
+/// Все загрузки образов: одна модель на всё приложение.
+///
+/// Значимый тип с явными операциями: старт, снимок прогресса, тишина, обрыв,
+/// отказ, готово. Время приходит снаружи — поэтому тишину и таймаут можно
+/// проверить в тестах, не дожидаясь настоящих секунд.
+public struct DownloadBoard: Equatable, Sendable, Codable {
+    /// Сколько тишины в байтах считается «нет данных, ждём».
+    public static let stallAfter: TimeInterval = 10
+    /// Сколько тишины терпим до честного «прервано, продолжить».
+    public static let interruptAfter: TimeInterval = 60
+    /// Префикс id строки в списке образов: по нему видно, что образ ещё качается.
+    public static let rowPrefix = "downloading-"
+
+    public private(set) var records: [ImageDownload]
+
+    public init(records: [ImageDownload] = []) {
+        self.records = records
+    }
+
+    public var isEmpty: Bool { records.isEmpty }
+    /// Загрузки, которые идут прямо сейчас (включая «нет данных, ждём»).
+    public var active: [ImageDownload] { records.filter(\.isRunning) }
+
+    public func record(_ reference: String) -> ImageDownload? {
+        records.first { $0.reference == reference }
+    }
+
+    // MARK: - Ход загрузки
+
+    /// Начинает загрузку. `nil` — такая загрузка уже идёт: второй записи на то
+    /// же имя образа не будет (дедупликация).
+    @discardableResult
+    public mutating func start(
+        reference: String,
+        serviceTitle: String = "",
+        serviceID: String? = nil,
+        at date: Date
+    ) -> ImageDownload? {
+        if let existing = record(reference), existing.isRunning { return nil }
+        let attempt = (record(reference)?.attempt ?? 0) + 1
+        let fresh = ImageDownload(
+            reference: reference,
+            serviceTitle: serviceTitle,
+            serviceID: serviceID,
+            startedAt: date,
+            attempt: attempt
+        )
+        replace(fresh)
+        return fresh
+    }
+
+    /// Продолжает прерванную (или неудавшуюся) загрузку.
+    ///
+    /// Прогресс остаётся: уже скачанные слои лежат в хранилище, а показанные
+    /// байты и проценты — точка, с которой продолжаем. Новая попытка, а не
+    /// новая запись: второй строки того же образа не появляется.
+    @discardableResult
+    public mutating func resume(_ reference: String, at date: Date) -> ImageDownload? {
+        guard var existing = record(reference), !existing.isRunning else { return nil }
+        existing.attempt += 1
+        existing.state = .running
+        existing.message = nil
+        existing.startedAt = date
+        existing.lastDataAt = date
+        existing.progress?.attempt = existing.attempt
+        replace(existing)
+        return existing
+    }
+
+    /// Принимает снимок прогресса: байты пришли — загрузка жива.
+    public mutating func apply(_ progress: PullProgress, to reference: String, at date: Date) {
+        guard var existing = record(reference) else { return }
+        existing.apply(progress)
+        existing.lastDataAt = date
+        if existing.state != .failed { existing.state = .running }
+        replace(existing)
+    }
+
+    /// Отмечает, что загрузка жива, хотя байтов не было: приложение вернулось из
+    /// фона. Пока оно спало, «тишина» была не про сеть, и объявлять её обрывом
+    /// сразу после возврата — пугать зря. Отсчёт начинается заново, состояние не
+    /// подменяется: байты придут — оно станет `running`, не придут — через
+    /// минуту честное «прервано».
+    public mutating func touch(_ reference: String, at date: Date) {
+        guard var existing = record(reference) else { return }
+        existing.lastDataAt = date
+        replace(existing)
+    }
+
+    /// Раз в секунду: тишина в байтах. Возвращает записи, которые пора считать
+    /// прерванными (их задачи вызывающий отменяет сам).
+    /// Десять секунд тишины — «нет данных, ждём», загрузку не трогаем. Минута
+    /// тишины — «прервано»: прогресс сохранён, человек продолжит кнопкой.
+    @discardableResult
+    public mutating func tick(
+        now: Date,
+        stallAfter: TimeInterval = DownloadBoard.stallAfter,
+        interruptAfter: TimeInterval = DownloadBoard.interruptAfter
+    ) -> [ImageDownload] {
+        var interrupted: [ImageDownload] = []
+        for index in records.indices {
+            var record = records[index]
+            guard record.isRunning else { continue }
+            let silence = now.timeIntervalSince(record.lastDataAt)
+            if silence >= interruptAfter {
+                record.state = .interrupted
+                record.message = "нет данных \(Int(silence.rounded(.down))) с — загрузка прервана"
+                records[index] = record
+                interrupted.append(record)
+            } else if silence >= stallAfter, record.state != .stalled {
+                record.state = .stalled
+                records[index] = record
+            }
+        }
+        return interrupted
+    }
+
+    // MARK: - Итоги
+
+    /// Образ скачан: запись уходит, обычная строка списка остаётся за списком.
+    public mutating func finish(_ reference: String) {
+        records.removeAll { $0.reference == reference }
+    }
+
+    /// Отказ с причиной: запись остаётся, чтобы причина была видна.
+    public mutating func fail(_ reference: String, message: String, at date: Date) {
+        guard var existing = record(reference) else { return }
+        existing.state = .failed
+        existing.message = message
+        existing.lastDataAt = date
+        replace(existing)
+    }
+
+    /// Обрыв: прогресс сохранён, загрузку можно продолжить.
+    public mutating func interrupt(_ reference: String, message: String, at date: Date) {
+        guard var existing = record(reference) else { return }
+        existing.state = .interrupted
+        existing.message = message
+        existing.lastDataAt = date
+        replace(existing)
+    }
+
+    /// Отмена человеком: записи больше нет, строки в списке тоже.
+    public mutating func cancel(_ reference: String) {
+        records.removeAll { $0.reference == reference }
+    }
+
+    /// Человек закрыл сообщение об отказе или об обрыве.
+    public mutating func dismiss(_ reference: String) {
+        records.removeAll { $0.reference == reference }
+    }
+
+    /// После перезапуска приложения задач загрузки нет: всё, что шло, стало
+    /// «прервано» с сохранённым прогрессом. Пустоты не бывает — строка и кнопка
+    /// «Продолжить» на месте.
+    public mutating func restoreAfterRelaunch() {
+        for index in records.indices where records[index].isRunning {
+            records[index].state = .interrupted
+            records[index].message = "приложение перезапускалось — загрузка прервана"
+        }
+    }
+
+    // MARK: - Строки списка
+
+    /// Строки «скачивается» для списка образов.
+    ///
+    /// Список приходит от движка и из хранилища iPhone — про идущую загрузку не
+    /// знает ни тот, ни другой. Поэтому строки считаются из записей: пока запись
+    /// есть, строка есть; переключение вкладок и обновление списка её не сотрут.
+    /// Образ, который уже виден в списке (свершившийся факт важнее), второй
+    /// строкой не дублируется.
+    public func rows(present known: [ImageSummary] = []) -> [ImageSummary] {
+        let present = Set(known.flatMap(\.repoTags))
+        return records
+            .filter { $0.state != .failed }
+            .filter { !present.contains($0.reference) }
+            .sorted { $0.startedAt < $1.startedAt }
+            .map {
+                ImageSummary(
+                    id: Self.rowID($0.reference),
+                    repoTags: [$0.reference],
+                    sizeBytes: 0
+                )
+            }
+    }
+
+    public static func rowID(_ reference: String) -> String { rowPrefix + reference }
+
+    /// Имя образа по id строки списка. nil — строка не про загрузку.
+    public static func reference(fromRow id: String) -> String? {
+        guard id.hasPrefix(rowPrefix) else { return nil }
+        let reference = String(id.dropFirst(rowPrefix.count))
+        return reference.isEmpty ? nil : reference
+    }
+
+    // MARK: - Диск
+
+    /// Файл переживает перезапуск интерфейса: версия, чтобы будущий формат не
+    /// читался как мусор.
+    private struct Document: Codable {
+        var version: Int
+        var records: [ImageDownload]
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(Document(version: 1, records: records))
+    }
+
+    public init(decoding data: Data) throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let document = try decoder.decode(Document.self, from: data)
+        self.init(records: document.records)
+    }
+
+    private mutating func replace(_ record: ImageDownload) {
+        if let index = records.firstIndex(where: { $0.reference == record.reference }) {
+            records[index] = record
+        } else {
+            records.append(record)
+        }
+    }
+}
