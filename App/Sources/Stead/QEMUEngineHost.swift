@@ -34,7 +34,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     }
 
     /// Порт, на котором приложение видит Docker API гостя.
-    private let dockerPort = 23750
+    private let dockerPort = PortPicker.appDockerAPI
     private let lock = NSLock()
     private var instance: OpaquePointer?
     private var client: DockerClient?

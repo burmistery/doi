@@ -365,7 +365,7 @@ final class AppModel {
     }
 
     /// Порт, который QEMU пробрасывает на Docker API гостя.
-    private let dockerPort = 23750
+    private let dockerPort = PortPicker.appDockerAPI
 
     // MARK: - Состояние машины: снимок вместо загрузки с нуля
 
@@ -2508,16 +2508,19 @@ final class AppModel {
             // запрос на запуск, а не по одному на каждый порт.
             let live = (try? await host.containers()) ?? containers
             let livePorts = Set(live.flatMap { $0.publicPorts })
-            // «80» значит «тот же номер, если свободен, иначе ближайший»: держать
-            // на телефоне тот же порт, что внутри контейнера, удобно — адрес
-            // предсказуем, а занятый соседним сервисом получает соседний номер.
+            // «80» значит «порт внутри контейнера 80»: на телефоне ему достаётся
+            // первый свободный от 1024 (ниже — порты системы), а занятый номер
+            // получает следующий свободный. Явно заданный «8080:80» уважаем как
+            // есть, но только если 8080 не ниже порога: «80:80» на телефоне
+            // невозможно, и вместо ошибки привилегий номер поднимается до 1024.
             var allocated = Set<Int>()
             var ports: [PortMapping] = []
             for raw in service.ports {
                 var mapping = try PortMapping.parse(raw)
-                if !raw.contains(":") {
+                let explicit = raw.contains(":")
+                if !explicit || mapping.hostPort < PortPicker.deviceFloor {
                     mapping.hostPort = hostPort(
-                        preferring: mapping.hostPort,
+                        preferring: explicit ? mapping.containerPort : mapping.hostPort,
                         avoiding: allocated,
                         serviceID: service.id,
                         alsoOccupied: livePorts
@@ -2559,7 +2562,10 @@ final class AppModel {
                 record("контейнер \(String(binding.containerID.prefix(12))): запускаю существующий (данные сохранятся)", for: service.id)
                 try await host.startExisting(containerID: binding.containerID)
                 markGuestChanged(.containers)
-                if let port = service.ports.first, let mapping = try? PortMapping.parse(port) {
+                if let mapping = ports.first {
+                    // Порт берём из подобранных выше — там уже учтён порог 1024.
+                    // Сохранённый за сервисом номер главнее: контейнер мог быть
+                    // создан раньше, и его адрес уже известен человеку.
                     let hostPort = servicePorts[service.id] ?? mapping.hostPort
                     try? await host.publish(localPort: hostPort, guestPort: hostPort)
                     storePort(hostPort, for: service.id)
@@ -2771,14 +2777,17 @@ final class AppModel {
 
     private(set) var bindings: [String: ContainerBinding] = [:]
 
-    /// Порт на телефоне для сервиса: тот же номер, что внутри, если свободен,
-    /// иначе ближайший свободный (`80` занят → `81` или `79`).
+    /// Порт на телефоне для сервиса: тот же номер, что внутри, если он не ниже
+    /// 1024 и свободен, иначе — по правилу `PortPicker`: ниже 1024 не выдаём
+    /// вовсе, занятый получает следующий свободный (`80` → `1024`, `8080` занят
+    /// → `8081`).
     ///
-    /// Занятость — из последнего снимка контейнеров и из настроек сервисов, то
-    /// есть из памяти. Под TCI один запрос списка контейнеров — это сетевой
-    /// раунд-трип к демону в госте; на каждое нажатие в поле порта он и делал
-    /// ввод невыносимым («слишком долго ищет свободные порты»). Снимок обновляют
-    /// опрос карточки (раз в 15 с) и каждое действие.
+    /// Занятость — из последнего снимка контейнеров, из настроек сервисов и из
+    /// портов самого приложения (hostfwd движка, QMP-монитор), то есть из памяти.
+    /// Под TCI один запрос списка контейнеров — это сетевой раунд-трип к демону
+    /// в госте; на каждое нажатие в поле порта он и делал ввод невыносимым
+    /// («слишком долго ищет свободные порты»). Снимок обновляют опрос карточки
+    /// (раз в 15 с) и каждое действие.
     ///
     /// Отвечает мгновенно — без обращения к движку: правило — `PortPicker`.
     /// `extra` — свежий снимок контейнеров, когда он уже под рукой (запуск).
@@ -2788,21 +2797,13 @@ final class AppModel {
         serviceID: String? = nil,
         alsoOccupied extra: Set<Int> = []
     ) -> Int {
-        var used = Set(containers.flatMap { $0.publicPorts })
-        // Свой порт не считается занятым: сервис перезапускают на том же номере.
-        used.formUnion(servicePorts.filter { $0.key != (serviceID ?? "") }.values)
-        used.formUnion(taken)
-        used.formUnion(extra)
-        if let port = PortPicker.nearestFree(preferred: preferred, taken: used) {
-            return port
-        }
-        // Рядом всё занято — далёкий порт из пула, как раньше.
-        for port in 8000...9999 where !used.contains(port) {
-            return port
-        }
-        var port = 10_000
-        while used.contains(port) && port < 60_000 { port += 1 }
-        return port
+        PortPicker.choose(
+            preferred: preferred,
+            containers: containers,
+            services: servicePorts,
+            ignoring: serviceID,
+            extra: taken.union(extra)
+        )
     }
 
     /// Отпечаток настроек: если он изменился, контейнер придётся пересоздать.
@@ -3145,7 +3146,9 @@ final class AppModel {
         guard let url = GuestImage.guestDirectory()?.appendingPathComponent("ports.json"),
               let data = try? Data(contentsOf: url),
               let stored = try? JSONDecoder().decode([String: Int].self, from: data) else { return }
-        servicePorts = stored
+        // Порты ниже 1024 телефон не публикует: запись могла остаться от прежней
+        // версии — выбрасываем, номер подберётся заново.
+        servicePorts = stored.filter { $0.value >= PortPicker.deviceFloor }
     }
 
     /// Задания скачивания образов: по ним работает кнопка «отменить» и сторож
@@ -3851,7 +3854,7 @@ final class AppModel {
     ///
     /// Порты сдвигаются на первый свободный: копия с тем же host-портом упадёт на
     /// «address already in use», и пользователь получит непонятную ошибку вместо
-    /// второго контейнера.
+    /// второго контейнера. Правило то же, что у формы: ниже 1024 не выдаём.
     @discardableResult
     func cloneService(_ service: CatalogService) throws -> CatalogService {
         let name = proposedCloneName(for: service)
@@ -3863,10 +3866,11 @@ final class AppModel {
         for raw in service.ports {
             guard let mapping = try? PortMapping.parse(raw) else { continue }
             let preferred = min(mapping.hostPort + 1, PortPicker.validPorts.upperBound)
-            let port = PortPicker.nearestFree(
+            let port = PortPicker.choose(
                 preferred: preferred,
-                taken: usedPorts.union(allocated)
-            ) ?? preferred
+                containers: containers,
+                extra: usedPorts.union(allocated)
+            )
             allocated.insert(port)
             let proto = mapping.proto == .tcp ? "" : "/udp"
             ports.append("\(port):\(mapping.containerPort)\(proto)")

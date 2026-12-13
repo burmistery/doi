@@ -352,26 +352,48 @@ struct ServiceFormView: View {
 
     // MARK: - Порты
 
-    /// Подсказка под полем: с каким портом снаружи будет опубликован сервис.
+    /// Что человек написал в строке порта: порт внутри контейнера, желаемый
+    /// номер на телефоне и протокол.
+    private struct PortEntry {
+        var container: Int
+        var host: Int
+        var proto: String
+        /// Строка была парой «снаружи:внутри», а не голым номером.
+        var explicit: Bool
+    }
+
+    /// `nil` — строку не разобрать (пустая или мусор).
+    private func portEntry(_ raw: String) -> PortEntry? {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, let mapping = try? PortMapping.parse(value) else { return nil }
+        return PortEntry(
+            container: mapping.containerPort,
+            host: mapping.hostPort,
+            proto: mapping.proto == .tcp ? "" : "/udp",
+            explicit: value.contains(":")
+        )
+    }
+
+    /// Подсказка под полем: реальная пара «внутри → на телефоне» и причина, если
+    /// номер пришлось поднять.
     ///
     /// Считается по кэшу занятых портов, без запроса к движку, поэтому
     /// появляется мгновенно — на любое нажатие. Поле не переписываем, пока в нём
-    /// курсор: иначе ввод «80» превращался бы в «81:80» посреди набора.
+    /// курсор: иначе ввод «80» превращался бы в «1024:80» посреди набора.
     private func portHint(for values: [String], index: Int) -> String? {
-        guard values.indices.contains(index) else { return nil }
-        let value = values[index].trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else {
-            return nil
-        }
+        guard values.indices.contains(index), let entry = portEntry(values[index]) else { return nil }
         let hostPort = model.hostPort(
-            preferring: containerPort,
+            preferring: entry.explicit ? entry.host : entry.container,
             avoiding: otherHostPorts(in: values, except: index),
             serviceID: editing?.id
         )
-        if hostPort == containerPort {
-            return "снаружи будет \(hostPort):\(containerPort)"
+        let pair = "\(entry.container) → \(hostPort)"
+        if hostPort == entry.host { return pair }
+        // Ниже 1024 телефон порт не отдаёт: там порты системы.
+        if entry.host < PortPicker.deviceFloor {
+            return "\(pair) · порт \(entry.container) занят системой, выбран \(hostPort)"
         }
-        return "порт \(containerPort) занят — снаружи будет \(hostPort):\(containerPort)"
+        return "\(pair) · порт \(entry.host) занят, будет использован \(hostPort)"
     }
 
     /// Порты из других строк формы: они тоже заняты.
@@ -382,18 +404,18 @@ struct ServiceFormView: View {
         })
     }
 
-    /// «80» на выходе из поля превращается в «81:80»: так человек видит адрес,
-    /// который действительно будет у сервиса. Синхронно — ответ из кэша.
+    /// «80» на выходе из поля превращается в «1024:80», а явный «80:80» — тоже:
+    /// так человек видит адрес, который действительно будет у сервиса. Явный
+    /// номер не ниже 1024 не подменяем — это его выбор. Синхронно, из кэша.
     private func normalizePort(at index: Int) {
-        guard ports.indices.contains(index) else { return }
-        let value = ports[index].trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else { return }
+        guard ports.indices.contains(index), let entry = portEntry(ports[index]) else { return }
+        if entry.explicit, entry.host >= PortPicker.deviceFloor { return }
         let hostPort = model.hostPort(
-            preferring: containerPort,
+            preferring: entry.container,
             avoiding: otherHostPorts(in: ports, except: index),
             serviceID: editing?.id
         )
-        ports[index] = "\(hostPort):\(containerPort)"
+        ports[index] = "\(hostPort):\(entry.container)\(entry.proto)"
     }
 
     // MARK: - Расширенные параметры
