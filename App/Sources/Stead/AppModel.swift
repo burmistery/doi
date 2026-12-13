@@ -449,14 +449,21 @@ final class AppModel {
         }
         note(SnapshotJournal.coldBoot(primary))
         note(SnapshotJournal.restoreRefused(primary))
-        // Несовместимый снимок — единственный случай, когда файлы удаляются:
-        // иначе следующая попытка упадёт так же.
-        if case .stale(let reason) = primary {
+        // Снимок, из которого нельзя восстановиться, удаляется — с причиной в
+        // журнале. Иначе каждый следующий запуск упирается в ту же причину:
+        // «Восстановление недоступно» висело бы навсегда. Несовместимый снимок
+        // (другая сборка, другой набор дисков, снят не из готового Docker) —
+        // ровно тот случай, когда файл уже никому не поможет.
+        if primary.warrantsDiscard {
             store.discard()
-            let record = RunRecord.restoreDiscarded(reason: reason.description)
+            let record = RunRecord.restoreDiscarded(reason: primary.technical)
             note(record.line)
             note(record.detailsLine)
-            toast = SnapshotPolicy.incompatibleMessage
+            // Тост — про несовместимость сборки; испорченный файл про сборку не
+            // говорит, и пугать «состояние несовместимо» там незачем.
+            if case .stale = primary {
+                toast = SnapshotPolicy.incompatibleMessage
+            }
         }
         return nil
     }
@@ -489,7 +496,8 @@ final class AppModel {
             requestedCPUCount: 2,
             requestedDiskSizeGB: dataDiskSizeGB,
             lastSaveFailure: store.loadAttempt()?.failureReason,
-            freeMB: Int(Self.freeBytes(at: store.directory) / 1_000_000)
+            freeMB: Int(Self.freeBytes(at: store.directory) / 1_000_000),
+            stateLooksValid: SnapshotStateFormat.looksLikeState(store.stateURL)
         )
     }
 
@@ -523,11 +531,19 @@ final class AppModel {
             snapshotDiagnosis = makeDiagnosis(store: store)
             return
         }
-        guard engineState == .ready || engineState == .paused else {
-            let reason = "Docker ещё не готов (\(engineState.rawValue))"
-            let code = "engine-not-ready"
-            note(SnapshotJournal.saveSkipped(reason, code: code))
-            store.writeAttempt(SnapshotAttempt(result: .skipped, reason: reason, code: code))
+        // Снимок снимается только из рабочего состояния: `/version` отвечает и
+        // список контейнеров читается. Одного `engineState` мало — уход в фон
+        // ставит гостя на паузу и переводит состояние в `.paused` **посреди**
+        // загрузки, и тогда «снимок» уносил недогруженный Docker: следующий
+        // запуск восстанавливал его и висел в ожидании демона (запуск #100,
+        // 13.12: снимок в 22:53:57, ответ демона в 22:54:01).
+        let phase = await capturePhase()
+        if let refusal = SnapshotCaptureGate.refusal(for: phase) {
+            note(SnapshotJournal.saveSkipped(refusal.reason, code: refusal.code))
+            store.writeAttempt(
+                SnapshotAttempt(result: .skipped, reason: refusal.reason, code: refusal.code)
+            )
+            snapshotDiagnosis = makeDiagnosis(store: store)
             return
         }
         // Проверка перед съёмкой: формат дисков и место важны до вызова движка,
@@ -567,7 +583,12 @@ final class AppModel {
                         fingerprint: currentFingerprint,
                         memoryMB: budget.guestMemoryMB,
                         cpuCount: 2,
-                        diskSizeGB: dataDiskSizeGB
+                        diskSizeGB: dataDiskSizeGB,
+                        // Признак «снято из готового состояния» и ровно тот
+                        // набор дисков, с которым QEMU запущен: без него
+                        // следующий запуск не имеет права восстанавливаться.
+                        valid: true,
+                        disks: host.snapshotCapability.disks
                     )
                 )
                 // Временных файлов после переименования быть не должно; всё,
@@ -613,6 +634,26 @@ final class AppModel {
         }
         // Экран показывает причину: после успеха её нет, после отказа — есть.
         snapshotDiagnosis = makeDiagnosis(store: store)
+    }
+
+    /// В каком состоянии движок сейчас — по фактам, а не по флагу.
+    ///
+    /// `.ready` спрашиваем живьём: `/version` и список контейнеров. Пауза
+    /// отвечает по истории (`dockerVersion != nil`), потому что остановленный
+    /// гость не ответит ни на что, — но если демон ни разу не отвечал до
+    /// паузы, пауза была посреди загрузки, и снимать нечего.
+    private func capturePhase() async -> SnapshotCaptureGate.Phase {
+        switch engineState {
+        case .ready:
+            let answers = await probeDocker() != nil
+            guard answers else { return .ready(dockerAnswers: false, containersReadable: false) }
+            let readable = (try? await host.containers()) != nil
+            return .ready(dockerAnswers: true, containersReadable: readable)
+        case .paused:
+            return .paused(wasReady: dockerVersion != nil)
+        default:
+            return .notReady(state: engineState.rawValue)
+        }
     }
 
     /// Сколько фонового времени осталось. `nil` — система не сообщает (не iOS)
@@ -736,7 +777,11 @@ final class AppModel {
     /// устройстве без честного трёхминутного зависания. Значения попадают в
     /// журнал запуска — по логу видно, что дело было в проверке, а не в среде.
     private var bootWatchLimits: BootWatch.Limits {
-        var limits = BootWatch.Limits()
+        // Восстановление из снимка ждёт демона иначе: гость уже загружен, но
+        // `dockerd` после `-incoming` разбирает своё состояние (51 с в замере
+        // 13.12). Пороги по умолчанию сказали бы «нет ответа» на 60-й секунде
+        // там, где всё идёт своим ходом.
+        var limits = restoreStartedAt != nil ? BootWatch.Limits.restoring : BootWatch.Limits()
         let defaults = UserDefaults.standard
         let stall = defaults.integer(forKey: "steadBootStallSeconds")
         let hard = defaults.integer(forKey: "steadBootHardSeconds")
@@ -881,11 +926,13 @@ final class AppModel {
                 timer: Stopwatch(startedAt: resumedAt),
                 progressAt: resumedAt,
                 stallLimit: limits.stallLimit,
-                attempt: 1
+                attempt: 1,
+                mode: restoreStartedAt != nil ? .restoring : .loading
             )
         } else {
             bootTicker?.timer.resume(at: resumedAt)
             bootTicker?.stallLimit = limits.stallLimit
+            bootTicker?.mode = restoreStartedAt != nil ? .restoring : .loading
         }
         // Сторож получает старт, сдвинутый на уже накопленное время: его
         // пределы и цифра на экране обязаны говорить об одном и том же.
@@ -990,6 +1037,15 @@ final class AppModel {
                     let record = RunRecord.restore(seconds: Int(Date().timeIntervalSince(started)))
                     note(record.line)
                     note(record.detailsLine)
+                    // Снимок одноразовый. Гость продолжил работу и пишет в
+                    // диски, поэтому память в файле перестала им
+                    // соответствовать: второе восстановление из него подняло
+                    // бы состояние, которого на дисках уже нет. Новый снимок
+                    // снимется при следующем уходе в фон.
+                    if let store = snapshotStore {
+                        store.discard()
+                        note("snapshot.restore: файл состояния израсходован и удалён — следующий снимок при уходе в фон")
+                    }
                     Task { await stopContainersAfterRestore() }
                 }
                 return
@@ -4029,7 +4085,17 @@ final class AppModel {
         // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
         beginRun("перезапуск с новыми ресурсами")
         Task {
-            try? await host.restart(budget: budget, cpus: cpus)
+            do {
+                try await host.restart(budget: budget, cpus: cpus)
+            } catch {
+                // Второй `qemu_init` в этом процессе невозможен: заполненные
+                // таблицы QEMU (drive_config_groups) уносят приложение через
+                // `exit()`. Шов отказывает словами — и это причина на экран, а
+                // не «загружается» до таймаута.
+                note("перезапуск с новыми ресурсами: \(error)")
+                bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
+                return
+            }
             // Та же дорога, что и при первом запуске: «готова» — только после
             // ответа демона.
             engineState = .booting

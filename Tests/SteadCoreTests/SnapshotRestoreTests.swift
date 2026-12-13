@@ -18,13 +18,22 @@ final class SnapshotRestoreTests: XCTestCase {
         guestImageDigest: "vmlinuz:1|initramfs-virt:2|guest.img.zlib:3"
     )
 
-    private func manifest(memory: Int = 1024, cpus: Int = 2, disk: Int = 64) -> SnapshotManifest {
+    private let disks = [
+        SnapshotDisk(fileName: "guest.img", format: "raw"),
+        SnapshotDisk(fileName: "docker-data.img", format: "raw"),
+    ]
+
+    private func manifest(
+        memory: Int = 1024, cpus: Int = 2, disk: Int = 64, valid: Bool = true
+    ) -> SnapshotManifest {
         SnapshotManifest(
             fingerprint: fingerprint,
             memoryMB: memory,
             cpuCount: cpus,
             diskSizeGB: disk,
-            createdAt: Date(timeIntervalSince1970: 0)
+            createdAt: Date(timeIntervalSince1970: 0),
+            valid: valid,
+            disks: disks
         )
     }
 
@@ -35,7 +44,8 @@ final class SnapshotRestoreTests: XCTestCase {
             currentFingerprint: fingerprint,
             requestedMemoryMB: 1024,
             requestedCPUCount: 2,
-            requestedDiskSizeGB: 64
+            requestedDiskSizeGB: 64,
+            currentDisks: disks
         )
     }
 
@@ -201,5 +211,78 @@ final class SnapshotRestoreTests: XCTestCase {
 
         XCTAssertFalse(store.isComplete)
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.manifestURL.path))
+    }
+
+    // MARK: - Признак готовности в отпечатке
+
+    func testManifestRoundTripKeepsValidityAndDisks() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SnapshotStore(directory: directory)
+
+        try store.writeManifest(manifest())
+        let loaded = try XCTUnwrap(store.loadManifest())
+        XCTAssertTrue(loaded.valid)
+        XCTAssertEqual(loaded.disks, disks)
+    }
+
+    /// Отпечаток прежней сборки не знал ни `valid`, ни набора дисков. Такой
+    /// снимок не доверяется: иначе файл, снятый посреди загрузки до правки,
+    /// продолжал бы восстанавливаться и вешать следующий запуск.
+    func testManifestWithoutValidityMarkIsNotTrusted() throws {
+        let legacy = """
+        {
+          "createdAt": "2026-12-13T20:00:00Z",
+          "cpuCount": 2,
+          "diskSizeGB": 64,
+          "fingerprint": {
+            "appVersion": "1.0",
+            "guestImageDigest": "vmlinuz:1|initramfs-virt:2|guest.img.zlib:3",
+            "qemuVersion": "qemu-189421488"
+          },
+          "memoryMB": 1024
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let manifest = try decoder.decode(SnapshotManifest.self, from: Data(legacy.utf8))
+        XCTAssertFalse(manifest.valid)
+        XCTAssertTrue(manifest.disks.isEmpty)
+        XCTAssertEqual(decide(manifest), .coldBoot(reason: .snapshotInvalid))
+    }
+
+    // MARK: - Запись проверяется до переименования
+
+    /// Движок сказал «готово», а на диск попал не он. Такой файл нельзя
+    /// делать снимком: `-incoming` с ним уносит приложение через `exit()`.
+    func testCommitRefusesAFileThatIsNotQEMUState() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SnapshotStore(directory: directory)
+
+        try Data("QEVM-old".utf8).write(to: store.stateURL)
+        try store.writeManifest(manifest())
+        try Data(repeating: 0x41, count: 4096).write(to: store.partialURL)
+
+        XCTAssertThrowsError(try store.commit()) { error in
+            let commit = error as? SnapshotCommitError
+            XCTAssertNotNil(commit)
+            XCTAssertEqual(commit?.failure, .writeFailed)
+            XCTAssertTrue(commit?.description.contains("QEVM") == true)
+        }
+        // Прежний снимок на месте: неудачная замена не имеет права его снести.
+        XCTAssertEqual(try Data(contentsOf: store.stateURL), Data("QEVM-old".utf8))
+    }
+
+    func testStateFileFormatCheck() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SnapshotStore(directory: directory)
+
+        XCTAssertFalse(SnapshotStateFormat.looksLikeState(store.partialURL), "файла нет")
+        try Data("QEVM-short".utf8).write(to: store.partialURL)
+        XCTAssertTrue(SnapshotStateFormat.looksLikeState(store.partialURL))
+        try Data("QE".utf8).write(to: store.partialURL)
+        XCTAssertFalse(SnapshotStateFormat.looksLikeState(store.partialURL), "короче минимума")
     }
 }

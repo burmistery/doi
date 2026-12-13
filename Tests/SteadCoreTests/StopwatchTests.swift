@@ -174,6 +174,31 @@ final class StopwatchTests: XCTestCase {
         XCTAssertEqual(ticker.badgeText(at: at(43)), "загрузка · 43 с (попытка 3)")
     }
 
+    /// Восстановление из сохранённого состояния — не «загружается». Владелец
+    /// видел 51 с ожидания демона после `snapshot.restore` и не мог отличить
+    /// это от зависания (13.12).
+    func testRestoringSaysWhatIsHappening() {
+        let restoring = BootTicker(
+            timer: Stopwatch(startedAt: start),
+            progressAt: start,
+            stallLimit: BootWatch.Limits.restoring.stallLimit,
+            attempt: 1,
+            mode: .restoring
+        )
+        XCTAssertTrue(
+            restoring.bannerText(at: at(5))
+                .hasPrefix("восстановление из сохранённого состояния: жду Docker, прошло 5 с")
+        )
+        XCTAssertEqual(restoring.badgeText(at: at(5)), "восстановление · 5 с")
+        // Тишина до 90 с — ещё не «нет ответа»: демон разбирает своё состояние.
+        XCTAssertEqual(restoring.kind(at: at(89)), .loading)
+        XCTAssertEqual(restoring.kind(at: at(90)), .stalled)
+        XCTAssertEqual(
+            restoring.bannerText(at: at(90)),
+            "восстановление: Docker не ответил за 1 мин 30 с…"
+        )
+    }
+
     func testPausedTickerKeepsTheNumber() {
         var ticker = self.ticker()
         ticker.timer.pause(at: at(20))

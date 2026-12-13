@@ -55,7 +55,9 @@ final class SnapshotTests: XCTestCase {
             memoryMB: memory,
             cpuCount: cpus,
             diskSizeGB: 8,
-            createdAt: Date(timeIntervalSince1970: 0)
+            createdAt: Date(timeIntervalSince1970: 0),
+            valid: true,
+            disks: [SnapshotDisk(fileName: "guest.img", format: "raw")]
         )
     }
 
@@ -65,7 +67,8 @@ final class SnapshotTests: XCTestCase {
             currentFingerprint: fingerprint,
             requestedMemoryMB: 2048,
             requestedCPUCount: 2,
-            requestedDiskSizeGB: 8
+            requestedDiskSizeGB: 8,
+            currentDisks: [SnapshotDisk(fileName: "guest.img", format: "raw")]
         )
         XCTAssertEqual(decision, .restoreSnapshot)
     }
@@ -76,7 +79,8 @@ final class SnapshotTests: XCTestCase {
             currentFingerprint: fingerprint,
             requestedMemoryMB: 2048,
             requestedCPUCount: 2,
-            requestedDiskSizeGB: 8
+            requestedDiskSizeGB: 8,
+            currentDisks: [SnapshotDisk(fileName: "guest.img", format: "raw")]
         )
         XCTAssertEqual(decision, .coldBoot(reason: .noSnapshot))
     }
@@ -87,7 +91,8 @@ final class SnapshotTests: XCTestCase {
             currentFingerprint: fingerprint,
             requestedMemoryMB: 3072,
             requestedCPUCount: 2,
-            requestedDiskSizeGB: 8
+            requestedDiskSizeGB: 8,
+            currentDisks: [SnapshotDisk(fileName: "guest.img", format: "raw")]
         )
         XCTAssertEqual(decision, .coldBoot(reason: .resourcesChanged))
     }
@@ -99,9 +104,42 @@ final class SnapshotTests: XCTestCase {
             currentFingerprint: newer,
             requestedMemoryMB: 2048,
             requestedCPUCount: 2,
-            requestedDiskSizeGB: 8
+            requestedDiskSizeGB: 8,
+            currentDisks: [SnapshotDisk(fileName: "guest.img", format: "raw")]
         )
         XCTAssertEqual(decision, .coldBoot(reason: .appUpdated))
+    }
+
+    /// Снимок без признака готовности не восстанавливается ни при каком
+    /// совпадении отпечатка: это состояние, снятое посреди загрузки.
+    func testColdBootWhenSnapshotWasNotTakenFromReadyState() {
+        var untrusted = manifest()
+        untrusted.valid = false
+        let decision = SnapshotPolicy.decide(
+            snapshot: untrusted,
+            currentFingerprint: fingerprint,
+            requestedMemoryMB: 2048,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: 8,
+            currentDisks: [SnapshotDisk(fileName: "guest.img", format: "raw")]
+        )
+        XCTAssertEqual(decision, .coldBoot(reason: .snapshotInvalid))
+    }
+
+    /// Другой набор дисков — восстанавливаться не на чем.
+    func testColdBootWhenDiskSetChanged() {
+        let decision = SnapshotPolicy.decide(
+            snapshot: manifest(),
+            currentFingerprint: fingerprint,
+            requestedMemoryMB: 2048,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: 8,
+            currentDisks: [
+                SnapshotDisk(fileName: "guest.img", format: "raw"),
+                SnapshotDisk(fileName: "docker-data.img", format: "raw"),
+            ]
+        )
+        XCTAssertEqual(decision, .coldBoot(reason: .disksChanged))
     }
 }
 

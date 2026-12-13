@@ -11,6 +11,9 @@
 #include "QEMUShim.h"
 
 #include <dlfcn.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <fcntl.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -142,6 +145,44 @@ struct stead_qemu {
 static pthread_mutex_t g_running_lock = PTHREAD_MUTEX_INITIALIZER;
 static stead_qemu *g_running;
 
+/// `qemu_init` уже вызывался в этом процессе.
+///
+/// QEMU держит настройки дисков в статической таблице `drive_config_groups`
+/// (в сборке 10.0.12 — четыре слота, `qemu_add_drive_opts` в
+/// `system/qemu-options.c`). `qemu_init` заполняет все четыре при старте
+/// (`qemu_legacy_drive_opts`, `qemu_common_drive_opts`, `qemu_drive_opts`,
+/// `bdrv_runtime_opts`), поэтому **второй** `qemu_init` в той же загруженной
+/// библиотеке зовёт `error_report("ran out of space in drive_config_groups")`
+/// и `exit(1)`. В приложении, где QEMU живёт в одном процессе с интерфейсом,
+/// это выглядит как вылет приложения при перезапуске Docker (13.12, 12:26 и
+/// 12:29).
+///
+/// Значит, «сколько дисков можно передать» — вопрос не про наши `-drive`: их у
+/// нас два и они всегда одни и те же (root + data). Ограничение одно и оно про
+/// число инициализаций: одна на жизнь процесса, пока библиотека загружена.
+static int g_qemu_initialised;
+
+/// Загружена ли ещё библиотека движка.
+///
+/// `dlclose` на iOS не всегда выгружает образ, а без выгрузки статические
+/// таблицы QEMU остаются заполненными. Гадать нельзя: спрашиваем у dyld, есть
+/// ли образ в процессе, — это и есть правда о том, можно ли начать заново.
+static int engine_image_loaded(void)
+{
+#if defined(__APPLE__)
+    uint32_t count = _dyld_image_count();
+    for (uint32_t index = 0; index < count; index++) {
+        const char *name = _dyld_get_image_name(index);
+        if (name != NULL && strstr(name, STEAD_QEMU_LIBRARY) != NULL) {
+            return 1;
+        }
+    }
+    return 0;
+#else
+    return g_handle != NULL;
+#endif
+}
+
 /// Аргументы потока QEMU вместе с указателем на сам экземпляр: поток должен
 /// отметить своё завершение, иначе остановка ждёт его вечно.
 struct run_context {
@@ -240,6 +281,9 @@ static void *run_qemu(void *opaque)
         }
     }
 
+    // Отметка до вызова: с этого момента таблицы QEMU заполнены, и второй
+    // `qemu_init` в этом процессе запрещён (см. `g_qemu_initialised`).
+    g_qemu_initialised = 1;
     qemu_init(argc, argv);
     qemu_main_loop();
     mark_engine_finished(instance);
@@ -480,6 +524,16 @@ stead_qemu *stead_qemu_start(const char *kernel,
                  "Docker не остановился (таймаут %d с) — закройте приложение и откройте заново",
                  STEAD_STOP_TIMEOUT_MS / 1000);
         set_error(message);
+        return NULL;
+    }
+
+    // Движок уже инициализировался, а библиотека осталась в процессе: второй
+    // `qemu_init` заполненной таблицы `drive_config_groups` не переживёт и
+    // унесёт приложение через `exit()`. Отказ словами — вместо вылета.
+    if (g_qemu_initialised && engine_image_loaded()) {
+        set_failure("engine-stale",
+                    "Docker уже запускался в этом приложении, и его библиотека ещё загружена: "
+                    "повторный запуск невозможен — закройте приложение и откройте заново");
         return NULL;
     }
 
@@ -1025,6 +1079,14 @@ int stead_qemu_stop(stead_qemu *instance)
     if (g_handle != NULL) {
         dlclose(g_handle);
         g_handle = NULL;
+    }
+    // Разрешать ли следующий `qemu_init` — решает не факт вызова `dlclose`, а
+    // то, выгрузился ли образ: на iOS библиотека может остаться в процессе, и
+    // тогда её статические таблицы (drive_config_groups) всё ещё заполнены.
+    if (!engine_image_loaded()) {
+        g_qemu_initialised = 0;
+    } else {
+        fprintf(stderr, "Stead: библиотека Docker осталась загруженной — повторный запуск в этом процессе запрещён\n");
     }
     return 0;
 }

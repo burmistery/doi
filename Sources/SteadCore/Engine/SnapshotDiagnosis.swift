@@ -94,12 +94,22 @@ public enum SnapshotBlocker: Equatable, Sendable {
     case partialStateOnly(bytes: Int64, lastSaveFailure: String?)
     /// Файл состояния есть, но пуст.
     case emptyStateFile(bytes: Int64)
+    /// Файл состояния есть, но это не состояние QEMU: нет магии `QEVM`.
+    /// `-incoming` с таким файлом не отвечает ошибкой, а зовёт `exit()`.
+    case corruptState(bytes: Int64)
     /// Файл состояния есть, а отпечатка сборки к нему нет.
     case stateWithoutManifest
     /// Отпечаток не читается.
     case unreadableManifest(String)
     /// Отпечаток относится к другой сборке/ресурсам.
     case stale(ColdBootReason)
+    /// Отпечаток не подтверждает, что состояние снято из готовой среды:
+    /// `valid` отсутствует или `false`. Ровно так выглядит снимок, снятый
+    /// посреди загрузки, — восстановление из него и давало «нет ответа».
+    case snapshotNotValid
+    /// Набор дисков в отпечатке не совпадает с тем, с которым поднимается
+    /// QEMU: снимок не на чем восстановить.
+    case disksMismatch(snapshot: [String], current: [String])
     /// Места под файл состояния не хватает.
     case noSpace(freeMB: Int, neededMB: Int)
     /// Прошлая попытка снять состояние провалилась — с причиной от движка.
@@ -130,12 +140,19 @@ public enum SnapshotBlocker: Equatable, Sendable {
             return "\(head); прошлая попытка: \(last)"
         case .emptyStateFile(let bytes):
             return "файл состояния пуст (\(bytes) байт)"
+        case .corruptState(let bytes):
+            return "файл состояния повреждён (\(bytes) байт, магии QEVM нет)"
         case .stateWithoutManifest:
             return "файл состояния есть, а отпечатка vmstate.json нет"
         case .unreadableManifest(let reason):
             return "отпечаток vmstate.json не читается: \(reason)"
         case .stale(let reason):
-            return "состояние снято другой сборкой: \(reason)"
+            return "состояние снято другой сборкой: \(reason.description)"
+        case .snapshotNotValid:
+            return "снимок снят не из готового Docker (в отпечатке нет valid: true)"
+        case .disksMismatch(let snapshot, let current):
+            let before = snapshot.isEmpty ? "набор неизвестен" : snapshot.joined(separator: ", ")
+            return "набор дисков не совпадает: в снимке (\(before)), сейчас (\(current.joined(separator: ", ")))"
         case .noSpace(let freeMB, let neededMB):
             return "мало места под файл состояния: нужно \(neededMB) МБ, свободно \(freeMB) МБ"
         case .saveFailed(let reason):
@@ -158,12 +175,37 @@ public enum SnapshotBlocker: Equatable, Sendable {
         case .noStateFile: return "no-state"
         case .partialStateOnly: return "interrupted"
         case .emptyStateFile: return "empty-state"
+        case .corruptState: return "corrupt-state"
         case .stateWithoutManifest: return "no-manifest"
         case .unreadableManifest: return "manifest-unreadable"
         case .stale: return "stale"
+        case .snapshotNotValid: return "invalid-mark"
+        case .disksMismatch: return "disks-changed"
         case .noSpace: return "no-space"
         case .saveFailed: return "save-failed"
         case .engineRefused: return "engine-refused"
+        }
+    }
+
+    /// Снимок обязан исчезнуть, а не ждать следующего запуска.
+    ///
+    /// Файл состояния, из которого нельзя восстановиться, нельзя и оставлять:
+    /// каждый следующий запуск упирался бы в ту же причину, а «Восстановление
+    /// недоступно» висело бы навсегда. Удаление — с причиной в журнале
+    /// (`RunRecord.restoreDiscarded`), чтобы это не выглядело тихим сбросом.
+    ///
+    /// Место на диске и возможности движка (`no-state`, `no-space`,
+    /// `no-restore-path`) сюда не входят: снимка нет, убирать нечего, а
+    /// причина — про эту попытку, а не про файл.
+    public var warrantsDiscard: Bool {
+        switch self {
+        case .partialStateOnly, .emptyStateFile, .corruptState,
+             .stateWithoutManifest, .unreadableManifest, .stale,
+             .snapshotNotValid, .disksMismatch:
+            return true
+        case .engineCannotRestore, .savevmNeedsQcow2, .engineCannotSave,
+             .noStateFile, .noSpace, .saveFailed, .engineRefused:
+            return false
         }
     }
 
@@ -184,6 +226,8 @@ public enum SnapshotBlocker: Equatable, Sendable {
             return "прошлое сохранение оборвалось на середине"
         case .emptyStateFile:
             return "сохранённое состояние пустое"
+        case .corruptState:
+            return "сохранённое состояние испорчено"
         case .stateWithoutManifest:
             return "сохранённое состояние неполное"
         case .unreadableManifest:
@@ -198,7 +242,13 @@ public enum SnapshotBlocker: Equatable, Sendable {
             case .qemuChanged: return "обновился Docker"
             case .guestImageChanged: return "обновился образ Docker"
             case .resourcesChanged: return "изменились память или процессоры"
+            case .snapshotInvalid: return "сохранённое состояние снято до готовности"
+            case .disksChanged: return "изменился набор дисков"
             }
+        case .snapshotNotValid:
+            return "сохранённое состояние снято до готовности"
+        case .disksMismatch:
+            return "изменился набор дисков"
         case .noSpace(let freeMB, let neededMB):
             return "не хватает места: нужно \(neededMB) МБ, свободно \(freeMB) МБ"
         case .saveFailed:
@@ -256,7 +306,10 @@ public enum SnapshotGate {
         requestedCPUCount: Int,
         requestedDiskSizeGB: Int,
         lastSaveFailure: String? = nil,
-        freeMB: Int? = nil
+        freeMB: Int? = nil,
+        /// Похож ли файл состояния на состояние QEMU (магия `QEVM`). Файл,
+        /// который не читается движком, — не снимок, даже если размер сходится.
+        stateLooksValid: Bool = true
     ) -> SnapshotDiagnosis {
         var save: [SnapshotBlocker] = []
         switch capability.saveMethod {
@@ -284,6 +337,8 @@ public enum SnapshotGate {
         case (.some(let bytes), _):
             if bytes <= 0 {
                 restore.append(.emptyStateFile(bytes: bytes))
+            } else if !stateLooksValid {
+                restore.append(.corruptState(bytes: bytes))
             } else if let manifestError, !manifestError.isEmpty {
                 restore.append(.unreadableManifest(manifestError))
             } else if manifest == nil {
@@ -294,10 +349,21 @@ public enum SnapshotGate {
                     currentFingerprint: currentFingerprint,
                     requestedMemoryMB: requestedMemoryMB,
                     requestedCPUCount: requestedCPUCount,
-                    requestedDiskSizeGB: requestedDiskSizeGB
+                    requestedDiskSizeGB: requestedDiskSizeGB,
+                    currentDisks: capability.disks
                 )
                 if case .coldBoot(let reason) = decision {
-                    restore.append(.stale(reason))
+                    switch reason {
+                    case .snapshotInvalid:
+                        restore.append(.snapshotNotValid)
+                    case .disksChanged:
+                        restore.append(.disksMismatch(
+                            snapshot: manifest?.disks.map(\.fileName) ?? [],
+                            current: capability.disks.map(\.fileName)
+                        ))
+                    default:
+                        restore.append(.stale(reason))
+                    }
                 }
             }
         }

@@ -17,14 +17,21 @@ final class SnapshotDiagnosisTests: XCTestCase {
         fingerprint: RuntimeFingerprint? = nil,
         memory: Int = 1024,
         cpus: Int = 2,
-        diskGB: Int = 64
+        diskGB: Int = 64,
+        valid: Bool = true,
+        disks: [SnapshotDisk]? = nil
     ) -> SnapshotManifest {
         SnapshotManifest(
             fingerprint: fingerprint ?? self.fingerprint,
             memoryMB: memory,
             cpuCount: cpus,
             diskSizeGB: diskGB,
-            createdAt: Date(timeIntervalSince1970: 0)
+            createdAt: Date(timeIntervalSince1970: 0),
+            valid: valid,
+            disks: disks ?? [
+                SnapshotDisk(fileName: "guest.img", format: "raw"),
+                SnapshotDisk(fileName: "docker-data.img", format: "raw"),
+            ]
         )
     }
 
@@ -48,7 +55,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
         manifest: SnapshotManifest?,
         manifestError: String? = nil,
         lastSaveFailure: String? = nil,
-        freeMB: Int? = nil
+        freeMB: Int? = nil,
+        stateLooksValid: Bool = true
     ) -> SnapshotDiagnosis {
         SnapshotGate.diagnose(
             capability: capability,
@@ -61,7 +69,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
             requestedCPUCount: 2,
             requestedDiskSizeGB: 64,
             lastSaveFailure: lastSaveFailure,
-            freeMB: freeMB
+            freeMB: freeMB,
+            stateLooksValid: stateLooksValid
         )
     }
 
@@ -196,6 +205,59 @@ final class SnapshotDiagnosisTests: XCTestCase {
         XCTAssertEqual(diagnosis.notice, "Восстановление недоступно: приложение обновилось")
     }
 
+    // MARK: - Снимок, снятый посреди загрузки
+
+    /// Снимок без признака готовности не восстанавливается: именно так
+    /// выглядит сохранение, снятое во время загрузки демона (запуск #100,
+    /// 13.12: `snapshot.save` в 22:53:57, ответ демона в 22:54:01).
+    func testSnapshotWithoutValidMarkIsRefused() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: 350_000_000,
+            manifest: manifest(valid: false)
+        )
+        XCTAssertEqual(diagnosis.primary, .snapshotNotValid)
+        XCTAssertEqual(diagnosis.primary?.code, "invalid-mark")
+        XCTAssertEqual(
+            diagnosis.notice,
+            "Восстановление недоступно: сохранённое состояние снято до готовности"
+        )
+        XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true, "такой файл обязан удаляться")
+    }
+
+    /// Другой набор дисков — снимок не поднять: QEMU открывает ровно то, что
+    /// снимал. Это тот же отказ, что «ran out of space in drive_config_groups»,
+    /// только названный заранее.
+    func testDiskSetMismatchIsRefused() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: 350_000_000,
+            manifest: manifest(disks: [SnapshotDisk(fileName: "guest.img", format: "raw")])
+        )
+        XCTAssertEqual(
+            diagnosis.primary,
+            .disksMismatch(snapshot: ["guest.img"], current: ["guest.img", "docker-data.img"])
+        )
+        XCTAssertEqual(diagnosis.primary?.code, "disks-changed")
+        XCTAssertTrue(diagnosis.technical?.contains("docker-data.img") == true)
+        XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true)
+    }
+
+    /// Файл есть, размер сходится, а это не состояние QEMU: `-incoming` с ним
+    /// уносит приложение через `exit()`.
+    func testCorruptStateFileIsNotASnapshot() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: 4096,
+            manifest: manifest(),
+            stateLooksValid: false
+        )
+        XCTAssertEqual(diagnosis.primary, .corruptState(bytes: 4096))
+        XCTAssertEqual(diagnosis.primary?.code, "corrupt-state")
+        XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true)
+        XCTAssertEqual(diagnosis.notice, "Восстановление недоступно: сохранённое состояние испорчено")
+    }
+
     func testEngineWithoutRestorePathSaysSo() {
         let noRestore = SnapshotCapability(
             disks: [SnapshotDisk(fileName: "guest.img", format: "raw")],
@@ -234,6 +296,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             .partialStateOnly(bytes: 123, lastSaveFailure: nil),
             .partialStateOnly(bytes: 123, lastSaveFailure: "код=write-failed; запись оборвалась"),
             .emptyStateFile(bytes: 0),
+            .corruptState(bytes: 4096),
             .stateWithoutManifest,
             .unreadableManifest("bad json"),
             .stale(.noSnapshot),
@@ -241,6 +304,10 @@ final class SnapshotDiagnosisTests: XCTestCase {
             .stale(.qemuChanged),
             .stale(.guestImageChanged),
             .stale(.resourcesChanged),
+            .stale(.snapshotInvalid),
+            .stale(.disksChanged),
+            .snapshotNotValid,
+            .disksMismatch(snapshot: ["guest.img"], current: ["guest.img", "docker-data.img"]),
             .noSpace(freeMB: 10, neededMB: 20),
             .saveFailed("timeout"),
             .engineRefused("QEVM"),

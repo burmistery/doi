@@ -118,14 +118,19 @@ public struct SnapshotSaveError: Error, Equatable, Sendable, CustomStringConvert
 public struct SnapshotCommitError: Error, Equatable, Sendable, CustomStringConvertible {
     /// `errno` от `rename(2)`.
     public var errorNumber: Int32
+    /// Что не сошлось, если дело не в переименовании: например, движок
+    /// «дописал» файл, который не является состоянием QEMU.
+    public var reason: String?
 
-    public init(errorNumber: Int32) {
+    public init(errorNumber: Int32, reason: String? = nil) {
         self.errorNumber = errorNumber
+        self.reason = reason
     }
 
     /// Причина в терминах сохранения: место кончилось — `no-space`, остальное
-    /// (каталога нет, права) — оборванная запись.
+    /// (каталога нет, права, файл не похож на состояние) — оборванная запись.
     public var failure: SnapshotSaveFailure {
+        guard reason == nil else { return .writeFailed }
         #if canImport(Darwin) || canImport(Glibc)
         if errorNumber == ENOSPC { return .noSpace }
         #endif
@@ -133,7 +138,8 @@ public struct SnapshotCommitError: Error, Equatable, Sendable, CustomStringConve
     }
 
     public var description: String {
-        let reason = String(cString: strerror(errorNumber))
-        return "не удалось заменить файл состояния: \(reason) (errno \(errorNumber))"
+        if let reason, !reason.isEmpty { return reason }
+        let text = String(cString: strerror(errorNumber))
+        return "не удалось заменить файл состояния: \(text) (errno \(errorNumber))"
     }
 }

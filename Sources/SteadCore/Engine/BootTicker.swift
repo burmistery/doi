@@ -18,6 +18,18 @@ public struct BootTicker: Equatable, Sendable {
         case stalled
     }
 
+    /// Откуда ждём демона. От этого зависят слова на экране: «Docker
+    /// загружается» и «восстановление из сохранённого состояния» — разные
+    /// ожидания, и второе человек должен видеть названным, а не догадываться
+    /// по секундомеру (13.12: 51 с ожидания после `snapshot.restore` выглядели
+    /// как зависание).
+    public enum Mode: Equatable, Sendable {
+        /// Обычная загрузка с нуля.
+        case loading
+        /// Гость поднят из файла состояния, ждём ответа демона.
+        case restoring
+    }
+
     /// Секундомер ожидания демона: умеет стоять на паузе, пока приложение в фоне.
     public var timer: Stopwatch
     /// Когда последний раз был признак прогресса.
@@ -26,17 +38,21 @@ public struct BootTicker: Equatable, Sendable {
     public var stallLimit: TimeInterval
     /// Номер попытки подъёма: виден в бейдже среды.
     public var attempt: Int
+    /// Загрузка с нуля или восстановление из сохранённого состояния.
+    public var mode: Mode
 
     public init(
         timer: Stopwatch,
         progressAt: Date,
         stallLimit: TimeInterval = 60,
-        attempt: Int = 1
+        attempt: Int = 1,
+        mode: Mode = .loading
     ) {
         self.timer = timer
         self.progressAt = progressAt
         self.stallLimit = stallLimit
         self.attempt = attempt
+        self.mode = mode
     }
 
     /// Сколько целых секунд ждём демона на момент `now`.
@@ -51,19 +67,35 @@ public struct BootTicker: Equatable, Sendable {
         TimeInterval(silent(at: now)) >= stallLimit ? .stalled : .loading
     }
 
-    /// Подпись баннера над списком: «среда загружается · 40 с» / «нет ответа 65 с…».
+    /// Подпись баннера над списком: «Docker загружается · 40 с» / «нет ответа 65 с…».
+    ///
+    /// Во время восстановления слова другие: человек видит, что приложение
+    /// продолжает сохранённое состояние и ждёт именно Docker, а не молчаливое
+    /// «загружается» — иначе 50 секунд ожидания демона выглядят зависанием.
     public func bannerText(at now: Date) -> String {
-        switch kind(at: now) {
-        case .loading: return "Docker загружается · \(Elapsed.text(waited(at: now)))"
-        case .stalled: return "нет ответа \(Elapsed.text(silent(at: now)))…"
+        switch (mode, kind(at: now)) {
+        case (.loading, .loading):
+            return "Docker загружается · \(Elapsed.text(waited(at: now)))"
+        case (.loading, .stalled):
+            return "нет ответа \(Elapsed.text(silent(at: now)))…"
+        case (.restoring, .loading):
+            return "восстановление из сохранённого состояния: жду Docker, прошло \(Elapsed.text(waited(at: now)))"
+        case (.restoring, .stalled):
+            return "восстановление: Docker не ответил за \(Elapsed.text(silent(at: now)))…"
         }
     }
 
     /// Подпись бейджа среды: те же секунды, другая шапка.
     public func badgeText(at now: Date) -> String {
-        switch kind(at: now) {
-        case .loading: return "загрузка · \(Elapsed.text(waited(at: now))) (попытка \(attempt))"
-        case .stalled: return "нет ответа \(Elapsed.text(silent(at: now)))…"
+        switch (mode, kind(at: now)) {
+        case (.loading, .loading):
+            return "загрузка · \(Elapsed.text(waited(at: now))) (попытка \(attempt))"
+        case (.loading, .stalled):
+            return "нет ответа \(Elapsed.text(silent(at: now)))…"
+        case (.restoring, .loading):
+            return "восстановление · \(Elapsed.text(waited(at: now)))"
+        case (.restoring, .stalled):
+            return "восстановление: нет ответа \(Elapsed.text(silent(at: now)))…"
         }
     }
 
