@@ -61,6 +61,12 @@ install -m 0755 "$ROOT/guest/init/stead-data" "$ROOTFS/etc/init.d/stead-data"
 install -m 0755 "$ROOT/guest/init/stead-lockdown" "$ROOTFS/etc/init.d/stead-lockdown"
 install -m 0755 "$ROOT/guest/init/stead-docker" "$ROOTFS/etc/init.d/stead-docker"
 install -m 0755 "$ROOT/guest/init/stead-status" "$ROOTFS/etc/init.d/stead-status"
+# Штатные скрипты openrc 0.64 `hwdrivers` и `machine-id` объявляют `need dev`,
+# а `dev` в этом образе никто не предоставляет: `devfs` даёт только
+# `dev-mount`. Без службы `dev` openrc на каждом старте пишет
+# «Service 'hwdrivers' needs non existent service 'dev'». Служба в runlevel не
+# входит, поэтому порядок и время загрузки не меняются.
+install -m 0755 "$ROOT/guest/init/dev" "$ROOTFS/etc/init.d/dev"
 mkdir -p "$ROOTFS/etc/runlevels/default"
 ln -sfn /etc/init.d/stead-data "$ROOTFS/etc/runlevels/default/stead-data"
 ln -sfn /etc/init.d/stead-lockdown "$ROOTFS/etc/runlevels/default/stead-lockdown"
