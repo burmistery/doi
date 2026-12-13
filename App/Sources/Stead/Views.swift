@@ -27,6 +27,9 @@ struct ContainersView: View {
     /// Сервис, открытый во встроенном браузере: среда при этом не теряет
     /// страницу и продолжает работать.
     @State private var browsing: BrowserTarget?
+    /// Карточка, для которой открыли «Открыть на другом устройстве»: адрес и
+    /// QR-код нужны и работающему сервису с опубликованным портом.
+    @State private var elsewhere: AppModel.ServiceCard?
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
     @State private var pendingBatchDelete: [AppModel.ServiceCard] = []
@@ -180,6 +183,7 @@ struct ContainersView: View {
             onOpenBrowser: {
                 if let live = liveCard(cardID) { browsing = model.browserTarget(for: live) }
             },
+            onOpenElsewhere: { elsewhere = liveCard(cardID) ?? card },
             onEdit: {
                 if let service = liveCard(cardID)?.service { editing = service }
             },
@@ -374,6 +378,13 @@ struct ContainersView: View {
         }
         .sheet(item: $opened) { card in
             ContainerDetailView(card: card)
+        }
+        .sheet(item: $elsewhere) { card in
+            OpenElsewhereView(
+                title: card.name,
+                port: card.hostPort ?? 0,
+                deviceName: model.deviceDisplayName
+            )
         }
         .fullScreenCover(item: $browsing) { target in
             BrowserView(target: target)
@@ -792,6 +803,8 @@ struct ServiceCardView: View {
     /// Открыть сервис во встроенном браузере: приложение остаётся на переднем
     /// плане, поэтому среда продолжает работать.
     let onOpenBrowser: () -> Void
+    /// «Открыть на другом устройстве»: адрес, QR-код и имя сервиса в сети.
+    let onOpenElsewhere: () -> Void
     let onEdit: () -> Void
     /// Переименовать: меняется только имя на экране, docker-имя не трогаем —
     /// поэтому пункт доступен и у запущенного контейнера.
@@ -964,6 +977,15 @@ struct ServiceCardView: View {
                 // и порт опубликован. Раньше она появлялась у работающего
                 // контейнера без порта — нажатие не делало ничего.
                 if card.canOpenBrowser {
+                    // Открыть на другом устройстве: QR-код и адрес для ноутбука.
+                    Button {
+                        onOpenElsewhere()
+                    } label: {
+                        Image(systemName: "qrcode")
+                            .font(.footnote)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Открыть на другом устройстве")
                     Button {
                         onOpenBrowser()
                     } label: {
@@ -1036,6 +1058,11 @@ struct ServiceCardView: View {
                     }
                     ShareLink(item: url) {
                         Label("Поделиться", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        onOpenElsewhere()
+                    } label: {
+                        Label("Открыть на другом устройстве", systemImage: "qrcode")
                     }
                 }
             }
@@ -2289,7 +2316,7 @@ struct VolumesView: View {
 /// Настройки приложения: среда, логи, диагностика, очистка — по разделам.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var address = LocalNetwork.address()
+    @State private var presence = LocalNetwork.presence()
 
     var body: some View {
         // `@Bindable` — чтобы переключатель писал прямо в модель: только так
@@ -2298,18 +2325,41 @@ struct SettingsView: View {
         @Bindable var model = model
         List {
             Section("Адрес телефона") {
-                if let address {
-                    LabeledContent("IP") {
-                        Text(address)
+                if let wifi = presence.wifiAddress {
+                    LabeledContent("Wi-Fi") {
+                        Text(wifi)
                             .font(.body.monospaced())
                             .textSelection(.enabled)
                     }
-                } else {
+                }
+                if let cellular = presence.cellularAddress {
+                    LabeledContent("Мобильная сеть") {
+                        Text(cellular)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                if presence.routes.isEmpty {
                     Text("нет сети")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Button("Обновить") { address = LocalNetwork.address() }
+                if presence.cellularAddress != nil, !presence.canBeReached {
+                    // Честно: адрес оператора другому устройству не виден.
+                    Text("С других устройств телефон по этому адресу не открыть — нужна одна Wi-Fi-сеть.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Обновить") { presence = LocalNetwork.presence() }
+                if let port = model.servicePorts.values.sorted().first {
+                    NavigationLink("Как открыть с ноутбука") {
+                        OpenFromLaptopView(
+                            port: port,
+                            deviceName: model.deviceDisplayName,
+                            presence: presence
+                        )
+                    }
+                }
             }
 
             Section("Docker") {

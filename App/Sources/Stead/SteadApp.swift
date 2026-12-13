@@ -67,10 +67,18 @@ struct RootView: View {
             await Task.detached(priority: .utility) {
                 LoggingDockerTransport.scrubAccumulated()
             }.value
+            // Сервис в сети публикуем сразу: имя телефона видно ещё до того,
+            // как поднялась среда, — порты доезжают в TXT позже.
+            model.refreshBonjour()
             // Диагностика при старте: цифры попадают в syslog, поэтому
             // проблему видно, даже если до экрана не дошли.
             await model.runDiagnostics()
             await model.startIfNeeded()
+            model.refreshBonjour()
+        }
+        .onChange(of: model.servicePorts) { _, _ in
+            // Порт опубликовали или сняли — состав сервиса в сети изменился.
+            model.refreshBonjour()
         }
         .overlay(alignment: .bottom) {
             // Итог действия, который не ошибка: «Запуск отменён». Тихо, внизу,

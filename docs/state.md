@@ -70,6 +70,24 @@ Docker, вывод контейнера) и терминалом для инте
 на локальную сеть. Адрес с IP телефона нужен только для «Поделиться» и
 «Открыть в Safari».
 
+## Имя в локальной сети и QR-код
+
+Приложение публикует Bonjour-сервис `_stead._tcp` (`App/Sources/Stead/BonjourPublisher.swift`,
+запись собирает `SteadCore/Discovery/BonjourRecord.swift`): имя экземпляра —
+`Stead — <имя телефона>`, TXT-записи `version` и `ports=memos:1024,code-server:1025`.
+Ничего настраивать в сети не нужно: любой Bonjour-браузер видит сервис
+(`avahi-browse -rt _stead._tcp`). Для этого в Info.plist есть
+`NSBonjourServices` и `NSLocalNetworkUsageDescription` (`App/Support/Info.plist`).
+
+Кнопка карточки «Открыть на другом устройстве» (`App/Sources/Stead/OpenElsewhereView.swift`)
+показывает адрес `http://<ip>:<порт>` с копированием, QR-код (генерируется на
+телефоне системным CoreImage) и подсказку про имя в сети. Модель экрана —
+`SteadCore/Discovery/OpenElsewhere.swift`: адрес берётся только из Wi-Fi;
+в мобильной сети экран честно пишет, что с других устройств доступа нет.
+`<имя>.local` показывается, только если имя действительно резолвится
+(`LocalHostResolver`), иначе остаётся IP. Там же — короткий экран «Как открыть
+с ноутбука» из трёх шагов.
+
 ## Встроенный браузер
 
 Сервис открывается в окне просмотра внутри приложения (`App/Sources/Stead/BrowserView.swift`),

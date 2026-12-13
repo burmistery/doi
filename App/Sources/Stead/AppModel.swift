@@ -3274,11 +3274,52 @@ final class AppModel {
 
     private func browserTarget(id: String, title: String, port: Int) -> BrowserTarget? {
         guard let loopback = URL(string: ServiceAddress.loopback(port: port)) else { return nil }
-        let host = LocalNetwork.address()
+        // Другому устройству нужен Wi-Fi: адрес мобильной сети снаружи не
+        // открывается, и «Поделиться» не должно обещать обратное.
+        let host = LocalNetwork.shareableAddress()
         let external = ServiceAddress.hasExternalHost(host)
             ? URL(string: ServiceAddress.external(port: port, host: host))
             : nil
         return BrowserTarget(id: id, title: title, url: loopback, externalURL: external)
+    }
+
+    // MARK: - Имя в локальной сети
+
+    /// Имя телефона, которое публикуется в сети: «iPhone vburmistrov».
+    let deviceDisplayName = DeviceName.displayName()
+
+    /// Сервис `_stead._tcp` в сети: виден любому Bonjour-браузеру без
+    /// настройки сервера.
+    let bonjour = BonjourPublisher()
+
+    /// Что приложение говорит о себе сети: имя, версия и порты.
+    var bonjourRecord: BonjourRecord {
+        BonjourRecord(
+            deviceName: deviceDisplayName,
+            version: appVersion,
+            ports: bonjourPorts
+        )
+    }
+
+    /// Опубликованные порты — по имени сервиса, как их читает человек в
+    /// `avahi-browse`: `ports=memos:1024,code-server:1025`.
+    private var bonjourPorts: [BonjourRecord.PublishedPort] {
+        allServices.compactMap { service in
+            guard let port = servicePorts[service.id] else { return nil }
+            return BonjourRecord.PublishedPort(name: service.id, port: port)
+        }
+    }
+
+    /// Версия приложения для TXT-записи.
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    /// Опубликовать сервис в сети. Повторный вызов с тем же составом портов
+    /// ничего не делает (``BonjourPublisher``), поэтому зовём смело после
+    /// каждого изменения списка портов.
+    func refreshBonjour() {
+        bonjour.publish(bonjourRecord)
     }
 
     /// Уведомления о приостановке: по умолчанию выключены — молчание лучше
