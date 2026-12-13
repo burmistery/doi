@@ -5,11 +5,13 @@
 Владелец: «Пока движок не запущен, не удаётся скачать docker-образы… Я же просил
 вынести данные о контейнерах и образах из виртуалки. Это сделано?» — и это
 проверено как факт: скачивание идёт через `dockerd`
-(`AppModel.downloadImage` → `host.pullImage` → `POST /images/create`,
-`QEMUEngineHost.swift:423`, `Client.swift:175`), список образов — это кэш
-последнего ответа демона (`images.cache.json`), а сами слои лежат внутри
+(`AppModel.downloadImage`, `App/Sources/Stead/AppModel.swift:2293` →
+`host.pullImage`, `App/Sources/Stead/QEMUEngineHost.swift:442` →
+`POST /images/create`, `Sources/SteadCore/Docker/Client.swift:178`), список образов —
+снимок последнего ответа демона (`images.cache.json`, `AppModel.swift:1070-1088`),
+а сами слои лежат внутри
 `docker-data.img`, который читает только Linux-гость. Кнопка «Скачать» при этом не
-заблокирована при остановленном движке (`Views.swift:1552` проверяет только
+заблокирована при остановленном движке (`Views.swift:1557-1565` проверяет только
 непустое имя), поэтому человек вводит имя, ждёт и получает отказ.
 
 Разбор и решение — `docs/iphone-side-data.md` (этап 1) и
@@ -39,14 +41,24 @@
 
 ### Modified Capabilities
 
-- `data-storage`: добавлены требования «Скачивание образа не требует движка»,
-  «Слои хранятся один раз — OCI image layout», «Прогресс и отмена скачивания»,
-  «Ошибки реестра объясняются действием».
+- `images-and-volumes`: «Скачивание образа отдельным действием» и «Прогресс
+  скачивания» перестают требовать движка — образ тянется по OCI Distribution API,
+  с прогрессом по слоям, отменой и докачкой; туда же добавлено требование про
+  тексты ошибок реестра (`404`, `429`, тишина).
+- `container-engine`: «Образы загружаются из OCI-реестра» — выбор `linux/arm64`
+  по манифесту при скачивании, без `GET /distribution/{name}/json`, и без
+  запущенного движка.
+- `data-storage`: добавлено требование «Слои хранятся один раз — OCI image
+  layout» — где лежат слои и что из них читается без движка.
 
 ## Impact
 
-- Код: `Sources/SteadCore/Docker/` (новый клиент реестра), `App/Sources/Stead/`
-  (список образов, прогресс, отмена), `AppModel.downloadImage`.
+- Код: `Sources/SteadCore/OCI/` (транспорт-протокол, клиент реестра, манифест,
+  загрузчик блобов, layout, каталог образов), `App/Sources/Stead/`
+  (`URLSessionRegistryTransport`, `ImageStore`, `AppModel.downloadImage`, экраны),
+  ядро и приложение разделены протоколом — `SteadCore` без `URLSession`.
+- Документ: `docs/architecture.md` — слой `Store` в схеме и в таблице «Где что
+  лежит» (`docs/iphone-side-data.md` §5:250, §7), в этом же PR.
 - Данные: новый каталог `Store/`, `docker-data.img` остаётся для служебного
   состояния docker.
 - Карточки: `t_9b84ad86` (этап 1), связанные — `t_27ec35be`, `t_a66eb6c3`,
