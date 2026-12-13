@@ -97,6 +97,8 @@ public enum SnapshotBlocker: Equatable, Sendable {
     /// Файл состояния есть, но это не состояние QEMU: нет магии `QEVM`.
     /// `-incoming` с таким файлом не отвечает ошибкой, а зовёт `exit()`.
     case corruptState(bytes: Int64)
+    /// Размер файла не тот, что записан при снятии: файл обрезан или подменён.
+    case sizeMismatch(expected: Int64, actual: Int64)
     /// Файл состояния есть, а отпечатка сборки к нему нет.
     case stateWithoutManifest
     /// Отпечаток не читается.
@@ -142,6 +144,8 @@ public enum SnapshotBlocker: Equatable, Sendable {
             return "файл состояния пуст (\(bytes) байт)"
         case .corruptState(let bytes):
             return "файл состояния повреждён (\(bytes) байт, магии QEVM нет)"
+        case .sizeMismatch(let expected, let actual):
+            return "размер файла состояния не тот, что при снятии: было \(expected) байт, сейчас \(actual)"
         case .stateWithoutManifest:
             return "файл состояния есть, а отпечатка vmstate.json нет"
         case .unreadableManifest(let reason):
@@ -176,6 +180,7 @@ public enum SnapshotBlocker: Equatable, Sendable {
         case .partialStateOnly: return "interrupted"
         case .emptyStateFile: return "empty-state"
         case .corruptState: return "corrupt-state"
+        case .sizeMismatch: return "size-mismatch"
         case .stateWithoutManifest: return "no-manifest"
         case .unreadableManifest: return "manifest-unreadable"
         case .stale: return "stale"
@@ -199,7 +204,7 @@ public enum SnapshotBlocker: Equatable, Sendable {
     /// причина — про эту попытку, а не про файл.
     public var warrantsDiscard: Bool {
         switch self {
-        case .partialStateOnly, .emptyStateFile, .corruptState,
+        case .partialStateOnly, .emptyStateFile, .corruptState, .sizeMismatch,
              .stateWithoutManifest, .unreadableManifest, .stale,
              .snapshotNotValid, .disksMismatch:
             return true
@@ -228,6 +233,8 @@ public enum SnapshotBlocker: Equatable, Sendable {
             return "сохранённое состояние пустое"
         case .corruptState:
             return "сохранённое состояние испорчено"
+        case .sizeMismatch:
+            return "сохранённое состояние неполное"
         case .stateWithoutManifest:
             return "сохранённое состояние неполное"
         case .unreadableManifest:
@@ -339,6 +346,10 @@ public enum SnapshotGate {
                 restore.append(.emptyStateFile(bytes: bytes))
             } else if !stateLooksValid {
                 restore.append(.corruptState(bytes: bytes))
+            } else if let expected = manifest?.stateBytes, expected != bytes {
+                // Размер записан при снятии: другой означает обрезанный или
+                // подменённый файл, и `-incoming` с ним не спорит — выходит.
+                restore.append(.sizeMismatch(expected: expected, actual: bytes))
             } else if let manifestError, !manifestError.isEmpty {
                 restore.append(.unreadableManifest(manifestError))
             } else if manifest == nil {

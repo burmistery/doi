@@ -42,6 +42,11 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
     /// важны: снимок QEMU поднимается только на том же наборе `-drive`).
     /// Пустой список — набор неизвестен, и такой снимок не подходит.
     public var disks: [SnapshotDisk]
+    /// Сколько байт было в файле состояния на момент снятия. Сверяется перед
+    /// восстановлением: другой размер — файл обрезан или подменён, и
+    /// `-incoming` с ним не отвечает ошибкой, а уносит приложение.
+    /// `nil` — размер не записан (отпечаток прежней сборки).
+    public var stateBytes: Int64?
 
     public init(
         fingerprint: RuntimeFingerprint,
@@ -50,7 +55,8 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
         diskSizeGB: Int,
         createdAt: Date = Date(),
         valid: Bool = true,
-        disks: [SnapshotDisk] = []
+        disks: [SnapshotDisk] = [],
+        stateBytes: Int64? = nil
     ) {
         self.fingerprint = fingerprint
         self.memoryMB = memoryMB
@@ -59,10 +65,11 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
         self.createdAt = createdAt
         self.valid = valid
         self.disks = disks
+        self.stateBytes = stateBytes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case fingerprint, memoryMB, cpuCount, diskSizeGB, createdAt, valid, disks
+        case fingerprint, memoryMB, cpuCount, diskSizeGB, createdAt, valid, disks, stateBytes
     }
 
     /// Отпечаток прежних сборок не содержал `valid` и набора дисков. Такой
@@ -78,6 +85,7 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         valid = try container.decodeIfPresent(Bool.self, forKey: .valid) ?? false
         disks = try container.decodeIfPresent([SnapshotDisk].self, forKey: .disks) ?? []
+        stateBytes = try container.decodeIfPresent(Int64.self, forKey: .stateBytes)
     }
 }
 

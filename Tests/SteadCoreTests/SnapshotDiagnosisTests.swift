@@ -19,7 +19,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
         cpus: Int = 2,
         diskGB: Int = 64,
         valid: Bool = true,
-        disks: [SnapshotDisk]? = nil
+        disks: [SnapshotDisk]? = nil,
+        stateBytes: Int64? = nil
     ) -> SnapshotManifest {
         SnapshotManifest(
             fingerprint: fingerprint ?? self.fingerprint,
@@ -31,7 +32,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
             disks: disks ?? [
                 SnapshotDisk(fileName: "guest.img", format: "raw"),
                 SnapshotDisk(fileName: "docker-data.img", format: "raw"),
-            ]
+            ],
+            stateBytes: stateBytes
         )
     }
 
@@ -258,6 +260,18 @@ final class SnapshotDiagnosisTests: XCTestCase {
         XCTAssertEqual(diagnosis.notice, "Восстановление недоступно: сохранённое состояние испорчено")
     }
 
+    /// Обрезанный или подменённый файл: размер не тот, что записан при снятии.
+    func testStateSizeMismatchIsRefused() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: 4096,
+            manifest: manifest(stateBytes: 350_000_000)
+        )
+        XCTAssertEqual(diagnosis.primary, .sizeMismatch(expected: 350_000_000, actual: 4096))
+        XCTAssertEqual(diagnosis.primary?.code, "size-mismatch")
+        XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true)
+    }
+
     func testEngineWithoutRestorePathSaysSo() {
         let noRestore = SnapshotCapability(
             disks: [SnapshotDisk(fileName: "guest.img", format: "raw")],
@@ -297,6 +311,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             .partialStateOnly(bytes: 123, lastSaveFailure: "код=write-failed; запись оборвалась"),
             .emptyStateFile(bytes: 0),
             .corruptState(bytes: 4096),
+            .sizeMismatch(expected: 350_000_000, actual: 4096),
             .stateWithoutManifest,
             .unreadableManifest("bad json"),
             .stale(.noSnapshot),
