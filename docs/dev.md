@@ -110,7 +110,7 @@ STEAD_DEVICE_OK=1 ./scripts/devcheck.py shot
 ## Проверка
 
 ```bash
-./scripts/test-device-mode.sh      # 48 проверок без телефона: отказы, журнал, allow, auto, обёртка, сборка
+./scripts/test-device-mode.sh      # 51 проверка без телефона: отказы, журнал, allow, auto, обёртка, сборка
 ./scripts/test.sh                  # то же плюс тесты Swift
 ```
 
