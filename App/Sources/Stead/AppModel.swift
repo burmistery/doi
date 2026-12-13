@@ -208,6 +208,16 @@ final class AppModel {
         do {
             try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
+            // Снимок одноразовый: как только гость продолжил работу, память в
+            // файле перестала соответствовать дискам. Убираем его сразу после
+            // загрузки состояния, а не после готовности демона (она приходит
+            // через десятки секунд): иначе убийство посреди подъёма оставляло
+            // бы «старый» снимок, и следующий запуск поднимал бы из него
+            // память, которой на дисках уже нет.
+            if stateURL != nil, let store = snapshotStore {
+                store.discard()
+                note("snapshot.restore: файл состояния израсходован и удалён — новый снимок снимается после готовности")
+            }
             // Пока среда распаковывалась, приложение могли свернуть. Тогда
             // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
             if isSuspended {
@@ -539,7 +549,10 @@ final class AppModel {
     /// оставляли владельца с холодным стартом без причины.
     private func captureSnapshotForRestore(
         origin: SnapshotOrigin,
-        backgroundTimeGranted: Bool
+        backgroundTimeGranted: Bool,
+        /// Известное заранее состояние движка: базовая точка снимается до
+        /// объявления готовности, когда `engineState` ещё «загружается».
+        phase known: SnapshotCaptureGate.Phase? = nil
     ) async {
         guard let store = snapshotStore else {
             note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
@@ -562,7 +575,12 @@ final class AppModel {
         // загрузки, и тогда «снимок» уносил недогруженный Docker: следующий
         // запуск восстанавливал его и висел в ожидании демона (запуск #100,
         // 13.12: снимок в 22:53:57, ответ демона в 22:54:01).
-        let phase = await capturePhase()
+        let phase: SnapshotCaptureGate.Phase
+        if let known {
+            phase = known
+        } else {
+            phase = await capturePhase()
+        }
         if let refusal = SnapshotCaptureGate.refusal(for: phase) {
             note(SnapshotJournal.saveSkipped(refusal.reason, code: refusal.code))
             store.writeAttempt(
@@ -1054,15 +1072,8 @@ final class AppModel {
             }
 
             if let version = await probeDocker() {
-                bootTicker = nil
-                engineRestartNote = nil
-                bootFailure = nil
-                dockerVersion = version
-                dockerLastOKAt = now
-                engineState = .ready
                 // Восстановление закончилось готовностью демона: это и есть
-                // замер «перезаход до ready», и здесь же останавливаются
-                // контейнеры — контракт владельца после восстановления.
+                // замер «перезаход до ready».
                 let cameFromRestore = restoreStartedAt != nil
                 if let started = restoreStartedAt {
                     restoreStartedAt = nil
@@ -1074,23 +1085,27 @@ final class AppModel {
                     let record = RunRecord.restore(seconds: seconds)
                     note(record.line)
                     note(record.detailsLine)
-                    // Снимок одноразовый. Гость продолжил работу и пишет в
-                    // диски, поэтому память в файле перестала им
-                    // соответствовать: второе восстановление из него подняло
-                    // бы состояние, которого на дисках уже нет. Новую точку
-                    // отката снимаем сразу ниже.
-                    if let store = snapshotStore {
-                        store.discard()
-                        note("snapshot.restore: файл состояния израсходован и удалён — снимаю новую точку отката")
-                    }
                 }
-                // Базовая точка снимается здесь, а не только при уходе в фон.
-                // Между «Docker ответил» и «приложение ушло в фон» проходит
-                // время, и убийство в этом окне оставляло холодную загрузку без
-                // снимка (запуск #102, 13.12: пауза 23:24:40, дальше ни строки).
-                // Строка `docker: <версия>` печатается после съёмки: увидел
-                // готовность — значит точка отката уже на диске.
-                await captureSnapshotForRestore(origin: .basePoint, backgroundTimeGranted: true)
+                // Базовая точка — до объявления готовности. Съёмка 350 МБ
+                // мигрирует память и держит VCPU остановленными 4–5 с, поэтому
+                // «готово» раньше неё было бы неправдой: экран ещё показывает
+                // загрузку. Зато `docker: <версия>` печатается уже после
+                // съёмки — увидел готовность, значит точка отката на диске.
+                // Без неё убийство в первые секунды после готовности оставляло
+                // холодную загрузку без снимка (запуск #102, 13.12: пауза
+                // 23:24:40, дальше ни строки).
+                let containersReadable = (try? await host.containers()) != nil
+                await captureSnapshotForRestore(
+                    origin: .basePoint,
+                    backgroundTimeGranted: true,
+                    phase: .ready(dockerAnswers: true, containersReadable: containersReadable)
+                )
+                bootTicker = nil
+                engineRestartNote = nil
+                bootFailure = nil
+                dockerVersion = version
+                dockerLastOKAt = now
+                engineState = .ready
                 note("docker: \(version)")
                 if cameFromRestore {
                     Task { await stopContainersAfterRestore() }
