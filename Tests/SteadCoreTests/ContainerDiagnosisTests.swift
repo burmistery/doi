@@ -116,11 +116,25 @@ final class ContainerDiagnosisTests: XCTestCase {
     }
 }
 
+/// Ответ демона, когда arm64-варианта нет, — тоже отказ по архитектуре.
+final class MissingARM64Tests: XCTestCase {
+    func testDockerNoMatchingManifestIsRecognised() {
+        // Текст Docker при `platform=linux/arm64` и отсутствии arm64 в
+        // манифест-списке. Без распознавания человек увидел бы его сырым.
+        XCTAssertTrue(
+            ImagePlatformInfo.isMissingARM64(
+                "no matching manifest for linux/arm64/v8 in the manifest list entries"
+            )
+        )
+        XCTAssertTrue(ImagePlatformInfo.isMissingARM64("no matching manifest for linux/arm64"))
+        // Отказ по другому поводу — не архитектура.
+        XCTAssertFalse(ImagePlatformInfo.isMissingARM64("pull access denied for private/app"))
+    }
+}
+
 /// Следящий за логом контейнера: новые строки появляются быстрее секунды.
 final class LogFollowerTests: XCTestCase {
     func testPollingIsFasterThanOneSecond() {
-        // Требование карточки: строка видна не позже чем через секунду после
-        // появления в контейнере. Опрос реже секунды его не выполняет.
         XCTAssertLessThanOrEqual(LogFollower.intervalSeconds, 1)
         XCTAssertGreaterThan(LogFollower.intervalSeconds, 0)
     }

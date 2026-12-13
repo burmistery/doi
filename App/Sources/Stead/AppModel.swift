@@ -2383,7 +2383,15 @@ final class AppModel {
     /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
     private static func downloadFailure(reference: String, error: Error) -> String {
         if let draft = error as? ServiceDraftError { return draft.description }
-        return "Не удалось скачать \(reference): \(Self.reason(for: error))"
+        let reason = Self.reason(for: error)
+        // `/distribution` молчал (закрытый реестр, старый API), а демон при
+        // `platform=linux/arm64` не нашёл варианта: это тот же отказ по
+        // архитектуре, и текст должен быть человеческим.
+        if ImagePlatformInfo.isMissingARM64(reason) {
+            return "образ «\(reference)» не запустится на iPhone: в реестре нет варианта arm64. "
+                + "Возьми образ с arm64-сборкой — эмуляцию мы ещё не добавили"
+        }
+        return "Не удалось скачать \(reference): \(reason)"
     }
 
     /// Выполняет команду в контейнере: `/bin/sh -c <команда>`.
