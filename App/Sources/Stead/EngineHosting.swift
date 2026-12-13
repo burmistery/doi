@@ -18,6 +18,13 @@ protocol EngineHosting: Sendable {
     /// Восстановление и загрузка — разные пути, и вызывающий обязан сказать,
     /// какой из них нужен: решает это `SnapshotPolicy`, а не движок.
     func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws
+    /// Снимает паузу, в которой гость приходит из снимка, и подтверждает, что он
+    /// идёт (`query-status` → `running`).
+    ///
+    /// Обязателен сразу после `start(restoreFrom:)`: `-incoming` поднимает
+    /// машину в том состоянии, в каком её сняли, а снимок снимается с паузы —
+    /// без явного `cont` гость стоит, и `dockerd` не ответит никогда.
+    func resumeAfterRestore() async throws -> RestoreResumeReport
     /// Снимает состояние машины в файл. Следующий запуск приложения продолжит
     /// с этого места: контейнеры и списки на месте, загрузки с нуля нет.
     func saveState(to url: URL) async throws
@@ -114,6 +121,11 @@ struct EngineLiveness: Equatable, Sendable {
 /// Pretends to boot. Used by previews and by the Linux test suite.
 struct StubEngineHost: EngineHosting {
     func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {}
+    /// Восстанавливаться заглушке не из чего: честный ответ — «гость уже шёл»,
+    /// ведь снимать с паузы нечего.
+    func resumeAfterRestore() async throws -> RestoreResumeReport {
+        RestoreResumeReport(way: .running)
+    }
     func saveState(to url: URL) async throws {}
     /// Заглушка ничего не сохраняет и не восстанавливает: так же, как сборка
     /// без движка, она не имеет права обещать восстановление.

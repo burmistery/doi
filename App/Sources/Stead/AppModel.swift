@@ -208,6 +208,18 @@ final class AppModel {
         do {
             try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
+            // Восстановленный гость приходит в том состоянии, в каком его сняли,
+            // а снимок снимается с поставленной на паузу машины (иначе память
+            // меняется, пока её пишут в файл). После `-incoming` это значит
+            // «стоит»: VCPU не запускались, и `dockerd` не ответит ни через 90,
+            // ни через 135 секунд — запуск #104, 13.12: «состояние поднято» в
+            // 23:30:24 и дальше сплошное «нет ответа». Поэтому паузу снимаем
+            // сразу и подтверждаем её снятие по `query-status`, и только потом
+            // ждём демона.
+            if stateURL != nil {
+                let report = try await host.resumeAfterRestore()
+                note(SnapshotJournal.restoreOK(report))
+            }
             // Снимок одноразовый: как только гость продолжил работу, память в
             // файле перестала соответствовать дискам. Убираем его сразу после
             // загрузки состояния, а не после готовности демона (она приходит
@@ -247,9 +259,18 @@ final class AppModel {
                     restoreBlockers: [.engineRefused(reason)],
                     saveBlockers: snapshotDiagnosis?.saveBlockers ?? []
                 )
-                note(SnapshotJournal.restoreRefused(.engineRefused(reason)))
+                if let stall = error as? RestoreStall {
+                    // Гость поднялся, но не пошёл: причина с кодом и уликой из
+                    // QMP — по ней видно, стоял ли он в паузе (`paused`).
+                    note(SnapshotJournal.restoreStalled(stall))
+                } else {
+                    note(SnapshotJournal.restoreRefused(.engineRefused(reason)))
+                }
             }
-            bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
+            let kind: BootFailure.Kind = (error as? RestoreStall) != nil
+                ? .acceleratorUnavailable("\(error)")
+                : .engineExited(code: nil, signal: nil)
+            bootFailed(BootFailure(kind: kind, detail: "\(error)"))
         }
     }
 

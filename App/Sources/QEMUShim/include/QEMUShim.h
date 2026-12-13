@@ -90,6 +90,13 @@ int stead_qemu_pause(stead_qemu *instance);
 /// Снимает паузу, поставленную `stead_qemu_pause`.
 int stead_qemu_resume(stead_qemu *instance);
 
+/// Состояние гостя по QMP (`query-status`): `running`, `paused`, `inmigrate`…
+///
+/// Нужен после восстановления: `-incoming` поднимает машину в том состоянии,
+/// в каком её сняли, а снимок снимается с поставленной на паузу машины.
+/// Возвращает 0 и слово состояния в `out`, -1 — если монитор не ответил.
+int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size);
+
 /// Stops the guest and releases resources.
 ///
 /// The engine thread is waited for at most `STEAD_STOP_TIMEOUT_MS` (5 s): a

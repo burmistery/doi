@@ -796,6 +796,43 @@ static int migration_status(int monitor_port)
     return 0;
 }
 
+/// Слово состояния гостя из ответа `query-status`: `running`, `paused`,
+/// `inmigrate`… Возвращает 1, если слово найдено.
+///
+/// Разбор один на все вопросы о состоянии: `machine_running` решает по нему
+/// «работала ли машина», а снятие паузы после восстановления — «пора ли
+/// посылать `cont`». Два разбора одного ответа разошлись бы формулировками.
+static int guest_status_word(const char *response, char *out, size_t out_size)
+{
+    const char *key = strstr(response, "\"status\"");
+    if (key == NULL) {
+        return 0;
+    }
+    const char *colon = strchr(key, ':');
+    if (colon == NULL) {
+        return 0;
+    }
+    colon++;
+    while (*colon == ' ') {
+        colon++;
+    }
+    if (*colon != '"') {
+        return 0;
+    }
+    colon++;
+    const char *end = strchr(colon, '"');
+    if (end == NULL) {
+        return 0;
+    }
+    size_t length = (size_t)(end - colon);
+    if (length + 1 > out_size) {
+        length = out_size - 1;
+    }
+    memcpy(out, colon, length);
+    out[length] = '\0';
+    return 1;
+}
+
 /// Работала ли машина до съёмки.
 ///
 /// `stop` перед миграцией останавливает VCPU, но вернуть `cont` нужно только
@@ -811,29 +848,19 @@ static int machine_running(int monitor_port)
                      response, sizeof(response)) != 0) {
         return -1;
     }
-    const char *key = strstr(response, "\"status\"");
-    if (key == NULL) {
+    char word[32];
+    if (!guest_status_word(response, word, sizeof(word))) {
         return -1;
     }
-    const char *colon = strchr(key, ':');
-    if (colon == NULL) {
-        return -1;
-    }
-    colon++;
-    while (*colon == ' ') {
-        colon++;
-    }
-    // Значение статуса сравниваем по началу: `"running": false` в том же
-    // ответе — другое поле и совпадением не считается.
-    if (strncmp(colon, "\"running\"", strlen("\"running\"")) == 0) {
+    if (strcmp(word, "running") == 0) {
         return 1;
     }
     static const char *stopped[] = {
-        "\"paused\"", "\"inmigrate\"", "\"prelaunch\"",
-        "\"postmigrate\"", "\"finish-migrate\"", "\"save-vm\"",
+        "paused", "inmigrate", "prelaunch",
+        "postmigrate", "finish-migrate", "save-vm",
     };
     for (size_t index = 0; index < sizeof(stopped) / sizeof(stopped[0]); index++) {
-        if (strncmp(colon, stopped[index], strlen(stopped[index])) == 0) {
+        if (strcmp(word, stopped[index]) == 0) {
             return 0;
         }
     }
@@ -1042,6 +1069,35 @@ int stead_qemu_resume(stead_qemu *instance)
         return -1;
     }
     return qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+}
+
+/// Состояние гостя по QMP: `running`, `paused`, `inmigrate`…
+///
+/// Сама команда не решает, что делать, — она только отвечает, что видит.
+/// Решение «пора ли посылать `cont`» принимает правило `RestoreResume` в ядре:
+/// там его видно в тестах, здесь — только монитор.
+///
+/// Возвращает 0 и слово состояния, -1 — если монитор не ответил.
+int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size)
+{
+    if (instance == NULL) {
+        set_error("Docker не запущен");
+        return -1;
+    }
+    if (out == NULL || out_size == 0) {
+        set_error("некуда положить состояние гостя");
+        return -1;
+    }
+    char response[4096];
+    if (qmp_exchange(instance->monitor_port, "{\"execute\":\"query-status\"}\n",
+                     response, sizeof(response)) != 0) {
+        return -1;
+    }
+    if (!guest_status_word(response, out, out_size)) {
+        set_error("QMP не назвал состояние гостя");
+        return -1;
+    }
+    return 0;
 }
 
 int stead_qemu_stop(stead_qemu *instance)

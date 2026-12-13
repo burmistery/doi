@@ -505,6 +505,58 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
     }
 
+    /// Снимает паузу, в которой гость приходит из снимка, и подтверждает, что идёт.
+    ///
+    /// `-incoming` восстанавливает машину вместе с её состоянием, а снимок
+    /// снимается с поставленной на паузу машины: `stead_qemu_save_state`
+    /// останавливает VCPU, чтобы память не менялась, пока её пишут в файл.
+    /// Значит после `loadvm` гость **стоит**: VCPU не запускались, и `dockerd`
+    /// не ответит ни через 90, ни через 135 секунд — так и вышло в запуске #104
+    /// (13.12: «состояние поднято» в 23:30:24, дальше сплошное «нет ответа»).
+    ///
+    /// Поэтому здесь цикл «спросить `query-status` → при `paused` послать
+    /// `cont` → дождаться `running`». Что делать на каждом ответе, решает
+    /// `RestoreResume` в ядре: его поведение проверяется тестами без QEMU и без
+    /// телефона, а шов отвечает только за монитор.
+    ///
+    /// Возвращает, чем кончилось (`running` или `paused→cont`) — это строка
+    /// журнала. Не вышел из паузы — бросает с причиной из `RestoreStall`.
+    func resumeAfterRestore() async throws -> RestoreResumeReport {
+        try await runBlockingResult { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { throw HostError.engineMissing }
+            var resume = RestoreResume()
+            while true {
+                let verdict = resume.observe(status: guestStatusNow(instance), at: Date())
+                switch verdict {
+                case .waiting:
+                    Thread.sleep(forTimeInterval: resume.limits.pollInterval)
+                case .resume:
+                    // Отказ команды не решает сам по себе: следующий опрос
+                    // покажет, стоит гость по-прежнему или уже пошёл.
+                    _ = stead_qemu_resume(instance)
+                case .arrived(let report):
+                    return report
+                case .gaveUp(let stall):
+                    throw stall
+                }
+            }
+        }
+    }
+
+    /// `query-status` без перехода в очередь: вызывается уже на ней.
+    private func guestStatusNow(_ instance: OpaquePointer) -> String? {
+        var buffer = [CChar](repeating: 0, count: 64)
+        let status = buffer.withUnsafeMutableBufferPointer { pointer in
+            stead_qemu_guest_status(instance, pointer.baseAddress, pointer.count)
+        }
+        guard status == 0 else { return nil }
+        return buffer.withUnsafeBufferPointer { pointer in
+            pointer.baseAddress.map { String(cString: $0) }
+        }
+    }
+
     /// Что движок умеет с состоянием машины — по факту, а не по замыслу.
     ///
     /// Диски QEMU получает в `App/Sources/QEMUShim/shim.c` (`format=raw` у обоих),
@@ -551,6 +603,22 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 do {
                     try work()
                     continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// То же, но с результатом: часть ответов движка — это данные (чем кончилось
+    /// восстановление), а не только «получилось/нет».
+    private func runBlockingResult<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            queue.async {
+                do {
+                    continuation.resume(returning: try work())
                 } catch {
                     continuation.resume(throwing: error)
                 }

@@ -453,6 +453,22 @@ public enum SnapshotJournal {
         "snapshot.restore: состояние поднято из \(file)"
     }
 
+    /// Гость после восстановления действительно выполняется.
+    ///
+    /// Токен `ok (running)` / `ok (paused→cont)` — не украшение: по нему видно,
+    /// пришёл снимок рабочим или гость стоял в паузе и её пришлось снимать.
+    /// За ним идёт `query-status` по шагам — доказательство, а не обещание.
+    public static func restoreOK(_ report: RestoreResumeReport) -> String {
+        let head = "snapshot.restore: ok (\(report.way.token))"
+        guard !report.trail.isEmpty else { return head }
+        return head + "; query-status: " + report.trail.joined(separator: " → ")
+    }
+
+    /// Гость не пошёл: причина с кодом и уликой из QMP.
+    public static func restoreStalled(_ stall: RestoreStall) -> String {
+        "snapshot.restore: отказ — код=\(stall.code); \(stall.reason)"
+    }
+
     /// Восстановление доказано: демон ответил, и вот сколько это заняло.
     ///
     /// Отдельная строка от `restored` (решение) и от `итог:` (запись запуска):
