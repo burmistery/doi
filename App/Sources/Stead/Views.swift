@@ -168,6 +168,13 @@ struct ContainersView: View {
     }
 
     var body: some View {
+        presentations(chrome)
+    }
+
+    /// Экран без шторок и диалогов: цепочку презентаций держим отдельно —
+    /// одно выражение на полтораста строк компилятор Xcode не берёт
+    /// (type-check timeout), локальный SwiftPM-тулчейн берёт.
+    private var chrome: some View {
         content
         .navigationTitle("Контейнеры")
         .safeAreaInset(edge: .top) { engineFailedBanner }
@@ -182,6 +189,11 @@ struct ContainersView: View {
         }
         .toolbar { containerToolbar }
         .safeAreaInset(edge: .bottom) { selectionBar }
+    }
+
+    /// Шторки, диалоги и алерты экрана.
+    private func presentations<Base: View>(_ base: Base) -> some View {
+        base
         .sheet(isPresented: $showingGroupPicker) {
             GroupPickerView(
                 serviceIDs: selectedServices.map { $0.id },
