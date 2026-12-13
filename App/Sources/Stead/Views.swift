@@ -822,7 +822,10 @@ struct ServiceCardView: View {
 
                 // Открытие идёт внутри приложения: системный браузер свернул бы
                 // Stead, а вместе с ним остановился бы и сервис.
-                if card.isServing {
+                // Иконка только там, где есть что открывать: контейнер работает
+                // и порт опубликован. Раньше она появлялась у работающего
+                // контейнера без порта — нажатие не делало ничего.
+                if card.canOpenBrowser {
                     Button {
                         onOpenBrowser()
                     } label: {
@@ -873,7 +876,7 @@ struct ServiceCardView: View {
                 } label: {
                     Label("Сбросить данные", systemImage: "arrow.counterclockwise")
                 }
-                if card.isServing, let url = card.url {
+                if card.canOpenBrowser, let url = card.url {
                     Button {
                         onOpenBrowser()
                     } label: {
@@ -925,9 +928,11 @@ struct ServiceCardView: View {
     }
 
     /// Вторая строка под статусом: тап по серой кнопке сказал причину — она
-    /// стоит пару секунд и гаснет. Иначе — что сделает второе нажатие.
+    /// стоит пару секунд и гаснет. Иначе — почему контейнер не работает
+    /// («завершился, код 0», «упал, код 1») или что сделает второе нажатие.
     private var statusHint: String? {
         if let blockedHint { return blockedHint }
+        if let reason = card.stoppedReason { return reason }
         return card.stopping ? "ещё раз — добить" : nil
     }
 
@@ -1005,6 +1010,7 @@ struct ContainerDetailView: View {
 
     @State private var tab: Tab
     @State private var output = "загружаю…"
+    @State private var follower = LogFollower()
     @State private var events: [String] = []
     @State private var dockerLines: [String] = []
     @State private var command = ""
@@ -1056,12 +1062,36 @@ struct ContainerDetailView: View {
                     .accessibilityLabel("Обновить")
                 }
             }
-            .task { reload() }
+            // Лог не читается один раз: пока экран открыт, строки идут, и
+            // человек ждёт их в реальном времени, а не по кнопке «обновить».
+            // Следим только на вкладке «Логи»: терминалу опрос лога не нужен.
+            .task(id: tab) {
+                reload()
+                guard tab == .logs else { return }
+                await followLogs()
+            }
         }
     }
 
     private var logsList: some View {
         List {
+            // Причина вместо «мёртвой» кнопки: у завершившегося контейнера
+            // первым делом видно, почему он встал, а не пустой лог.
+            if let failure = failureText {
+                Section("Что случилось") {
+                    Text(failure)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            } else if let note = architectureNote {
+                Section("Что случилось") {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            }
             Section("События") {
                 if events.isEmpty {
                     Text("пока ничего не происходило").font(.footnote).foregroundStyle(.secondary)
@@ -1090,7 +1120,9 @@ struct ContainerDetailView: View {
         VStack(spacing: 0) {
             ScrollView {
                 if !card.isRunning {
-                    Text("Контейнер не запущен")
+                    // Не просто «не запущен»: завершившийся busybox честно
+                    // говорит «завершился, код 0», а упавший — код и причину.
+                    Text(stopReasonText)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1149,13 +1181,67 @@ struct ContainerDetailView: View {
     private func reload() {
         events = card.service.flatMap { model.activity[$0.id] } ?? []
         dockerLines = model.dockerActivity(for: card.containerID, name: card.name)
-        Task {
-            guard let id = card.containerID else {
-                output = "контейнера нет — сервис не запущен"
-                return
-            }
-            output = await model.loadLogs(containerID: id)
+        Task { await refreshLog() }
+    }
+
+    /// Слежение за логом: новый снимок хвоста раз в `LogFollower.intervalSeconds`
+    /// (быстрее секунды), склейка без повторов и сохранением уже показанного.
+    private func followLogs() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(LogFollower.intervalSeconds))
+            guard !Task.isCancelled else { return }
+            await refreshLog()
         }
+    }
+
+    /// Один снимок лога. Ошибка чтения ничего не стирает: следующий опрос
+    /// догонит, а экран не мигает пустотой.
+    private func refreshLog() async {
+        guard let id = card.containerID else {
+            output = "контейнера нет — сервис не запущен"
+            return
+        }
+        guard let lines = await model.containerLog(containerID: id) else { return }
+        if follower.apply(lines) {
+            output = follower.shown.joined(separator: "\n")
+        } else if follower.shown.isEmpty {
+            // Контейнер молчит: «загружаю…» навсегда — не ответ.
+            output = "контейнер пока ничего не печатал"
+        }
+    }
+
+    /// Свежий контейнер из модели: в шторке лежит снимок карточки, а состояние
+    /// могло измениться, пока она открыта.
+    private var liveContainer: ContainerSummary? {
+        guard let id = card.containerID else { return nil }
+        return model.containers.first { $0.id == id }
+    }
+
+    private var liveState: ContainerStatus? { liveContainer?.state ?? card.state }
+
+    private var liveStatus: String? { liveContainer?.status ?? card.status }
+
+    /// Почему контейнер не работает: код выхода, объяснение архитектуры и
+    /// последние строки лога. nil — работает.
+    private var failureText: String? {
+        ContainerDiagnosis.failureDetails(
+            state: liveState,
+            status: liveStatus,
+            log: output,
+            image: card.subtitle
+        )
+    }
+
+    /// Объяснение сырого `exec format error`: контейнер может перезапускаться,
+    /// и тогда «завершился» ещё не наступило, а причина уже известна.
+    private var architectureNote: String? {
+        ContainerDiagnosis.explain(log: output, image: card.subtitle)
+    }
+
+    /// Строка о контейнере, которого нет среди живых: причина вместо «не запущен».
+    private var stopReasonText: String {
+        ContainerDiagnosis.stoppedReason(state: liveState, status: liveStatus)
+            ?? "Контейнер не запущен"
     }
 }
 

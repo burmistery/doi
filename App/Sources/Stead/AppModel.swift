@@ -1294,6 +1294,9 @@ final class AppModel {
         let service: CatalogService?
         let containerID: String?
         let state: ContainerStatus?
+        /// Строка состояния от докера (`Exited (1) 5 seconds ago`): из неё берётся
+        /// код выхода для причины вместо «мёртвой» кнопки.
+        let status: String?
         let url: URL?
         let hostPort: Int?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
@@ -1319,6 +1322,19 @@ final class AppModel {
         var isRunning: Bool { !stopping && (state?.isRunning ?? false) }
         /// Работает и уже отвечает на запросы.
         var isServing: Bool { isRunning && reachable && !suspended }
+        /// Почему контейнер не работает: «завершился, код 0», «упал, код 1».
+        /// nil — работает (или ещё не создан).
+        var stoppedReason: String? {
+            ContainerDiagnosis.stoppedReason(state: state, status: status)
+        }
+        /// Есть что открывать в браузере: контейнер работает и порт опубликован.
+        ///
+        /// Иконка раньше появлялась у работающего контейнера без порта — нажать
+        /// её было можно, открывать нечего.
+        var canOpenBrowser: Bool {
+            guard !stopping, !suspended else { return false }
+            return ContainerDiagnosis.browserUnavailability(state: state, hostPort: hostPort) == nil
+        }
         var isOrphan: Bool { service == nil }
     }
 
@@ -1353,6 +1369,7 @@ final class AppModel {
                     service: service,
                     containerID: container?.id,
                     state: container?.state,
+                    status: container?.status,
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
                     name: container?.displayName ?? service.resolvedName,
@@ -1377,6 +1394,7 @@ final class AppModel {
                     service: nil,
                     containerID: container.id,
                     state: container.state,
+                    status: container.status,
                     url: nil,
                     hostPort: nil,
                     name: container.displayName,
@@ -2829,8 +2847,16 @@ final class AppModel {
     /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
     private static func downloadFailure(reference: String, error: Error) -> String {
         if let draft = error as? ServiceDraftError { return draft.description }
+        let reason = Self.reason(for: error)
         if let registry = error as? RegistryError { return registry.description }
-        return "Не удалось скачать \(reference): \(Self.reason(for: error))"
+        // `/distribution` молчал (закрытый реестр, старый API), а демон при
+        // `platform=linux/arm64` не нашёл варианта: это тот же отказ по
+        // архитектуре, и текст должен быть человеческим.
+        if ImagePlatformInfo.isMissingARM64(reason) {
+            return "образ «\(reference)» не запустится на iPhone: в реестре нет варианта arm64. "
+                + "Возьми образ с arm64-сборкой — эмуляцию мы ещё не добавили"
+        }
+        return "Не удалось скачать \(reference): \(reason)"
     }
 
     /// Выполняет команду в контейнере: `/bin/sh -c <команда>`.
@@ -2877,6 +2903,9 @@ final class AppModel {
             at: 0
         )
         do {
+            // Архитектура — до скачивания: так же, как в `downloadImage`.
+            // Иначе `amd64`-образ тянулся целиком ради сырого текста на старте.
+            try await ensureImageRunsOnPhone(reference: offer.reference)
             try await host.pullImage(reference: offer.reference) { [weak self] snapshot in
                 Task { @MainActor [weak self] in
                     self?.applyProgress(snapshot, to: offer.reference)
@@ -2897,7 +2926,7 @@ final class AppModel {
             // не так, и повторит, не разыскивая сообщение в журнале.
             failDownload(
                 offer.reference,
-                message: "Не удалось скачать \(offer.reference): \(Self.reason(for: error))"
+                message: Self.downloadFailure(reference: offer.reference, error: error)
             )
             return
         }
@@ -3480,6 +3509,20 @@ final class AppModel {
         } catch {
             return Self.logsFailure(error)
         }
+    }
+
+    /// Снимок лога строками — для экрана, который за логом следит.
+    ///
+    /// `nil` — прочитать не удалось: следящий оставляет то, что уже показано,
+    /// а не стирает экран из-за одного неудачного опроса.
+    func containerLog(containerID: String, tail: Int = 300) async -> [String]? {
+        guard let text = try? await host.logs(containerID: containerID, tail: tail) else {
+            return nil
+        }
+        return text
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     /// Логи контейнера сервиса: stdout+stderr из Docker API.

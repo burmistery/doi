@@ -170,25 +170,26 @@ public struct DockerClient: Sendable {
     ) async throws {
         let parts = ImageReference.split(reference)
         let tracker = PullProgressTracker(attempt: attempt)
+        // Вариант из манифест-списка выбирает демон, но только когда знает, что
+        // нам нужен arm64. Без `platform` он брал сборку по своей конфигурации,
+        // и на телефоне оказывался amd64-образ — он падал на старте с
+        // `exec /bin/sh: exec format error`.
+        let query = [
+            "fromImage": parts.repository,
+            "tag": parts.tag,
+            "platform": ImagePlatformInfo.phone
+        ]
         let response: DockerResponse
         if let progress {
             response = try await transport.stream(
-                DockerRequest(
-                    method: "POST",
-                    path: "/images/create",
-                    query: ["fromImage": parts.repository, "tag": parts.tag]
-                )
+                DockerRequest(method: "POST", path: "/images/create", query: query)
             ) { chunk in
                 tracker.consume(chunk)
                 if let snapshot = tracker.snapshot { progress(snapshot) }
             }
         } else {
             response = try await transport.send(
-                DockerRequest(
-                    method: "POST",
-                    path: "/images/create",
-                    query: ["fromImage": parts.repository, "tag": parts.tag]
-                )
+                DockerRequest(method: "POST", path: "/images/create", query: query)
             )
         }
         guard (200..<300).contains(response.status) else {
