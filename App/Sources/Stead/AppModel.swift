@@ -89,6 +89,9 @@ final class AppModel {
         self.runLog = RunLogStore(directory: logsDirectory)
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
+        // Хранилище на телефоне: каталоги, чистка недокачанных хвостов и список
+        // образов, скачанных без движка.
+        ImageStore.prepare()
         loadCachedImages()
         loadCachedContainers()
         loadPorts()
@@ -1273,6 +1276,9 @@ final class AppModel {
     private(set) var containers: [ContainerSummary] = []
     /// Образы, уже скачанные в гостя.
     private(set) var images: [ImageSummary] = []
+    /// Образы, скачанные на сам iPhone (`Store/oci`). Их видно и без движка:
+    /// это и есть смысл хранилища.
+    private(set) var storedImages: [StoredImage] = []
     /// Тома гостя.
     private(set) var volumes: [VolumeSummary] = []
 
@@ -1393,21 +1399,47 @@ final class AppModel {
     /// прошлый список, а не «образов нет». Сами образы живут в госте — здесь
     /// только их имена и размеры.
     func loadCachedImages() {
-        guard let url = Self.imagesCacheURL,
-              let data = try? Data(contentsOf: url),
-              let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) else { return }
-        if images.isEmpty { images = cached }
-        // Снимок с диска — это последнее подтверждение демона. Пока среда
-        // грузится, список из него и считается правдой: иначе предложение
-        // «скачать» появлялось бы для образов, которые никуда не пропадали.
-        knownImages.formUnion(cached.flatMap { $0.repoTags })
+        if let url = Self.imagesCacheURL,
+           let data = try? Data(contentsOf: url),
+           let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) {
+            if images.isEmpty { images = cached }
+            // Снимок с диска — это последнее подтверждение демона. Пока среда
+            // грузится, список из него и считается правдой: иначе предложение
+            // «скачать» появлялось бы для образов, которые никуда не пропадали.
+            knownImages.formUnion(cached.flatMap { $0.repoTags })
+        }
+        // Образы на самом телефоне читаются без движка и дополняют снимок.
+        reloadStoredImages()
+    }
+
+    /// Перечитывает `Store/oci` и подмешивает скачанное на iPhone к строкам
+    /// движка. Источник правды для этих строк — индекс хранилища, движок о них
+    /// пока не знает (`docker load` — этап 4).
+    func reloadStoredImages() {
+        guard let catalog = ImageStore.catalog() else { return }
+        let loaded: [StoredImage]
+        do {
+            loaded = try catalog.load()
+        } catch {
+            // Битый индекс — ошибка, а не «образов нет»: говорим вслух, но
+            // список движка не трогаем.
+            note("список образов iPhone: \(error)")
+            return
+        }
+        storedImages = loaded
+        let engineRows = images.filter { !ImageCatalog.isStoredID($0.id) }
+        images = ImageCatalog.merge(stored: loaded, engine: engineRows)
+        knownImages.formUnion(loaded.map(\.reference))
     }
 
     private func saveCachedImages() {
         // Запись на диск — не дело главного потока: при уходе в фон он в этот
         // момент обслуживает снимок сцены, и любая задержка здесь стоит кадра.
+        // Строки идущих загрузок не сохраняем: после перезапуска загрузки нет,
+        // а строка «скачивается» осталась бы навсегда.
+        let settled = images.filter { !$0.id.hasPrefix("downloading-") && !$0.id.hasPrefix("pending-") }
         guard let url = Self.imagesCacheURL,
-              let data = try? JSONEncoder().encode(images) else { return }
+              let data = try? JSONEncoder().encode(settled) else { return }
         Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }
     }
 
@@ -1476,6 +1508,8 @@ final class AppModel {
         let inUse = Set(containers.map { $0.image })
         let victims = images.filter { image in
             guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else { return false }
+            // Скачанные на iPhone убираются по одной: здесь чистка движка.
+            guard !ImageCatalog.isStoredID(image.id) else { return false }
             let tags = Set(image.repoTags)
             if !tags.isDisjoint(with: wanted) { return false }
             if !tags.isDisjoint(with: inUse) { return false }
@@ -1582,6 +1616,13 @@ final class AppModel {
             return
         }
 
+        // Образ, скачанный на iPhone, лежит в хранилище телефона, а не в движке:
+        // удалять его нужно там же, и движок для этого не нужен.
+        if ImageCatalog.isStoredID(image.id) {
+            deleteStoredImage(reference: image.repoTags.first ?? "")
+            return
+        }
+
         let imagesBefore = images
         let tags = Set(image.repoTags)
         deletingImageIDs.insert(image.id)
@@ -1612,6 +1653,21 @@ final class AppModel {
         // скачать его заново.
         knownImages.subtract(tags)
         await refreshEngineState()
+    }
+
+    /// Удаляет образ из хранилища iPhone вместе с его блобами (общие с другими
+    /// образами слои остаются — это считает `ImageLayout`).
+    private func deleteStoredImage(reference: String) {
+        guard !reference.isEmpty, let layout = ImageStore.layout() else { return }
+        do {
+            try layout.removeImage(reference: reference)
+            note("образ \(reference): удалён с iPhone")
+        } catch {
+            fail("Не удалось удалить образ \(reference): \(error)", error: error)
+            return
+        }
+        reloadStoredImages()
+        saveCachedImages()
     }
 
     /// Контейнеры, которые живут из этого образа (по тегу или по id).
@@ -1836,10 +1892,26 @@ final class AppModel {
         }
     }
 
-    /// Сервис занят: стартует, останавливается или уже существует контейнер.
-    func isRunning(serviceID: String) -> Bool {
-        if running.contains(where: { $0.id == serviceID }) { return true }
-        return ownership.containerByService[serviceID] != nil
+    /// Фактическое состояние контейнера сервиса: то, что видно в настройках.
+    ///
+    /// Не путать с «у сервиса есть контейнер»: остановленный контейнер — это
+    /// тоже контейнер, но назвать его запущенным нельзя, и настройки у него
+    /// менять можно. Раньше настройки отвечали именно на второй вопрос, и
+    /// владелец видел «запущен» у остановленного контейнера.
+    func runtimeState(serviceID: String) -> ContainerRuntimeState {
+        let containerID = ownership.containerByService[serviceID]
+        let container = containerID.flatMap { id in containers.first { $0.id == id } }
+        let launched = running.contains { $0.id == serviceID }
+        return ContainerRuntime.state(
+            engineReady: engineState == .ready,
+            containerExists: container != nil || launched,
+            containerIsRunning: (container?.state.isRunning ?? false) || launched
+        )
+    }
+
+    /// Контейнер сервиса жив прямо сейчас — та же правда, что на карточке.
+    func isContainerLive(serviceID: String) -> Bool {
+        runtimeState(serviceID: serviceID) == .running
     }
 
     /// Кто чей контейнер: разбор текущего снимка гостя (правила — в
@@ -1875,17 +1947,24 @@ final class AppModel {
             volumes = fetchedVolumes.sorted { $0.name < $1.name }
         }
         if let fetchedImages = try? await host.images() {
-            images = fetchedImages.filter { image in
+            let fromEngine = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)
                     && !image.repoTags.contains(where: { tag in
                         deletingImageIDs.contains("tag:\(tag)")
                     })
             }
-            knownImages = Set(images.flatMap { $0.repoTags })
+            // Строки движка — его правда; скачанные на iPhone дополняют список:
+            // образ может лежать в хранилище и ещё не быть в движке. Идущие
+            // загрузки движок не знает вовсе — их строки возвращаем сами, иначе
+            // образ пропадает из списка на очередном обновлении.
+            images = ImageCatalog.merge(stored: storedImages, engine: fromEngine) + downloadingRows
+            knownImages = Set(fromEngine.flatMap { $0.repoTags })
+                .union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
-            images = retry
+            images = ImageCatalog.merge(stored: storedImages, engine: retry) + downloadingRows
             knownImages = Set(retry.flatMap { $0.repoTags })
+                .union(storedImages.map(\.reference))
             saveCachedImages()
         }
         let alive = Set(fetched.map { $0.id })
@@ -2007,26 +2086,28 @@ final class AppModel {
         }
 
         do {
-            // «80» значит «дай мне любой свободный порт снаружи»: держать на
-            // телефоне тот же номер, что внутри контейнера, незачем — он может
-            // быть занят другим сервисом.
+            // Свежий снимок гостя: он нужен и для портов, и для имён. Один
+            // запрос на запуск, а не по одному на каждый порт.
+            let live = (try? await host.containers()) ?? containers
+            let livePorts = Set(live.flatMap { $0.publicPorts })
+            // «80» значит «тот же номер, если свободен, иначе ближайший»: держать
+            // на телефоне тот же порт, что внутри контейнера, удобно — адрес
+            // предсказуем, а занятый соседним сервисом получает соседний номер.
             var allocated = Set<Int>()
             var ports: [PortMapping] = []
             for raw in service.ports {
                 var mapping = try PortMapping.parse(raw)
                 if !raw.contains(":") {
-                    mapping.hostPort = await freeHostPort(
-                        excluding: allocated,
+                    mapping.hostPort = hostPort(
+                        preferring: mapping.hostPort,
+                        avoiding: allocated,
                         serviceID: service.id,
-                        preferring: mapping.hostPort
+                        alsoOccupied: livePorts
                     )
                 }
                 allocated.insert(mapping.hostPort)
                 ports.append(mapping)
             }
-            // Свежий снимок гостя: имя могли занять между сохранением сервиса и
-            // запуском, и кэш `containers` тут не годится.
-            let live = (try? await host.containers()) ?? containers
             let owners = ContainerOwnership.resolve(
                 services: allServices,
                 containers: live,
@@ -2204,13 +2285,6 @@ final class AppModel {
         /// загрузку удаление контейнера не отменяет, она не его.
         var serviceID: String?
 
-        /// Доля скачанного для индикатора. `nil` — размеры слоёв ещё неизвестны.
-        /// Монотонность держит `apply(_:)`, а не вид.
-        var progress: Double? {
-            guard let snapshot, snapshot.hasBytes else { return nil }
-            return snapshot.fraction
-        }
-
         /// Идёт ли загрузка прямо сейчас (не закончилась отказом).
         var isRunning: Bool { failure == nil }
 
@@ -2254,6 +2328,19 @@ final class AppModel {
 
     private(set) var downloading: [String: Download] = [:]
 
+    /// Строки «скачивается» для идущих загрузок.
+    ///
+    /// Список образов приходит от движка и из хранилища iPhone — про идущую
+    /// загрузку не знает ни тот, ни другой. Поэтому её строку держим сами: образ
+    /// не пропадает из списка, пока качается, и после завершения становится
+    /// обычной строкой хранилища («скачан»).
+    private var downloadingRows: [ImageSummary] {
+        downloading.keys.sorted().map { reference in
+            images.first { $0.id == "downloading-\(reference)" }
+                ?? ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0)
+        }
+    }
+
     /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
     /// при чтении списка и сразу после скачивания: без этого каждый запуск
     /// начинался с сетевого запроса, и его таймаут превращался в «образ не
@@ -2274,24 +2361,33 @@ final class AppModel {
 
     private(set) var bindings: [String: ContainerBinding] = [:]
 
-    /// Порт на телефоне для сервиса.
+    /// Порт на телефоне для сервиса: тот же номер, что внутри, если свободен,
+    /// иначе ближайший свободный (`80` занят → `81` или `79`).
     ///
-    /// Сначала пробуем тот же номер, что внутри контейнера (`80` → `80:80`):
-    /// так адрес предсказуем. Если он занят — берём случайный свободный из пула
-    /// 8000–9999, чтобы не упираться в соседние сервисы.
-    func freeHostPort(excluding taken: Set<Int>, serviceID: String? = nil, preferring preferred: Int? = nil) async -> Int {
-        var used = taken
+    /// Занятость — из последнего снимка контейнеров и из настроек сервисов, то
+    /// есть из памяти. Под TCI один запрос списка контейнеров — это сетевой
+    /// раунд-трип к демону в госте; на каждое нажатие в поле порта он и делал
+    /// ввод невыносимым («слишком долго ищет свободные порты»). Снимок обновляют
+    /// опрос карточки (раз в 15 с) и каждое действие.
+    ///
+    /// Отвечает мгновенно — без обращения к движку: правило — `PortPicker`.
+    /// `extra` — свежий снимок контейнеров, когда он уже под рукой (запуск).
+    func hostPort(
+        preferring preferred: Int,
+        avoiding taken: Set<Int> = [],
+        serviceID: String? = nil,
+        alsoOccupied extra: Set<Int> = []
+    ) -> Int {
+        var used = Set(containers.flatMap { $0.publicPorts })
+        // Свой порт не считается занятым: сервис перезапускают на том же номере.
         used.formUnion(servicePorts.filter { $0.key != (serviceID ?? "") }.values)
-        if let live = try? await host.containers() {
-            used.formUnion(live.flatMap { $0.publicPorts })
+        used.formUnion(taken)
+        used.formUnion(extra)
+        if let port = PortPicker.nearestFree(preferred: preferred, taken: used) {
+            return port
         }
-
-        let candidate = preferred ?? serviceID.flatMap { servicePorts[$0] }
-        if let candidate, !used.contains(candidate) {
-            return candidate
-        }
-
-        for port in (8000...9999).shuffled() where !used.contains(port) {
+        // Рядом всё занято — далёкий порт из пула, как раньше.
+        for port in 8000...9999 where !used.contains(port) {
             return port
         }
         var port = 10_000
@@ -2485,8 +2581,21 @@ final class AppModel {
         // N с» замирает на числе, на котором приложение ушло в фон.
         stopDockerWait()
         guard engineState.canPark else { return }
-        do {
-            try await host.pause()
+        // Один отбитый `connect()` к QMP — ещё не гибель гостя: на переходе к
+        // локскрину первое подключение к монитору отбивается, хотя гость жив
+        // (замер 13.12, 12:02:57.088), а выгрузка в ответ стоила всего
+        // состояния — возврат был холодной загрузкой 110–127 с. Поэтому в фоне
+        // паузу повторяем (``BootResume/ParkRetry``) и выгружаем только после
+        // исчерпания попыток. На `.inactive` попытка одна, как и было: пауза
+        // обязана встать до снимка сцены, а выгрузки там нет.
+        let retry = BootResume.ParkRetry()
+        let outcome = await retry.run(
+            unloadIfPauseFails: unloadIfPauseFails,
+            isScreenBack: { self.isOnScreen },
+            pause: { try await self.host.pause() }
+        )
+        switch outcome.verdict {
+        case .paused:
             // Пока пауза шла в QMP, пользователь мог вернуться на экран:
             // гость, стоящий при живом экране, — это «среда на паузе» без
             // причины. Снимаем её сами.
@@ -2505,20 +2614,33 @@ final class AppModel {
             // до паузы гостя) и продолжается после возврата.
             engineState = .paused
             note("гость на паузе")
-        } catch {
-            guard unloadIfPauseFails, !isOnScreen else {
-                // Экран потерян, но приложение вот-вот вернётся: врать про
-                // «паузу» нельзя, а убивать контейнеры ради этого — тем более.
-                note("пауза не удалась (\(error)) — гость продолжает работать")
-                return
-            }
+        case .keptRunning:
+            // Экран потерян, но приложение вот-вот вернётся (или это
+            // `.inactive`): врать про «паузу» нельзя, а убивать контейнеры
+            // ради этого — тем более. Чем кончилась каждая попытка — в журнал.
+            logFailedPauses(outcome, limit: retry.attempts)
+            note("пауза не удалась (\(outcome.lastError ?? "неизвестная ошибка")) — гость продолжает работать")
+        case .unload:
+            logFailedPauses(outcome, limit: retry.attempts)
             try? await host.stop()
             parkedInBackground = .unloaded
             engineState = .stopped
             dockerVersion = nil
             // Гостя нет — числа ожидания тоже: подъём начнётся заново.
             bootTicker = nil
-            note("фон: пауза не удалась (\(error)) — среда выгружена")
+            enginePhase = nil
+            note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — среда выгружена")
+        }
+    }
+
+    /// Строки журнала о провалившихся попытках паузы: сколько было и чем
+    /// кончилась каждая. Один отказ на `.inactive` — это одна строка ниже, без
+    /// списка: повтор там не делается.
+    private func logFailedPauses(_ outcome: BootResume.ParkRetry.Outcome, limit: Int) {
+        guard outcome.failures.count > 1 else { return }
+        for (index, failure) in outcome.failures.enumerated() {
+            let next = index + 1 < outcome.failures.count ? " — повторяю" : ""
+            note("пауза не удалась (\(failure)), попытка \(index + 1) из \(limit)\(next)")
         }
     }
 
@@ -2636,22 +2758,16 @@ final class AppModel {
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
             do {
-                // Архитектура — до скачивания: `amd64`-образ иначе тянется
-                // целиком и падает на старте сырым текстом Docker.
-                try await self.ensureImageRunsOnPhone(reference: reference)
-                try await self.host.pullImage(reference: reference) { [weak self] snapshot in
-                    Task { @MainActor [weak self] in
-                        self?.applyProgress(snapshot, to: reference)
-                    }
-                }
+                // Образ качается напрямую из реестра в хранилище телефона, а не
+                // через `dockerd`: при выключенной среде `docker pull` невозможен
+                // (`connectedClient()` бросает `engineMissing`), а образ нужен.
+                let stored = try await self.pullFromRegistry(reference: reference)
                 self.knownImages.insert(reference)
-                if !self.images.contains(where: { $0.repoTags.contains(reference) }) {
-                    self.images.append(
-                        ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
-                    )
-                }
+                self.storedImages.removeAll { $0.reference == stored.reference }
+                self.storedImages.append(stored)
+                self.reloadStoredImages()
                 self.saveCachedImages()
-                self.note("образ \(reference): скачан")
+                self.note("образ \(reference): скачан на iPhone — в движок попадёт при запуске")
             } catch is CancellationError {
                 self.note("образ \(reference): скачивание отменено")
             } catch {
@@ -2677,8 +2793,28 @@ final class AppModel {
         }
     }
 
-    /// Проверка архитектуры до скачивания: `amd64`-образ не запустится на
-    /// телефоне, а качается целиком. Реестр говорит это заранее — манифестом,
+    /// Скачивает образ в хранилище iPhone по OCI Distribution API.
+    ///
+    /// Движок здесь не участвует: `RegistryClient` сам ходит за токеном,
+    /// манифестом и слоями, проверяет платформу (`amd64` отклоняется словами до
+    /// скачивания) и контрольные суммы. Сеть — `URLSessionRegistryTransport`.
+    private func pullFromRegistry(reference: String) async throws -> StoredImage {
+        guard let layout = ImageStore.layout() else {
+            throw RegistryError.badReference("хранилище на iPhone недоступно")
+        }
+        let client = RegistryClient(
+            transport: URLSessionRegistryTransport(),
+            availableBytes: { ImageStore.availableBytes() }
+        )
+        return try await client.pull(reference: reference, into: layout) { [weak self] snapshot in
+            Task { @MainActor [weak self] in
+                self?.applyProgress(snapshot, to: reference)
+            }
+        }
+    }
+
+    /// Проверка архитектуры до предложения скачать: `amd64`-образ не запустится
+    /// на телефоне, а качается целиком. Реестр говорит это заранее — манифестом,
     /// без слоёв.
     ///
     /// Неудачный запрос — не отказ: `/distribution` есть не во всяком движке, и
@@ -2693,6 +2829,7 @@ final class AppModel {
     /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
     private static func downloadFailure(reference: String, error: Error) -> String {
         if let draft = error as? ServiceDraftError { return draft.description }
+        if let registry = error as? RegistryError { return registry.description }
         return "Не удалось скачать \(reference): \(Self.reason(for: error))"
     }
 
@@ -2846,16 +2983,6 @@ final class AppModel {
         ).map { MissingImage(reference: $0.reference, serviceTitle: $0.serviceTitle) }
     }
 
-    /// Подсказывает свободный порт на телефоне для формы настроек.
-    func suggestHostPort(
-        for serviceID: String?,
-        preferring preferred: Int,
-        avoiding taken: Set<Int> = []
-    ) async -> Int {
-        await freeHostPort(excluding: taken, serviceID: serviceID, preferring: preferred)
-    }
-
-
     /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.
     ///
     /// Под TCI демон отвечает на stop/remove десятки секунд, и раньше кнопка
@@ -2955,26 +3082,29 @@ final class AppModel {
 
     /// Клонирует сервис: тот же образ и настройки, но своё имя и свои порты.
     ///
-    /// `name` приходит из шторки: предзаполнено предложением
-    /// (`proposedCloneName`), но человек может написать своё. Занятость и
-    /// допустимость имени проверяет `ServiceDraft` при сохранении — набор
-    /// имён мог устареть, пока шторка была открыта.
+    /// Имя выдаёт приложение (`proposedCloneName` — `<имя>-<id4>-copy`), шторки с
+    /// предзаполненным именем больше нет: владелец просил клонировать сразу.
+    /// Переименовать копию можно потом, в настройках, как любой контейнер.
     ///
     /// Порты сдвигаются на первый свободный: копия с тем же host-портом упадёт на
     /// «address already in use», и пользователь получит непонятную ошибку вместо
     /// второго контейнера.
     @discardableResult
-    func cloneService(_ service: CatalogService, name: String) throws -> CatalogService {
+    func cloneService(_ service: CatalogService) throws -> CatalogService {
+        let name = proposedCloneName(for: service)
         let usedPorts = Set(
             allServices.flatMap { $0.ports.compactMap { try? PortMapping.parse($0) }.map { $0.hostPort } }
-        )
+        ).union(containers.flatMap { $0.publicPorts })
         var ports: [String] = []
+        var allocated = Set<Int>()
         for raw in service.ports {
             guard let mapping = try? PortMapping.parse(raw) else { continue }
-            var port = mapping.hostPort + 1
-            while usedPorts.contains(port) || ports.contains(where: { $0.hasPrefix("\(port):") }) {
-                port += 1
-            }
+            let preferred = min(mapping.hostPort + 1, PortPicker.validPorts.upperBound)
+            let port = PortPicker.nearestFree(
+                preferred: preferred,
+                taken: usedPorts.union(allocated)
+            ) ?? preferred
+            allocated.insert(port)
             let proto = mapping.proto == .tcp ? "" : "/udp"
             ports.append("\(port):\(mapping.containerPort)\(proto)")
         }
@@ -2988,8 +3118,7 @@ final class AppModel {
             memoryMB: service.memoryLimitMB,
             containerName: name,
             // Копия несёт параметры: иначе «клон с DNS» тихо терял бы DNS.
-            options: service.options,
-            startAfterCreate: service.startsAfterCreate
+            options: service.options
         )
         let created = try addCustomService(draft)
         note("сервис \(service.title): клонирован как \(name)")
@@ -3060,13 +3189,17 @@ final class AppModel {
     ///
     /// Править можно только остановленный: конфигурация контейнера в docker
     /// неизменяема, для новых значений его пришлось бы пересоздавать — это уже
-    /// не «правка», а другой запуск, и решать его должен пользователь.
+    /// не «правка», а другой запуск, и решать его должен пользователь. Поэтому
+    /// запрет называет причину словами, а не просто гасит кнопку.
     func updateCustomService(id: String, draft: ServiceDraft) throws {
         guard let index = customServices.firstIndex(where: { $0.id == id }) else {
             throw ServiceDraftError.badEnvironment("сервис не найден")
         }
-        guard !isRunning(serviceID: id) else {
-            throw ServiceDraftError.badEnvironment("сначала останови контейнер")
+        let state = runtimeState(serviceID: id)
+        guard state.allowsSettingsEdit else {
+            throw ServiceDraftError.badEnvironment(
+                "контейнер \(state.title) — сначала останови его: docker не меняет настройки живого контейнера"
+            )
         }
         let updated = try draft.makeService(id: id)
         try validateName(of: updated, ignoringID: id)
@@ -3290,17 +3423,10 @@ final class AppModel {
         pumpBatch()
     }
 
-    /// Контейнер сервиса жив прямо сейчас. `isRunning(serviceID:)` отвечает на
-    /// другой вопрос — «есть ли у сервиса контейнер», и остановленный тоже
-    /// считается, поэтому для очереди запуска он не годится.
+    /// Контейнер сервиса жив прямо сейчас: очередь запуска не берёт занятый.
     private func hasLiveContainer(_ serviceID: String) -> Bool {
-        if running.contains(where: { $0.id == serviceID }) { return true }
-        if stoppingServiceIDs.contains(serviceID) { return true }
-        guard let containerID = ownership.containerByService[serviceID],
-              let container = containers.first(where: { $0.id == containerID }) else {
-            return false
-        }
-        return container.state.isRunning
+        isContainerLive(serviceID: serviceID)
+            || stoppingServiceIDs.contains(serviceID)
     }
 
     private func pumpBatch() {

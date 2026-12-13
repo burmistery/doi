@@ -34,9 +34,6 @@ struct ContainersView: View {
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
     @State private var pendingRemove: AppModel.ServiceCard?
-    /// Сервис, для которого открыта шторка клонирования: имя копии видно и
-    /// правится до создания.
-    @State private var pendingClone: CatalogService?
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var cloneError: String?
@@ -155,7 +152,14 @@ struct ContainersView: View {
             },
             onClone: {
                 guard let service = card.service else { return }
-                pendingClone = service
+                // Клон создаётся сразу: имя приложение выдаёт само
+                // (`<имя>-<id4>-copy`), шторки с предзаполненным именем нет.
+                // Переименовать копию можно потом, в настройках.
+                do {
+                    try model.cloneService(service)
+                } catch {
+                    cloneError = "\(error)"
+                }
             },
             onResetData: { pendingReset = card },
             onRemove: { pendingRemove = card },
@@ -281,9 +285,6 @@ struct ContainersView: View {
         }
         .sheet(item: $editing) { service in
             ServiceFormView(editing: service)
-        }
-        .sheet(item: $pendingClone) { service in
-            CloneServiceView(service: service) { cloneError = $0 }
         }
         .sheet(item: $opened) { card in
             ContainerDetailView(card: card)
@@ -1247,6 +1248,11 @@ struct ImagesView: View {
 
     var body: some View {
         ScrollView {
+            // Прогресс скачивания — отдельным блоком сверху вкладки, а не окном
+            // поверх других экранов (`t_9f343b4c`, замечание владельца).
+            DownloadStrip()
+                .padding([.horizontal, .top], 12)
+
             if !model.missingImages.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Нужно скачать")
@@ -1260,12 +1266,25 @@ struct ImagesView: View {
                 .padding([.horizontal, .top], 12)
             }
 
+            if model.images.contains(where: { ImageCatalog.isStoredID($0.id) }) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "iphone")
+                        .foregroundStyle(.tint)
+                    Text("Скачано на iPhone, в движок попадёт при запуске среды.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+            }
+
             if model.images.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.stack.3d.up")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("Образов нет. Они появятся после первого запуска сервиса.")
+                    Text("Образов нет. Скачайте образ кнопкой «+» — движок для этого не нужен.")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
@@ -1441,6 +1460,9 @@ struct ImagesView: View {
     private func deleteMessage(for image: ImageSummary) -> String {
         let names = model.containerNames(using: image)
         let reference = image.repoTags.first.map(shortReference) ?? image.id
+        if ImageCatalog.isStoredID(image.id) {
+            return "\(reference) будет удалён с iPhone. Понадобится — скачается заново."
+        }
         guard !names.isEmpty else {
             return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
         }
@@ -1482,7 +1504,11 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
+            if ImageCatalog.isStoredID(image.id) {
+                Text("скачан на iPhone, ждёт движка")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())
                     .foregroundStyle(.tertiary)

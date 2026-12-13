@@ -7,17 +7,35 @@ import XCTest
 /// Каталог параметров: у каждого пункта есть объяснение, опасные помечены, а
 /// мёртвых пунктов — тех, что ничего не настраивают — нет.
 final class ContainerParameterCatalogTests: XCTestCase {
-    func testBasicBlockHasSixFields() {
-        XCTAssertEqual(ContainerParameterCatalog.basic.count, 6)
+    func testBasicBlockIsMinimal() {
+        // Базовый экран — имя, образ, порт и папка. Переменные среды, память и
+        // «запускать сразу» туда не входят: первый экран должен быть коротким.
+        XCTAssertEqual(ContainerParameterCatalog.basic.count, 4)
         let ids = Set(ContainerParameterCatalog.basic.map(\.id))
-        XCTAssertEqual(ids, ["image", "name", "ports", "volumes", "environment", "start-after-create"])
+        XCTAssertEqual(ids, ["image", "name", "ports", "volumes"])
         XCTAssertTrue(ContainerParameterCatalog.basic.allSatisfy(\.isBasic))
     }
 
     func testAdvancedBlockHasTwentyFourParameters() {
         XCTAssertEqual(ContainerParameterCatalog.advanced.count, 24)
         XCTAssertTrue(ContainerParameterCatalog.advanced.allSatisfy { !$0.isBasic })
-        XCTAssertEqual(ContainerParameterCatalog.all.count, 30)
+        XCTAssertEqual(ContainerParameterCatalog.all.count, 28)
+    }
+
+    /// Описание расширенного параметра начинается словами «Обычно не нужно»:
+    /// человек сразу видит, что это редкая настройка.
+    func testAdvancedHelpStartsWithHint() {
+        for parameter in ContainerParameterCatalog.advanced {
+            let firstLine = parameter.helpWithHint
+                .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                .first.map(String.init) ?? ""
+            XCTAssertEqual(firstLine, "Обычно не нужно.", "у «\(parameter.title)» нет подсказки")
+            XCTAssertTrue(parameter.helpWithHint.hasSuffix(parameter.help))
+        }
+        // У базовых полей такой приписки нет: они нужны.
+        for parameter in ContainerParameterCatalog.basic {
+            XCTAssertEqual(parameter.helpWithHint, parameter.help)
+        }
     }
 
     func testEveryAdvancedParameterMapsToARealOption() {

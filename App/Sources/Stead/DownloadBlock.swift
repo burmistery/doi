@@ -6,8 +6,8 @@ import SteadCore
 
 /// Один блок загрузки образа: имя, проценты, байты и слои, «Отмена».
 ///
-/// Рисуется **один раз** — в корне над `TabView` (`RootView`), поэтому виден на
-/// любой вкладке и не расходится с полосой прогресса. Источник правды —
+/// Рисуется во вкладке «Образы» (`DownloadStrip` сверху списка), а не окном
+/// поверх других экранов: ничего не перекрывает интерфейс. Источник правды —
 /// `AppModel.downloading`: блок ничего не помнит сам, уход с вкладки и возврат
 /// показывают настоящий прогресс.
 struct DownloadBlock: View {
@@ -16,7 +16,6 @@ struct DownloadBlock: View {
     let onCancel: () -> Void
     let onRetry: () -> Void
     let onDismiss: () -> Void
-    let onOpenImages: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -30,9 +29,6 @@ struct DownloadBlock: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 12)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpenImages)
         .accessibilityElement(children: .combine)
     }
 
@@ -70,29 +66,62 @@ struct DownloadBlock: View {
     }
 
     /// Пока загрузка идёт: полоса, проценты и опора на реальность.
+    ///
+    /// Проценты показываются **только пока идут байты**. Скачали — идёт
+    /// распаковка или запись: вместо застывшего «96 %» говорим словами, что
+    /// происходит (замечание владельца, `t_9f343b4c`).
     private var progressDetails: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let fraction = download.progress {
+            if let fraction = shownFraction {
                 ProgressView(value: fraction)
+                    .animation(.linear(duration: 0.3), value: fraction)
                 Text(verbatim: "\(Int((fraction * 100).rounded(.down))) %")
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("download-percent-\(reference)")
             } else {
                 ProgressView()
-                Text(download.snapshot?.phase == .extracting ? "распаковка" : "размер уточняется")
+                Text(verbatim: phaseWords)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("download-phase-\(reference)")
             }
             Text(verbatim: factLine)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .accessibilityIdentifier("download-fact-\(reference)")
             TimelineView(.periodic(from: download.started, by: 1)) { context in
                 let seconds = Int(context.date.timeIntervalSince(download.started))
                 Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// Доля для полосы. `nil` — честного процента нет: байты ещё не пришли
+    /// либо скачивание уже кончилось и идёт распаковка/запись.
+    private var shownFraction: Double? {
+        guard let snapshot = download.snapshot, snapshot.hasBytes else { return nil }
+        guard snapshot.phase == .downloading else { return nil }
+        return snapshot.fraction
+    }
+
+    /// Что происходит словами, когда процентов честных нет.
+    private var phaseWords: String {
+        guard let snapshot = download.snapshot else { return "готовим скачивание" }
+        switch snapshot.phase {
+        case .starting:
+            return "готовим скачивание"
+        case .downloading:
+            return snapshot.hasBytes ? "скачивание" : "размер уточняется"
+        case .extracting:
+            // Слоёв станет больше, чем «готово»: распаковка идёт по одному.
+            guard snapshot.layersKnown > 0 else { return "распаковка" }
+            let current = min(snapshot.layersDone + 1, snapshot.layersKnown)
+            return "распаковка слоя \(current) из \(snapshot.layersKnown)"
+        case .registering:
+            return "сохранение образа"
         }
     }
 
@@ -106,18 +135,15 @@ struct DownloadBlock: View {
 
     /// Опора на реальность: байты и слои, а не только проценты.
     private var factLine: String {
-        guard let snapshot = download.snapshot else { return "готовим скачивание" }
+        guard let snapshot = download.snapshot else { return "ждём ответ реестра" }
         var parts: [String] = []
         if snapshot.hasBytes {
+            // Байты и знаменатель — одна и та же сумма слоёв: когда качать
+            // нечего, числа совпадают (28 из 28), а не «27 из 28 при 96 %».
             parts.append("скачано \(Self.megabytes(snapshot.downloadedBytes)) из \(Self.megabytes(snapshot.totalBytes))")
-        } else if snapshot.phase == .extracting {
-            parts.append("нет данных о байтах")
         }
         if snapshot.layersKnown > 0 {
             parts.append("слоёв \(min(snapshot.layersDone, snapshot.layersKnown)) из \(snapshot.layersKnown)")
-        }
-        if snapshot.phase == .extracting {
-            parts.append("распаковка")
         }
         if snapshot.sizeRefined {
             parts.append("размер уточняется")
@@ -148,10 +174,12 @@ struct DownloadBlock: View {
     }
 }
 
-/// Стопка блоков загрузки — то, что стоит над вкладками.
+/// Стопка блоков загрузки — верх вкладки «Образы».
+///
+/// Отдельный блок в списке, а не `safeAreaInset` в корне: прогресс не плавает
+/// поверх других экранов и не перекрывает интерфейс (замечание владельца).
 struct DownloadStrip: View {
     @Environment(AppModel.self) private var model
-    let onOpenImages: () -> Void
 
     var body: some View {
         if !model.downloading.isEmpty {
@@ -163,15 +191,11 @@ struct DownloadStrip: View {
                             download: download,
                             onCancel: { model.cancelDownload(reference) },
                             onRetry: { model.retryDownload(reference) },
-                            onDismiss: { model.dismissDownloadFailure(reference) },
-                            onOpenImages: onOpenImages
+                            onDismiss: { model.dismissDownloadFailure(reference) }
                         )
                     }
                 }
             }
-            .padding(.vertical, 8)
-            .background(.bar)
-            .transition(.move(edge: .top).combined(with: .opacity))
             .animation(.easeInOut(duration: 0.2), value: model.downloading.count)
         }
     }

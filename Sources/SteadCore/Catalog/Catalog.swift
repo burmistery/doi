@@ -49,12 +49,6 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     /// Опционально и дописано в конец: старые записи `custom-services.json` без
     /// этого ключа читаются как `nil`, и список сервисов не теряется.
     public var options: ContainerOptions?
-    /// Запускать контейнер сразу после сохранения. `nil` в старых записях —
-    /// значит «да»: так ведёт себя ``startsAfterCreate``.
-    public var startAfterCreate: Bool?
-
-    /// Запускать ли контейнер сразу после создания.
-    public var startsAfterCreate: Bool { startAfterCreate ?? true }
 
     /// Оболочка терминала: по умолчанию `/bin/sh`.
     public var resolvedShell: String {
@@ -106,8 +100,7 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         interactive: Bool = false,
         hardStop: Bool = false,
         shell: String? = nil,
-        options: ContainerOptions? = nil,
-        startAfterCreate: Bool? = nil
+        options: ContainerOptions? = nil
     ) {
         self.id = id
         self.title = title
@@ -126,7 +119,6 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.hardStop = hardStop
         self.shell = shell
         self.options = options
-        self.startAfterCreate = startAfterCreate
     }
 }
 
