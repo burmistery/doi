@@ -127,6 +127,23 @@ final class DockerClientTests: XCTestCase {
         XCTAssertNil(platforms)
     }
 
+    func testPullAsksForARM64Variant() async throws {
+        // У busybox манифест-список: без `platform` демон волен взять вариант по
+        // своей сборке, и на телефоне оказывался amd64-образ — он падал с
+        // `exec format error`. Вариант выбирается из манифеста, а не «первый
+        // попавшийся», поэтому параметр обязан быть в запросе.
+        let expected = DockerRequest(
+            method: "POST",
+            path: "/images/create",
+            query: ["fromImage": "busybox", "tag": "latest", "platform": "linux/arm64"]
+        )
+        let transport = FakeTransport(
+            responses: [expected: DockerResponse(status: 200, body: Data(#"{"status":"ok"}"#.utf8))]
+        )
+        let client = DockerClient(transport: transport)
+        try await client.pullImage(reference: "busybox:latest")
+    }
+
     func testPingFailureSurfacesStatus() async {
         let transport = FakeTransport(responses: [:])
         let client = DockerClient(transport: transport)
