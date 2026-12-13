@@ -59,12 +59,27 @@ public extension DockerTransport {
         onChunk(response.body)
         return response
     }
+
+    /// Отправка тела из файла: `docker load` несёт сотни мегабайт, и держать
+    /// их в памяти на телефоне нельзя. Транспорт без потоковой загрузки (тесты)
+    /// читает файл целиком — поведение то же, цена другая.
+    func sendFile(_ request: DockerRequest, from url: URL) async throws -> DockerResponse {
+        var request = request
+        do {
+            request.body = try Data(contentsOf: url)
+        } catch {
+            throw DockerClientError.unexpectedStatus(code: 0, message: "файл не читается: \(error.localizedDescription)")
+        }
+        return try await send(request)
+    }
 }
 
 public enum DockerClientError: Error, Equatable, CustomStringConvertible {
     case unexpectedStatus(code: Int, message: String)
     case decoding(String)
     case emptyResponse
+    /// `docker load` вернул успех, а `docker image inspect` образа не нашёл.
+    case imageNotLoaded(reference: String)
 
     public var description: String {
         switch self {
@@ -74,6 +89,8 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
             return "не удалось разобрать ответ Docker: \(message)"
         case .emptyResponse:
             return "Docker вернул пустой ответ"
+        case .imageNotLoaded(let reference):
+            return "Docker не увидел образ «\(reference)» после загрузки"
         }
     }
 }
@@ -227,6 +244,72 @@ public struct DockerClient: Sendable {
             }
             return (reference, "latest")
         }
+    }
+
+    /// Загружает образ из `docker-archive` (`docker load`).
+    ///
+    /// Архив собирается из `Store/oci` (`DockerArchive.write`) и уходит в
+    /// демон файлом: `POST /images/load` с `Content-Type: application/x-tar`.
+    /// Успех демона — ещё не факт: он может ответить 200 и сказать об ошибке в
+    /// теле, поэтому текст ответа проверяется, а наличие образа подтверждает
+    /// отдельный ``hasImage(reference:)`` (то же, что `docker image inspect`).
+    public func loadImage(fileAt url: URL, quiet: Bool = true) async throws {
+        let response = try await transport.sendFile(
+            DockerRequest(
+                method: "POST",
+                path: "/images/load",
+                query: ["quiet": quiet ? "1" : "0"],
+                headers: ["Content-Type": "application/x-tar"]
+            ),
+            from: url
+        )
+        guard (200..<300).contains(response.status) else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(decoding: response.body, as: UTF8.self)
+            )
+        }
+        if let error = Self.loadError(in: response.body) {
+            throw DockerClientError.unexpectedStatus(code: response.status, message: error)
+        }
+    }
+
+    /// Есть ли образ в демоне: `GET /images/{name}/json`, то же, что
+    /// `docker image inspect`. `404` — нет образа, это ответ, а не ошибка.
+    public func hasImage(reference: String) async throws -> Bool {
+        let response = try await transport.send(
+            DockerRequest(method: "GET", path: "/images/\(reference)/json")
+        )
+        switch response.status {
+        case 200:
+            return true
+        case 404:
+            return false
+        default:
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(decoding: response.body, as: UTF8.self)
+            )
+        }
+    }
+
+    /// Текст отказа из потока `docker load`: `{"errorDetail":{"message":…}}`.
+    /// Демон отвечает 200 и на неудачную загрузку, поэтому 200 сам по себе —
+    /// не доказательство.
+    static func loadError(in body: Data) -> String? {
+        for line in body.split(separator: UInt8(ascii: "\n")) {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
+                continue
+            }
+            if let detail = object["errorDetail"] as? [String: Any],
+               let message = detail["message"] as? String, !message.isEmpty {
+                return message
+            }
+            if let message = object["error"] as? String, !message.isEmpty {
+                return message
+            }
+        }
+        return nil
     }
 
     public func createContainer(_ request: CreateContainerRequest, name: String? = nil) async throws -> String {
@@ -475,6 +558,15 @@ public struct LoopbackDockerTransport: DockerTransport {
     public func send(_ request: DockerRequest) async throws -> DockerResponse {
         let urlRequest = try makeRequest(request)
         let (data, response) = try await session.data(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return DockerResponse(status: status, body: data)
+    }
+
+    /// Тело из файла уходит потоком с диска: `docker load` — сотни мегабайт, и
+    /// `Data(contentsOf:)` на телефоне кончился бы падением по памяти.
+    public func sendFile(_ request: DockerRequest, from url: URL) async throws -> DockerResponse {
+        let urlRequest = try makeRequest(request)
+        let (data, response) = try await session.upload(for: urlRequest, fromFile: url)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return DockerResponse(status: status, body: data)
     }

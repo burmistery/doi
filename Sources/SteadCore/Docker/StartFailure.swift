@@ -272,7 +272,7 @@ public enum StartFailureRules {
                 if isImageText(body) { return .imageCorrupted }
                 // 5xx при создании контейнера при живом Docker — это не Docker.
                 if (500...599).contains(code), !isEnvironmentText(body) { return .other }
-            case .decoding, .emptyResponse:
+            case .decoding, .emptyResponse, .imageNotLoaded:
                 return .other
             }
         }
