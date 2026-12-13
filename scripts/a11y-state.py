@@ -8,7 +8,7 @@
 Печатает:
 
     {"locked": bool|null, "captions": [...], "state": "...", "entered": 0|null,
-     "error": null}
+     "attempts_left": int|null, "attempts_failed": int|null, "error": null}
 
 `state` — одно из:
 
@@ -44,6 +44,17 @@ PASSCODE_PROMPT = re.compile(
     r"Use Passcode|Использовать код|Enter Passcode|Введите код|Введите код-пароль", re.I
 )
 BIOMETRIC = re.compile(r"Face ID|Touch ID|Swipe up for Face|Смахните вверх", re.I)
+# Бюджет попыток локскрина. Надписей две, и они про разное: «осталось N попыток» —
+# сколько ещё можно, «N Failed Passcode Attempts» / «после N неудачных попыток» —
+# сколько уже сожгли. Держим их разными полями: свести оба числа в одно значит
+# перевернуть защиту от стирания (5 неудач читались бы как «ещё 5 можно»).
+# Голое «Повторите попытку через 5 минут» числа не несёт — его ловит WRONG.
+ATTEMPTS_LEFT = re.compile(
+    r"Осталось\s+(\d+)\s+попыт|(\d+)\s+попыт\w*\s+(?:остал|left)", re.I
+)
+ATTEMPTS_FAILED = re.compile(
+    r"(\d+)\s+Failed Passcode Attempts?|(?:после|через)\s+(\d+)\s+неудач", re.I
+)
 WRONG = re.compile(
     r"Неверный код|Wrong Passcode|Try Again|Попробуйте ещё раз|Повторите попытку|"
     r"Повторная попытка|Passcode Incorrect|Код неверен",
@@ -74,6 +85,23 @@ async def dump() -> dict:
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     return {"locked": locked, "captions": captions, "error": error}
+
+
+def _first_int(captions: list[str], pattern: re.Pattern) -> int | None:
+    """Первое число из первой подписи, где шаблон сработал; None — числа нет.
+
+    Не `next(g for g in m.groups() if g)`: у шаблона есть ветки без группы, и такой
+    разбор падал StopIteration прямо в classify — JSON не печатался вовсе, и unlock
+    видел «a11y_error» вместо состояния экрана.
+    """
+    for caption in captions:
+        found = pattern.search(caption)
+        if not found:
+            continue
+        digits = next((g for g in found.groups() if g), None)
+        if digits is not None:
+            return int(digits)
+    return None
 
 
 def classify(blob: dict) -> dict:
@@ -111,6 +139,8 @@ def classify(blob: dict) -> dict:
         "entered": entered,
         "wrong_code": bool(WRONG.search(joined) and state != "unlocked"),
         "emergency": bool(EMERGENCY.search(joined)),
+        "attempts_left": _first_int(captions, ATTEMPTS_LEFT),
+        "attempts_failed": _first_int(captions, ATTEMPTS_FAILED),
         "total_digits": (lambda m: int(m.group(2)) if m else None)(
             next((ENTERED.search(c) for c in captions if ENTERED.search(c)), None)
         ),
@@ -123,7 +153,8 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"state": "error", "error": f"{type(exc).__name__}: {exc}", "locked": None,
                           "captions": [], "entered": None, "wrong_code": False,
-                          "emergency": False}, ensure_ascii=False))
+                          "emergency": False, "attempts_left": None, "attempts_failed": None},
+                         ensure_ascii=False))
         return 1
     print(json.dumps(classify(blob), ensure_ascii=False))
     return 0
