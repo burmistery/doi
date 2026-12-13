@@ -142,7 +142,14 @@ final class PullProgressTracker: @unchecked Sendable {
     private func makeSnapshot() -> PullProgress? {
         guard !downloaded.isEmpty || !expected.isEmpty || !status.isEmpty else { return nil }
 
-        let bytes = downloaded.values.reduce(0, +)
+        // Слой, о котором демон сказал «готов», скачан целиком — даже если
+        // последнего `current` не прислал (а он часто не присылает: за ним идёт
+        // `Pull complete` без `progressDetail`). Без этого сумма «скачано X из
+        // Y» застревала на 96 % при 27 из 28 МБ, хотя качать было уже нечего.
+        let bytes = downloaded.map { key, value in
+            guard isLayerDone(key) else { return value }
+            return max(value, expected[key] ?? value)
+        }.reduce(0, +)
         let total = expected.values.reduce(0, +)
         // Байты важнее статуса: пока идут байты, это скачивание, и процент
         // пересчитывается. Когда байт нет — показываем фазу и слои.
@@ -172,6 +179,12 @@ final class PullProgressTracker: @unchecked Sendable {
             sizeRefined: denominatorGrew,
             attempt: attempt
         )
+    }
+
+    /// Слой, про который демон сказал, что он уже на месте.
+    private func isLayerDone(_ key: String) -> Bool {
+        guard let value = status[key] else { return false }
+        return Self.isDone(value)
     }
 
     private func phase(bytes: Int64, total: Int64) -> PullProgress.Phase {

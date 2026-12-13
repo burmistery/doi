@@ -12,7 +12,10 @@
 │ хранилища                                     │  EngineHosting.swift, BrowserView.swift
 ├──────────────────────────────────────────────┤
 │ SteadCore: compose, docker, движок, бюджет,   │  Sources/SteadCore (только Foundation)
-│ снапшоты, группы                              │
+│ снапшоты, группы, реестр образов (OCI)        │  Sources/SteadCore/OCI
+├──────────────────────────────────────────────┤
+│ Store: образы на iPhone (OCI image layout)    │  Application Support/Store,
+│ и тома каталогами                             │  App/Sources/Stead/ImageStore.swift
 ├──────────────────────────────────────────────┤
 │ QEMUShim: C-интерфейс к QEMU                  │  App/Sources/QEMUShim
 ├──────────────────────────────────────────────┤
@@ -29,6 +32,29 @@ QEMUShim там нет и быть не может — иначе ядро пе�
 
 Обратное направление разрешено и обязательно: приложение зависит от ядра
 (`import SteadCore` — 14 файлов в `App/Sources/Stead`).
+
+## Хранилище на телефоне
+
+Данные, которые не обязаны жить в виртуалке, лежат в песочнице приложения —
+рядом с каталогом среды, но отдельно от него
+(`App/Sources/Stead/ImageStore.swift`):
+
+```
+Application Support/Store/
+  oci/oci-layout          {"imageLayoutVersion": "1.0.0"}
+  oci/index.json          дескриптор на образ: ссылка, digest, размер, платформа
+  oci/blobs/sha256/<hex>  конфиги и слои как пришли из реестра, дедуп по digest
+  oci/tmp/                недокачанные слои; вычищается при старте приложения
+  images.json             плоский список для вкладки «Образы»
+  volumes/<имя>/          данные томов каталогами (этап 3)
+```
+
+Образ качается не через `dockerd`, а напрямую по OCI Distribution API
+(`Sources/SteadCore/OCI/RegistryClient.swift`): токен → манифест (`linux/arm64`
+из манифест-листа) → слои потоком с SHA-256 по ходу. Поэтому «Скачать» работает
+при выключенном движке, а в движок образ попадает при старте среды
+(`POST /images/load`, этап 4). `docker-data.img` остаётся служебным состоянием
+docker — сюда не пишем.
 
 ## Ключевые решения
 
@@ -71,11 +97,12 @@ docker-сущности. Приложение не изобретает форм
 | `Sources/SteadCore/Compose/` | модель compose, загрузчик, подстановка переменных, порты |
 | `Sources/SteadCore/Docker/` | модели API, клиент, демультиплексор логов, маскировка (`LogMasking.swift`, `LogScrubber.swift`), архитектура образа (`ImagePlatform.swift`), удаление (`ContainerRemoval.swift`) |
 | `Sources/SteadCore/Engine/` | состояние движка, загрузка и пауза (`BootResume`, `EngineStop`, `ScenePark`), сторож зависаний (`BootWatch`, `BootFailure`), снапшоты, бюджет памяти, лог прогона |
+| `Sources/SteadCore/OCI/` | хранилище образов на iPhone: OCI image layout (`ImageLayout`), клиент реестра (`RegistryClient`, `RegistryTransport`), список для интерфейса (`ImageCatalog`), SHA-256 без внешних зависимостей |
 | `Sources/SteadCore/Catalog/` | каталог сервисов, черновик сервиса и проверка архитектуры образа, подсказки образов, принадлежность контейнера |
 | `Sources/SteadCore/Groups/` | группы сервисов (`ServiceGroup.swift`) |
 | `Sources/SteadCore/YAML/` | минимальный разборщик YAML (`MiniYAML.swift`) — без внешних зависимостей |
 | `Sources/SteadCore/ServiceAddress.swift` | loopback-адрес сервиса и адрес для другого устройства |
-| `App/Sources/Stead/` | экраны (`Views.swift`, `AddServiceView.swift`, `GroupViews.swift`, `LogScreens.swift`), `AppModel.swift`, веб-просмотр (`BrowserView.swift`), движок (`QEMUEngineHost.swift`, `EngineHosting.swift`), хранилища (`CustomServiceStore.swift`, `ServiceGroupStore.swift`) |
+| `App/Sources/Stead/` | экраны (`Views.swift`, `AddServiceView.swift`, `GroupViews.swift`, `LogScreens.swift`), `AppModel.swift`, веб-просмотр (`BrowserView.swift`), движок (`QEMUEngineHost.swift`, `EngineHosting.swift`), хранилища (`CustomServiceStore.swift`, `ServiceGroupStore.swift`), хранилище образов на телефоне (`ImageStore.swift`) и сеть реестра (`URLSessionRegistryTransport.swift`) |
 | `App/Sources/QEMUShim/` | C-шов к QEMU: `include/QEMUShim.h`, `shim.c` |
 | `App/Sources/CZlib/` | zlib отдельным модулем (распаковка гостевого образа) |
 | `guest/build.sh` | сборка гостевого образа |
@@ -88,7 +115,9 @@ docker-сущности. Приложение не изобретает форм
 1. **Импортировать в `SteadCore` что-либо, кроме Foundation** (SwiftUI, UIKit,
    WebKit, QEMUShim, CZlib). Проверка — команда из раздела «Правило слоёв».
 2. **Ходить в docker мимо `Docker/Client.swift`** — никаких своих `URLSession` к
-   сокету из экранов и обёрток приложения.
+   сокету из экранов и обёрток приложения. Реестр образов — не docker: сеть к нему
+   идёт через `RegistryTransport`/`RegistryClient` в `SteadCore/OCI`, и это правило
+   не обходит.
 3. **Держать состояние среды в экранах.** Источник истины — `EngineState`/`AppModel`;
    вьюха рисует состояние, а не решает, работает ли гость.
 4. **Тянуть внешние зависимости в ядро.** Пакет специально без зависимостей: YAML и
