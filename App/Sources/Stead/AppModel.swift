@@ -3031,17 +3031,6 @@ final class AppModel {
         occupancy(serviceID: serviceID, extra: taken).holder(of: port)
     }
 
-    /// Сообщение о занятости с именем держателя: `порт 5230 занят контейнером
-    /// «web» — снаружи будет 5231:5230`. `nil` — порт свободен.
-    func portBusyMessage(
-        _ port: Int,
-        offered: Int,
-        serviceID: String? = nil,
-        avoiding taken: Set<Int> = []
-    ) -> String? {
-        occupancy(serviceID: serviceID, extra: taken).busyMessage(port: port, offered: offered)
-    }
-
     /// Как в сообщении называется проброс порта в гостя: это служба приложения,
     /// а не контейнер — контейнера за ней уже может не быть.
     static let forwardServiceName = "проброс порта в гость"
