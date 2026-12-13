@@ -431,9 +431,11 @@ struct StateFactsView: View {
     }
 
     private var guestText: String {
-        let cpu = cpuPercent.map { String(format: "CPU %.0f %%", $0) } ?? "CPU —"
+        // «Процессор» и «память» вместо «CPU»: словарь ADR 0006 — понятно
+        // всем, а техническое имя остаётся в Подробнее (журнал запросов).
+        let cpu = cpuPercent.map { String(format: "процессор %.0f %%", $0) } ?? "процессор —"
         let memory = "память \(model.budget.guestMemoryMB) МБ"
-        return "\(cpu) · \(memory) · \(ThermalText.label(thermal))"
+        return "\(cpu) · \(memory) · нагрев: \(ThermalText.label(thermal))"
     }
 
     private var spaceText: String {
@@ -445,20 +447,26 @@ struct StateFactsView: View {
 
     private var daemonText: String {
         guard let version = model.dockerVersion else { return "не отвечает" }
-        guard let at = model.dockerLastOKAt else { return "отвечает, API \(version)" }
-        return "отвечает, API \(version) · последний ответ \(LogsScreen.time(at))"
+        return "отвечает · версия \(version)"
+    }
+
+    /// Когда Docker последний раз ответил: для первого взгляда это лишнее,
+    /// но в «Подробнее» помогает отличить «работает» от «завис минуту назад».
+    private var lastAnswerText: String {
+        guard let at = model.dockerLastOKAt else { return "ответов ещё не было" }
+        return LogsScreen.time(at)
     }
 
     var body: some View {
         List {
-            Section("Docker") {
+            Section {
                 LabeledContent("Состояние") {
                     EngineBadge(state: model.engineState, phase: model.enginePhase)
                 }
-                LabeledContent("Запуск", value: runText)
-                LabeledContent("Гость", value: guestText)
-                LabeledContent("Место", value: spaceText)
-                LabeledContent("Демон", value: daemonText)
+                LabeledContent("Текущий запуск", value: runText)
+                LabeledContent("Нагрузка", value: guestText)
+                LabeledContent("Место на телефоне", value: spaceText)
+                LabeledContent("Ответ Docker", value: daemonText)
                 if let error = model.lastErrorLine {
                     LabeledContent("Последняя ошибка") {
                         Text(error)
@@ -467,6 +475,12 @@ struct StateFactsView: View {
                             .multilineTextAlignment(.trailing)
                     }
                 }
+            } header: {
+                Text("Docker")
+            } footer: {
+                // Термин объясняется один раз и коротко (ADR 0006): сокращений
+                // «CPU», «демон», «гость» на первом плане экрана больше нет.
+                Text("Docker запускает контейнеры. Нагрузка — сколько процессора и памяти он занял на телефоне; место — сколько осталось под образы и данные.")
             }
 
             // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
@@ -486,6 +500,7 @@ struct StateFactsView: View {
             Section {
                 DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
                     LabeledContent("Распаковка Docker", value: model.guestStatus)
+                    LabeledContent("Последний ответ Docker", value: lastAnswerText)
                     Button("Собрать заново") { Task { await model.runDiagnostics() } }
                     // Кнопка говорит, что снимает, а что нет — до нажатия, а не
                     // после. Так её и «поймали» 13.12: сброс считался безобидным,
