@@ -25,6 +25,36 @@ Mac-подписи и секреты — см. ниже). Ветки и прав
 переименовании и доказательство соответствия старых и новых идентификаторов.
 Живой код, `docs/`, `README.md`, workflow и скрипты старого адреса не содержат.
 
+### Кэши Actions после переименования пришлось обнулить
+
+Первый же прогон на новом имени упал в обоих job'ах:
+
+```
+error: precompiled file '/__w/stead/stead/.build/out/ModuleCache.noindex/…/SwiftShims-….pcm'
+       was compiled with module cache path '/__w/doi/doi/.build/out/ModuleCache.noindex/…',
+       but the path is currently '/__w/stead/stead/.build/out/ModuleCache.noindex/…'
+error: missing required module 'SwiftShims'
+```
+
+Причина не в workflow: в предкомпилированных модулях (`.pcm`) и в
+`.build/out` зашит абсолютный путь проекта. Кэш `actions/cache` живёт в
+пространстве репозитория и переживает переименование, поэтому на новом имени он
+отдаёт артефакты, собранные в `/__w/doi/doi` (Linux) и `/Users/runner/work/doi/doi`
+(macOS), а Swift такой модуль не принимает. На macOS то же самое всплыло на шаге
+`Тесты ядра на macOS`.
+
+Лечится удалением кэшей (workflow править не нужно):
+
+```sh
+gh api "repos/burmistery/stead/actions/caches?per_page=100" --jq '.actions_caches[] | .id' \
+  | xargs -n1 -I{} gh api -X DELETE repos/burmistery/stead/actions/caches/{}
+```
+
+Следующий прогон собирает с нуля (медленнее обычного) и сохраняет чистый кэш под
+новым путём. Правило на будущее: после любой смены имени репозитория (а также
+организации) кэши Actions удаляются сразу, иначе CI будет красным по причинам,
+которые к коду отношения не имеют.
+
 ## Что делает CI
 
 | Job | Runner | Что проверяет |
