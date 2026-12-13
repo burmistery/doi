@@ -141,3 +141,27 @@
 - [ ] 7.8 На устройстве: скачать крупный образ, скриншоты на 30/60/120 с,
   скорость и остаток, пауза («нет данных, ждём»), автоматический импорт и
   «готов». Гейт устройства выключен — проверяет владелец.
+
+## 8. Лимит Docker Hub и вход в реестр (`t_0a098f2a`)
+
+- [x] 8.1 `Sources/SteadCore/OCI/RegistryClient.swift`: отказ реестра — на первом
+  же ответе. `429` и `{errors:[{code:"TOOMANYREQUESTS"}]}` → `RegistryError.rateLimited(registry:)`
+  с точным текстом «Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов).
+  Войдите в Docker Hub или попробуйте позже.», `401/403` → «Этот образ в закрытом
+  реестре — нужны учётные данные.». Повтор — только обрыв связи:
+  `RegistryRetryPolicy` (3 попытки, пауза 0,5 с → 1 с). Проверка:
+  `Tests/SteadCoreTests/RegistryAuthTests.swift`.
+- [x] 8.2 `Sources/SteadCore/OCI/RegistryAuth.swift`: `RegistryCredentials`
+  (сервер/логин/токен, маска `••••1f2e`), `RegistryCredentialBook`
+  (`docker.io` = `registry-1.docker.io`), `RegistrySecrets.maskBearer` — токен не
+  попадает в текст ошибок и журнал. Проверка: тесты `testCredentialsNeverShowToken`,
+  `testBearerTokensAreMaskedInLogText`, `testUnexpectedStatusMasksToken`.
+- [x] 8.3 Вход в реестр: токен уходит Basic-заголовком в сервис авторизации
+  (Docker Hub выдаёт токен вошедшего, лимит выше), Basic-реестры — напрямую.
+  `RegistryClient.plan(reference:)` — доступ и объём до слоёв.
+- [x] 8.4 Приложение: `RegistryCredentialsKeychain` (Keychain,
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), экран «Настройки → Реестры»
+  (`RegistryAccountsView`: docker.io/ghcr.io/quay.io, логин, токен, маска),
+  кнопка «Войти в Docker Hub» у отказа загрузки, оценка времени до первых
+  байтов. Проверка: `./scripts/test.sh` (671 тест, 0 падений),
+  `./scripts/ios.sh build`; устройство — владелец.
