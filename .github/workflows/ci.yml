@@ -39,6 +39,32 @@ env:
   XCODE_VERSION: "26.6"
 
 jobs:
+  openspec:
+    # Спеки и change-папки — обычный OpenSpec (`openspec/`). Проверка быстрая и
+    # не требует ни Swift, ни macOS: валидация читает только markdown-структуру.
+    # Заведомо битая спека роняет этот job — это и есть гейт «спека раньше кода».
+    name: OpenSpec (спеки)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Поставить OpenSpec
+        # Версия закреплена: валидатор меняет правила между релизами, а гейт
+        # должен падать на битой спеке, а не на обновлении инструмента.
+        run: |
+          npm install -g @fission-ai/openspec@2.3.0
+          openspec --version
+
+      - name: Валидация всех спек и change-папок
+        # --strict: предупреждения тоже роняют проверку (длинные требования,
+        # отсутствующие сценарии). --no-interactive: в CI нет терминала.
+        run: openspec validate --all --strict --no-interactive
+
   core:
     name: Ядро и тесты (Linux)
     runs-on: ubuntu-24.04

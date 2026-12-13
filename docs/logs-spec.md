@@ -5,6 +5,11 @@
 именно так; код — `Sources/SteadCore/Engine/RunLog.swift`, экраны —
 `App/Sources/Stead/LogScreens.swift`.
 
+> Разбор фактов. Поведение зафиксировано в спеках
+> [`engine-lifecycle`](../openspec/specs/engine-lifecycle/spec.md) (номера запусков,
+> причины конца) и [`errors-and-limits`](../openspec/specs/errors-and-limits/spec.md)
+> (пределы 10 запусков / 20 МБ). Меняется поведение — сначала спека, потом код.
+
 ## 1. Номер запуска
 
 Каждый подъём движка получает номер: 1, 2, 3… Номер присваивает
