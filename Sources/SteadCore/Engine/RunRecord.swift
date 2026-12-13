@@ -24,6 +24,9 @@ public enum RunEventCode: String, Sendable, Equatable, CaseIterable {
     case stopAbandoned = "RUN-STOP-ABANDONED"
     /// Логи стёрли кнопкой «Очистить все логи».
     case stopCleared = "RUN-STOP-CLEARED"
+    /// Docker выключен сам: работающих контейнеров не осталось
+    /// (`EngineDemand/idleStopDelay`).
+    case stopIdle = "RUN-STOP-IDLE"
     /// Среда восстановлена из файла состояния — загрузки с нуля не было.
     ///
     /// Отдельный код, а не `RUN-START`: по журналу нужно отличать быстрый
@@ -209,6 +212,7 @@ extension RunRecord {
         case .replaced: return .stopReplaced
         case .abandoned: return .stopAbandoned
         case .cleared: return .stopCleared
+        case .idle: return .stopIdle
         }
     }
 

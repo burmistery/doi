@@ -94,6 +94,35 @@ final class AppModel {
     /// «работает» — приложение этого не знает.
     private(set) var isSuspended = false
 
+    /// Docker хотя бы раз доходил до готовности: настройка пройдена, баннер
+    /// «запустить настройку» больше не показывается.
+    ///
+    /// Хранится на диске (`UserDefaults`) и подтверждается базовой точкой на
+    /// диске: приложение могли убить сразу после готовности, и флаг не успел
+    /// записаться — тогда баннер настройки врал бы на настроенной среде.
+    private(set) var isConfigured: Bool = false
+
+    /// Отсчёт «последний контейнер остановлен → выключить Docker»
+    /// (``EngineDemand/idleStopDelay``).
+    private var idleStop = IdleStop()
+    /// Таймер выключения: `nil` — гасить нечего.
+    private var idleStopTask: Task<Void, Never>?
+
+    /// Подъём Docker по требованию: один на всех, кто его просит.
+    ///
+    /// Пакетный запуск и два быстрых нажатия по карточкам приходят сюда
+    /// параллельно, а второй `qemu_init` в том же процессе убивает приложение
+    /// (`EngineStop`). Поэтому просители ждут один и тот же подъём.
+    private var engineStartTask: Task<Bool, Never>?
+
+    /// Гость поднят из снимка и его работающие контейнеры ещё останавливаются.
+    /// Подъём по требованию ждёт этого: иначе запуск пошёл бы параллельно с
+    /// остановкой (`stopContainersAfterRestore`).
+    private var isSettlingRestore = false
+
+    /// Docker выключается прямо сейчас: пауза, снимок состояния, выход движка.
+    private(set) var isStoppingEngine = false
+
     /// Приложение сейчас на экране. Нужен паузе: она уходит в QMP отдельной
     /// задачей, и за это время пользователь может вернуться. Тогда паузу
     /// снимаем сразу, иначе гость останется стоять при живом экране.
@@ -122,6 +151,7 @@ final class AppModel {
         let logsDirectory = (GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory)
             .appendingPathComponent("logs", isDirectory: true)
         self.runLog = RunLogStore(directory: logsDirectory)
+        self.isConfigured = Self.dockerConfiguredOnDisk()
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
         // Входы в реестры: токены лежат в Keychain, здесь — только то, что
@@ -164,14 +194,174 @@ final class AppModel {
         }
     }
 
-    /// Весь путь запуска без нажатий: каталог, распаковка среды, движок.
-    /// Каждый шаг попадает в `launchLog`, поэтому результат виден на экране,
-    /// а не только в syslog.
-    func startIfNeeded() async {
+    /// Открытие приложения: каталог и списки — **без** запуска Docker.
+    ///
+    /// Владелец: «Не делать запуск docker автоматически при открытии
+    /// приложения». Здесь только чтение хранилища iPhone: контейнеры, образы и
+    /// папки — из кэша, состояние — «Docker не запущен». Подъём ВМ начинается
+    /// от действия человека: первый контейнер, баннер настройки или кнопка
+    /// «Запустить Docker» в окне «Состояние» (``EngineDemand``).
+    func launch() async {
         guard !launchStarted else { return }
         launchStarted = true
         loadCatalog()
         note("каталог: \(catalog.services.count) сервис(ов)")
+        switch EngineDemand.onLaunch(configured: isConfigured) {
+        case .idle:
+            note("Docker: не запускаю при открытии — поднимется с первым контейнером")
+        case .setupBanner:
+            note("Docker: ещё не настроен — сверху баннер настройки, ВМ не стартует")
+        }
+    }
+
+    // MARK: - Docker по требованию
+
+    /// Ключ на диске: «настройка Docker пройдена».
+    private static let configuredDefaultsKey = "steadDockerConfigured"
+
+    /// Настройка пройдена — по диску, а не по памяти процесса.
+    ///
+    /// Два подтверждения: флаг в `UserDefaults` (среда доходила до готовности)
+    /// и базовая точка на диске (снимок снимается сразу после готовности).
+    /// Одного флага мало: приложение могли убить между готовностью и записью
+    /// флага, и баннер настройки висел бы на настроенной среде.
+    private static func dockerConfiguredOnDisk() -> Bool {
+        if UserDefaults.standard.bool(forKey: configuredDefaultsKey) { return true }
+        guard let directory = GuestImage.guestDirectory() else { return false }
+        return SnapshotStore(directory: directory).isComplete
+    }
+
+    /// Docker поднялся и ответил: настройка пройдена.
+    private func markConfigured() {
+        guard !isConfigured else { return }
+        isConfigured = true
+        UserDefaults.standard.set(true, forKey: Self.configuredDefaultsKey)
+        note("Docker: настройка пройдена — баннер настройки больше не показывается")
+    }
+
+    /// Показывать ли сверху баннер «Docker ещё не настроен».
+    var showsSetupBanner: Bool {
+        EngineDemand.onLaunch(configured: isConfigured) == .setupBanner
+    }
+
+    /// Одна строка состояния Docker для всех вкладок: факт, а не намерение.
+    ///
+    /// «Работает» — только когда демон ответил и после этого не отказывал
+    /// (`DaemonReadiness`): готовность по флагу интерфейса ничего не значит.
+    var engineStatus: EngineStatus {
+        let seconds = bootTicker.map { Int($0.timer.elapsed(at: Date())) }
+        return EngineStatus.of(
+            state: engineState,
+            seconds: seconds,
+            daemonAnswers: engineState != .ready || readiness.isConfirmed,
+            stoppingEngine: isStoppingEngine,
+            failure: bootFailure?.headline ?? lastErrorLine
+        )
+    }
+
+    /// Кнопка «Запустить Docker»: подъём по требованию из окна «Состояние» и из
+    /// баннера настройки.
+    func startDocker() {
+        guard engineState != .ready else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.ensureEngineReady()
+        }
+    }
+
+    /// Поднимает Docker по требованию и ждёт, пока демон ответит.
+    ///
+    /// - Returns: `true` — демон ответил, контейнеры можно запускать.
+    @discardableResult
+    func ensureEngineReady() async -> Bool {
+        switch EngineDemand.beforeStart(engineState) {
+        case .reuse:
+            return true
+        case .resume:
+            // Гость стоит после фона: снимаем паузу сами, не дожидаясь возврата.
+            do {
+                try await host.resume()
+            } catch {
+                note("запуск контейнера: пауза не снялась (\(error))")
+                return false
+            }
+            holdBootProgressAfterReturn()
+            engineState = .booting
+            dockerVersion = nil
+            note("запуск контейнера: гость снят с паузы")
+            waitForDocker()
+            return await waitForEngineReady()
+        case .waitForBoot:
+            return await waitForEngineReady()
+        case .startNow:
+            if let running = engineStartTask { return await running.value }
+            let task = Task { [weak self] () -> Bool in
+                guard let self else { return false }
+                self.note("Docker: поднимаю по требованию — запускается контейнер")
+                await self.startIfNeeded()
+                return await self.waitForEngineReady()
+            }
+            engineStartTask = task
+            let ready = await task.value
+            engineStartTask = nil
+            return ready
+        }
+    }
+
+    /// Ждёт ответа демона после подъёма, но не бесконечно: предел — с запасом
+    /// на холодную загрузку на медленном устройстве.
+    private func waitForEngineReady(timeout: TimeInterval = 360) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            switch engineState {
+            case .ready:
+                // Гость из снимка: пока его контейнеры останавливаются, подъём
+                // не закончен — запуск по требованию ждёт.
+                guard isSettlingRestore else { return true }
+                do {
+                    try await Task.sleep(for: .milliseconds(200))
+                } catch {
+                    return false
+                }
+            case .stopped, .failed:
+                return false
+            default:
+                do {
+                    try await Task.sleep(for: .milliseconds(400))
+                } catch {
+                    // Отмена (уход в фон, отмена запуска) — не ошибка Docker.
+                    return engineState == .ready
+                }
+            }
+        }
+        note("Docker: демон не ответил за \(Int(timeout)) с ожидания")
+        return engineState == .ready
+    }
+
+    /// Весь путь подъёма Docker: распаковка среды, движок, ожидание демона.
+    ///
+    /// Вызывается только действием: первый контейнер (`ensureEngineReady`),
+    /// кнопка «Запустить Docker», настройка, «Перезапустить». Каждый шаг
+    /// попадает в `launchLog`, поэтому результат виден на экране, а не только в
+    /// syslog.
+    func startIfNeeded() async {
+        // Второй `qemu_init` в том же процессе убивает приложение: поднимать
+        // можно только из выключенного состояния (`EngineStop`).
+        guard engineState == .stopped || engineState == .failed else { return }
+        loadCatalog()
+        note("каталог: \(catalog.services.count) сервис(ов)")
+        note("Docker: запуск по нажатию")
+
+        // Состояние переключается до распаковки: подъём начинается с неё, а
+        // человек, нажавший «Запустить» или «Настроить», обязан видеть, что
+        // работа идёт, а не «Docker не запущен» всё время распаковки.
+        engineState = .preparing
+        // Новый движок — новые факты: готовность прошлого к нему не относится.
+        readiness.forget()
+        bootFailure = nil
+        bootTicker = nil
+        bootStage = 0
+        showBootProgressNow()
 
         if GuestImage.isPrepared() {
             note("Docker: уже распакован")
@@ -235,19 +425,10 @@ final class AppModel {
             return
         }
 
-        engineState = .preparing
-        // Новый движок — новые факты: готовность прошлого к нему не относится.
-        readiness.forget()
-        bootFailure = nil
-        // Новый подъём — новый счётчик: накопленное время прошлой попытки к
-        // нему отношения не имеет.
-        bootTicker = nil
-        bootStage = 0
-        // Настоящий подъём: прогресс показывается сразу, паузы возврата здесь нет.
-        showBootProgressNow()
         // Восстановление вместо загрузки: снимок состояния снимается при уходе
-        // в фон, поэтому следующий процесс продолжает работу, а не грузит
-        // систему с нуля девяносто секунд.
+        // в фон, поэтому следующий подъём продолжает работу, а не грузит
+        // систему с нуля девяносто секунд. (Состояние, счётчик и прогресс уже
+        // переключены в начале подъёма.)
         let stateURL = prepareRestoreSource()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
         beginRun()
@@ -327,6 +508,7 @@ final class AppModel {
     ///   снова даёт одну автоматическую попытку; автоматический перезапуск
     ///   бюджета не возвращает — иначе получился бы цикл.
     func restart(resetAutomaticBudget: Bool = true) async {
+        cancelIdleStop()
         if resetAutomaticBudget {
             automaticRestarts = 0
             engineRestartNote = nil
@@ -590,6 +772,8 @@ final class AppModel {
         case basePoint
         /// Приложение уходит в фон: пауза гостя и запись под фоновым временем.
         case background
+        /// Docker выключается после простоя: работающих контейнеров не осталось.
+        case idle
 
         /// Слова для строки `snapshot.save: начинаю — …`.
         var journalReason: String {
@@ -599,6 +783,8 @@ final class AppModel {
                 return "Docker готов, снимаю базовую точку для отката"
             case .background:
                 return "уход в фон, пишу состояние машины"
+            case .idle:
+                return "контейнеров не осталось, пишу состояние перед выключением"
             }
         }
     }
@@ -1218,10 +1404,18 @@ final class AppModel {
                 bootFailure = nil
                 dockerVersion = version
                 dockerLastOKAt = now
+                // Гость из снимка: его работающие контейнеры останавливаются
+                // сразу после готовности. Флаг держит подъём по требованию, пока
+                // они не остановлены, — иначе «Запустить» пошло бы параллельно
+                // с этой остановкой (раньше восстановление шло при открытии
+                // приложения, до действий человека, и гонки не было).
+                if cameFromRestore { isSettlingRestore = true }
                 engineState = .ready
                 note("docker: \(version)")
+                markConfigured()
                 if cameFromRestore {
-                    Task { await stopContainersAfterRestore() }
+                    await stopContainersAfterRestore()
+                    isSettlingRestore = false
                 }
                 // Среда готова: забираем из хранилища iPhone образы, которых в
                 // ней нет (скачанные при выключенном движке). Список образов
@@ -1872,7 +2066,10 @@ final class AppModel {
                     subtitle: service.imageReference,
                     service: service,
                     containerID: container?.id,
-                    state: container?.state,
+                    // Docker не запущен — «работает» из кэша неправда: гость
+                    // стоит, контейнер не живёт. До первого ответа демона
+                    // карточка показывает «остановлен», а не память о прошлом.
+                    state: engineState == .ready ? container?.state : nil,
                     status: container?.status,
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
@@ -1900,7 +2097,9 @@ final class AppModel {
                     subtitle: Self.imageTitle(container.image),
                     service: nil,
                     containerID: container.id,
-                    state: container.state,
+                    // Кэш помнит контейнер живым, а Docker не запущен: см.
+                    // выше — до ответа демона показываем «остановлен».
+                    state: engineState == .ready ? container.state : nil,
                     status: container.status,
                     url: nil,
                     hostPort: nil,
@@ -2053,6 +2252,8 @@ final class AppModel {
         containers.removeAll { container in victims.contains { $0.id == container.id } }
         saveCachedContainers()
         await refreshEngineState()
+        // Убрали последние работающие контейнеры — Docker гасится после паузы.
+        await scheduleIdleStop()
     }
 
     /// Убирает образы, которые не нужны ни одному сервису и не используются
@@ -2412,6 +2613,8 @@ final class AppModel {
                 note("контейнер \(String(id.prefix(12))): удалён (ответ пришёл с опозданием)")
                 if let serviceID { servicePhases[serviceID] = nil }
                 await refreshEngineState()
+                // Удаление последнего контейнера гасит Docker после паузы.
+                await scheduleIdleStop()
                 return true
             }
             // Контейнер жив: снимаем отметку, иначе опрос его больше не покажет
@@ -2427,6 +2630,8 @@ final class AppModel {
             deleteFailure = nil
             if let serviceID { servicePhases[serviceID] = nil }
             await refreshEngineState()
+            // Удаление последнего контейнера гасит Docker после паузы.
+            await scheduleIdleStop()
             return true
         case .failed(let reason):
             // Демон ответил отказом — контейнер в госте остался: вернуть строку
@@ -2566,7 +2771,14 @@ final class AppModel {
     /// кнопке «обновить»: под эмуляцией состояние меняется медленно и асинхронно.
     func refreshEngineState() async {
         guard engineState == .ready else { return }
-        guard let fetched = try? await host.containers() else { return }
+        guard let fetched = try? await host.containers() else {
+            // Демон не ответил: проба `/version` обновит готовность
+            // (`DaemonReadiness`), и строка состояния скажет «Ошибка», а не
+            // «Docker работает» по прошлому ответу. Один отбитый список под TCI
+            // — ещё не смерть (13.12: отказ, а через секунду ответ 200).
+            _ = await probeDocker()
+            return
+        }
         // Удалённый контейнер не возвращается снимком, отправленным до удаления:
         // его карточка и порт остаются скрытыми, пока демон не подтвердит, что
         // контейнера нет (`t_b2002cb4`).
@@ -2866,6 +3078,30 @@ final class AppModel {
         servicePhases[service.id] = "запуск…"
         defer {
             busyServiceIDs.remove(service.id)
+        }
+
+        // Docker по требованию: первый контейнер поднимает движок и ждёт, пока
+        // демон ответит (`EngineDemand`). Выключенный Docker — не повод отказать
+        // в запуске: именно нажатие «Запустить» и есть вход в подъём ВМ.
+        cancelIdleStop(reason: "простой отменён: запускается контейнер")
+        if engineState != .ready {
+            servicePhases[service.id] = "запускаю Docker…"
+            record("Docker выключен — поднимаю его перед запуском", for: service.id)
+            note("сервис \(service.resolvedDisplayName): Docker выключен — поднимаю")
+            let ready = await ensureEngineReady()
+            guard ready else {
+                servicePhases[service.id] = nil
+                if Task.isCancelled {
+                    note("сервис \(service.resolvedDisplayName): запуск отменён на подъёме Docker")
+                    return
+                }
+                let reason = bootFailure?.headline ?? "Docker не ответил"
+                serviceError = "\(service.resolvedDisplayName): \(reason)"
+                flash("Docker не запустился: \(reason)")
+                note("сервис \(service.resolvedDisplayName): Docker не поднялся — \(reason)")
+                return
+            }
+            servicePhases[service.id] = "запуск…"
         }
 
         do {
@@ -3739,6 +3975,9 @@ final class AppModel {
             return
         }
         await refreshEngineState()
+        // Вернулись к готовому Docker: если работающих контейнеров нет, отсчёт
+        // до выключения начинается заново — в фоне он не мог дойти до конца.
+        await scheduleIdleStop()
     }
 
     private func storePort(_ port: Int, for serviceID: String) {
@@ -4426,6 +4665,95 @@ final class AppModel {
         stoppingServiceIDs.remove(service.id)
         stoppingContainers[service.id] = nil
         await refreshEngineState()
+        // Последний контейнер остановлен — Docker выключается после паузы.
+        await scheduleIdleStop()
+    }
+
+    // MARK: - Docker по требованию: выключение по последнему контейнеру
+
+    /// Работающих контейнеров нет: через ``EngineDemand/idleStopDelay`` Docker
+    /// выключается.
+    ///
+    /// Вызывается после остановки и удаления контейнера. Пауза нужна не ради
+    /// красоты: остановил один сервис, чтобы запустить другой, — Docker
+    /// остаётся поднятым, и человек не ждёт холодной загрузки.
+    func scheduleIdleStop() async {
+        guard engineState == .ready else {
+            cancelIdleStop()
+            return
+        }
+        let running = (try? await host.containers())?.filter { $0.state.isRunning } ?? []
+        guard running.isEmpty else {
+            cancelIdleStop(reason: running.count == 1
+                ? "простой отменён: работает 1 контейнер"
+                : "простой отменён: работают \(running.count) контейнера(ов)")
+            return
+        }
+        let wasIdle = idleStop.idleSince != nil
+        idleStop.arm(at: Date(), engine: engineState)
+        guard !wasIdle, let deadline = idleStop.deadline else { return }
+        note("простой: работающих контейнеров нет — выключу Docker через \(Int(idleStop.delay)) с")
+        let wait = deadline.timeIntervalSinceNow
+        idleStopTask?.cancel()
+        idleStopTask = Task { [weak self] in
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled else { return }
+            await self?.stopIdleEngine()
+        }
+    }
+
+    /// Снимает отсчёт: контейнер снова работает (или Docker уже выключен).
+    func cancelIdleStop(reason: String? = nil) {
+        guard idleStop.idleSince != nil || idleStopTask != nil else { return }
+        idleStop.cancel()
+        idleStopTask?.cancel()
+        idleStopTask = nil
+        if let reason { note(reason) }
+    }
+
+    /// Гасит Docker после паузы простоя.
+    ///
+    /// Снимок состояния снимается до выхода движка — тем же путём, что при уходе
+    /// в фон: следующий подъём по требованию продолжит с этого места за секунды,
+    /// а не будет грузить систему с нуля. Логику снимков это не меняет: та же
+    /// `SnapshotSavePolicy` и та же съёмка.
+    private func stopIdleEngine() async {
+        idleStopTask = nil
+        idleStop.cancel()
+        guard engineState == .ready else { return }
+        // Пока шла пауза, контейнер могли запустить снова.
+        let running = (try? await host.containers())?.filter { $0.state.isRunning } ?? []
+        guard running.isEmpty else {
+            note("простой: контейнер запустили — Docker остаётся включённым")
+            return
+        }
+        isStoppingEngine = true
+        defer { isStoppingEngine = false }
+        note("простой: работающих контейнеров нет — выключаю Docker и снимаю состояние")
+        let backgroundTime = beginSnapshotBackgroundTask()
+        await parkGuest(unloadIfPauseFails: true)
+        let decision = SnapshotSavePolicy.decide(
+            origin: .leavingScreen,
+            freshness: snapshotFreshness,
+            snapshotOnDisk: snapshotStore?.isComplete ?? false
+        )
+        if decision.saves {
+            await captureSnapshotForRestore(origin: .idle, backgroundTimeGranted: backgroundTime)
+        } else if let line = decision.journalLine {
+            note(line)
+        }
+        endSnapshotBackgroundTask()
+        try? await host.stop()
+        appendEngineLog()
+        runLog.end(.idle)
+        parkedInBackground = .none
+        // Пробросы портов живут в QEMU: с выходом движка их нет.
+        forwardedPorts.removeAll()
+        engineState = .stopped
+        dockerVersion = nil
+        bootTicker = nil
+        enginePhase = nil
+        note("Docker выключен: работающих контейнеров не осталось")
     }
 
     /// Добавляет пользовательский сервис: проверяет ввод, сохраняет на диск.
@@ -5329,6 +5657,7 @@ final class AppModel {
     }
 
     func stop() async {
+        cancelIdleStop()
         stopDockerWait()
         try? await host.stop()
         // Что QEMU успел сказать перед выходом — в журнал этого запуска, пока

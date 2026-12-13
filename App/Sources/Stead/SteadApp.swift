@@ -53,6 +53,12 @@ struct RootView: View {
             .tabItem { Label("Настройки", systemImage: "gearshape") }
             .tag(SteadTab.settings)
         }
+        // Одна строка состояния Docker над всеми вкладками (``EngineStatus``):
+        // работает / не запущен / запускается / останавливается / ошибка. Баннер
+        // первого запуска живёт там же — он тоже общий, а не для одной вкладки.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            EngineStatusHeader()
+        }
         // Кнопка «Войти в Docker Hub» у отказа загрузки: переключаем вкладку и
         // обнуляем просьбу, чтобы она не сработала второй раз.
         .onChange(of: model.requestedTab) { _, tab in
@@ -73,7 +79,9 @@ struct RootView: View {
             // Диагностика при старте: цифры попадают в syslog, поэтому
             // проблему видно, даже если до экрана не дошли.
             await model.runDiagnostics()
-            await model.startIfNeeded()
+            // Docker не запускается сам: приложение открывается с состоянием
+            // «не запущен», а списки берутся из хранилища iPhone (`launch`).
+            await model.launch()
             model.refreshBonjour()
         }
         .onChange(of: model.servicePorts) { _, _ in

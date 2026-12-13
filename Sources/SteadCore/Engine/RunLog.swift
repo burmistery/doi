@@ -40,6 +40,9 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
     case abandoned
     /// Логи стёрты кнопкой «Очистить все логи».
     case cleared
+    /// Docker выключен сам: работающих контейнеров не осталось
+    /// (`EngineDemand/idleStopDelay`).
+    case idle
 
     /// Строка для списка запусков.
     public var label: String {
@@ -49,6 +52,7 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
         case .replaced: return "заменён новым запуском"
         case .abandoned: return "приложение закрыли"
         case .cleared: return "логи очищены"
+        case .idle: return "выключен: контейнеров не осталось"
         }
     }
 }
