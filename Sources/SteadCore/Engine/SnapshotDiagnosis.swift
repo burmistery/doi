@@ -106,6 +106,9 @@ public enum SnapshotBlocker: Equatable, Sendable {
     case engineRefused(String)
 
     /// Для журнала запусков: формат, файл, байты — всё, что нужно разбирать.
+    ///
+    /// Первым в строке идёт ``code`` — он не меняется вместе с формулировкой,
+    /// поэтому по журналу можно считать причины, не разбирая русский текст.
     public var technical: String {
         switch self {
         case .engineCannotRestore(let reason):
@@ -135,6 +138,28 @@ public enum SnapshotBlocker: Equatable, Sendable {
             return "снятие состояния не удалось: \(reason)"
         case .engineRefused(let reason):
             return "движок отказал при восстановлении: \(reason)"
+        }
+    }
+
+    /// Машинный код причины — один на каждый случай, без текста.
+    ///
+    /// Требование карточки: «один понятный код причины на каждый случай: нет
+    /// места, оборвано, нет qcow2, таймаут». Код стоит первым в строке журнала,
+    /// поэтому причина видна и скрипту, и человеку.
+    public var code: String {
+        switch self {
+        case .engineCannotRestore: return "no-restore-path"
+        case .savevmNeedsQcow2: return "need-qcow2"
+        case .engineCannotSave: return "engine-cannot-save"
+        case .noStateFile: return "no-state"
+        case .partialStateOnly: return "interrupted"
+        case .emptyStateFile: return "empty-state"
+        case .stateWithoutManifest: return "no-manifest"
+        case .unreadableManifest: return "manifest-unreadable"
+        case .stale: return "stale"
+        case .noSpace: return "no-space"
+        case .saveFailed: return "save-failed"
+        case .engineRefused: return "engine-refused"
         }
     }
 
@@ -281,6 +306,10 @@ public enum SnapshotGate {
 /// Токены `snapshot.save`, `snapshot.restore`, `boot.cold` — не украшение:
 /// по ним владелец и разбор ищут ответ, не догадываясь, как эта строка названа.
 /// Префикс ставит `RunLogLine`, поэтому здесь только текст.
+///
+/// В каждой строке отказа есть `код=…`: «сохранение не удалось» без кода
+/// заставляет читать весь журнал, чтобы понять, чего не хватило — места,
+/// времени или поддержки в движке.
 public enum SnapshotJournal {
     public static func saved(file: String, bytes: Int64, seconds: Double) -> String {
         let megabytes = bytes / 1_000_000
@@ -289,15 +318,19 @@ public enum SnapshotJournal {
     }
 
     public static func saveRefused(_ blocker: SnapshotBlocker) -> String {
-        "snapshot.save: отказ — \(blocker.technical)"
+        "snapshot.save: отказ — код=\(blocker.code); \(blocker.technical)"
     }
 
-    public static func saveFailed(_ reason: String) -> String {
-        "snapshot.save: не удалось — \(reason)"
+    /// Запись не удалась по причине от движка или от системы.
+    public static func saveFailed(_ failure: SnapshotSaveFailure, detail: String? = nil) -> String {
+        var line = "snapshot.save: отказ — код=\(failure.rawValue); \(failure.technical)"
+        guard let detail, !detail.isEmpty else { return line }
+        line += " (\(detail))"
+        return line
     }
 
-    public static func saveSkipped(_ reason: String) -> String {
-        "snapshot.save: пропущен — \(reason)"
+    public static func saveSkipped(_ reason: String, code: String = "skipped") -> String {
+        "snapshot.save: пропущен — код=\(code); \(reason)"
     }
 
     public static func restored(file: String) -> String {
@@ -305,10 +338,10 @@ public enum SnapshotJournal {
     }
 
     public static func restoreRefused(_ blocker: SnapshotBlocker) -> String {
-        "snapshot.restore: отказ — \(blocker.technical)"
+        "snapshot.restore: отказ — код=\(blocker.code); \(blocker.technical)"
     }
 
     public static func coldBoot(_ blocker: SnapshotBlocker) -> String {
-        "boot.cold: причина — \(blocker.technical)"
+        "boot.cold: причина — код=\(blocker.code); \(blocker.technical)"
     }
 }

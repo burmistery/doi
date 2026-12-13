@@ -102,6 +102,13 @@ int stead_qemu_stop(stead_qemu *instance);
 /// Last error message for the calling thread.
 const char *stead_qemu_last_error(void);
 
+/// Машинный код последней ошибки: `timeout`, `no-space`, `engine-refused`,
+/// `engine-gone`, `write-failed`, `need-qcow2`, `cancelled`, `unknown`.
+///
+/// Причину выбирает по нему приложение: разбирать текст движка регулярками —
+/// значит терять причину при каждом изменении формулировки в QEMU.
+const char *stead_qemu_last_error_code(void);
+
 /// True when the engine dylibs load and export qemu_init/qemu_main_loop.
 int stead_qemu_is_available(void);
 

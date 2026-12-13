@@ -108,6 +108,9 @@ public struct SnapshotAttempt: Equatable, Sendable, Codable {
     public var result: Result
     /// Причина отказа или пропуска — техническим текстом, как сказал движок.
     public var reason: String?
+    /// Машинный код причины: `timeout`, `no-space`, `interrupted`, … — по нему
+    /// следующий запуск называет причину, не разбирая текст.
+    public var code: String?
     public var bytes: Int64?
     public var seconds: Double?
     public var at: Date
@@ -115,21 +118,28 @@ public struct SnapshotAttempt: Equatable, Sendable, Codable {
     public init(
         result: Result,
         reason: String? = nil,
+        code: String? = nil,
         bytes: Int64? = nil,
         seconds: Double? = nil,
         at: Date = Date()
     ) {
         self.result = result
         self.reason = reason
+        self.code = code
         self.bytes = bytes
         self.seconds = seconds
         self.at = at
     }
 
     /// Причина для журнала: `nil`, если попытка удалась.
+    ///
+    /// Код идёт первым: `код=timeout; движок не дописал файл состояния`. Старые
+    /// записи без кода читаются как есть — они и есть причина, просто без метки.
     public var failureReason: String? {
         guard result != .saved else { return nil }
-        return reason ?? (result == .skipped ? "попытки не было" : "причина не записана")
+        let text = reason ?? (result == .skipped ? "попытки не было" : "причина не записана")
+        guard let code, !code.isEmpty else { return text }
+        return "код=\(code); \(text)"
     }
 }
 
