@@ -1,6 +1,8 @@
 #!/bin/bash
 # 20 минут в фоне: жив ли процесс, что на экране при возврате, целы ли данные, был ли краш.
 # Печатает строки «время | событие» в stdout (и в файл, если задан $1).
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 "$(dirname "$0")/../device_gate.py" require scripts/measure/background20.sh "$@" || exit $?
 cd /home/burmistery/Projects/Stead || exit 1
 LOG=${1:-/tmp/bgtest.log}
 exec > >(tee -a "$LOG") 2>&1

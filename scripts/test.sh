@@ -16,6 +16,10 @@ if [ -n "${SWIFT_BIN:-}" ]; then
 fi
 
 cd "$ROOT"
+
+# Режимы устройства (off/allow/auto) — без телефона и без Swift.
+"$ROOT/scripts/test-device-mode.sh"
+
 case "$(uname -s)" in
     Linux) exec "$ROOT/scripts/filter-noise.sh" swift test -Xlinker --allow-shlib-undefined "$@" ;;
     *) exec "$ROOT/scripts/filter-noise.sh" swift test "$@" ;;
