@@ -51,9 +51,12 @@ final class BootResumeTests: XCTestCase {
         XCTAssertTrue(label.contains("2 минуты"), "без оценки времени экран выглядит зависшим: \(label)")
     }
 
-    func testDefaultParkRetryIsThreeQuickAttempts() {
+    func testDefaultParkRetryIsOneQuickSecondAttempt() {
         let park = BootResume.ParkRetry()
-        XCTAssertEqual(park.attempts, 3)
+        // Одна быстрая переподключательная попытка: подключение к QMP теперь
+        // ограничено секундой, и прежние три попытки только растягивали уход в
+        // фон (замер 14.12, #110: «пауза не удалась» через 88 с).
+        XCTAssertEqual(park.attempts, 2)
         // Бюджет фона — секунды, поэтому задержка меньше, чем у снятия с
         // паузы: 300 мс против 1500 мс.
         XCTAssertEqual(park.delayMilliseconds, 300)

@@ -1,6 +1,7 @@
 #ifndef QEMUS_HIM_H
 #define QEMUS_HIM_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -114,7 +115,13 @@ int stead_qemu_stop(stead_qemu *instance);
 const char *stead_qemu_last_error(void);
 
 /// Машинный код последней ошибки: `timeout`, `no-space`, `engine-refused`,
-/// `engine-gone`, `write-failed`, `need-qcow2`, `cancelled`, `unknown`.
+/// `engine-gone`, `write-failed`, `need-qcow2`, `monitor-gone`, `cancelled`,
+/// `unknown`.
+///
+/// `monitor-gone` — QMP-монитор не принял подключение за секунду (главный поток
+/// QEMU стоит): это не ответ движка «нельзя», а отсутствие ответа вовсе. По
+/// нему приложение делает одну быструю повторную попытку и, если её нет,
+/// честно останавливает среду с причиной.
 ///
 /// Причину выбирает по нему приложение: разбирать текст движка регулярками —
 /// значит терять причину при каждом изменении формулировки в QEMU.

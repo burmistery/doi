@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -290,6 +291,81 @@ static void *run_qemu(void *opaque)
     return NULL;
 }
 
+/// Предел подключения к QMP-монитору.
+///
+/// `connect()` на loopback ждёт, пока соединение примет слушающий сокет, а
+/// принимает его главный поток QEMU. Пока поток занят (гость пишет диск,
+/// приложение приостановлено системой), подключение висит до системного
+/// предела macOS — замер 14.12, запуск #110: пауза в фоне вернулась через 88 с
+/// с текстом «QMP-монитор недоступен», а гость всё это время стоял в
+/// watchdog-локе на 81 с. Секунда — уже отказ: живой монитор отвечает сразу.
+#define STEAD_QMP_CONNECT_TIMEOUT_MS 1000
+
+/// Подключение к монитору с пределом ожидания: неблокирующий `connect`+`poll`.
+/// Возвращает дескриптор в блокирующем режиме (дальше работают SO_RCVTIMEO и
+/// SO_SNDTIMEO) или -1.
+static int qmp_connect(int port)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        close(fd);
+        return -1;
+    }
+
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons((uint16_t)port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        if (errno != EINPROGRESS && errno != EWOULDBLOCK) {
+            close(fd);
+            return -1;
+        }
+        struct pollfd waiting = { fd, POLLOUT, 0 };
+        int ready = poll(&waiting, 1, STEAD_QMP_CONNECT_TIMEOUT_MS);
+        if (ready <= 0) {
+            close(fd);
+            return -1;
+        }
+        int failure = 0;
+        socklen_t length = sizeof(failure);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &length) != 0 || failure != 0) {
+            close(fd);
+            return -1;
+        }
+    }
+    // Обратно в блокирующий режим: ответы читаются с SO_RCVTIMEO.
+    if (fcntl(fd, F_SETFL, flags) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/// Ждёт отвечающий QMP-монитор, в том числе начало `qemu_init`: пока QEMU
+/// настраивает машину, слушающего сокета ещё нет, и `connect` получает отказ.
+/// Возвращает годный дескриптор или -1 с причиной в `set_failure`.
+static int qmp_connect_with_retry(int port)
+{
+    int fd = qmp_connect(port);
+    if (fd >= 0) {
+        return fd;
+    }
+    struct timespec pause = { 0, 200 * 1000000L };
+    nanosleep(&pause, NULL);
+    fd = qmp_connect(port);
+    if (fd < 0) {
+        set_failure("monitor-gone", "QMP-монитор не принял подключение за секунду");
+    }
+    return fd;
+}
+
 /// Читает из монитора одну строку JSON (до `\n`). Возвращает её длину, 0 — EOF
 /// или таймаут, -1 — строка не влезла в буфер.
 static int qmp_read_line(int fd, char *buffer, size_t size)
@@ -429,9 +505,11 @@ static int qmp_read_reply(int fd, char *buffer, size_t size)
 /// статус миграции (`query-migrate`), а не только факт отказа.
 static int qmp_exchange(int monitor_port, const char *command_json, char *out, size_t out_size)
 {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    // Подключение — с пределом в секунду и одной быстрой повторной попыткой:
+    // зависший `connect()` держал очередь движка почти полторы минуты, и всё
+    // это время ни пауза, ни остановка не выполнялись (замер 14.12, #110).
+    int fd = qmp_connect_with_retry(monitor_port);
     if (fd < 0) {
-        set_failure("engine-refused", "не удалось создать сокет для QMP");
         return -1;
     }
 
@@ -441,18 +519,6 @@ static int qmp_exchange(int monitor_port, const char *command_json, char *out, s
     struct timeval timeout = { 5, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-
-    struct sockaddr_in address;
-    memset(&address, 0, sizeof(address));
-    address.sin_family = AF_INET;
-    address.sin_port = htons((uint16_t)monitor_port);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
-        close(fd);
-        set_failure("engine-refused", "QMP-монитор недоступен");
-        return -1;
-    }
 
     char buffer[4096];
 
@@ -680,19 +746,14 @@ stead_qemu *stead_qemu_start(const char *kernel,
 
 static int tcp_reachable(int port)
 {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    // Тот же предел, что и у QMP: застой главного потока не должен вешать
+    // проверку на системном пределе `connect()`.
+    int fd = qmp_connect(port);
     if (fd < 0) {
         return 0;
     }
-    struct sockaddr_in address;
-    memset(&address, 0, sizeof(address));
-    address.sin_family = AF_INET;
-    address.sin_port = htons((uint16_t)port);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    int result = connect(fd, (struct sockaddr *)&address, sizeof(address));
     close(fd);
-    return result == 0;
+    return 1;
 }
 
 int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms)

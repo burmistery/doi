@@ -285,6 +285,9 @@ cmd_doctor() {
 cmd_build() {
     require_tool
     ensure_guest_resources
+    # Движок — до сборки, а не «на телефоне»: сборка без QEMU не выпускается
+    # (дефект `t_23e0fe3e`, заглушка «нужен QEMU.xcframework» 14.12).
+    bash "$ROOT/scripts/check-engine.sh" "$APP"
     info "xtool dev build ($CONFIG)"
     cd "$APP"
     run "$XTOOL" dev build -c "$CONFIG" "$@"
@@ -296,6 +299,7 @@ cmd_build() {
 cmd_ipa() {
     require_tool
     ensure_guest_resources
+    bash "$ROOT/scripts/check-engine.sh" "$APP"
     mkdir -p "$ROOT/dist"
     info "подписанный .ipa ($CONFIG)"
     cd "$APP"

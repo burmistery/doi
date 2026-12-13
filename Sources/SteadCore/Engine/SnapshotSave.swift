@@ -43,6 +43,14 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
     case cancelled
     /// Причина не названа движком.
     case unknown
+    /// QMP-монитор не принимает подключение: движок стоит так, что его главный
+    /// поток не отвечает, и управлять гостем нечем.
+    ///
+    /// Отдельный код, а не `engine-refused`: `refused` — это ответ движка
+    /// («нельзя»), а здесь ответа нет вовсе. По нему приложение решает, что
+    /// дальше: ещё одна быстрая попытка подключения и честная остановка, а не
+    /// «гость продолжает работать» в неизвестном состоянии.
+    case monitorGone = "monitor-gone"
 
     /// Код движка → причина. Незнакомый код — `unknown`, а не «всё хорошо»:
     /// молчаливая удача там, где её нет, дороже названной причины.
@@ -63,6 +71,7 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .busy: return "прошлая съёмка состояния ещё идёт"
         case .engineStale: return "Docker прошлого запуска ещё не остановлен"
         case .cancelled: return "съёмка состояния отменена"
+        case .monitorGone: return "QMP-монитор не принимает подключение — движок не отвечает" // ui-ok: журнал
         case .unknown: return "Docker не назвал причину"
         }
     }
@@ -80,6 +89,7 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .busy: return "сохранение уже идёт — попробуем ещё раз"
         case .engineStale: return "прошлая загрузка ещё останавливается — попробуем ещё раз"
         case .cancelled: return "сохранение отменено"
+        case .monitorGone: return "управление сейчас недоступно"
         case .unknown: return "причина не названа"
         }
     }

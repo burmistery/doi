@@ -158,11 +158,12 @@ struct StubEngineHost: EngineHosting {
         RestoreResumeReport(way: .running)
     }
     func saveState(to url: URL) async throws {}
-    /// Заглушка ничего не сохраняет и не восстанавливает: так же, как сборка
-    /// без движка, она не имеет права обещать восстановление.
+    /// Заглушка ничего не сохраняет и не восстанавливает: сборка с движком
+    /// сюда не попадает (её виджет — `QEMUEngineHost`), а обещать
+    /// восстановление без движка нельзя.
     var snapshotCapability: SnapshotCapability {
         SnapshotCapability(disks: [], saveMethod: .none, canRestore: false,
-                           restoreUnsupportedReason: "Docker не вкомпилирован")
+                           restoreUnsupportedReason: "Docker не запущен")
     }
     func stop() async throws {}
     func pause() async throws {}

@@ -12,15 +12,19 @@ import QEMUShim
 /// поэтому они уходят на отдельную очередь, а UI получает результат через await.
 final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     enum HostError: Error, CustomStringConvertible {
-        case engineMissing
+        /// Движок в этом процессе не запущен: ещё не стартовали или уже
+        /// остановили. Текст говорит ровно это — «чего не хватает в сборке» не
+        /// вопрос пользователя: без dylib QEMU приложение не выпускается вовсе
+        /// (`scripts/check-engine.sh` падает до упаковки бандла).
+        case engineNotStarted
         case guestImageMissing(String)
         case startFailed(String)
         case notReady(String)
 
         var description: String {
             switch self {
-            case .engineMissing:
-                return "Docker не вкомпилирован: нужен QEMU.xcframework"
+            case .engineNotStarted:
+                return "Docker не запущен"
             case .guestImageMissing(let name):
                 return "в бандле нет \(name)"
             case .startFailed(let message):
@@ -54,8 +58,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {
         stead_qemu_set_library_dir(Self.libraryDirectory)
 
-        // Сначала проверяем движок: распаковывать образ среды ради сообщения
-        // «движок не вкомпилирован» бессмысленно.
+        // Сначала проверяем движок: распаковывать образ среды ради отказа
+        // загрузки библиотеки бессмысленно. Причина — от шва, словами dlopen.
         guard stead_qemu_is_available() == 1 else {
             throw HostError.startFailed(String(cString: stead_qemu_last_error()))
         }
@@ -82,7 +86,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard instance == nil else { return }
-            guard stead_qemu_is_available() == 1 else { throw HostError.engineMissing }
+            guard stead_qemu_is_available() == 1 else { throw HostError.engineNotStarted }
 
             // Путь к состоянию ставится до запуска: `-incoming` читается
             // `qemu_init` один раз и только в момент старта.
@@ -164,7 +168,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else { throw HostError.engineNotStarted }
             if stead_qemu_reset(instance) != 0 {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
@@ -206,7 +210,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else { throw HostError.engineNotStarted }
             if stead_qemu_pause(instance) != 0 {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
@@ -218,7 +222,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else { throw HostError.engineNotStarted }
             if stead_qemu_resume(instance) != 0 {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
@@ -243,7 +247,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else { throw HostError.engineNotStarted }
             if stead_qemu_add_hostfwd(instance, rule) != 0 {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
@@ -272,7 +276,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else { throw HostError.engineNotStarted }
             if stead_qemu_remove_hostfwd(instance, "tcp:0.0.0.0:\(localPort)") != 0 {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
@@ -408,7 +412,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 continuation.resume(returning: current)
             }
         }
-        guard let value else { throw HostError.engineMissing }
+        guard let value else { throw HostError.engineNotStarted }
         return value
     }
 
@@ -568,7 +572,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlockingResult { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else { throw HostError.engineNotStarted }
             var resume = RestoreResume()
             while true {
                 let verdict = resume.observe(status: guestStatusNow(instance), at: Date())
@@ -631,7 +635,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else { throw HostError.engineNotStarted }
             if stead_qemu_savevm(instance) != 0 {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }

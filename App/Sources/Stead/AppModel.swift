@@ -99,6 +99,18 @@ final class AppModel {
     /// снимаем сразу, иначе гость останется стоять при живом экране.
     private var isOnScreen = true
 
+    /// Готовность среды — только по ответу демона (``DaemonReadiness``).
+    ///
+    /// Единственный источник правды: понизить состояние до `.booting` нельзя,
+    /// пока последняя проба получила ответ. Дефект 14.12 (#110): на возврате из
+    /// фона состояние ставили «загрузка» намерением, и снимок честно
+    /// отказывался словами «Docker не готов (booting)» при живом демоне.
+    private var readiness = DaemonReadiness()
+
+    /// Строки гостя о застое ядра (`soft lockup`) уже попали в журнал: повторять
+    /// их на каждом шаге опроса — значит утопить причину в повторах.
+    private var loggedGuestStalls: Set<String> = []
+
     init(host: EngineHosting = QEMUEngineHost(), device: DeviceProfile = .current) {
         self.host = host
         self.device = device
@@ -224,6 +236,8 @@ final class AppModel {
         }
 
         engineState = .preparing
+        // Новый движок — новые факты: готовность прошлого к нему не относится.
+        readiness.forget()
         bootFailure = nil
         // Новый подъём — новый счётчик: накопленное время прошлой попытки к
         // нему отношения не имеет.
@@ -380,6 +394,8 @@ final class AppModel {
         parkedInBackground = .none
         launchStarted = false
         engineState = .stopped
+        // Движка больше нет: его ответы готовности не значат.
+        readiness.forget()
         bootFailure = nil
         bootTicker = nil
         dockerVersion = nil
@@ -757,6 +773,14 @@ final class AppModel {
     /// отвечает по истории (`dockerVersion != nil`), потому что остановленный
     /// гость не ответит ни на что, — но если демон ни разу не отвечал до
     /// паузы, пауза была посреди загрузки, и снимать нечего.
+    ///
+    /// Всё остальное (`booting`, `preparing`, `stopped`, `failed`) — ещё не
+    /// приговор: состояние могло быть понижено намерением, а демон при этом
+    /// отвечает (дефект 14.12, #110: «пропущен — код=engine-not-ready; Docker
+    /// не готов (booting)» через шесть минут после `docker: 29.10.2`). Поэтому
+    /// при подтверждённой когда-либо готовности спрашиваем демона живьём:
+    /// отказ называется `docker-not-answering`, а `engine-not-ready` остаётся
+    /// только для случая, когда демон не отвечал ни разу за жизнь движка.
     private func capturePhase() async -> SnapshotCaptureGate.Phase {
         switch engineState {
         case .ready:
@@ -767,7 +791,13 @@ final class AppModel {
         case .paused:
             return .paused(wasReady: dockerVersion != nil)
         default:
-            return .notReady(state: engineState.rawValue)
+            guard readiness.everAnswered else {
+                return .notReady(state: engineState.rawValue)
+            }
+            let answers = await probeDocker() != nil
+            guard answers else { return .ready(dockerAnswers: false, containersReadable: false) }
+            let readable = (try? await host.containers()) != nil
+            return .ready(dockerAnswers: true, containersReadable: readable)
         }
     }
 
@@ -1127,7 +1157,12 @@ final class AppModel {
 
             // Пока ждём — показываем последнюю строку консоли гостя: видно,
             // что ядро дошло, OpenRC стартует и на чём всё стоит.
-            if attempts % 3 == 0 { appendConsoleTail() }
+            if attempts % 3 == 0 {
+                appendConsoleTail()
+                // Застой ядра гостя при загрузке — дефект (карточка
+                // `t_23e0fe3e`): называем его в журнале, а не ждём таймаута.
+                noteGuestStalls()
+            }
 
             // Известный отказ в логах движка и в консоли гостя разбираем сразу:
             // ждать тайм-аута, когда причина уже написана, — та же тишина.
@@ -1218,7 +1253,8 @@ final class AppModel {
         return UInt64(size)
     }
 
-    /// Один запрос к Docker API.
+    /// Один запрос к Docker API. Это же и есть единственная проба готовности:
+    /// ответ записывается в ``DaemonReadiness``, отказ — тоже.
     ///
     /// Таймаут короткий: под интерпретатором TCI гость отвечает медленно, но
     /// запрос, который не вернулся за минуты, держит строку «среда
@@ -1237,13 +1273,21 @@ final class AppModel {
             if let range = text.range(of: "\"Version\":\"[^\"]*\"", options: .regularExpression) {
                 // `"Version":"1.57"` → `1.57`: бейдж показывает версию API,
                 // а не кусок JSON.
-                return String(text[range])
+                let version = String(text[range])
                     .split(separator: ":")
                     .last
                     .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+                // Ответ демона — единственный факт, который делает среду
+                // готовой; запоминаем его до любых решений о состоянии.
+                readiness.answered(version: version ?? "ответ без версии")
+                return version
             }
+            readiness.answered(version: "ответ без версии")
             return "ответ без версии"
         } catch {
+            // Демон не ответил. Готовность это ещё не отменяет (отменить её
+            // может только следующий ответ), но понизить состояние разрешает.
+            readiness.refused()
             return nil
         }
     }
@@ -1427,6 +1471,21 @@ final class AppModel {
               !line.isEmpty, line != lastConsoleLine else { return }
         lastConsoleLine = line
         note("гость: " + line.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// Гость сам сказал, что его ядро стояло (`soft lockup`, застой RCU).
+    ///
+    /// Это не «тормоза»: у нас `-accel tcg,thread=single`, оба vCPU живут в
+    /// одном потоке хоста, и такая строка означает, что поток не получал
+    /// процессор (приложение приостановлено системой, главный поток движка
+    /// занят). В запуске #110 (14.12) обе строки — `CPU#1` и `CPU#0`, по 81 с —
+    /// пришли ровно тогда, когда пауза в фоне не встала. Журнал обязан назвать
+    /// это дефектом, а не потерять в хвосте консоли.
+    private func noteGuestStalls() {
+        guard let stall = GuestStall.last(in: consoleLines()) else { return }
+        guard !loggedGuestStalls.contains(stall.line) else { return }
+        loggedGuestStalls.insert(stall.line)
+        note(stall.journalLine)
     }
 
     /// Хвост `qemu.log`: QEMU пишет туда свои причины отказа, а сам при этом
@@ -3479,11 +3538,16 @@ final class AppModel {
             // ради этого — тем более. Чем кончилась каждая попытка — в журнал.
             logFailedPauses(outcome, limit: retry.attempts)
             note("пауза не удалась (\(outcome.lastError ?? "неизвестная ошибка")) — гость продолжает работать")
+            // Гость, который не встал на паузу, мог уйти в `soft lockup`: это
+            // следствие, и оно обязано быть в журнале рядом с причиной.
+            noteGuestStalls()
         case .unload:
             logFailedPauses(outcome, limit: retry.attempts)
+            noteGuestStalls()
             try? await host.stop()
             parkedInBackground = .unloaded
             engineState = .stopped
+            readiness.forget()
             dockerVersion = nil
             // Гостя нет — числа ожидания тоже: подъём начнётся заново.
             bootTicker = nil
@@ -3527,19 +3591,32 @@ final class AppModel {
             for attempt in 0..<retry.attempts {
                 do {
                     try await host.resume()
-                    // Гость ожил, но демону нужно ответить, прежде чем карточки
-                    // снова станут «работает». Если не ответит — сработает
-                    // ``BootWatch`` и экран честно позовёт перезапустить среду.
+                    // Гость ожил. Готовность спрашиваем у демона, а не
+                    // объявляем загрузку намерением: дефект 14.12 (#110) —
+                    // `engineState = .booting` сразу после `cont` роняло
+                    // готовность, хотя демон отвечал минуту назад, и уход в фон
+                    // следом писал в журнал «Docker не готов (booting)».
                     //
                     // Это возврат к живому гостю, а не подъём: демон отвечает
                     // за десятые доли секунды (замер 13.12 — 301 мс), и баннер
                     // загрузки на это время — мигание. Поэтому прогресс молчит
-                    // ``BootBanner/quietMilliseconds``; не ответил за них —
-                    // баннер появится сам, с секундами.
+                    // ``BootBanner/quietMilliseconds``.
                     holdBootProgressAfterReturn()
+                    if let version = await probeDocker() {
+                        engineState = .ready
+                        dockerVersion = version
+                        dockerLastOKAt = Date()
+                        note("возврат: гость снят с паузы, демон ответил — готовность сохранена")
+                        await refreshEngineState()
+                        return
+                    }
+                    // Демон не ответил на пробу — вот теперь «грузимся» честно:
+                    // проба только что записала отказ в ``DaemonReadiness``.
                     engineState = .booting
                     dockerVersion = nil
-                    note("возврат: гость снят с паузы")
+                    note(readiness.everAnswered
+                        ? "возврат: гость снят с паузы, демон не ответил — жду"
+                        : "возврат: гость снят с паузы, демон ещё не отвечал")
                     waitForDocker()
                     return
                 } catch {
@@ -5115,6 +5192,8 @@ final class AppModel {
         runLog.end(.manual)
         parkedInBackground = .none
         engineState = .stopped
+        // Среды больше нет — и фактов о её готовности тоже.
+        readiness.forget()
         dockerVersion = nil
         bootTicker = nil
     }
@@ -5122,6 +5201,8 @@ final class AppModel {
     func changeResources(memoryMB: Int, cpus: Int) {
         budget = SectionBudget(guestMemoryMB: memoryMB)
         engineState = .preparing
+        // Движок пересоздаётся: ответы прежнего к новому не относятся.
+        readiness.forget()
         dockerVersion = nil
         // Смена ресурсов — новый подъём, то есть и новый счётчик секунд.
         bootTicker = nil

@@ -19,7 +19,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
     private let everyFailure: [SnapshotSaveFailure] = [
         .timeout, .noSpace, .engineRefused, .engineGone,
         .writeFailed, .needsQcow2, .backgroundExpired, .busy, .engineStale,
-        .cancelled, .unknown,
+        .cancelled, .monitorGone, .unknown,
     ]
 
     func testEveryFailureHasCodeTechnicalAndHumanText() {
@@ -66,6 +66,9 @@ final class SnapshotSaveFailureTests: XCTestCase {
         XCTAssertEqual(SnapshotSaveFailure(token: "cancelled"), .cancelled)
         XCTAssertEqual(SnapshotSaveFailure(token: "busy"), .busy)
         XCTAssertEqual(SnapshotSaveFailure(token: "engine-stale"), .engineStale)
+        // QMP не принял подключение за секунду: ответа нет вовсе, и это
+        // отдельная причина — «движок не отвечает», а не «движок отказал».
+        XCTAssertEqual(SnapshotSaveFailure(token: "monitor-gone"), .monitorGone)
         XCTAssertEqual(SnapshotSaveFailure(token: "что-то новое"), .unknown)
         XCTAssertEqual(SnapshotSaveFailure(token: ""), .unknown)
     }
