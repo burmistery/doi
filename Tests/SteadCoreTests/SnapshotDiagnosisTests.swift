@@ -365,7 +365,13 @@ final class SnapshotDiagnosisTests: XCTestCase {
         )
         XCTAssertTrue(
             SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4)
-                .hasPrefix("snapshot.save: состояние снято — vmstate.bin, 1024 МБ за 3.4 с")
+                .hasPrefix("snapshot.save: ok — состояние снято, vmstate.bin, 1024 МБ за 3.4 с")
+        )
+        // Приёмка карточки: успех виден по `snapshot.save: ok`, пропуск — по
+        // `snapshot.save: пропуск, причина=…`. Два токена, не пять.
+        XCTAssertTrue(
+            SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4)
+                .hasPrefix("snapshot.save: ok — ")
         )
         XCTAssertTrue(
             SnapshotJournal.saveFailed(.timeout, detail: "QMP не ответил")

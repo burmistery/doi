@@ -395,7 +395,10 @@ public enum SnapshotJournal {
     public static func saved(file: String, bytes: Int64, seconds: Double) -> String {
         let megabytes = bytes / 1_000_000
         let took = String(format: "%.1f", seconds)
-        return "snapshot.save: состояние снято — \(file), \(megabytes) МБ за \(took) с"
+        // `ok` — тот же токен, что у `snapshot.restore: ok`: приёмка карточки
+        // ищет успех по нему, а не по свободной формулировке. «Состояние снято»
+        // осталось: по этим словам строку находят прежние разборы и QA-кейсы.
+        return "snapshot.save: ok — состояние снято, \(file), \(megabytes) МБ за \(took) с"
     }
 
     public static func saveRefused(_ blocker: SnapshotBlocker) -> String {
