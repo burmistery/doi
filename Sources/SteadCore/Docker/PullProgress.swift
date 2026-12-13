@@ -30,6 +30,10 @@ public struct PullProgress: Equatable, Sendable {
     public var layersDone: Int
     /// Слоёв известно.
     public var layersKnown: Int
+    /// Слоёв, которые демон начал заново (сменилось соединение или слой
+    /// оборвался). Общий прогресс при этом не сбрасывается: растут только
+    /// `layersDone`/`fraction`, а рядом появляется «повтор слоя».
+    public var retryingLayers: Int
     /// Что происходит прямо сейчас.
     public var phase: Phase
     /// Знаменатель вырос после того, как проценты уже показывали: размер
@@ -45,6 +49,7 @@ public struct PullProgress: Equatable, Sendable {
         fraction: Double = 0,
         layersDone: Int = 0,
         layersKnown: Int = 0,
+        retryingLayers: Int = 0,
         phase: Phase = .starting,
         sizeRefined: Bool = false,
         attempt: Int = 1
@@ -54,6 +59,7 @@ public struct PullProgress: Equatable, Sendable {
         self.fraction = fraction
         self.layersDone = layersDone
         self.layersKnown = layersKnown
+        self.retryingLayers = retryingLayers
         self.phase = phase
         self.sizeRefined = sizeRefined
         self.attempt = attempt
@@ -61,6 +67,45 @@ public struct PullProgress: Equatable, Sendable {
 
     /// Есть ли за что зацепиться глазами: размеры слоёв уже пришли.
     public var hasBytes: Bool { totalBytes > 0 }
+
+    /// Сводит два снимка одной загрузки: побеждает большее.
+    ///
+    /// События потока приходят своими задачами и обгоняют друг друга, поэтому
+    /// снимки в модель попадают не по порядку. Здесь это не страшно: байты,
+    /// слои и доля берутся по максимуму, и проценты не откатываются.
+    ///
+    /// Снимки **разных попыток** не смешиваются: у каждой своя шкала отсчёта.
+    /// Свежая попытка заменяет состояние целиком (честный ноль, «попытка N»),
+    /// запоздавший снимок прошлой — выбрасывается. Иначе прошлый поднял бы
+    /// проценты, а следующий честный снимок новой попытки уронил бы их
+    /// обратно — тот самый скачок назад, который убирает `t_8b298614`.
+    public func merged(with next: PullProgress) -> PullProgress {
+        guard next.attempt == attempt else {
+            return next.attempt > attempt ? next : self
+        }
+        var merged = next
+        merged.fraction = max(fraction, next.fraction)
+        merged.downloadedBytes = max(downloadedBytes, next.downloadedBytes)
+        merged.totalBytes = max(totalBytes, next.totalBytes)
+        merged.layersDone = max(layersDone, next.layersDone)
+        merged.layersKnown = max(layersKnown, next.layersKnown)
+        merged.sizeRefined = sizeRefined || next.sizeRefined
+        return merged
+    }
+
+    /// Байты не растут дольше порога, хотя фаза — скачивание.
+    ///
+    /// Демон присылает байты пачками: между ними бывают паузы в секунды. В
+    /// такой паузе честнее показать «нет данных о байтах» и номер слоя, чем
+    /// застывший процент, который выглядит как зависшая загрузка.
+    public func bytesAreStalled(
+        now: Date,
+        since lastGrowth: Date,
+        after threshold: TimeInterval = 1.5
+    ) -> Bool {
+        guard phase == .downloading, hasBytes else { return false }
+        return now.timeIntervalSince(lastGrowth) > threshold
+    }
 }
 
 /// Считает прогресс скачивания образа из потока Docker.
@@ -149,8 +194,6 @@ final class PullProgressTracker: @unchecked Sendable {
         var fraction = highWater
         if total > 0 {
             fraction = max(fraction, min(Double(bytes) / Double(total), 0.99))
-        } else if bytes == 0 {
-            fraction = highWater
         }
         // Рост знаменателя после показанного числа — «размер уточняется».
         if total > lastTotal, lastTotal > 0, highWater > 0 {
@@ -168,6 +211,7 @@ final class PullProgressTracker: @unchecked Sendable {
             fraction: fraction,
             layersDone: done,
             layersKnown: known.count,
+            retryingLayers: status.filter { $0.key != "all" && Self.isRetrying($0.value) }.count,
             phase: phase(bytes: bytes, total: total),
             sizeRefined: denominatorGrew,
             attempt: attempt
@@ -200,8 +244,13 @@ final class PullProgressTracker: @unchecked Sendable {
             || status == "Download complete"
             || status == "Pulling fs layer"
             || status == "Waiting"
-            || status == "Retrying in 5 seconds"
-            || status == "Retrying in 10 seconds"
+            || isRetrying(status)
+    }
+
+    /// Демон начал слой заново: соединение оборвалось или слой пришлось
+    /// тянуть повторно. Общий прогресс при этом не сбрасывается.
+    private static func isRetrying(_ status: String) -> Bool {
+        status.hasPrefix("Retrying")
     }
 
     private static func int64(_ value: Any?) -> Int64? {

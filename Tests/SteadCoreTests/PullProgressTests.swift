@@ -161,4 +161,105 @@ final class PullProgressTests: XCTestCase {
         tracker.consume(Data(line.dropFirst(10)))
         XCTAssertEqual(tracker.snapshot!.fraction, 0.5)
     }
+
+    /// Сведение снимков в модели — тоже арифметика, а не экран.
+    ///
+    /// Каждый чанк потока кладёт свой снимок своей задачей, порядок не
+    /// гарантирован. Сведение обязано брать максимум: запоздавший снимок с
+    /// меньшим `current` не имеет права откатить проценты.
+    func testMergedSnapshotsNeverReduceFraction() {
+        let early = PullProgress(downloadedBytes: 42, totalBytes: 118, fraction: 0.35, layersDone: 1, layersKnown: 3, phase: .downloading)
+        let late = PullProgress(downloadedBytes: 17, totalBytes: 118, fraction: 0.14, layersDone: 0, layersKnown: 2, phase: .downloading)
+
+        let merged = early.merged(with: late)
+        XCTAssertEqual(merged.fraction, 0.35)
+        XCTAssertEqual(merged.downloadedBytes, 42)
+        XCTAssertEqual(merged.layersDone, 1)
+        XCTAssertEqual(merged.layersKnown, 3)
+        // Пустой снимок не откатывает и обратно: большее остаётся.
+        XCTAssertEqual(late.merged(with: early).fraction, 0.35)
+    }
+
+    /// Запоздавший снимок прошлой попытки выбрасывается, а не смешивается с
+    /// новой: иначе проценты подскочили бы до старых и упали обратно (62 → 2).
+    func testMergedDiscardsSnapshotOfPreviousAttempt() {
+        let second = PullProgress(downloadedBytes: 3, totalBytes: 100, fraction: 0.03, attempt: 2)
+        let lateFirst = PullProgress(downloadedBytes: 62, totalBytes: 100, fraction: 0.62, attempt: 1)
+
+        let merged = second.merged(with: lateFirst)
+        XCTAssertEqual(merged.attempt, 2, "снимок прошлой попытки не должен возвращать её шкалу")
+        XCTAssertEqual(merged.fraction, 0.03)
+        XCTAssertEqual(merged.downloadedBytes, 3)
+    }
+
+    /// Свежая попытка — новое состояние целиком: честный ноль, а не откат.
+    func testMergedAcceptsNewAttemptWhole() {
+        let first = PullProgress(downloadedBytes: 80, totalBytes: 100, fraction: 0.8, attempt: 1)
+        let second = PullProgress(downloadedBytes: 0, totalBytes: 0, fraction: 0, attempt: 2)
+
+        let merged = first.merged(with: second)
+        XCTAssertEqual(merged.attempt, 2)
+        XCTAssertEqual(merged.fraction, 0)
+        XCTAssertEqual(merged.downloadedBytes, 0)
+    }
+
+    /// Повтор слоя: демон начинает слой заново, общий прогресс не падает, а
+    /// в снимке появляется «повтор слоя» — словами, а не молчаливым откатом.
+    func testRetryingLayerIsNamedAndDoesNotResetProgress() {
+        let tracker = PullProgressTracker()
+        tracker.consume(events([pulling("a"), downloading("a", 70, of: 100)]))
+        let before = tracker.snapshot!
+
+        tracker.consume(events([
+            """
+            {"status":"Retrying in 5 seconds","progressDetail":{"current":2,"total":100},"id":"a"}
+            """
+        ]))
+        let retrying = tracker.snapshot!
+
+        XCTAssertEqual(retrying.retryingLayers, 1)
+        XCTAssertGreaterThanOrEqual(retrying.fraction, before.fraction)
+        XCTAssertGreaterThanOrEqual(retrying.downloadedBytes, before.downloadedBytes)
+
+        // Повтор закончился — пометка снимается.
+        tracker.consume(events([extracting("a")]))
+        XCTAssertEqual(tracker.snapshot!.retryingLayers, 0)
+    }
+
+    /// Пауза в байтах: процент замирать не должен — вместо него честная фаза.
+    func testStalledBytesAreReportedInsteadOfFrozenPercent() {
+        let now = Date()
+        let snapshot = PullProgress(
+            downloadedBytes: 40, totalBytes: 100, fraction: 0.4,
+            layersDone: 2, layersKnown: 7, phase: .downloading
+        )
+        XCTAssertFalse(snapshot.bytesAreStalled(now: now, since: now.addingTimeInterval(-0.5)))
+        XCTAssertTrue(snapshot.bytesAreStalled(now: now, since: now.addingTimeInterval(-2)))
+        // Пока идёт распаковка, «нет данных о байтах» говорит фаза, а не порог.
+        var extracting = snapshot
+        extracting.phase = .extracting
+        XCTAssertFalse(extracting.bytesAreStalled(now: now, since: now.addingTimeInterval(-30)))
+    }
+
+    /// Состояние загрузки живёт в модели: снимок, взятый на одной вкладке,
+    /// дальше только растёт, пока экран другой вкладки вообще не смотрит на
+    /// загрузку. Вернувшись, видно настоящий прогресс, а не прежний.
+    func testDownloadStateOutlivesTabSwitch() {
+        let tracker = PullProgressTracker()
+        tracker.consume(events([downloading("a", 20, of: 100)]))
+        // Это число видел экран «Образы» перед уходом на «Контейнеры».
+        let seenOnImagesTab = tracker.snapshot!
+        XCTAssertEqual(seenOnImagesTab.fraction, 0.2)
+
+        // Вкладку сменили: вида нет, а поток идёт и кладёт снимки в модель.
+        tracker.consume(events([downloading("a", 50, of: 100)]))
+        let onContainersTab = seenOnImagesTab.merged(with: tracker.snapshot!)
+        tracker.consume(events([downloading("a", 90, of: 100)]))
+        let backOnImages = onContainersTab.merged(with: tracker.snapshot!)
+
+        XCTAssertGreaterThanOrEqual(onContainersTab.fraction, seenOnImagesTab.fraction)
+        XCTAssertGreaterThanOrEqual(backOnImages.fraction, onContainersTab.fraction)
+        XCTAssertEqual(backOnImages.fraction, 0.9)
+        XCTAssertEqual(backOnImages.downloadedBytes, 90)
+    }
 }
