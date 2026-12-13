@@ -177,7 +177,12 @@ struct ContainersView: View {
     private var chrome: some View {
         content
         .navigationTitle("Контейнеры")
-        .safeAreaInset(edge: .top) { engineFailedBanner }
+        .safeAreaInset(edge: .top) {
+            VStack(spacing: 0) {
+                engineBootingBanner
+                engineFailedBanner
+            }
+        }
         .searchable(text: $searchText, prompt: "Имя или образ")
         .task {
             // Опрос, пока вкладка открыта: контейнер может упасть сам, и без
@@ -411,6 +416,37 @@ struct ContainersView: View {
                 }
                 .padding(12)
             }
+        }
+    }
+
+    /// Среда поднимается: экран живой, и это надо сказать словами.
+    ///
+    /// Замер 13.12 (`scripts/measure/boot-ui.py`, `docs/ui-during-boot.md`):
+    /// вкладки и настройки отвечают на `t+10 с`, пока гость грузится, — мёртв
+    /// не интерфейс, а только содержимое, которое спрашивает демона. Из этого
+    /// экрана этого не видно: три карточки пишут «среда загружается · N с», и
+    /// кажется, что приложение зависло. Баннер говорит две вещи, которых не
+    /// хватало: сколько уже ждём и что остальным пользоваться можно.
+    @ViewBuilder
+    private var engineBootingBanner: some View {
+        if model.engineState == .preparing || model.engineState == .booting {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.engineLoadingLabel)
+                        .font(.footnote.weight(.semibold))
+                    Text("Можно пользоваться другими разделами: «Образы», «Тома», «Настройки».")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
         }
     }
 
