@@ -154,12 +154,12 @@ public enum DownloadStatus {
         return "\(max(0, Int(Double(bytes) / 1024))) КБ"
     }
 
-    /// Сколько примерно ждать: по фактической средней скорости, а пока байтов
-    /// нет — по осторожным 5 МБ/с. Показывается, только когда объём уже известен
-    /// (манифест получен), иначе это была бы выдумка (`t_0a098f2a`).
+    /// Сколько ждать до первых байтов: объём уже известен из манифеста, а
+    /// скорости ещё нет — считаем по осторожным 5 МБ/с. Дальше скорость и
+    /// остаток показывает `facts` по факту (`t_0a098f2a`).
     public static func estimate(_ download: ImageDownload, at now: Date = Date()) -> String? {
         guard let snapshot = download.snapshot, snapshot.totalBytes > 0 else { return nil }
-        guard snapshot.phase == .starting || snapshot.phase == .downloading else { return nil }
+        guard snapshot.phase == .starting else { return nil }
         let remaining = snapshot.totalBytes - snapshot.downloadedBytes
         guard remaining > 0 else { return nil }
         let elapsed = max(now.timeIntervalSince(download.started), 1)

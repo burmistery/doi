@@ -13,6 +13,16 @@ import UIKit
 /// в stderr и в syslog не попадает — по логам видно только системные фреймворки.
 private let guestLog = Logger(subsystem: "dev.stead.app", category: "guest")
 
+/// Вкладки корневого экрана. Живут в модели, а не только в `RootView`: отказ
+/// загрузки «нужны учётные данные» ведёт человека в «Настройки» кнопкой
+/// (`t_0a098f2a`).
+enum SteadTab: Hashable, Sendable {
+    case containers
+    case images
+    case volumes
+    case settings
+}
+
 /// App-level state: what the screen shows and what the engine is doing.
 ///
 /// The engine itself is provided by the platform layer (QEMU inside the app).
@@ -21,6 +31,14 @@ private let guestLog = Logger(subsystem: "dev.stead.app", category: "guest")
 @MainActor
 @Observable
 final class AppModel {
+    /// Вкладка, которую просит открыть нажатие кнопки в интерфейсе. Корневой
+    /// экран переключается и обнуляет поле.
+    var requestedTab: SteadTab?
+    /// Учётные данные реестров: в Keychain на диске, здесь — на время работы.
+    /// Токен в журнал не попадает (`RegistryCredentials.masked`).
+    private(set) var registryAccounts: [RegistryCredentials] = []
+    /// Загрузки, которым нужен вход в реестр: у отказа будет кнопка входа.
+    private(set) var downloadSignInTitles: [String: String] = [:]
     var engineState: EngineState = .stopped
     var catalog: Catalog = Catalog(services: [])
     /// Сервисы, добавленные пользователем: хранятся на диске, переживают
@@ -94,6 +112,9 @@ final class AppModel {
         self.runLog = RunLogStore(directory: logsDirectory)
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
+        // Входы в реестры: токены лежат в Keychain, здесь — только то, что
+        // нужно для запроса. Ключ не создаём: без входа всё работает анонимно.
+        self.registryAccounts = RegistryCredentialsKeychain.load()
         // Хранилище на телефоне: каталоги, чистка недокачанных хвостов и список
         // образов, скачанных без движка.
         ImageStore.prepare()
@@ -3667,10 +3688,60 @@ final class AppModel {
             }
             note("образ \(reference): не скачался — \(error)")
             // Отказ не прячем: запись с причиной остаётся в модели, и блок
-            // загрузки показывает её на любой вкладке с «Повторить».
-            failDownload(reference, message: Self.downloadFailure(reference: reference, error: error))
+            // загрузки показывает её на любой вкладке с «Повторить», плюс
+            // кнопка входа в реестр, если дело в учётных данных.
+            failDownload(
+                reference,
+                message: Self.downloadFailure(reference: reference, error: error),
+                signIn: Self.signInTitle(for: error)
+            )
             await refreshEngineState()
         }
+    }
+
+    /// Учётные данные, с которыми ходим в реестры: набор для `RegistryClient`.
+    var registryCredentialBook: RegistryCredentialBook {
+        RegistryCredentialBook(registryAccounts)
+    }
+
+    /// Сохраняет вход в реестр. Возвращает текст ошибки для экрана или `nil`:
+    /// токен уходит в Keychain, в память — только для запросов.
+    func saveRegistryAccount(server: String, login: String, token: String) -> String? {
+        let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let login = login.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard RegistryCredentials.isValidServer(server) else {
+            return "адрес реестра: docker.io, ghcr.io, quay.io или хост с портом"
+        }
+        guard !login.isEmpty else { return "нужен логин" }
+        guard !token.isEmpty else { return "нужен токен: в Docker Hub это Personal Access Token" }
+
+        let credential = RegistryCredentials(server: server, login: login, token: token)
+        do {
+            try RegistryCredentialsKeychain.store(credential)
+        } catch {
+            return error.localizedDescription
+        }
+        var book = RegistryCredentialBook(registryAccounts)
+        book.upsert(credential)
+        registryAccounts = book.entries
+        // В журнал — только замаскированная строка: токена там быть не должно.
+        note("реестр \(credential.masked): вход сохранён")
+        return nil
+    }
+
+    func removeRegistryAccount(_ credential: RegistryCredentials) {
+        RegistryCredentialsKeychain.remove(host: credential.host, login: credential.login)
+        var book = RegistryCredentialBook(registryAccounts)
+        book.remove(host: credential.host)
+        registryAccounts = book.entries
+        note("реестр \(credential.masked): вход удалён")
+    }
+
+    /// Открыть «Настройки» → «Реестры»: так заканчивается отказ «нужны учётные
+    /// данные», а не поиском раздела руками.
+    func requestRegistrySignIn() {
+        requestedTab = .settings
     }
 
     /// Скачивает образ в хранилище iPhone по OCI Distribution API.
@@ -3684,7 +3755,10 @@ final class AppModel {
         }
         let client = RegistryClient(
             transport: URLSessionRegistryTransport(),
-            availableBytes: { ImageStore.availableBytes() }
+            availableBytes: { ImageStore.availableBytes() },
+            // Вход в реестр (если он есть) поднимает лимит Docker Hub: токен
+            // уходит от имени человека, а не анонимно.
+            credentials: registryCredentialBook
         )
         return try await client.pull(reference: reference, into: layout) { [weak self] snapshot in
             Task { @MainActor [weak self] in
@@ -3779,9 +3853,20 @@ final class AppModel {
         downloads.apply(snapshot, to: reference, at: Date())
     }
 
+    /// Нужен ли вход в реестр и как назвать кнопку: лимит Docker Hub и закрытый
+    /// образ лечатся логином и токеном (`t_0a098f2a`).
+    private static func signInTitle(for error: Error) -> String? {
+        guard let registry = error as? RegistryError, registry.needsRegistrySignIn else { return nil }
+        return registry.signInTitle
+    }
+
     /// Загрузка не удалась: запись остаётся, причина — в ней.
-    private func failDownload(_ reference: String, message: String) {
+    ///
+    /// `signIn` — надпись на кнопке входа в реестр: у отказа «лимит или закрытый
+    /// образ» человек сразу видит, куда идти, а не ищет раздел настроек.
+    private func failDownload(_ reference: String, message: String, signIn: String? = nil) {
         downloads.fail(reference, message: message, at: Date())
+        downloadSignInTitles[reference] = signIn
         downloadTasks[reference] = nil
         saveDownloads()
     }
@@ -3794,6 +3879,7 @@ final class AppModel {
     /// сами — сообщение о том, что всё уже произошло, не должно висеть.
     private func finishDownload(_ reference: String) {
         downloads.complete(reference, at: Date())
+        downloadSignInTitles[reference] = nil
         downloadTasks[reference] = nil
         saveDownloads()
         Task { [weak self] in

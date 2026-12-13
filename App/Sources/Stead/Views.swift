@@ -2315,6 +2315,16 @@ struct SettingsView: View {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
+                // Вход в реестр: без него Docker Hub ограничивает анонимные
+                // загрузки, и «нужны учётные данные» не вылечить на месте.
+                NavigationLink {
+                    RegistryAccountsView()
+                } label: {
+                    LabeledContent("Реестры: вход и токены") {
+                        Text(model.registryAccounts.isEmpty ? "анонимно" : "\(model.registryAccounts.count)")
+                    }
+                }
+                .accessibilityIdentifier("settings-registries")
                 Button("Перезапустить Docker") {
                     Task { await model.restart() }
                 }

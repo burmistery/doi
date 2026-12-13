@@ -19,16 +19,9 @@ struct SteadApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selection = Tab.containers
+    @State private var selection = SteadTab.containers
     /// Сырой текст ошибки для экрана «Подробности»: домен, код, адрес демона.
     @State private var detailsText: String?
-
-    enum Tab: Hashable {
-        case containers
-        case images
-        case volumes
-        case settings
-    }
 
     var body: some View {
         TabView(selection: $selection) {
@@ -36,7 +29,7 @@ struct RootView: View {
                 ContainersView()
             }
             .tabItem { Label("Контейнеры", systemImage: "shippingbox") }
-            .tag(Tab.containers)
+            .tag(SteadTab.containers)
 
             NavigationStack {
                 ImagesView()
@@ -46,19 +39,26 @@ struct RootView: View {
             // из той же модели, что строка списка и блок прогресса. Ноль не
             // показывается, поэтому пустая вкладка выглядит как раньше.
             .badge(model.downloads.records.count)
-            .tag(Tab.images)
+            .tag(SteadTab.images)
 
             NavigationStack {
                 VolumesView()
             }
             .tabItem { Label("Данные", systemImage: "externaldrive") }
-            .tag(Tab.volumes)
+            .tag(SteadTab.volumes)
 
             NavigationStack {
                 SettingsView()
             }
             .tabItem { Label("Настройки", systemImage: "gearshape") }
-            .tag(Tab.settings)
+            .tag(SteadTab.settings)
+        }
+        // Кнопка «Войти в Docker Hub» у отказа загрузки: переключаем вкладку и
+        // обнуляем просьбу, чтобы она не сработала второй раз.
+        .onChange(of: model.requestedTab) { _, tab in
+            guard let tab else { return }
+            selection = tab
+            model.requestedTab = nil
         }
         .task {
             // Накопленный журнал запросов чистится до того, как экран «Логи»

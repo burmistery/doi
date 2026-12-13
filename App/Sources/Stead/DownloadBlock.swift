@@ -19,6 +19,10 @@ struct DownloadBlock: View {
     let onCancel: () -> Void
     let onRetry: () -> Void
     let onDismiss: () -> Void
+    /// Надпись на кнопке входа в реестр. `nil` — отказ не про учётные данные
+    /// (нет места, чужой arm64), и кнопка не нужна.
+    var signInTitle: String? = nil
+    var onSignIn: () -> Void = {}
 
     /// Загрузка остановлена: прогресс сохранён, дальше — по кнопке.
     private var isStopped: Bool { !download.isRunning }
@@ -144,6 +148,15 @@ struct DownloadBlock: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("download-fact-\(reference)")
+            // Объём известен, а байты ещё не пошли: говорим, сколько ждать —
+            // для двухгигабайтного образа это важнее процентов. Дальше скорость
+            // и остаток приходят из `facts` по факту.
+            if let estimate = DownloadStatus.estimate(download) {
+                Text(verbatim: estimate)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("download-estimate-\(reference)")
+            }
             TimelineView(.periodic(from: download.started, by: 1)) { context in
                 let seconds = Int(context.date.timeIntervalSince(download.started))
                 Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
@@ -163,13 +176,23 @@ struct DownloadBlock: View {
     }
 
     private func failureDetails(_ failure: String) -> some View {
-        // Слово «ошибка» и причина — одной строкой: отказ, случившийся мгновенно,
-        // иначе выглядел бы просто куском текста без статуса (`t_7d63356c`).
-        Text(verbatim: "\(DownloadStatus.short(download)): \(failure)")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("download-error-\(reference)")
+        VStack(alignment: .leading, spacing: 6) {
+            // Слово «ошибка» и причина — одной строкой: отказ, случившийся мгновенно,
+            // иначе выглядел бы просто куском текста без статуса (`t_7d63356c`).
+            Text(verbatim: "\(DownloadStatus.short(download)): \(failure)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("download-error-\(reference)")
+            // Лимит Docker Hub и закрытый образ лечатся входом: предлагаем его
+            // здесь же, у самой причины, а не в дальнем разделе настроек.
+            if let signInTitle {
+                Button(signInTitle, action: onSignIn)
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("download-signin-\(reference)")
+            }
+        }
     }
 
     static func shortReference(_ reference: String) -> String {
@@ -209,7 +232,9 @@ struct DownloadStrip: View {
                         download: download,
                         onCancel: { model.cancelDownload(download.reference) },
                         onRetry: { model.retryDownload(download.reference) },
-                        onDismiss: { model.dismissDownloadFailure(download.reference) }
+                        onDismiss: { model.dismissDownloadFailure(download.reference) },
+                        signInTitle: model.downloadSignInTitles[download.reference],
+                        onSignIn: { model.requestRegistrySignIn() }
                     )
                 }
             }
