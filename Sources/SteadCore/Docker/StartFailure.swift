@@ -17,7 +17,7 @@ public struct StartFailure: Equatable, Sendable {
         case portBusy
         /// Образ не скачался или повреждён.
         case imageCorrupted
-        /// Среда (движок, гость) не поднялась или не отвечает.
+        /// Docker (движок и гость) не поднялся или не отвечает.
         case environmentUnavailable
         /// Всё остальное.
         case other
@@ -34,8 +34,8 @@ public struct StartFailure: Equatable, Sendable {
     /// Заголовок состояния карточки.
     public static let cardTitle = "Не удалось запустить"
 
-    /// Причина не в контейнере: чинить его бессмысленно, пока не поднялась
-    /// среда. Текст на карточке обязан говорить именно это.
+    /// Причина не в контейнере: чинить его бессмысленно, пока не поднялся
+    /// Docker. Текст на карточке обязан говорить именно это.
     public var blamesEnvironment: Bool { kind == .environmentUnavailable }
 
     public init(kind: Kind, reason: String, advice: String, details: String) {
@@ -95,6 +95,10 @@ public struct ContainerConfig: Equatable, Sendable {
     public var volumes: [String]
     public var environment: [String: String]
     public var memoryMB: Int
+    /// Расширенные параметры (DNS, лимиты, capabilities): они тоже попадают в
+    /// `docker create`, поэтому входят и в отпечаток. Без них «сохранил DNS, а
+    /// контейнер остался прежним».
+    public var options: ContainerOptions?
 
     public init(
         image: String,
@@ -102,7 +106,8 @@ public struct ContainerConfig: Equatable, Sendable {
         ports: [String],
         volumes: [String],
         environment: [String: String],
-        memoryMB: Int
+        memoryMB: Int,
+        options: ContainerOptions? = nil
     ) {
         self.image = image
         self.name = name
@@ -110,6 +115,7 @@ public struct ContainerConfig: Equatable, Sendable {
         self.volumes = volumes
         self.environment = environment
         self.memoryMB = memoryMB
+        self.options = options
     }
 
     /// Конфиг из записи сервиса. Ничего не спрашивает и ничего не выдумывает.
@@ -120,7 +126,8 @@ public struct ContainerConfig: Equatable, Sendable {
             ports: service.ports,
             volumes: service.volumes,
             environment: service.environment,
-            memoryMB: service.memoryLimitMB
+            memoryMB: service.memoryLimitMB,
+            options: service.options
         )
     }
 
@@ -132,8 +139,21 @@ public struct ContainerConfig: Equatable, Sendable {
             ports.joined(separator: ","),
             volumes.joined(separator: ","),
             environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
-            String(memoryMB)
+            String(memoryMB),
+            Self.optionsFingerprint(options)
         ].joined(separator: "|")
+    }
+
+    /// Отпечаток параметров: стабильный порядок ключей, чтобы один и тот же
+    /// набор всегда давал одну строку.
+    static func optionsFingerprint(_ options: ContainerOptions?) -> String {
+        guard let options, !options.isEmpty else { return "" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(options) {
+            return String(decoding: data, as: UTF8.self)
+        }
+        return options.assignedKeys.map(\.rawValue).joined(separator: ",")
     }
 }
 
@@ -250,7 +270,7 @@ public enum StartFailureRules {
                 let body = message.lowercased()
                 if isPortBusyText(body) { return .portBusy }
                 if isImageText(body) { return .imageCorrupted }
-                // 5xx при создании контейнера при живой среде — это не среда.
+                // 5xx при создании контейнера при живом Docker — это не Docker.
                 if (500...599).contains(code), !isEnvironmentText(body) { return .other }
             case .decoding, .emptyResponse:
                 return .other
@@ -284,15 +304,14 @@ public enum StartFailureRules {
             || text.contains("образ поврежд")
     }
 
-    /// Среда: движок, гость, связь с демоном.
+    /// Docker: движок, гость, связь с демоном.
     static func isEnvironmentText(_ text: String) -> Bool {
-        text.contains("среда не отвечает")
-            || text.contains("среда не готова")
-            || text.contains("среда не поднялась")
-            || text.contains("связь со средой")
+        text.contains("docker не отвечает")
+            || text.contains("docker не готов")
+            || text.contains("docker не стал готов")
+            || text.contains("docker не поднялся")
+            || text.contains("docker не запустился")
             || text.contains("связь с демоном")
-            || text.contains("движок не")
-            || text.contains("движок ответил")
             || text.contains("environment unavailable")
     }
 
@@ -323,13 +342,13 @@ public enum StartFailureRules {
             }
             return "образ повреждён"
         case .environmentUnavailable:
-            return "среда не отвечает"
+            return "Docker не отвечает"
         case .other:
             return "причина в «Подробностях»"
         }
     }
 
-    /// Что делать. Для ошибки среды текст прямо говорит, что дело не в
+    /// Что делать. Для ошибки Docker текст прямо говорит, что дело не в
     /// контейнере: иначе человек «лечит» его пересозданием впустую.
     static func advice(for kind: StartFailure.Kind) -> String {
         switch kind {
@@ -338,7 +357,7 @@ public enum StartFailureRules {
         case .imageCorrupted:
             return "Образ нужно скачать заново: «Сбросить состояние», затем скачивание из вкладки «Образы»."
         case .environmentUnavailable:
-            return "Дело не в контейнере: не поднялась среда. Дождись загрузки, потом нажми «Сбросить состояние»."
+            return "Дело не в контейнере: не поднялся Docker. Дождись загрузки, потом нажми «Сбросить состояние»."
         case .other:
             return "Посмотри «Подробности». Запуск можно повторить или пересоздать контейнер с теми же настройками."
         }

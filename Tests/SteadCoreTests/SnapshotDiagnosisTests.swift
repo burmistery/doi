@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import XCTest
+@testable import SteadCore
+
+/// Ответ на вопрос владельца «почему не восстанавливается» должен быть
+/// проверяемым без телефона: это чистая функция над фактами.
+final class SnapshotDiagnosisTests: XCTestCase {
+    private let fingerprint = RuntimeFingerprint(
+        appVersion: "1.0",
+        qemuVersion: "qemu-189421488",
+        guestImageDigest: "guest.img:12345|initramfs:678|vmlinuz:9"
+    )
+
+    private func manifest(
+        fingerprint: RuntimeFingerprint? = nil,
+        memory: Int = 1024,
+        cpus: Int = 2,
+        diskGB: Int = 64
+    ) -> SnapshotManifest {
+        SnapshotManifest(
+            fingerprint: fingerprint ?? self.fingerprint,
+            memoryMB: memory,
+            cpuCount: cpus,
+            diskSizeGB: diskGB,
+            createdAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    /// Движок, который снимает состояние миграцией в файл (путь PR #24) и
+    /// поднимает его `-incoming`: диски при этом остаются raw.
+    private var fileMigrationEngine: SnapshotCapability {
+        SnapshotCapability(
+            disks: [
+                SnapshotDisk(fileName: "guest.img", format: "raw"),
+                SnapshotDisk(fileName: "docker-data.img", format: "raw"),
+            ],
+            saveMethod: .fileMigration,
+            canRestore: true
+        )
+    }
+
+    private func diagnose(
+        _ capability: SnapshotCapability,
+        stateBytes: Int64?,
+        partialBytes: Int64? = nil,
+        manifest: SnapshotManifest?,
+        manifestError: String? = nil,
+        lastSaveFailure: String? = nil,
+        freeMB: Int? = nil
+    ) -> SnapshotDiagnosis {
+        SnapshotGate.diagnose(
+            capability: capability,
+            stateBytes: stateBytes,
+            partialBytes: partialBytes,
+            manifest: manifest,
+            manifestError: manifestError,
+            currentFingerprint: fingerprint,
+            requestedMemoryMB: 1024,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: 64,
+            lastSaveFailure: lastSaveFailure,
+            freeMB: freeMB
+        )
+    }
+
+    // MARK: - Главный ответ: файла нет
+
+    func testMissingStateFileSaysWhichAttemptFailed() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: nil,
+            manifest: nil,
+            lastSaveFailure: "QMP не ответил на команду"
+        )
+        XCTAssertFalse(diagnosis.isRestorable)
+        XCTAssertEqual(
+            diagnosis.primary,
+            .noStateFile(lastSaveFailure: "QMP не ответил на команду")
+        )
+        let technical = try? XCTUnwrap(diagnosis.technical)
+        XCTAssertTrue(technical?.contains("vmstate.bin отсутствует") == true)
+        XCTAssertTrue(technical?.contains("QMP не ответил на команду") == true)
+    }
+
+    func testMissingStateFileWithoutAttemptIsAFirstLaunch() {
+        let diagnosis = diagnose(fileMigrationEngine, stateBytes: nil, manifest: nil)
+        XCTAssertEqual(diagnosis.primary, .noStateFile(lastSaveFailure: nil))
+        XCTAssertEqual(
+            diagnosis.notice,
+            "Восстановление недоступно: сохранённого состояния ещё нет"
+        )
+    }
+
+    /// Самый частый настоящий отказ: снятие оборвалось, остался `.part`.
+    func testPartialFileIsNotASnapshot() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: nil,
+            partialBytes: 512_000_000,
+            manifest: nil
+        )
+        XCTAssertEqual(diagnosis.primary, .partialStateOnly(bytes: 512_000_000))
+        XCTAssertTrue(diagnosis.technical?.contains("512 МБ") == true)
+        XCTAssertEqual(
+            diagnosis.notice,
+            "Восстановление недоступно: прошлое сохранение оборвалось на середине"
+        )
+    }
+
+    func testEmptyStateFileIsNamedAsEmpty() {
+        let diagnosis = diagnose(fileMigrationEngine, stateBytes: 0, manifest: manifest())
+        XCTAssertEqual(diagnosis.primary, .emptyStateFile(bytes: 0))
+    }
+
+    func testStateWithoutManifestIsIncomplete() {
+        let diagnosis = diagnose(fileMigrationEngine, stateBytes: 4096, manifest: nil)
+        XCTAssertEqual(diagnosis.primary, .stateWithoutManifest)
+    }
+
+    func testUnreadableManifestKeepsTheReason() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: 4096,
+            manifest: nil,
+            manifestError: "The data couldn’t be read"
+        )
+        XCTAssertEqual(diagnosis.primary, .unreadableManifest("The data couldn’t be read"))
+    }
+
+    // MARK: - Формат диска: где он действительно мешает, а где нет
+
+    /// Миграция в файл работает на raw: «raw — значит нельзя» — неправда для
+    /// этого пути, и диагноз не имеет права её повторять.
+    func testFileMigrationWorksOnRawDisks() {
+        let diagnosis = diagnose(fileMigrationEngine, stateBytes: 1_024_000_000, manifest: manifest())
+        XCTAssertTrue(diagnosis.isRestorable)
+        XCTAssertTrue(diagnosis.saveBlockers.isEmpty)
+        XCTAssertNil(diagnosis.notice)
+    }
+
+    /// `savevm` пишет в образ — там raw действительно отказ, и причина названа.
+    func testSavevmOnRawNamesQcow2() {
+        let savevmEngine = SnapshotCapability(
+            disks: [
+                SnapshotDisk(fileName: "guest.img", format: "raw"),
+                SnapshotDisk(fileName: "docker-data.img", format: "raw"),
+            ],
+            saveMethod: .savevm,
+            canRestore: true
+        )
+        let diagnosis = diagnose(savevmEngine, stateBytes: 1_024_000_000, manifest: manifest())
+        XCTAssertTrue(diagnosis.isRestorable, "снимок есть — восстановиться можно и с raw")
+        XCTAssertEqual(
+            diagnosis.saveBlockers,
+            [.savevmNeedsQcow2(disks: ["guest.img", "docker-data.img"])]
+        )
+        let line = SnapshotJournal.saveRefused(diagnosis.saveBlockers[0])
+        XCTAssertTrue(line.hasPrefix("snapshot.save: отказ — код=need-qcow2; "))
+        XCTAssertTrue(line.contains("qcow2"))
+    }
+
+    // MARK: - Несовместимый снимок и движок без восстановления
+
+    func testStaleSnapshotHasHumanReason() {
+        let other = RuntimeFingerprint(
+            appVersion: "0.9", qemuVersion: fingerprint.qemuVersion,
+            guestImageDigest: fingerprint.guestImageDigest
+        )
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: 4096,
+            manifest: manifest(fingerprint: other)
+        )
+        XCTAssertEqual(diagnosis.primary, .stale(.appUpdated))
+        XCTAssertEqual(diagnosis.notice, "Восстановление недоступно: приложение обновилось")
+    }
+
+    func testEngineWithoutRestorePathSaysSo() {
+        let noRestore = SnapshotCapability(
+            disks: [SnapshotDisk(fileName: "guest.img", format: "raw")],
+            saveMethod: .none,
+            canRestore: false,
+            restoreUnsupportedReason: "нет -incoming/-loadvm в командной строке"
+        )
+        let diagnosis = diagnose(noRestore, stateBytes: 4096, manifest: manifest())
+        XCTAssertEqual(
+            diagnosis.primary,
+            .engineCannotRestore("нет -incoming/-loadvm в командной строке")
+        )
+        XCTAssertEqual(diagnosis.saveBlockers, [.engineCannotSave])
+    }
+
+    func testNoSpaceIsNamedInBothDirections() {
+        let diagnosis = diagnose(
+            fileMigrationEngine,
+            stateBytes: nil,
+            manifest: nil,
+            freeMB: 100
+        )
+        XCTAssertEqual(diagnosis.saveBlockers, [.noSpace(freeMB: 100, neededMB: 1024)])
+    }
+
+    // MARK: - Словарь и токены журнала
+
+    /// Все причины, какие бывают: на экране не должно быть внутренних слов.
+    private var everyBlocker: [SnapshotBlocker] {
+        [
+            .engineCannotRestore("нет пути"),
+            .savevmNeedsQcow2(disks: ["guest.img"]),
+            .engineCannotSave,
+            .noStateFile(lastSaveFailure: "QMP не ответил"),
+            .noStateFile(lastSaveFailure: nil),
+            .partialStateOnly(bytes: 123),
+            .emptyStateFile(bytes: 0),
+            .stateWithoutManifest,
+            .unreadableManifest("bad json"),
+            .stale(.noSnapshot),
+            .stale(.appUpdated),
+            .stale(.qemuChanged),
+            .stale(.guestImageChanged),
+            .stale(.resourcesChanged),
+            .noSpace(freeMB: 10, neededMB: 20),
+            .saveFailed("timeout"),
+            .engineRefused("QEVM"),
+        ]
+    }
+
+    func testHumanTextUsesOnlyUserFacingWords() {
+        let forbidden = [
+            "снимок", "snapshot", "Docker", "Docker", "Docker", "Docker",
+            "Docker", "движк", "гост", "виртуал", "qemu", "restore", "boot",
+            "abort", "raw", "qcow2", "vmstate",
+        ]
+        for blocker in everyBlocker {
+            let human = blocker.human.lowercased()
+            for word in forbidden {
+                XCTAssertFalse(
+                    human.contains(word),
+                    "«\(blocker.human)» содержит внутреннее слово «\(word)»"
+                )
+            }
+        }
+    }
+
+    func testNoticeAlwaysStartsWithTheOwnerWording() {
+        for blocker in everyBlocker {
+            let diagnosis = SnapshotDiagnosis(restoreBlockers: [blocker])
+            XCTAssertEqual(
+                diagnosis.notice,
+                "Восстановление недоступно: \(blocker.human)"
+            )
+        }
+    }
+
+    func testJournalLinesCarryMachineTokens() {
+        XCTAssertTrue(
+            SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4)
+                .hasPrefix("snapshot.save: состояние снято — vmstate.bin, 1024 МБ за 3.4 с")
+        )
+        XCTAssertTrue(
+            SnapshotJournal.saveFailed(.timeout, detail: "QMP не ответил")
+                .hasPrefix("snapshot.save: отказ — код=timeout; ")
+        )
+        XCTAssertTrue(
+            SnapshotJournal.saveSkipped("Docker ещё не готов")
+                .hasPrefix("snapshot.save: пропущен — код=skipped; Docker ещё не готов")
+        )
+        XCTAssertTrue(
+            SnapshotJournal.restored(file: "vmstate.bin")
+                .hasPrefix("snapshot.restore: состояние поднято из vmstate.bin")
+        )
+        XCTAssertTrue(
+            SnapshotJournal.restoreRefused(.partialStateOnly(bytes: 10))
+                .hasPrefix("snapshot.restore: отказ — код=interrupted; есть только недописанный")
+        )
+        XCTAssertTrue(
+            SnapshotJournal.coldBoot(.noStateFile(lastSaveFailure: nil))
+                .hasPrefix("boot.cold: причина — код=no-state; файла состояния нет")
+        )
+    }
+
+    // MARK: - Файлы попытки
+
+    func testAttemptRoundTripAndSizes() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stead-snapshot-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SnapshotStore(directory: directory)
+
+        XCTAssertNil(store.stateBytes)
+        XCTAssertNil(store.partialBytes)
+        XCTAssertNil(store.loadAttempt())
+
+        try Data(repeating: 7, count: 4096).write(to: store.partialURL)
+        XCTAssertEqual(store.partialBytes, 4096)
+
+        store.writeAttempt(SnapshotAttempt(result: .failed, reason: "migrate: отказано", at: Date(timeIntervalSince1970: 1)))
+        let attempt = try XCTUnwrap(store.loadAttempt())
+        XCTAssertEqual(attempt.result, .failed)
+        XCTAssertEqual(attempt.reason, "migrate: отказано")
+        XCTAssertEqual(attempt.failureReason, "migrate: отказано")
+
+        store.writeAttempt(SnapshotAttempt(result: .saved, bytes: 10, seconds: 1.5))
+        XCTAssertNil(store.loadAttempt()?.failureReason)
+    }
+
+    func testSkippedAttemptStillHasReasonForNextLaunch() {
+        let attempt = SnapshotAttempt(result: .skipped)
+        XCTAssertEqual(attempt.failureReason, "попытки не было")
+    }
+}

@@ -12,7 +12,19 @@ import SteadCore
 /// through this protocol so the rest of the app stays testable on a Mac or on
 /// Linux without a device.
 protocol EngineHosting: Sendable {
-    func start(budget: SectionBudget) async throws
+    /// Поднимает среду. `restoreFrom` — файл состояния, из которого надо
+    /// продолжить работу вместо загрузки с нуля; `nil` — обычная загрузка.
+    ///
+    /// Восстановление и загрузка — разные пути, и вызывающий обязан сказать,
+    /// какой из них нужен: решает это `SnapshotPolicy`, а не движок.
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws
+    /// Снимает состояние машины в файл. Следующий запуск приложения продолжит
+    /// с этого места: контейнеры и списки на месте, загрузки с нуля нет.
+    func saveState(to url: URL) async throws
+    /// Что движок умеет с состоянием машины — по факту, а не по замыслу.
+    /// По этому диагноз отвечает «почему не восстановилось», не догадываясь,
+    /// какой формат дисков и есть ли путь загрузки состояния.
+    var snapshotCapability: SnapshotCapability { get }
     func stop() async throws
     /// Ставит гостя на паузу: VCPU стоят, память и контейнеры живы.
     /// Приложение уходит в фон — иначе эмулятор жжёт CPU, телефон троттлит,
@@ -36,7 +48,8 @@ protocol EngineHosting: Sendable {
         memoryMB: Int,
         serviceID: String,
         imagePresent: Bool,
-        replaceContainerID: String?
+        replaceContainerID: String?,
+        options: ContainerOptions?
     ) async throws -> String
 
     /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
@@ -71,9 +84,9 @@ protocol EngineHosting: Sendable {
     /// Выполняет команду в контейнере.
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
 
-    /// Скачивает образ. `progress` получает долю скачанного (0…1), пока реестр
-    /// отдаёт слои; `nil` — размеры ещё неизвестны.
-    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws
+    /// Скачивает образ. `progress` получает снимок прогресса: байты, слои,
+    /// фазу. Доля в нём в рамках одной попытки не убывает.
+    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws
 
     /// Архитектура образа по данным реестра — до скачивания. `nil` — спросить
     /// не удалось (старый API движка, закрытый реестр): проверять нечем.
@@ -100,7 +113,14 @@ struct EngineLiveness: Equatable, Sendable {
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
 struct StubEngineHost: EngineHosting {
-    func start(budget: SectionBudget) async throws {}
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {}
+    func saveState(to url: URL) async throws {}
+    /// Заглушка ничего не сохраняет и не восстанавливает: так же, как сборка
+    /// без движка, она не имеет права обещать восстановление.
+    var snapshotCapability: SnapshotCapability {
+        SnapshotCapability(disks: [], saveMethod: .none, canRestore: false,
+                           restoreUnsupportedReason: "Docker не вкомпилирован")
+    }
     func stop() async throws {}
     func pause() async throws {}
     func resume() async throws {}
@@ -116,7 +136,8 @@ struct StubEngineHost: EngineHosting {
         memoryMB: Int,
         serviceID: String,
         imagePresent: Bool,
-        replaceContainerID: String?
+        replaceContainerID: String?,
+        options: ContainerOptions?
     ) async throws -> String {
         "stub-\(name)"
     }
@@ -131,7 +152,7 @@ struct StubEngineHost: EngineHosting {
     func volumes() async throws -> [VolumeSummary] { [] }
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
     func removeVolume(name: String) async throws {}
-    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {}
+    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {}
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo? { nil }
     func engineLiveness() async -> EngineLiveness { EngineLiveness(alive: true, logSize: 0) }
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
@@ -143,5 +164,10 @@ extension EngineHosting {
     /// Скачивание без отчёта о прогрессе.
     func pullImage(reference: String) async throws {
         try await pullImage(reference: reference, progress: nil)
+    }
+
+    /// Обычный старт: без файла состояния.
+    func start(budget: SectionBudget) async throws {
+        try await start(budget: budget, restoreFrom: nil)
     }
 }

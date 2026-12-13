@@ -163,4 +163,47 @@ final class ServiceDraftTests: XCTestCase {
         XCTAssertNil(ImagePlatformInfo.parse(Data("не json".utf8)))
         XCTAssertNil(ImagePlatformInfo.parse(Data(#"{"Descriptor":{"digest":"sha256:abc"}}"#.utf8)))
     }
+
+    // MARK: - Расширенные параметры
+
+    func testOptionsReachTheService() throws {
+        let service = try ServiceDraft(
+            image: "nginx",
+            options: ContainerOptions(hostname: "web.local", dns: ["1.1.1.1"], cpus: "0.5")
+        ).makeService(id: "x")
+
+        XCTAssertEqual(service.options?.hostname, "web.local")
+        XCTAssertEqual(service.options?.dns, ["1.1.1.1"])
+        XCTAssertEqual(service.options?.cpus, "0.5")
+    }
+
+    func testEmptyOptionsAreNotStored() throws {
+        // Пустая форма параметров не должна оставлять в записи пустой объект.
+        let service = try ServiceDraft(image: "nginx", options: ContainerOptions()).makeService(id: "x")
+        XCTAssertNil(service.options)
+    }
+
+    func testBadOptionNamesTheParameter() {
+        let draft = ServiceDraft(image: "nginx", options: ContainerOptions(dns: ["не-адрес"]))
+        XCTAssertThrowsError(try draft.makeService(id: "x")) { error in
+            guard case .badOption(let option, let reason)? = error as? ServiceDraftError else {
+                return XCTFail("ожидали отказ по параметру, пришло: \(error)")
+            }
+            XCTAssertEqual(option, "DNS-серверы")
+            XCTAssertFalse(reason.isEmpty)
+            // Текст для человека: имя параметра и значение, без сырого Docker.
+            let text = "\(error)"
+            XCTAssertTrue(text.contains("DNS-серверы"), text)
+            XCTAssertTrue(text.contains("не-адрес"), text)
+        }
+    }
+
+    /// «Запускать сразу» убрано из формы вместе с полем модели: контейнер
+    /// создаётся остановленным, а запуск — отдельное действие.
+    func testDraftHasNoStartAfterCreateField() throws {
+        let service = try ServiceDraft(image: "nginx").makeService(id: "x")
+        let json = try JSONEncoder().encode(service)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        XCTAssertNil(object["startAfterCreate"])
+    }
 }

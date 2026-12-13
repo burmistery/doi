@@ -27,7 +27,7 @@ final class LogTailTests: XCTestCase {
 /// Фильтры «только ошибки» и поиск по подстроке.
 final class LogFilterTests: XCTestCase {
     private let lines = [
-        "#3 10:40:00 движок: запуск…",
+        "#3 10:40:00 Docker: запуск…",
         "#3 10:40:02 гость: OpenRC starting",
         "#3 10:40:30 dockerd: error starting containerd",
         "#3 10:40:31 docker: не отвечает",
@@ -64,8 +64,8 @@ final class LogFilterTests: XCTestCase {
 
     func testErrorWordsAreRecognised() {
         XCTAssertTrue(LogFilter.isError("#1 10:00:00 qemu: fatal: cannot open disk"))
-        XCTAssertTrue(LogFilter.isError("#1 10:00:00 движок: не остановился — таймаут"))
+        XCTAssertTrue(LogFilter.isError("#1 10:00:00 Docker: не остановился — таймаут"))
         XCTAssertFalse(LogFilter.isError("#1 10:00:00 docker: 1.57"))
-        XCTAssertFalse(LogFilter.isError("#1 10:00:00 среда: готова за 128.4 с"))
+        XCTAssertFalse(LogFilter.isError("#1 10:00:00 Docker: готов за 128.4 с"))
     }
 }

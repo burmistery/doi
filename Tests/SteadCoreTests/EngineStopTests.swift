@@ -13,7 +13,7 @@ final class EngineStopTests: XCTestCase {
     }
 
     func testTimeoutIsNamedHonestly() {
-        XCTAssertEqual(EngineStop.timeoutMessage(), "движок не остановился (таймаут 5 с)")
+        XCTAssertEqual(EngineStop.timeoutMessage(), "Docker не остановился (таймаут 5 с)")
     }
 
     func testSecondEngineIsRefusedWhileFirstIsAlive() {
@@ -27,6 +27,6 @@ final class EngineStopTests: XCTestCase {
         let refusal = try XCTUnwrap(EngineStop.refusal(previousEngineRunning: true))
         XCTAssertTrue(refusal.contains("не остановился"), refusal)
         XCTAssertTrue(refusal.contains("Закройте приложение") || refusal.contains("закройте приложение"), refusal)
-        XCTAssertNil(EngineStop.refusal(previousEngineRunning: false), "живого движка нет — отказ не нужен")
+        XCTAssertNil(EngineStop.refusal(previousEngineRunning: false), "живого Docker нет — отказ не нужен")
     }
 }

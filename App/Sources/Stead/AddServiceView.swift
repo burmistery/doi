@@ -6,13 +6,19 @@ import SteadCore
 
 /// Форма сервиса: и создание, и правка — экран один.
 ///
+/// Базовый экран минимальный: имя, образ, порт и папка. Переменные среды,
+/// память и параметры `docker run` — в «Расширенных»: 24 пункта в плоском списке
+/// превращались в кашу, поэтому параметр сначала выбирают из списка с поиском
+/// (`ParameterPickerView`), а в форме видно только выбранное.
+///
 /// Порты, тома и переменные вводятся списком: одна строка на значение и кнопка
 /// «+», которая добавляет ещё одну. Пустые строки не сохраняются. Проверка
 /// ввода — в ядре (`ServiceDraft`), чтобы ошибка была видна до обращения к
-/// Docker. Значения передаются буквально, как в одинарных кавычках: docker не
-/// подставляет ничего сам, поэтому `$` в переменной — это просто `$`.
-/// Правка допустима только для остановленного контейнера: его конфигурация в
-/// docker неизменяема.
+/// Docker. Контейнер создаётся остановленным: запуск — отдельное действие.
+///
+/// Правка остановленного контейнера разрешена: значения сохраняются, а при
+/// запуске контейнер пересоздаётся с ними. У запущенного — запрещена, и запрет
+/// называет причину.
 struct ServiceFormView: View {
     let editing: CatalogService?
     /// Образ, с которым форма открывается: «Создать контейнер» на карточке
@@ -32,15 +38,21 @@ struct ServiceFormView: View {
     @State private var volumes: [String]
     @State private var environment: [String]
     @State private var memoryMB: Int
-    @State private var advanced: Bool
+    /// Расширенные параметры формы: один объект на все поля. Хранится целиком,
+    /// поэтому сворачивание блока ничего не теряет.
+    @State private var options: ContainerOptions
+    /// Выбранные параметры — в том порядке, в каком их добавили. Отдельный
+    /// список, а не `options.assignedKeys`: поле с пустым значением не должно
+    /// исчезать из формы, пока в него набирают.
+    @State private var selectedKeys: [ContainerOptions.Key]
+    /// Открыт список «Добавить параметр».
+    @State private var showingParameters = false
+    /// Параметры, у которых раскрыт «?».
+    @State private var shownHelp: Set<String> = []
     @FocusState private var focusedPort: Int?
     @State private var error: String?
     /// Сохранение идёт: кнопка ждёт, второе нажатие не создаёт второй сервис.
     @State private var saving = false
-    /// Подсказка «как будет опубликован порт» под полем, пока в нём только
-    /// номер внутри контейнера. Само поле не переписываем, чтобы не мешать вводу.
-    @State private var portHints: [Int: String] = [:]
-    @State private var portHintTask: Task<Void, Never>?
 
     init(editing: CatalogService? = nil, initialImage: String? = nil) {
         self.editing = editing
@@ -60,13 +72,34 @@ struct ServiceFormView: View {
             )
         )
         _memoryMB = State(initialValue: service?.memoryLimitMB ?? 256)
-        _advanced = State(initialValue: false)
+        let storedOptions = service?.options ?? ContainerOptions()
+        _options = State(initialValue: storedOptions)
+        // Заданные параметры видны сразу: иначе «сохранённое не видно» и человек
+        // не понимает, откуда у контейнера DNS.
+        _selectedKeys = State(initialValue: storedOptions.assignedKeys)
+    }
+
+    /// Честное состояние контейнера: из снимка гостя, а не из кэша запусков.
+    private var state: ContainerRuntimeState {
+        guard let editing else { return .stopped }
+        return model.runtimeState(serviceID: editing.id)
     }
 
     /// Настройки запущенного контейнера менять нельзя: docker пересоздал бы его.
     private var isLocked: Bool {
-        guard let editing else { return false }
-        return model.isRunning(serviceID: editing.id)
+        editing != nil && !state.allowsSettingsEdit
+    }
+
+    /// Причина запрета — словами: серая кнопка без объяснения выглядит поломкой.
+    private var stateNote: String {
+        switch state {
+        case .running:
+            return "Контейнер запущен — настройки менять нельзя: docker не меняет конфигурацию живого контейнера. Останови контейнер, чтобы править."
+        case .stopped:
+            return "Контейнер остановлен — настройки сохранятся и применятся при запуске."
+        case .unknown:
+            return "Состояние контейнера неизвестно: Docker не отвечает. Настройки сохранятся и применятся при запуске."
+        }
     }
 
     /// Сервис, который уже носит введённое имя контейнера. Пока он есть,
@@ -116,7 +149,7 @@ struct ServiceFormView: View {
                             .foregroundStyle(.red)
                     }
                 } header: {
-                    Text("Образ")
+                    Text("Образ и имя")
                 } footer: {
                     // Пока образа нет, «Сохранить» недоступна — причина написана
                     // здесь словами, а не угадывается по серой кнопке.
@@ -126,28 +159,60 @@ struct ServiceFormView: View {
                 }
 
                 Section {
-                    DisclosureGroup("Настройки", isExpanded: $advanced) {
-                        rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
-                        volumeRows(values: $volumes)
-                        rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
+                    rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
+                } header: {
+                    Text("Порты")
+                } footer: {
+                    Text("«80» — тот же номер снаружи, если свободен; занят — приложение сразу предложит ближайший свободный (81 или 79).")
+                }
 
-                        Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
-
-                        Toggle("Интерактивный (есть оболочка)", isOn: $interactive)
-                        if interactive {
-                            TextField("Оболочка: /bin/sh", text: $shell)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.callout.monospaced())
-                        }
+                Section {
+                    volumeRows(values: $volumes)
+                } header: {
+                    Text("Папка")
+                } footer: {
+                    if !missingVolumes.isEmpty {
+                        Text("Тома «\(missingVolumes.joined(separator: "», «"))» нет — создам его при сохранении.")
                     }
                 }
 
-                if isLocked {
+                Section {
+                    rows(title: "Переменные окружения", placeholder: "KEY=VALUE", values: $environment)
+
+                    Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
+
+                    Toggle("Интерактивный (есть оболочка)", isOn: $interactive)
+                    if interactive {
+                        TextField("Оболочка: /bin/sh", text: $shell)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.callout.monospaced())
+                    }
+
+                    // Только выбранные параметры: добавлять их — через список с
+                    // поиском, а не листать двадцать четыре поля.
+                    ForEach(selectedKeys, id: \.rawValue) { key in
+                        parameterRow(for: key)
+                    }
+
+                    Button {
+                        showingParameters = true
+                    } label: {
+                        Label("Добавить параметр", systemImage: "plus.circle")
+                            .font(.callout)
+                    }
+                } header: {
+                    Text("Расширенные")
+                } footer: {
+                    Text("Обычно не нужно. Здесь переменные окружения, память и параметры docker run; добавляй только то, что понимаешь.")
+                }
+
+                if editing != nil {
                     Section {
-                        Text("Контейнер запущен — останови его, чтобы менять настройки.")
+                        LabeledContent("Состояние", value: state.title)
+                        Text(stateNote)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(isLocked ? Color.red : Color.secondary)
                     }
                 }
 
@@ -161,10 +226,12 @@ struct ServiceFormView: View {
             }
             .navigationTitle(editing == nil ? "Новый контейнер" : "Настройки контейнера")
             .onChange(of: focusedPort) { previous, _ in
-                if let previous { Task { await normalizePort(at: previous) } }
+                if let previous { normalizePort(at: previous) }
             }
-            .onChange(of: ports) { _, values in
-                updatePortHint(for: values)
+            .sheet(isPresented: $showingParameters) {
+                ParameterPickerView(assigned: Set(selectedKeys)) { parameter in
+                    add(parameter)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -210,7 +277,7 @@ struct ServiceFormView: View {
                         .accessibilityLabel("Убрать значение")
                     }
                 }
-                if portsField, let hint = portHints[index] {
+                if portsField, let hint = portHint(for: values.wrappedValue, index: index) {
                     Text(hint)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -228,15 +295,10 @@ struct ServiceFormView: View {
         .padding(.vertical, 2)
     }
 
-    /// «80» значит «любой свободный порт снаружи»: подставляем его сразу, чтобы
-    /// пользователь видел, куда на самом деле попадёт сервис.
     /// Тома с выбором из уже созданных: имя тома и путь внутри контейнера.
     @ViewBuilder
     private func volumeRows(values: Binding<[String]>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Тома")
-                .font(.caption)
-                .foregroundStyle(.secondary)
             ForEach(values.wrappedValue.indices, id: \.self) { index in
                 HStack(spacing: 8) {
                     TextField("имя:/путь", text: values[index])
@@ -284,89 +346,374 @@ struct ServiceFormView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.tint)
-            if !missingVolumes.isEmpty {
-                Text("Тома «\(missingVolumes.joined(separator: "», «"))» нет — создам его при сохранении.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
         }
         .padding(.vertical, 2)
     }
 
-    /// Подставляет свободный порт снаружи, если в поле только номер внутри
-    /// контейнера. Асинхронно, потому что занятость портов спрашивается у движка;
-    /// `save()` ждёт эту функцию, иначе сохранялся бы голый `80`.
-    private func normalizePort(at index: Int) async {
-        guard ports.indices.contains(index) else { return }
-        let value = ports[index].trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else { return }
-        // Порты, уже введённые в этой же форме, тоже заняты.
-        let taken = Set(ports.enumerated().compactMap { offset, raw -> Int? in
+    // MARK: - Порты
+
+    /// Подсказка под полем: с каким портом снаружи будет опубликован сервис.
+    ///
+    /// Считается по кэшу занятых портов, без запроса к движку, поэтому
+    /// появляется мгновенно — на любое нажатие. Поле не переписываем, пока в нём
+    /// курсор: иначе ввод «80» превращался бы в «81:80» посреди набора.
+    private func portHint(for values: [String], index: Int) -> String? {
+        guard values.indices.contains(index) else { return nil }
+        let value = values[index].trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else {
+            return nil
+        }
+        let hostPort = model.hostPort(
+            preferring: containerPort,
+            avoiding: otherHostPorts(in: values, except: index),
+            serviceID: editing?.id
+        )
+        if hostPort == containerPort {
+            return "снаружи будет \(hostPort):\(containerPort)"
+        }
+        return "порт \(containerPort) занят — снаружи будет \(hostPort):\(containerPort)"
+    }
+
+    /// Порты из других строк формы: они тоже заняты.
+    private func otherHostPorts(in values: [String], except index: Int) -> Set<Int> {
+        Set(values.enumerated().compactMap { offset, raw -> Int? in
             guard offset != index else { return nil }
             return try? PortMapping.parse(raw).hostPort
         })
-        // Сначала тот же номер, что внутри: «80» → «80:80». Если занят —
-        // свободный из пула.
-        let hostPort = await model.suggestHostPort(
-            for: editing?.id,
-            preferring: containerPort,
-            avoiding: taken
-        )
-        guard ports.indices.contains(index) else { return }
-        ports[index] = "\(hostPort):\(containerPort)"
-        portHints[index] = nil
     }
 
-    /// Пока в поле только номер внутри контейнера, показываем, с каким портом
-    /// снаружи он будет опубликован. Это ответ на «предлагать порт при
-    /// создании», не переписывая поле под курсором.
-    private func updatePortHint(for values: [String]) {
-        portHintTask?.cancel()
-        guard let index = focusedPort, values.indices.contains(index) else {
-            portHints = [:]
-            return
-        }
-        let value = values[index].trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else {
-            portHints = [:]
-            return
-        }
-        portHintTask = Task {
-            // Пауза в наборе: на каждой цифре порт у движка не спрашиваем.
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            let taken = Set(ports.enumerated().compactMap { offset, raw -> Int? in
-                guard offset != index else { return nil }
-                return try? PortMapping.parse(raw).hostPort
-            })
-            let hostPort = await model.suggestHostPort(
-                for: editing?.id,
-                preferring: containerPort,
-                avoiding: taken
-            )
-            guard !Task.isCancelled, ports.indices.contains(index) else { return }
-            portHints = [index: "снаружи будет \(hostPort):\(containerPort)"]
+    /// «80» на выходе из поля превращается в «81:80»: так человек видит адрес,
+    /// который действительно будет у сервиса. Синхронно — ответ из кэша.
+    private func normalizePort(at index: Int) {
+        guard ports.indices.contains(index) else { return }
+        let value = ports[index].trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, value.allSatisfy(\.isNumber), let containerPort = Int(value) else { return }
+        let hostPort = model.hostPort(
+            preferring: containerPort,
+            avoiding: otherHostPorts(in: ports, except: index),
+            serviceID: editing?.id
+        )
+        ports[index] = "\(hostPort):\(containerPort)"
+    }
+
+    // MARK: - Расширенные параметры
+
+    private func add(_ parameter: ContainerParameter) {
+        guard let key = parameter.key, !selectedKeys.contains(key) else { return }
+        selectedKeys.append(key)
+    }
+
+    private func remove(_ key: ContainerOptions.Key) {
+        selectedKeys.removeAll { $0 == key }
+        // Значение убираем вместе с пунктом: иначе оно ушло бы в тело запроса
+        // невидимым.
+        options.clear(key)
+    }
+
+    /// Как выглядит поле параметра: переключатель, список, обычный текст.
+    private enum OptionKind {
+        case flag
+        case list
+        case health
+        case text
+    }
+
+    private func kind(of key: ContainerOptions.Key) -> OptionKind {
+        switch key {
+        case .privileged, .readOnlyRootfs, .initProcess: return .flag
+        case .health: return .health
+        case .capAdd, .capDrop, .securityOpt, .dns, .dnsSearch, .dnsOptions,
+             .extraHosts, .tmpfs, .ulimits, .sysctls: return .list
+        default: return .text
         }
     }
+
+    /// Название пункта, «?» и «убрать»: один заголовок на все виды полей.
+    private func parameterHeader(_ key: ContainerOptions.Key) -> some View {
+        let parameter = ContainerParameterCatalog.parameter(id: key.rawValue)
+        return HStack(spacing: 6) {
+            Text(parameter?.title ?? key.rawValue)
+                .font(.callout)
+                // Опасный параметр помечен цветом, но не запрещён: решение
+                // остаётся за человеком.
+                .foregroundStyle(parameter?.risky == true ? Color.orange : Color.primary)
+            if let parameter {
+                Button {
+                    toggleHelp(parameter.id)
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Что значит «\(parameter.title)»")
+            }
+            Spacer(minLength: 0)
+            Button {
+                remove(key)
+            } label: {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Убрать параметр")
+        }
+    }
+
+    /// Текст «?»: первая строка — «Обычно не нужно», дальше объяснение.
+    @ViewBuilder
+    private func helpText(_ key: ContainerOptions.Key) -> some View {
+        if let parameter = ContainerParameterCatalog.parameter(id: key.rawValue),
+           shownHelp.contains(parameter.id) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(parameter.helpWithHint)
+                if !parameter.example.isEmpty {
+                    Text("Например: \(parameter.example)")
+                        .font(.caption2.monospaced())
+                }
+                if parameter.risky {
+                    Text("Это ослабляет защиту контейнера — включай осознанно.")
+                        .foregroundStyle(Color.orange)
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func toggleHelp(_ id: String) {
+        if shownHelp.contains(id) {
+            shownHelp.remove(id)
+        } else {
+            shownHelp.insert(id)
+        }
+    }
+
+    @ViewBuilder
+    private func parameterRow(for key: ContainerOptions.Key) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            parameterHeader(key)
+            switch kind(of: key) {
+            case .flag:
+                Toggle("Включено", isOn: flagBinding(key))
+                    .font(.callout)
+            case .list:
+                listRow(key)
+            case .health:
+                healthRow(key)
+            case .text:
+                textRow(key)
+            }
+            helpText(key)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func textRow(_ key: ContainerOptions.Key) -> some View {
+        let parameter = ContainerParameterCatalog.parameter(id: key.rawValue)
+        return TextField(parameter?.example ?? "", text: textBinding(key))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.callout.monospaced())
+            .keyboardType(keyboardType(for: key))
+    }
+
+    private func listRow(_ key: ContainerOptions.Key) -> some View {
+        let parameter = ContainerParameterCatalog.parameter(id: key.rawValue)
+        let values = listBinding(key)
+        return VStack(alignment: .leading, spacing: 6) {
+            // Пустой список всё равно показывает одно поле: иначе непонятно,
+            // куда вводить значение.
+            ForEach(0..<max(values.wrappedValue.count, 1), id: \.self) { index in
+                HStack(spacing: 8) {
+                    TextField(parameter?.example ?? "", text: elementBinding(values, index: index))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                    if values.wrappedValue.count > 1 {
+                        Button {
+                            values.wrappedValue.remove(at: index)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Убрать значение")
+                    }
+                }
+            }
+            Button {
+                values.wrappedValue.append("")
+            } label: {
+                Label("Добавить", systemImage: "plus.circle")
+                    .font(.callout)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+        }
+    }
+
+    private func healthRow(_ key: ContainerOptions.Key) -> some View {
+        let example = ContainerParameterCatalog.parameter(id: key.rawValue)?.example ?? ""
+        return VStack(alignment: .leading, spacing: 6) {
+            TextField("Команда, например \(example)", text: healthBinding(\.command))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.callout.monospaced())
+            HStack(spacing: 8) {
+                TextField("Интервал: 30s", text: healthBinding(\.interval))
+                TextField("Таймаут: 5s", text: healthBinding(\.timeout))
+            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.callout.monospaced())
+            TextField("Попыток: 3", text: retriesBinding)
+                .keyboardType(.numberPad)
+                .font(.callout.monospaced())
+        }
+    }
+
+    private func keyboardType(for key: ContainerOptions.Key) -> UIKeyboardType {
+        switch key {
+        case .pidsLimit, .cpus: return .numbersAndPunctuation
+        default: return .default
+        }
+    }
+
+    private func elementBinding(_ values: Binding<[String]>, index: Int) -> Binding<String> {
+        Binding(
+            get: {
+                values.wrappedValue.indices.contains(index) ? values.wrappedValue[index] : ""
+            },
+            set: { newValue in
+                var list = values.wrappedValue
+                while list.count <= index { list.append("") }
+                list[index] = newValue
+                values.wrappedValue = list
+            }
+        )
+    }
+
+    private func flagBinding(_ key: ContainerOptions.Key) -> Binding<Bool> {
+        Binding(
+            get: {
+                switch key {
+                case .privileged: return options.privileged ?? false
+                case .readOnlyRootfs: return options.readOnlyRootfs ?? false
+                case .initProcess: return options.initProcess ?? false
+                default: return false
+                }
+            },
+            set: { newValue in
+                switch key {
+                case .privileged: options.privileged = newValue
+                case .readOnlyRootfs: options.readOnlyRootfs = newValue
+                case .initProcess: options.initProcess = newValue
+                default: break
+                }
+            }
+        )
+    }
+
+    private func listBinding(_ key: ContainerOptions.Key) -> Binding<[String]> {
+        switch key {
+        case .capAdd: return $options.capAdd
+        case .capDrop: return $options.capDrop
+        case .securityOpt: return $options.securityOpt
+        case .dns: return $options.dns
+        case .dnsSearch: return $options.dnsSearch
+        case .dnsOptions: return $options.dnsOptions
+        case .extraHosts: return $options.extraHosts
+        case .tmpfs: return $options.tmpfs
+        case .ulimits: return $options.ulimits
+        case .sysctls: return $options.sysctls
+        default: return .constant([])
+        }
+    }
+
+    private func textBinding(_ key: ContainerOptions.Key) -> Binding<String> {
+        Binding(
+            get: {
+                switch key {
+                case .hostname: return options.hostname ?? ""
+                case .user: return options.user ?? ""
+                case .workdir: return options.workdir ?? ""
+                case .entrypoint: return options.entrypoint ?? ""
+                case .cmd: return options.cmd ?? ""
+                case .stopSignal: return options.stopSignal ?? ""
+                case .cpus: return options.cpus ?? ""
+                case .pidsLimit: return options.pidsLimit.map(String.init) ?? ""
+                case .shmSize: return options.shmSize ?? ""
+                case .restart: return options.restart ?? ""
+                default: return ""
+                }
+            },
+            set: { newValue in
+                let value = newValue.isEmpty ? nil : newValue
+                switch key {
+                case .hostname: options.hostname = value
+                case .user: options.user = value
+                case .workdir: options.workdir = value
+                case .entrypoint: options.entrypoint = value
+                case .cmd: options.cmd = value
+                case .stopSignal: options.stopSignal = value
+                case .cpus: options.cpus = value
+                case .pidsLimit: options.pidsLimit = newValue.trimmingCharacters(in: .whitespaces).isEmpty
+                    ? nil
+                    : Int(newValue.trimmingCharacters(in: .whitespaces))
+                case .shmSize: options.shmSize = value
+                case .restart: options.restart = value
+                default: break
+                }
+            }
+        )
+    }
+
+    private func healthBinding(_ path: WritableKeyPath<ContainerOptions.Healthcheck, String?>) -> Binding<String> {
+        Binding(
+            get: { options.health?[keyPath: path] ?? "" },
+            set: { newValue in
+                var health = options.health ?? ContainerOptions.Healthcheck()
+                health[keyPath: path] = newValue.isEmpty ? nil : newValue
+                options.health = health.isEmpty ? nil : health
+            }
+        )
+    }
+
+    private var retriesBinding: Binding<String> {
+        Binding(
+            get: { options.health?.retries.map(String.init) ?? "" },
+            set: { newValue in
+                var health = options.health ?? ContainerOptions.Healthcheck()
+                let text = newValue.trimmingCharacters(in: .whitespaces)
+                health.retries = text.isEmpty ? nil : Int(text)
+                options.health = health.isEmpty ? nil : health
+            }
+        )
+    }
+
+    // MARK: - Сохранение
 
     private func save() async {
         guard !saving else { return }
         saving = true
         defer { saving = false }
         error = nil
-        for index in ports.indices { await normalizePort(at: index) }
+        // Голый номер порта превращаем в пару «снаружи:внутри» до проверки.
+        for index in ports.indices { normalizePort(at: index) }
 
         // Тома, которых в госте нет, создаём до сохранения: иначе контейнер
         // упадёт на `docker create` с «no such volume» уже после потери формы.
         for name in missingVolumes {
             await model.createVolume(name: name)
             if !model.volumes.contains(where: { $0.name == name }) {
-                error = "Не удалось создать том \(name). Проверь движок и попробуй снова."
+                error = "Не удалось создать том \(name). Проверь Docker и попробуй снова."
                 return
             }
         }
 
         let name = containerName.trimmingCharacters(in: .whitespaces)
+        // Пустой объект не храним: «параметров нет» и «пустой набор» — одно и то же.
+        let trimmedOptions = options.isEmpty ? nil : options
         let draft = ServiceDraft(
             image: image,
             registry: registry,
@@ -379,12 +726,15 @@ struct ServiceFormView: View {
             containerName: name,
             interactive: interactive,
             hardStop: hardStop,
-            shell: shell
+            shell: shell,
+            options: trimmedOptions
         )
         do {
             if let editing {
                 try model.updateCustomService(id: editing.id, draft: draft)
             } else {
+                // Контейнер создаётся остановленным: запуск — отдельным действием,
+                // «запускать сразу» из формы убрано.
                 try model.addCustomService(draft)
             }
             dismiss()

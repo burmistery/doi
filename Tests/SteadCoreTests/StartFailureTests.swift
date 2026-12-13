@@ -11,7 +11,8 @@ final class StartFailureTests: XCTestCase {
     private func service(
         ports: [String] = ["8080:80"],
         volumes: [String] = ["/data"],
-        environment: [String: String] = ["TZ": "UTC", "A": "1"]
+        environment: [String: String] = ["TZ": "UTC", "A": "1"],
+        options: ContainerOptions? = nil
     ) -> CatalogService {
         CatalogService(
             id: "custom-nginx-1",
@@ -22,7 +23,8 @@ final class StartFailureTests: XCTestCase {
             ports: ports,
             volumes: volumes,
             environment: environment,
-            memoryLimitMB: 256
+            memoryLimitMB: 256,
+            options: options
         )
     }
 
@@ -66,12 +68,12 @@ final class StartFailureTests: XCTestCase {
         XCTAssertEqual(failure.reason, "образ не скачался")
     }
 
-    /// Среда не поднялась: текст обязан сказать, что дело не в контейнере.
+    /// Docker не поднялся: текст обязан сказать, что дело не в контейнере.
     func testEnvironmentFailureSaysItIsNotTheContainer() {
         let timeout = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
         let failure = StartFailureRules.classify(timeout)
         XCTAssertEqual(failure.kind, .environmentUnavailable)
-        XCTAssertEqual(failure.reason, "среда не отвечает")
+        XCTAssertEqual(failure.reason, "Docker не отвечает")
         XCTAssertTrue(failure.blamesEnvironment)
         XCTAssertTrue(failure.advice.contains("Дело не в контейнере"), failure.advice)
     }
@@ -149,6 +151,21 @@ final class StartFailureTests: XCTestCase {
         var changed = ContainerConfig(service: service())
         changed.image = "nginx:1.27"
         XCTAssertNotEqual(changed.fingerprint, ContainerConfig(service: service()).fingerprint)
+    }
+
+    /// Расширенные параметры — часть конфига: «Пересоздать» обязано сохранить
+    /// DNS, лимиты и capabilities, а их изменение — изменить отпечаток.
+    func testRecreateKeepsExtendedOptions() {
+        var options = ContainerOptions()
+        options.dns = ["1.1.1.1"]
+        options.cpus = "0.5"
+        let config = ContainerConfig(service: service(options: options))
+        XCTAssertEqual(config.options, options, "параметры обязаны дойти до нового контейнера")
+        XCTAssertNotEqual(
+            config.fingerprint,
+            ContainerConfig(service: service()).fingerprint,
+            "заданный DNS должен попадать в отпечаток"
+        )
     }
 
     // MARK: - Идемпотентность

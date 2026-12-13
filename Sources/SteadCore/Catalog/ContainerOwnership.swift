@@ -111,19 +111,6 @@ public enum ContainerName {
         }
     }
 
-    /// Имя для копии сервиса: `<база>-copy`, затем `<база>-2`, `<база>-3` и так
-    /// далее. Копия копии тоже получает свободное имя, а не второе `-copy`.
-    public static func clone(of base: String, taken: Set<String>) -> String {
-        let root = sanitized(base)
-        var index = 2
-        var candidate = limited("\(root)-copy")
-        while taken.contains(candidate) {
-            candidate = limited("\(root)-\(index)")
-            index += 1
-        }
-        return candidate
-    }
-
     /// Сервис, который уже носит это имя контейнера. `nil` — имя свободно.
     ///
     /// `ignoringID` — сервис, который правится сейчас: своё имя не конфликт.
@@ -137,14 +124,12 @@ public enum ContainerName {
         return services.first { $0.id != ignoringID && $0.resolvedName == trimmed }
     }
 
-    /// Обрезка под лимит docker: имя с суффиксом остаётся валидным.
-    private static func limited(_ name: String) -> String {
-        String(name.prefix(maxLength))
-    }
-
     /// Основа имени по правилам docker: строчные латинские буквы, цифры, `-`,
     /// `_`, `.`; пустая основа превращается в `container`.
-    private static func sanitized(_ base: String) -> String {
+    ///
+    /// Общая с генератором имён клонов (`CloneName`): допустимые символы
+    /// обязаны совпадать в обоих местах.
+    static func sanitized(_ base: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_.-")
         let filtered = base
             .trimmingCharacters(in: .whitespacesAndNewlines)

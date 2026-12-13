@@ -24,6 +24,8 @@ public struct ServiceDraft: Equatable, Sendable {
     public var hardStop: Bool
     /// Оболочка терминала; пусто — `/bin/sh`.
     public var shell: String
+    /// Расширенные параметры `docker run`: DNS, права, лимиты. Пусто — их нет.
+    public var options: ContainerOptions?
 
     public init(
         image: String = "",
@@ -36,7 +38,8 @@ public struct ServiceDraft: Equatable, Sendable {
         containerName: String = "",
         interactive: Bool = false,
         hardStop: Bool = false,
-        shell: String = ""
+        shell: String = "",
+        options: ContainerOptions? = nil
     ) {
         self.image = image
         self.title = title
@@ -49,6 +52,7 @@ public struct ServiceDraft: Equatable, Sendable {
         self.interactive = interactive
         self.hardStop = hardStop
         self.shell = shell
+        self.options = options
     }
 }
 
@@ -62,6 +66,8 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     case nameTaken(String, String)
     /// Образ собран для другой архитектуры: ссылка на образ, архитектура.
     case unsupportedArchitecture(String, String)
+    /// Расширенный параметр не прошёл проверку: название параметра, причина.
+    case badOption(String, String)
 
     public var description: String {
         switch self {
@@ -77,6 +83,9 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "имя «\(value)»: только строчные латинские буквы, цифры и - _ . ; начинаться должно с буквы или цифры"
         case .nameTaken(let value, let owner):
             return "имя «\(value)» уже занято сервисом «\(owner)» — выбери другое"
+        case .badOption(let option, let reason):
+            // Имя параметра обязательно: без него «неверное значение» не найти.
+            return "параметр «\(option)»: \(reason)"
         case .unsupportedArchitecture(let image, let architecture):
             // Коротко и без терминов Docker: что за образ, какая архитектура,
             // что делать. Эмуляции в продукте нет — это наше решение, и оно
@@ -129,6 +138,19 @@ extension ServiceDraft {
         }
 
         let titleText = title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Параметры проверяются до демона: кривое значение — ошибка формы с
+        // именем параметра, а не ответ Docker через полминуты.
+        var validatedOptions: ContainerOptions?
+        if let options {
+            do {
+                let value = try options.validated()
+                validatedOptions = value.isEmpty ? nil : value
+            } catch let error as ContainerOptionError {
+                throw ServiceDraftError.badOption(error.optionName, error.detail)
+            }
+        }
+
         return CatalogService(
             id: id,
             title: titleText.isEmpty ? Self.title(from: trimmedImage) : titleText,
@@ -150,7 +172,8 @@ extension ServiceDraft {
             hardStop: hardStop,
             shell: shell.trimmingCharacters(in: .whitespaces).isEmpty
                 ? nil
-                : shell.trimmingCharacters(in: .whitespaces)
+                : shell.trimmingCharacters(in: .whitespaces),
+            options: validatedOptions
         )
     }
 

@@ -45,7 +45,7 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
     public var label: String {
         switch self {
         case .manual: return "остановлен вручную"
-        case .crashed: return "среда упала"
+        case .crashed: return "Docker упал"
         case .replaced: return "заменён новым запуском"
         case .abandoned: return "приложение закрыли"
         case .cleared: return "логи очищены"
@@ -276,7 +276,7 @@ public final class RunLogStore {
 
     /// Начинает новый запуск. Открытый считался заменённым новым.
     @discardableResult
-    public func begin(at date: Date = Date(), note: String = "запуск движка") -> RunLogEntry {
+    public func begin(at date: Date = Date(), note: String = "запуск Docker") -> RunLogEntry {
         if openRun != nil {
             end(.replaced, at: date)
         }
@@ -292,7 +292,7 @@ public final class RunLogStore {
         for line in notes {
             append(line, at: date)
         }
-        append(note, at: date)
+        append(RunRecord.start(note: note).line, at: date)
         save()
         enforceLimits(at: date)
         return run(id: id) ?? entry
@@ -323,8 +323,24 @@ public final class RunLogStore {
     }
 
     /// Закрывает текущий запуск с причиной.
+    ///
+    /// Перед закрытием в журнал пишется итог с машинным кодом причины
+    /// (``RunRecord``): «среда упала» без кода не отвечает на вопрос «из-за
+    /// чего», а код переживает переформулировку подписей на экране.
     public func end(_ reason: RunEndReason, at date: Date = Date()) {
-        guard let id = openRun, var entry = run(id: id) else { return }
+        guard let id = openRun else { return }
+        let record: RunRecord
+        if reason == .crashed {
+            // Улика — в самом запуске: вердикт приложения или хвост лога.
+            record = RunRecord.failure(in: tail(of: id, limit: 400))
+                ?? RunRecord(code: .failureUnknown, text: reason.label)
+        } else {
+            record = RunRecord.stop(reason)
+        }
+        append(record.line, at: date)
+        // Запись итога могла упереться в предел и вытеснить старые запуски:
+        // закрываем тот, что ещё есть, а не воскрешаем удалённый.
+        guard var entry = run(id: id) else { return }
         entry.endedAt = date
         entry.end = reason
         replace(entry)

@@ -185,6 +185,56 @@ public struct ContainerStats: Codable, Equatable, Sendable {
     }
 }
 
+/// Проверка здоровья контейнера: `Healthcheck` в корне запроса.
+///
+/// Длительности API ждёт в наносекундах, команда — массивом: первый элемент
+/// способ запуска, дальше сама команда.
+public struct HealthcheckSpec: Codable, Equatable, Sendable {
+    /// `["CMD-SHELL", "curl -f http://localhost/"]`.
+    public var test: [String]
+    public var intervalNanoseconds: Int64?
+    public var timeoutNanoseconds: Int64?
+    public var retries: Int?
+
+    public init(
+        test: [String],
+        intervalNanoseconds: Int64? = nil,
+        timeoutNanoseconds: Int64? = nil,
+        retries: Int? = nil
+    ) {
+        self.test = test
+        self.intervalNanoseconds = intervalNanoseconds
+        self.timeoutNanoseconds = timeoutNanoseconds
+        self.retries = retries
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case test = "Test"
+        case intervalNanoseconds = "Interval"
+        case timeoutNanoseconds = "Timeout"
+        case retries = "Retries"
+    }
+}
+
+/// Предел ресурса процесса: `nofile=1024:2048`.
+public struct UlimitSpec: Codable, Equatable, Sendable {
+    public var name: String
+    public var soft: Int
+    public var hard: Int
+
+    public init(name: String, soft: Int, hard: Int) {
+        self.name = name
+        self.soft = soft
+        self.hard = hard
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name = "Name"
+        case soft = "Soft"
+        case hard = "Hard"
+    }
+}
+
 /// Request body for `POST /containers/create`.
 public struct CreateContainerRequest: Codable, Equatable, Sendable {
     public struct HostConfig: Codable, Equatable, Sendable {
@@ -195,6 +245,24 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         public var portBindings: [String: [PortBinding]]
         public var binds: [String]
         public var restartPolicy: RestartPolicySpec
+        /// Права сверх обычного набора (`--cap-add`).
+        public var capAdd: [String]?
+        /// Права, которых контейнер лишается (`--cap-drop`).
+        public var capDrop: [String]?
+        public var privileged: Bool?
+        public var securityOpt: [String]?
+        public var readOnlyRootfs: Bool?
+        public var dns: [String]?
+        public var dnsSearch: [String]?
+        public var dnsOptions: [String]?
+        public var extraHosts: [String]?
+        /// Свой init первым процессом (PID 1).
+        public var initProcess: Bool?
+        public var stopSignal: String?
+        /// Каталоги в памяти: путь → параметры монтирования.
+        public var tmpfs: [String: String]?
+        public var ulimits: [UlimitSpec]?
+        public var sysctls: [String: String]?
 
         public struct PortBinding: Codable, Equatable, Sendable {
             public var hostIP: String
@@ -233,7 +301,21 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             shmSizeBytes: Int64? = nil,
             portBindings: [String: [PortBinding]] = [:],
             binds: [String] = [],
-            restartPolicy: RestartPolicySpec = .init()
+            restartPolicy: RestartPolicySpec = .init(),
+            capAdd: [String]? = nil,
+            capDrop: [String]? = nil,
+            privileged: Bool? = nil,
+            securityOpt: [String]? = nil,
+            readOnlyRootfs: Bool? = nil,
+            dns: [String]? = nil,
+            dnsSearch: [String]? = nil,
+            dnsOptions: [String]? = nil,
+            extraHosts: [String]? = nil,
+            initProcess: Bool? = nil,
+            stopSignal: String? = nil,
+            tmpfs: [String: String]? = nil,
+            ulimits: [UlimitSpec]? = nil,
+            sysctls: [String: String]? = nil
         ) {
             self.memoryBytes = memoryBytes
             self.nanoCPUs = nanoCPUs
@@ -242,6 +324,20 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             self.portBindings = portBindings
             self.binds = binds
             self.restartPolicy = restartPolicy
+            self.capAdd = capAdd
+            self.capDrop = capDrop
+            self.privileged = privileged
+            self.securityOpt = securityOpt
+            self.readOnlyRootfs = readOnlyRootfs
+            self.dns = dns
+            self.dnsSearch = dnsSearch
+            self.dnsOptions = dnsOptions
+            self.extraHosts = extraHosts
+            self.initProcess = initProcess
+            self.stopSignal = stopSignal
+            self.tmpfs = tmpfs
+            self.ulimits = ulimits
+            self.sysctls = sysctls
         }
 
         enum CodingKeys: String, CodingKey {
@@ -252,6 +348,20 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             case portBindings = "PortBindings"
             case binds = "Binds"
             case restartPolicy = "RestartPolicy"
+            case capAdd = "CapAdd"
+            case capDrop = "CapDrop"
+            case privileged = "Privileged"
+            case securityOpt = "SecurityOpt"
+            case readOnlyRootfs = "ReadonlyRootfs"
+            case dns = "Dns"
+            case dnsSearch = "DnsSearch"
+            case dnsOptions = "DnsOptions"
+            case extraHosts = "ExtraHosts"
+            case initProcess = "Init"
+            case stopSignal = "StopSignal"
+            case tmpfs = "Tmpfs"
+            case ulimits = "Ulimits"
+            case sysctls = "Sysctls"
         }
     }
 
@@ -262,6 +372,9 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
     public var exposedPorts: [String: [String: String]]
     public var workingDir: String?
     public var user: String?
+    /// Имя хоста внутри контейнера (`--hostname`).
+    public var hostname: String?
+    public var healthcheck: HealthcheckSpec?
     public var hostConfig: HostConfig
     public var labels: [String: String]
 
@@ -273,6 +386,8 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         exposedPorts: [String: [String: String]] = [:],
         workingDir: String? = nil,
         user: String? = nil,
+        hostname: String? = nil,
+        healthcheck: HealthcheckSpec? = nil,
         hostConfig: HostConfig = .init(),
         labels: [String: String] = [:]
     ) {
@@ -283,6 +398,8 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         self.exposedPorts = exposedPorts
         self.workingDir = workingDir
         self.user = user
+        self.hostname = hostname
+        self.healthcheck = healthcheck
         self.hostConfig = hostConfig
         self.labels = labels
     }
@@ -295,6 +412,8 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         case exposedPorts = "ExposedPorts"
         case workingDir = "WorkingDir"
         case user = "User"
+        case hostname = "Hostname"
+        case healthcheck = "Healthcheck"
         case hostConfig = "HostConfig"
         case labels = "Labels"
     }

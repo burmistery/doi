@@ -69,11 +69,11 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .unexpectedStatus(let code, let message):
-            return "движок ответил \(code): \(message)"
+            return "Docker ответил \(code): \(message)"
         case .decoding(let message):
-            return "не удалось разобрать ответ движка: \(message)"
+            return "не удалось разобрать ответ Docker: \(message)"
         case .emptyResponse:
-            return "движок вернул пустой ответ"
+            return "Docker вернул пустой ответ"
         }
     }
 }
@@ -130,7 +130,7 @@ public struct DockerClient: Sendable {
     /// поток по кадрам ради индикатора пока не нужно.
     public func pullImage(
         reference: String,
-        progress: (@Sendable (Double?) -> Void)? = nil
+        progress: (@Sendable (PullProgress) -> Void)? = nil
     ) async throws {
         // Образ в десятки мегабайт под эмуляцией идёт минутами, и hostfwd
         // обрывает поток раньше, чем демон закончит. Повтор дешевле, чем
@@ -139,12 +139,14 @@ public struct DockerClient: Sendable {
         var lastError: Error?
         for attempt in 1...3 {
             do {
-                try await pullOnce(reference: reference, progress: progress)
+                try await pullOnce(reference: reference, attempt: attempt, progress: progress)
                 return
             } catch {
                 guard Self.isInterruptedTransfer(error), attempt < 3 else { throw error }
                 lastError = error
-                progress?(nil)
+                // Повтор — новое состояние, а не откат: вторая попытка
+                // начинается честно с нуля и называет себя словами.
+                progress?(PullProgress(attempt: attempt + 1))
                 try? await Task.sleep(for: .seconds(attempt * 2))
             }
         }
@@ -163,29 +165,31 @@ public struct DockerClient: Sendable {
 
     private func pullOnce(
         reference: String,
-        progress: (@Sendable (Double?) -> Void)?
+        attempt: Int,
+        progress: (@Sendable (PullProgress) -> Void)?
     ) async throws {
         let parts = ImageReference.split(reference)
-        let tracker = PullProgressTracker()
+        let tracker = PullProgressTracker(attempt: attempt)
+        // Вариант из манифест-списка выбирает демон, но только когда знает, что
+        // нам нужен arm64. Без `platform` он брал сборку по своей конфигурации,
+        // и на телефоне оказывался amd64-образ — он падал на старте с
+        // `exec /bin/sh: exec format error`.
+        let query = [
+            "fromImage": parts.repository,
+            "tag": parts.tag,
+            "platform": ImagePlatformInfo.phone
+        ]
         let response: DockerResponse
         if let progress {
             response = try await transport.stream(
-                DockerRequest(
-                    method: "POST",
-                    path: "/images/create",
-                    query: ["fromImage": parts.repository, "tag": parts.tag]
-                )
+                DockerRequest(method: "POST", path: "/images/create", query: query)
             ) { chunk in
                 tracker.consume(chunk)
-                progress(tracker.fraction)
+                if let snapshot = tracker.snapshot { progress(snapshot) }
             }
         } else {
             response = try await transport.send(
-                DockerRequest(
-                    method: "POST",
-                    path: "/images/create",
-                    query: ["fromImage": parts.repository, "tag": parts.tag]
-                )
+                DockerRequest(method: "POST", path: "/images/create", query: query)
             )
         }
         guard (200..<300).contains(response.status) else {

@@ -133,7 +133,6 @@ struct ContainersView: View {
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
-            engineLoading: model.engineCardLoadingLabel,
             onStart: {
                 if let service = card.service { model.start(service) }
             },
@@ -156,6 +155,9 @@ struct ContainersView: View {
             },
             onClone: {
                 guard let service = card.service else { return }
+                // Клон создаётся сразу: имя приложение выдаёт само
+                // (`<имя>-<id4>-copy`), шторки с предзаполненным именем нет.
+                // Переименовать копию можно потом, в настройках.
                 do {
                     try model.cloneService(service)
                 } catch {
@@ -195,6 +197,7 @@ struct ContainersView: View {
             VStack(spacing: 0) {
                 engineBootingBanner
                 engineFailedBanner
+                snapshotUnavailableBanner
             }
         }
         .searchable(text: $searchText, prompt: "Имя или образ")
@@ -445,10 +448,13 @@ struct ContainersView: View {
     ///
     /// Замер 13.12 (`scripts/measure/boot-ui.py`, `docs/ui-during-boot.md`):
     /// вкладки и настройки отвечают на `t+10 с`, пока гость грузится, — мёртв
-    /// не интерфейс, а только содержимое, которое спрашивает демона. Из этого
-    /// экрана этого не видно: три карточки пишут «среда загружается · N с», и
-    /// кажется, что приложение зависло. Баннер говорит две вещи, которых не
-    /// хватало: сколько уже ждём и что остальным пользоваться можно.
+    /// не интерфейс, а только содержимое, которое спрашивает демона. Баннер
+    /// говорит две вещи, которых не хватало: сколько уже ждём и что остальным
+    /// пользоваться можно.
+    ///
+    /// Это единственное место на экране, где видно время подъёма среды: в
+    /// карточках контейнеров секунд загрузки нет — среда одна на приложение, и
+    /// к карточке сервиса её время отношения не имеет (`t_c2846e49`).
     @ViewBuilder
     private var engineBootingBanner: some View {
         // Условие — не голое `.booting`: при возврате из фона состояние проходит
@@ -458,8 +464,16 @@ struct ContainersView: View {
                 ProgressView()
                     .controlSize(.small)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.engineLoadingLabel)
-                        .font(.footnote.weight(.semibold))
+                    // Цифра тикает раз в секунду независимо от опроса: подпись
+                    // считает значение от метки на момент кадра, а опрос только
+                    // сдвигает метки. Перерисовывается ровно эта строка.
+                    if let anchor = model.bootTickAnchor {
+                        TickingText(anchor: anchor) { model.engineLoadingLabel(at: $0) }
+                            .font(.footnote.weight(.semibold).monospacedDigit())
+                    } else {
+                        Text(model.engineLoadingLabel(at: Date()))
+                            .font(.footnote.weight(.semibold))
+                    }
                     Text("Можно пользоваться другими разделами: «Образы», «Тома», «Настройки».")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -488,17 +502,17 @@ struct ContainersView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
-                    Text("Среда не запустилась")
+                    Text("Docker не запустился")
                         .font(.subheadline.weight(.semibold))
                 }
                 Text(model.bootFailure?.headline ?? "загрузка остановилась")
                     .font(.footnote.weight(.medium))
-                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить среду.")
+                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить Docker.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button("Перезапустить среду") {
+                    Button("Перезапустить Docker") {
                         Task { await model.restart() }
                     }
                     .font(.footnote.weight(.semibold))
@@ -532,6 +546,38 @@ struct ContainersView: View {
             ) {
                 ErrorDetailsView(text: failureDetail ?? "")
             }
+        }
+    }
+
+    /// Восстановление после закрытия не состоится — причина словами на экране.
+    ///
+    /// Владелец: «система молча уходит в холодный старт». Здесь причина названа
+    /// до ожидания, а не после: слова человеческие, машинные детали (формат
+    /// дисков, файл, байты) остаются в журнале и «Диагностике»
+    /// (`openspec/specs/ui-terminology/spec.md`).
+    @ViewBuilder
+    private var snapshotUnavailableBanner: some View {
+        if model.showsSnapshotNotice, let notice = model.snapshotNotice {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(notice)
+                        .font(.footnote.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("После закрытия приложения Docker запустится заново — это около двух минут.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .accessibilityIdentifier("snapshotUnavailable")
         }
     }
 
@@ -665,11 +711,6 @@ struct ServiceCardView: View {
     /// бы как «отменить запуск».
     let recovering: Bool
     let phase: String?
-    /// Строка «среда загружается · 42 с»: секунды берутся из модели, чтобы
-    /// карточка и бейдж не расходились. `nil` — прогресс сейчас скрыт
-    /// (мгновенный возврат из фона, ``BootBanner``): карточка показывает своё
-    /// прежнее состояние, а не мигает словом «загружается».
-    let engineLoading: String?
     let onStart: () -> Void
     let onStop: () -> Void
     let onLogs: () -> Void
@@ -697,6 +738,12 @@ struct ServiceCardView: View {
     /// меню сворачивало Stead и останавливало сервис без единого слова.
     @State private var safariOffer: URL?
 
+    /// Почему «Запустить» сейчас не запускает: тап по серой кнопке обязан
+    /// ответить словом, а не промолчать. Живёт пару секунд — это подсказка, а не
+    /// новое состояние карточки; причина приходит из ``StartBlock``.
+    @State private var blockedHint: String?
+    @State private var blockedHintTask: Task<Void, Never>?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -713,6 +760,15 @@ struct ServiceCardView: View {
                 .font(.caption.monospaced())
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+
+            // Заданные расширенные параметры — одной строкой и только они:
+            // «задано: DNS 1.1.1.1 · ещё 2». Пустые место не занимают.
+            if let summary = card.optionsSummary {
+                Text(summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
 
 
             Spacer(minLength: 0)
@@ -768,14 +824,17 @@ struct ServiceCardView: View {
                     }
                     .disabled(busy)
                 } else if card.isRunning || busy {
-                    Button(action: onStop) {
+                    // Остановить можно только у готовой среды: пока гость
+                    // поднимается, демон не ответит и кнопке нечего делать.
+                    // Серая, но не мёртвая — тап называет причину.
+                    Button(action: stopTap) {
                         Image(systemName: busy ? "xmark.circle.fill" : "stop.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(stopBlockedHint == nil ? Color.red : Color.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .disabled(!card.engineReady && !busy)
                     .accessibilityLabel(busy ? "Отменить запуск" : "Остановить")
+                    .accessibilityHint(stopBlockedHint ?? "")
 
                     // Пока идёт остановка, кнопка меняется на «добить»: второе
                     // нажатие убивает контейнер, не дожидаясь SIGTERM.
@@ -789,14 +848,17 @@ struct ServiceCardView: View {
                         .accessibilityLabel("Добить контейнер")
                     }
                 } else {
-                    Button(action: onStart) {
+                    // «Запустить»: активна только у готовой среды. До неё —
+                    // серая и с подсказкой по тапу: неактивность видно, а
+                    // причина сказана словами (``StartBlock``).
+                    Button(action: startTap) {
                         Image(systemName: "play.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(card.startBlock.isAllowed ? Color.green : Color.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .disabled(!card.engineReady || card.service == nil)
                     .accessibilityLabel("Запустить")
+                    .accessibilityHint(startBlockHint ?? "")
                 }
 
                 // Статус — словами и в две строки: «останавливаю…» и подсказка
@@ -821,7 +883,10 @@ struct ServiceCardView: View {
 
                 // Открытие идёт внутри приложения: системный браузер свернул бы
                 // Stead, а вместе с ним остановился бы и сервис.
-                if card.isServing {
+                // Иконка только там, где есть что открывать: контейнер работает
+                // и порт опубликован. Раньше она появлялась у работающего
+                // контейнера без порта — нажатие не делало ничего.
+                if card.canOpenBrowser {
                     Button {
                         onOpenBrowser()
                     } label: {
@@ -872,7 +937,7 @@ struct ServiceCardView: View {
                 } label: {
                     Label("Сбросить данные", systemImage: "arrow.counterclockwise")
                 }
-                if card.isServing, let url = card.url {
+                if card.canOpenBrowser, let url = card.url {
                     Button {
                         onOpenBrowser()
                     } label: {
@@ -913,7 +978,7 @@ struct ServiceCardView: View {
     private var statusColor: Color {
         if card.hasFailed { return .red }
         if phase != nil { return .orange }
-        if !card.engineReady { return .orange }
+        if !card.startBlock.isAllowed { return .orange }
         return card.isRunning ? .green : Color.secondary.opacity(0.35)
     }
 
@@ -925,21 +990,67 @@ struct ServiceCardView: View {
         return card.isRunning ? .green : .clear
     }
 
-    /// Вторая строка под статусом: что сделает второе нажатие или почему
-    /// запуск не удался.
+    /// Вторая строка под статусом: тап по серой кнопке сказал причину — она
+    /// стоит пару секунд и гаснет. Иначе — почему контейнер не работает
+    /// («завершился, код 0», «упал, код 1») или что сделает второе нажатие.
+    /// У неудачного запуска причина стоит постоянно: её лечат с карточки.
     private var statusHint: String? {
         if let failure = card.failure { return failure }
+        if let blockedHint { return blockedHint }
+        if let reason = card.stoppedReason { return reason }
         return card.stopping ? "ещё раз — добить" : nil
     }
 
+    /// Почему «Запустить» не запускает. `nil` — среда готова, кнопка активна и
+    /// объяснять нечего.
+    private var startBlockHint: String? {
+        card.startBlock.hint
+    }
+
+    /// Почему «Остановить» не останавливает. Отмена запуска (`busy`) доступна
+    /// всегда: это уже начатая работа, её надо уметь прервать.
+    private var stopBlockedHint: String? {
+        busy ? nil : card.startBlock.hint
+    }
+
+    private func startTap() {
+        guard let hint = startBlockHint else {
+            onStart()
+            return
+        }
+        showBlocked(hint)
+    }
+
+    private func stopTap() {
+        guard let hint = stopBlockedHint else {
+            onStop()
+            return
+        }
+        showBlocked(hint)
+    }
+
+    /// Короткая подсказка вместо молчания: тап по серой кнопке называет причину
+    /// на пару секунд. Модальных окон не открываем — экран остаётся экраном.
+    private func showBlocked(_ hint: String) {
+        blockedHintTask?.cancel()
+        blockedHint = hint
+        blockedHintTask = Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            blockedHint = nil
+        }
+    }
+
+    /// Текст карточки — только про сам контейнер. Состояния среды здесь нет:
+    /// среда одна на приложение, её время и фазу показывает баннер над списком
+    /// (дефект: «среда загружается · 42 с» в каждой карточке).
     private var statusText: String {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.hasFailed { return "не удалось запустить" }
         if recovering { return phase ?? "пересоздаю…" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
-        if card.suspended { return "среда на паузе" }
-        if !card.engineReady, let engineLoading { return engineLoading }
+        if card.suspended { return "Docker на паузе" }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
@@ -966,6 +1077,7 @@ struct ContainerDetailView: View {
 
     @State private var tab: Tab
     @State private var output = "загружаю…"
+    @State private var follower = LogFollower()
     @State private var events: [String] = []
     @State private var dockerLines: [String] = []
     @State private var command = ""
@@ -1017,12 +1129,36 @@ struct ContainerDetailView: View {
                     .accessibilityLabel("Обновить")
                 }
             }
-            .task { reload() }
+            // Лог не читается один раз: пока экран открыт, строки идут, и
+            // человек ждёт их в реальном времени, а не по кнопке «обновить».
+            // Следим только на вкладке «Логи»: терминалу опрос лога не нужен.
+            .task(id: tab) {
+                reload()
+                guard tab == .logs else { return }
+                await followLogs()
+            }
         }
     }
 
     private var logsList: some View {
         List {
+            // Причина вместо «мёртвой» кнопки: у завершившегося контейнера
+            // первым делом видно, почему он встал, а не пустой лог.
+            if let failure = failureText {
+                Section("Что случилось") {
+                    Text(failure)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            } else if let note = architectureNote {
+                Section("Что случилось") {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            }
             Section("События") {
                 if events.isEmpty {
                     Text("пока ничего не происходило").font(.footnote).foregroundStyle(.secondary)
@@ -1051,7 +1187,9 @@ struct ContainerDetailView: View {
         VStack(spacing: 0) {
             ScrollView {
                 if !card.isRunning {
-                    Text("Контейнер не запущен")
+                    // Не просто «не запущен»: завершившийся busybox честно
+                    // говорит «завершился, код 0», а упавший — код и причину.
+                    Text(stopReasonText)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1110,13 +1248,67 @@ struct ContainerDetailView: View {
     private func reload() {
         events = card.service.flatMap { model.activity[$0.id] } ?? []
         dockerLines = model.dockerActivity(for: card.containerID, name: card.name)
-        Task {
-            guard let id = card.containerID else {
-                output = "контейнера нет — сервис не запущен"
-                return
-            }
-            output = await model.loadLogs(containerID: id)
+        Task { await refreshLog() }
+    }
+
+    /// Слежение за логом: новый снимок хвоста раз в `LogFollower.intervalSeconds`
+    /// (быстрее секунды), склейка без повторов и сохранением уже показанного.
+    private func followLogs() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(LogFollower.intervalSeconds))
+            guard !Task.isCancelled else { return }
+            await refreshLog()
         }
+    }
+
+    /// Один снимок лога. Ошибка чтения ничего не стирает: следующий опрос
+    /// догонит, а экран не мигает пустотой.
+    private func refreshLog() async {
+        guard let id = card.containerID else {
+            output = "контейнера нет — сервис не запущен"
+            return
+        }
+        guard let lines = await model.containerLog(containerID: id) else { return }
+        if follower.apply(lines) {
+            output = follower.shown.joined(separator: "\n")
+        } else if follower.shown.isEmpty {
+            // Контейнер молчит: «загружаю…» навсегда — не ответ.
+            output = "контейнер пока ничего не печатал"
+        }
+    }
+
+    /// Свежий контейнер из модели: в шторке лежит снимок карточки, а состояние
+    /// могло измениться, пока она открыта.
+    private var liveContainer: ContainerSummary? {
+        guard let id = card.containerID else { return nil }
+        return model.containers.first { $0.id == id }
+    }
+
+    private var liveState: ContainerStatus? { liveContainer?.state ?? card.state }
+
+    private var liveStatus: String? { liveContainer?.status ?? card.status }
+
+    /// Почему контейнер не работает: код выхода, объяснение архитектуры и
+    /// последние строки лога. nil — работает.
+    private var failureText: String? {
+        ContainerDiagnosis.failureDetails(
+            state: liveState,
+            status: liveStatus,
+            log: output,
+            image: card.subtitle
+        )
+    }
+
+    /// Объяснение сырого `exec format error`: контейнер может перезапускаться,
+    /// и тогда «завершился» ещё не наступило, а причина уже известна.
+    private var architectureNote: String? {
+        ContainerDiagnosis.explain(log: output, image: card.subtitle)
+    }
+
+    /// Строка о контейнере, которого нет среди живых: причина вместо «не запущен».
+    private var stopReasonText: String {
+        ContainerDiagnosis.stoppedReason(state: liveState, status: liveStatus)
+            ?? "Контейнер не запущен"
     }
 }
 
@@ -1209,58 +1401,10 @@ struct ImagesView: View {
 
     var body: some View {
         ScrollView {
-            if !model.downloading.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(model.downloading.keys.sorted()), id: \.self) { reference in
-                        if let download = model.downloading[reference] {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.down.circle")
-                                        .font(.footnote)
-                                        .foregroundStyle(.tint)
-                                    Text(shortReference(reference))
-                                        .font(.caption.monospaced())
-                                        .lineLimit(1)
-                                }
-                                HStack(spacing: 8) {
-                                    // Время — всегда: по нему видно, что скачивание
-                                    // идёт, даже когда размер слоёв ещё неизвестен.
-                                    TimelineView(.periodic(from: download.started, by: 1)) { context in
-                                        let seconds = Int(context.date.timeIntervalSince(download.started))
-                                        Text(verbatim: "скачивается · \(Self.clock(seconds)) · \(download.sourceLabel)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 0)
-                                    Button {
-                                        model.cancelDownload(reference)
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Отменить скачивание")
-                                }
-                                if let fraction = download.progress {
-                                    ProgressView(value: fraction)
-                                    Text(verbatim: "\(Int(fraction * 100)) %")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    ProgressView()
-                                    Text("размер неизвестен")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
-                }
+            // Прогресс скачивания — отдельным блоком сверху вкладки, а не окном
+            // поверх других экранов (`t_9f343b4c`, замечание владельца).
+            DownloadStrip()
                 .padding([.horizontal, .top], 12)
-            }
 
             if !model.missingImages.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1275,12 +1419,25 @@ struct ImagesView: View {
                 .padding([.horizontal, .top], 12)
             }
 
+            if model.images.contains(where: { ImageCatalog.isStoredID($0.id) }) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "iphone")
+                        .foregroundStyle(.tint)
+                    Text("Скачано на iPhone, в Docker попадёт при запуске Docker.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+            }
+
             if model.images.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.stack.3d.up")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("Образов нет. Они появятся после первого запуска сервиса.")
+                    Text("Образов нет. Скачайте образ кнопкой «+» — Docker для этого не нужен.")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
@@ -1456,6 +1613,9 @@ struct ImagesView: View {
     private func deleteMessage(for image: ImageSummary) -> String {
         let names = model.containerNames(using: image)
         let reference = image.repoTags.first.map(shortReference) ?? image.id
+        if ImageCatalog.isStoredID(image.id) {
+            return "\(reference) будет удалён с iPhone. Понадобится — скачается заново."
+        }
         guard !names.isEmpty else {
             return "\(reference) будет удалён из гостя. Понадобится — скачается заново."
         }
@@ -1497,7 +1657,11 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
+            if ImageCatalog.isStoredID(image.id) {
+                Text("скачан на iPhone, ждёт Docker")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())
                     .foregroundStyle(.tertiary)
@@ -1535,12 +1699,6 @@ struct ImagesView: View {
                 }
             }
         }
-    }
-
-    /// Время скачивания как `0:35`: секунды на глазах растут, а «35 с» в
-    /// баннере читается как «осталось».
-    private static func clock(_ seconds: Int) -> String {
-        String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     private func shortReference(_ tag: String) -> String {
@@ -1971,14 +2129,14 @@ struct SettingsView: View {
                 Button("Обновить") { address = LocalNetwork.address() }
             }
 
-            Section("Среда") {
+            Section("Docker") {
                 HStack {
-                    Text("Движок")
+                    Text("Docker")
                     Spacer()
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+                    EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
-                Button("Перезапустить движок") {
+                Button("Перезапустить Docker") {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
@@ -1987,7 +2145,7 @@ struct SettingsView: View {
             Section("Фон") {
                 // Прямо говорим, что среда не переживает сворачивание: обещать
                 // фоновую работу нельзя, iOS приостановит приложение.
-                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе со средой, поэтому открывай сервисы в самом Stead, а не в Safari.")
+                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай сервисы в самом Stead, а не в Safari.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 // Чтение в теле — это подписка экрана на изменение значения.
@@ -2034,7 +2192,7 @@ struct ResourcesView: View {
 
     var body: some View {
         Form {
-            Section("Память среды") {
+            Section("Память Docker") {
                 Slider(value: $memoryMB, in: 1024...3072, step: 256) {
                     Text("Память")
                 } minimumValueLabel: {
@@ -2050,7 +2208,7 @@ struct ResourcesView: View {
             }
 
             Section {
-                Text("Изменение ресурсов пересоздаёт среду: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
+                Text("Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Применить") {
@@ -2059,13 +2217,13 @@ struct ResourcesView: View {
             }
         }
         .navigationTitle("Ресурсы")
-        .alert("Перезапустить среду?", isPresented: $showingWarning) {
+        .alert("Перезапустить Docker?", isPresented: $showingWarning) {
             Button("Отмена", role: .cancel) {}
             Button("Перезапустить", role: .destructive) {
                 model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
             }
         } message: {
-            Text("Среда загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
+            Text("Docker загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
         }
     }
 }

@@ -19,7 +19,7 @@ public enum EngineStop {
 
     /// Честная строка для экрана и журнала: движок не вышел за предел.
     public static func timeoutMessage(timeout: TimeInterval = timeout) -> String {
-        "движок не остановился (таймаут \(Int(timeout)) с)"
+        "Docker не остановился (таймаут \(Int(timeout)) с)"
     }
 
     /// Второй QEMU в том же процессе поднять нельзя: он занял бы те же порты

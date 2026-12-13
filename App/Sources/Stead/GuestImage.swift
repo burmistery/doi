@@ -27,7 +27,7 @@ enum GuestImage {
             case .cannotCreate(let path):
                 return "не удалось создать \(path)"
             case .decompressionFailed(let reason):
-                return "не удалось распаковать образ среды: \(reason)"
+                return "не удалось распаковать образ Docker: \(reason)"
             case .corruptManifest:
                 return "карта диска данных повреждена"
             case .dataDiskUnreadable(let path):
@@ -126,7 +126,10 @@ enum GuestImage {
 
     /// Отпечаток гостевых артефактов из бандла: размеры сжатого образа,
     /// initramfs и ядра. Меняется при каждой пересборке гостя.
-    private static func bundleStamp() -> String {
+    ///
+    /// Тот же отпечаток входит в условие восстановления из снимка: состояние
+    /// машины, снятое с другим rootfs, не поднимется.
+    static func bundleStamp() -> String {
         [compressedAsset, initramfsAsset, kernelAsset].map { asset in
             "\(asset):\(fileSize(of: Bundle.main.url(forResource: asset, withExtension: nil)))"
         }.joined(separator: "|")
@@ -148,9 +151,9 @@ enum GuestImage {
     static func describeContents() -> [String] {
         guard let directory = guestDirectory(),
               let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
-            return ["каталог среды недоступен"]
+            return ["каталог Docker недоступен"]
         }
-        if names.isEmpty { return ["каталог среды пуст"] }
+        if names.isEmpty { return ["каталог Docker пуст"] }
         return names.sorted().map { name in
             let url = directory.appendingPathComponent(name)
             let logical = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0

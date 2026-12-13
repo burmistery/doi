@@ -138,7 +138,7 @@ struct LogsScreen: View {
                 }
                 .font(.footnote)
             }
-            .accessibilityLabel("Запуск движка: \(pickerTitle)")
+            .accessibilityLabel("Запуск Docker: \(pickerTitle)")
 
             Spacer()
 
@@ -306,7 +306,7 @@ struct LogsScreen: View {
                 .foregroundStyle(.secondary)
             Text("Логов нет")
                 .font(.headline)
-            Text("Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске движка.")
+            Text("Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске Docker.")
                 .font(.footnote)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -346,11 +346,9 @@ struct LogsScreen: View {
     }
 
     static func duration(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded())
-        if total < 60 { return "\(total) с" }
-        let minutes = total / 60
-        if minutes < 60 { return "\(minutes) мин \(total % 60) с" }
-        return "\(minutes / 60) ч \(minutes % 60) мин"
+        // Формат один на всё приложение: «40 с», «1 мин 05 с». Ширина подписи
+        // не скачет от смены значения — см. `Elapsed`.
+        Elapsed.text(Int(seconds.rounded()))
     }
 }
 
@@ -377,10 +375,23 @@ struct StateFactsView: View {
         }
     }
 
-    private var runText: String {
-        guard let id = model.runLog.currentRunID,
-              let run = model.runLog.run(id: id) else { return "запуска не было" }
-        return "№\(id) · идёт \(LogsScreen.duration(run.duration()))"
+    /// Текущий запуск: пока он не закрыт, его длительность тикает сама — от
+    /// метки старта, а не от обновления экрана (дефект 13.12: цифра шла
+    /// рывками вместе с проверками).
+    @ViewBuilder
+    private var runRow: some View {
+        if let id = model.runLog.currentRunID, let run = model.runLog.run(id: id) {
+            if run.endedAt == nil {
+                TickingText(anchor: run.startedAt) { now in
+                    "№\(id) · идёт \(Elapsed.text(Int(run.duration(now: now))))"
+                }
+                .monospacedDigit()
+            } else {
+                Text(verbatim: "№\(id) · длился \(LogsScreen.duration(run.duration()))")
+            }
+        } else {
+            Text("запуска не было")
+        }
     }
 
     private var guestText: String {
@@ -404,11 +415,11 @@ struct StateFactsView: View {
 
     var body: some View {
         List {
-            Section("Среда") {
-                LabeledContent("Движок") {
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+            Section("Docker") {
+                LabeledContent("Docker") {
+                    EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
-                LabeledContent("Запуск", value: runText)
+                LabeledContent("Запуск") { runRow }
                 LabeledContent("Гость", value: guestText)
                 LabeledContent("Место", value: spaceText)
                 LabeledContent("Демон", value: daemonText)
@@ -425,7 +436,7 @@ struct StateFactsView: View {
             // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
             // человек сразу идёт перезапускать или читать логи.
             Section {
-                Button("Перезапустить движок") {
+                Button("Перезапустить Docker") {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
@@ -438,7 +449,7 @@ struct StateFactsView: View {
 
             Section {
                 DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
-                    LabeledContent("Распаковка среды", value: model.guestStatus)
+                    LabeledContent("Распаковка Docker", value: model.guestStatus)
                     Button("Собрать заново") { Task { await model.runDiagnostics() } }
                     // Кнопка говорит, что снимает, а что нет — до нажатия, а не
                     // после. Так её и «поймали» 13.12: сброс считался безобидным,
@@ -448,7 +459,7 @@ struct StateFactsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Удалить распакованное")
-                            Text("Удалит системный образ среды (guest.img) — распакуется заново. Контейнеры, образы и тома останутся.")
+                            Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и тома останутся.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -523,7 +534,7 @@ struct StateFactsView: View {
             Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Удалится системный образ среды guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и тома останутся. Лучше делать это при остановленной среде.")
+            Text("Удалится системный образ Docker guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и тома останутся. Лучше делать это при остановленной Docker.")
         }
         .task {
             // Замеры обновляются, пока экран открыт: CPU и термальное состояние

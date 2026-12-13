@@ -112,7 +112,7 @@ struct RootView: View {
             }
             Button("Закрыть", role: .cancel) { model.dismissDeleteFailure() }
         } message: { failure in
-            Text("\(failure.message). Как только среда ответит, удаление пройдёт с первого раза.")
+            Text("\(failure.message). Как только Docker ответит, удаление пройдёт с первого раза.")
         }
         .alert(
             "Не удалось выполнить действие",
@@ -164,24 +164,34 @@ struct RootView: View {
 
 struct EngineBadge: View {
     var state: EngineState
-    /// Фаза загрузки с секундами: «загрузка · 42 с (попытка 9)».
-    var phase: String? = nil
+    /// Секундомер подъёма: пока он есть, бейдж тикает раз в секунду, как и
+    /// баннер над списком — одна подпись, одно правило.
+    var ticker: BootTicker? = nil
 
     var body: some View {
         HStack(spacing: 6) {
             Circle()
                 .fill(color)
                 .frame(width: 8, height: 8)
-            Text(title)
-                .font(.caption)
+            if let ticker, state == .booting || state == .preparing {
+                // Пока грузится, секунды важнее слова: по ним видно, что работа
+                // идёт. Тикает только эта подпись, а не весь экран.
+                TickingText(
+                    anchor: ticker.tickAnchor,
+                    spoken: { "Docker: \(ticker.badgeText(at: $0))" }
+                ) { ticker.badgeText(at: $0) }
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+            } else {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Docker: \(title)")
+            }
         }
-        .accessibilityLabel("Среда: \(title)")
     }
 
     private var title: String {
-        // Пока грузится, секунды важнее слова: по ним видно, что работа идёт.
-        if state == .booting || state == .preparing, let phase { return phase }
         switch state {
         case .stopped: return "остановлена"
         case .preparing: return "подготовка"

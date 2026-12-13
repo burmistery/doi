@@ -28,9 +28,21 @@
 #define STEAD_QEMU_LIBRARY "libqemu-aarch64-softmmu.dylib"
 
 static char g_last_error[STEAD_ERROR_MAX];
+/// Машинный код последней ошибки: приложение по нему выбирает причину для
+/// журнала (`snapshot.save: отказ — код=timeout; ...`), а не разбирает текст.
+static char g_last_error_code[64];
 static char g_library_dir[PATH_MAX];
 static char g_log_path[PATH_MAX];
 static void *g_handle;
+
+/// Файл состояния, из которого поднимется следующий запуск.
+///
+/// Параметр `-incoming` читается `qemu_init` один раз, поэтому путь нельзя
+/// передать аргументом функции старта: `stead_qemu_start` остаётся прежним, а
+/// решение «восстановиться» принимается вызовом `stead_qemu_set_restore_source`
+/// до него.
+static char g_restore_path[PATH_MAX];
+static int g_restore_armed;
 
 typedef void (*qemu_init_fn)(int argc, char **argv);
 typedef int (*qemu_main_loop_fn)(void);
@@ -40,9 +52,21 @@ static void set_error(const char *message)
     snprintf(g_last_error, sizeof(g_last_error), "%s", message);
 }
 
+/// Ошибка с машинным кодом: код стабилен и попадает в журнал, текст — человеку.
+static void set_failure(const char *code, const char *message)
+{
+    snprintf(g_last_error_code, sizeof(g_last_error_code), "%s", code != NULL ? code : "unknown");
+    set_error(message);
+}
+
 const char *stead_qemu_last_error(void)
 {
     return g_last_error;
+}
+
+const char *stead_qemu_last_error_code(void)
+{
+    return g_last_error_code[0] != '\0' ? g_last_error_code : "unknown";
 }
 
 void stead_qemu_set_library_dir(const char *directory)
@@ -61,7 +85,7 @@ static void *load_engine(void)
         return g_handle;
     }
     if (g_library_dir[0] == '\0') {
-        set_error("не задан каталог с библиотеками движка");
+        set_error("не задан каталог с библиотеками Docker");
         return NULL;
     }
 
@@ -73,7 +97,7 @@ static void *load_engine(void)
     if (g_handle == NULL) {
         const char *reason = dlerror();
         char message[STEAD_ERROR_MAX];
-        snprintf(message, sizeof(message), "не удалось загрузить движок: %s",
+        snprintf(message, sizeof(message), "не удалось загрузить Docker: %s",
                  reason != NULL ? reason : "неизвестная ошибка dlopen");
         set_error(message);
         return NULL;
@@ -195,7 +219,7 @@ static void *run_qemu(void *opaque)
     qemu_init_fn qemu_init = (qemu_init_fn)dlsym(handle, "qemu_init");
     qemu_main_loop_fn qemu_main_loop = (qemu_main_loop_fn)dlsym(handle, "qemu_main_loop");
     if (qemu_init == NULL || qemu_main_loop == NULL) {
-        set_error("в движке нет qemu_init/qemu_main_loop");
+        set_error("в Docker нет qemu_init/qemu_main_loop");
         mark_engine_finished(instance);
         return NULL;
     }
@@ -218,15 +242,148 @@ static void *run_qemu(void *opaque)
     return NULL;
 }
 
-/// Отправляет одну команду в QMP-монитор и проверяет ответ на "error".
+/// Читает из монитора одну строку JSON (до `\n`). Возвращает её длину, 0 — EOF
+/// или таймаут, -1 — строка не влезла в буфер.
+static int qmp_read_line(int fd, char *buffer, size_t size)
+{
+    size_t used = 0;
+    while (used + 1 < size) {
+        char byte = 0;
+        ssize_t got = read(fd, &byte, 1);
+        if (got <= 0) {
+            break;
+        }
+        if (byte == '\n') {
+            buffer[used] = '\0';
+            return (int)used;
+        }
+        if (byte == '\r') {
+            continue;
+        }
+        buffer[used++] = byte;
+    }
+    buffer[used] = '\0';
+    if (used + 1 >= size) {
+        return -1;
+    }
+    return (int)used;
+}
+
+/// Значение строкового поля ответа QMP; 0 — поля нет.
+static int qmp_string_field(const char *json, const char *field, char *out, size_t size)
+{
+    char key[64];
+    snprintf(key, sizeof(key), "\"%s\"", field);
+    const char *position = strstr(json, key);
+    if (position == NULL) {
+        return 0;
+    }
+    const char *colon = strchr(position + strlen(key), ':');
+    if (colon == NULL) {
+        return 0;
+    }
+    const char *open = strchr(colon, '"');
+    if (open == NULL) {
+        return 0;
+    }
+    const char *close = strchr(open + 1, '"');
+    if (close == NULL) {
+        return 0;
+    }
+    size_t length = (size_t)(close - open - 1);
+    if (length + 1 > size) {
+        length = size - 1;
+    }
+    memcpy(out, open + 1, length);
+    out[length] = '\0';
+    return 1;
+}
+
+/// Код причины по тексту отказа движка: место на диске и права — единственное,
+/// что различается словами самого QEMU.
+static const char *code_for_text(const char *text)
+{
+    if (text == NULL) {
+        return "engine-refused";
+    }
+    if (strstr(text, "No space left on device") != NULL || strstr(text, "ENOSPC") != NULL) {
+        return "no-space";
+    }
+    if (strstr(text, "Permission denied") != NULL || strstr(text, "EACCES") != NULL) {
+        return "write-failed";
+    }
+    if (strstr(text, "does not support snapshots") != NULL
+        || strstr(text, "non-migratable") != NULL) {
+        return "need-qcow2";
+    }
+    return "engine-refused";
+}
+
+/// Ошибка QMP: текст берётся из поля `desc`, если оно есть.
+static void set_error_from_reply(const char *line)
+{
+    char desc[STEAD_ERROR_MAX];
+    if (qmp_string_field(line, "desc", desc, sizeof(desc))) {
+        set_failure(code_for_text(desc), desc);
+        return;
+    }
+    set_failure(code_for_text(line), line);
+}
+
+/// Ждёт строку-ответ на отправленную команду, пропуская события QMP.
+///
+/// Событие (`"event"`) — не ответ: у него нет ни `return`, ни `error`. Пока
+/// этого не было, `stop` и `migrate` оставляли в потоке `STOP`, а клиент
+/// принимал за ответ следующий за ним мусор.
+static int qmp_read_reply(int fd, char *buffer, size_t size)
+{
+    for (int attempt = 0; attempt < 32; attempt++) {
+        int length = qmp_read_line(fd, buffer, size);
+        if (length == 0) {
+            set_failure("engine-refused", "QMP-монитор закрыл соединение, не ответив");
+            return -1;
+        }
+        if (length < 0) {
+            set_failure("engine-refused", "ответ QMP не влез в буфер");
+            return -1;
+        }
+        if (strstr(buffer, "\"event\"") != NULL && strstr(buffer, "\"return\"") == NULL
+            && strstr(buffer, "\"error\"") == NULL) {
+            continue;
+        }
+        if (strstr(buffer, "\"error\"") != NULL) {
+            set_error_from_reply(buffer);
+            return -1;
+        }
+        if (strstr(buffer, "\"return\"") != NULL) {
+            return 0;
+        }
+        // Не ответ и не событие — например, часть приветствия: пропускаем.
+    }
+    set_failure("engine-refused", "QMP не ответил на команду");
+    return -1;
+}
+
+/// Отправляет одну команду в QMP-монитор и возвращает её ответ.
 ///
 /// Монитор — TCP на loopback: unix-сокет не годится, у песочницы iOS путь
 /// длиннее 104 байт, а это жёсткий предел sockaddr_un.
-static int qmp_command(int monitor_port, const char *command_json)
+///
+/// Разговор с QEMU состоит из трёх шагов, и путать их нельзя: монитор
+/// здоровается сам, потом отвечает на `qmp_capabilities`, и только третья
+/// строка — ответ на команду. Раньше клиент читал ровно одну строку после
+/// рукопожатия и принимал её за ответ: `query-migrate` всегда возвращал пустое
+/// подтверждение рукопожатия, съёмка состояния не видела ни `completed`, ни
+/// `failed`, ждала три минуты и удаляла недописанный файл. Поэтому `vmstate.bin`
+/// не появлялся никогда.
+///
+/// `out` (может быть NULL) получает сырой ответ целиком: по нему читается
+/// статус миграции (`query-migrate`), а не только факт отказа.
+static int qmp_exchange(int monitor_port, const char *command_json, char *out, size_t out_size)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        set_error("не удалось создать сокет для QMP");
+        set_failure("engine-refused", "не удалось создать сокет для QMP");
         return -1;
     }
 
@@ -245,44 +402,49 @@ static int qmp_command(int monitor_port, const char *command_json)
 
     if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
         close(fd);
-        set_error("QMP-монитор недоступен");
+        set_failure("engine-refused", "QMP-монитор недоступен");
         return -1;
     }
 
+    char buffer[4096];
+
+    // 1. Приветствие: монитор говорит первым, до любой команды.
+    if (qmp_read_line(fd, buffer, sizeof(buffer)) <= 0 || strstr(buffer, "QMP") == NULL) {
+        close(fd);
+        set_failure("engine-refused", "QMP-монитор не поздоровался");
+        return -1;
+    }
+
+    // 2. Рукопожатие: без него монитор не принимает команд. Ответ на него
+    //    обязан быть прочитан здесь, иначе он станет «ответом на команду».
     const char *handshake = "{\"execute\":\"qmp_capabilities\"}\n";
     if (write(fd, handshake, strlen(handshake)) < 0) {
         close(fd);
-        set_error("не удалось отправить QMP handshake");
+        set_failure("engine-refused", "не удалось отправить QMP handshake");
         return -1;
     }
-
-    char buffer[2048];
-    ssize_t got = read(fd, buffer, sizeof(buffer) - 1);
-    if (got <= 0) {
+    if (qmp_read_reply(fd, buffer, sizeof(buffer)) != 0) {
         close(fd);
-        set_error("QMP не ответил на handshake");
         return -1;
     }
 
+    // 3. Команда и её ответ.
     if (write(fd, command_json, strlen(command_json)) < 0) {
         close(fd);
-        set_error("не удалось отправить команду QMP");
+        set_failure("engine-refused", "не удалось отправить команду QMP");
         return -1;
     }
-
-    got = read(fd, buffer, sizeof(buffer) - 1);
+    int rc = qmp_read_reply(fd, buffer, sizeof(buffer));
     close(fd);
-    if (got <= 0) {
-        set_error("QMP не ответил на команду");
-        return -1;
+    if (out != NULL && out_size > 0) {
+        snprintf(out, out_size, "%s", buffer);
     }
-    buffer[got] = '\0';
+    return rc;
+}
 
-    if (strstr(buffer, "\"error\"") != NULL) {
-        set_error(buffer);
-        return -1;
-    }
-    return 0;
+static int qmp_command(int monitor_port, const char *command_json)
+{
+    return qmp_exchange(monitor_port, command_json, NULL, 0);
 }
 
 stead_qemu *stead_qemu_start(const char *kernel,
@@ -311,7 +473,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     if (running != NULL) {
         char message[STEAD_ERROR_MAX];
         snprintf(message, sizeof(message),
-                 "движок не остановился (таймаут %d с) — закройте приложение и откройте заново",
+                 "Docker не остановился (таймаут %d с) — закройте приложение и откройте заново",
                  STEAD_STOP_TIMEOUT_MS / 1000);
         set_error(message);
         return NULL;
@@ -319,16 +481,16 @@ stead_qemu *stead_qemu_start(const char *kernel,
 
     stead_qemu *instance = calloc(1, sizeof(stead_qemu));
     if (instance == NULL) {
-        set_error("нет памяти под состояние движка");
+        set_error("нет памяти под состояние Docker");
         return NULL;
     }
     if (pthread_mutex_init(&instance->lock, NULL) != 0) {
-        set_error("не удалось создать замок состояния движка");
+        set_error("не удалось создать замок состояния Docker");
         free(instance);
         return NULL;
     }
     if (pthread_cond_init(&instance->finished_signal, NULL) != 0) {
-        set_error("не удалось создать сигнал завершения движка");
+        set_error("не удалось создать сигнал завершения Docker");
         pthread_mutex_destroy(&instance->lock);
         free(instance);
         return NULL;
@@ -346,6 +508,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     char monitor_arg[PATH_MAX + 32];
     char netdev_arg[256];
     char serial_arg[PATH_MAX + 32];
+    char incoming_arg[PATH_MAX + 64];
     char memory_arg[32];
     char smp_arg[32];
 
@@ -401,6 +564,14 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = g_library_dir;
     args[argc++] = "-qmp";
     args[argc++] = monitor_arg;
+    // Восстановление из файла состояния: гость продолжает с того места, на
+    // котором его сняли. Диски открываются те же и в том же виде — в файл
+    // состояния они не входят, поэтому данные не подменяются.
+    if (g_restore_armed) {
+        snprintf(incoming_arg, sizeof(incoming_arg), "file:%s", g_restore_path);
+        args[argc++] = "-incoming";
+        args[argc++] = incoming_arg;
+    }
     args[argc++] = "-no-reboot";
     args[argc] = NULL;
 
@@ -469,7 +640,7 @@ static int tcp_reachable(int port)
 int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     const int step_ms = 200;
@@ -514,12 +685,222 @@ int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule)
 int stead_qemu_savevm(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     return qmp_command(instance->monitor_port,
                        "{\"execute\":\"human-monitor-command\",\"arguments\":"
                        "{\"command-line\":\"savevm stead\"}}\n");
+}
+
+/// Предел снятия состояния.
+///
+/// Не «сколько жалко ждать», а сколько его **есть**: съёмка идёт в фоне, а iOS
+/// снимает с приложения фоновое время примерно через тридцать секунд после
+/// ухода в фон. Ждать дольше — значит заведомо получить оборванный `.part`,
+/// который придётся выбросить. Гигабайт памяти пишется секунды, поэтому 25 с —
+/// запас, а не потолок: не уложились — честная причина `timeout`, а не пустой
+/// каталог.
+#define STEAD_SNAPSHOT_TIMEOUT_MS 25000
+
+static void sleep_ms(int milliseconds)
+{
+    struct timespec pause = { milliseconds / 1000, (long)(milliseconds % 1000) * 1000000L };
+    nanosleep(&pause, NULL);
+}
+
+/// Статус миграции: 1 — закончена, 0 — идёт, -1 — отказ.
+static int migration_status(int monitor_port)
+{
+    char response[4096];
+    if (qmp_exchange(monitor_port, "{\"execute\":\"query-migrate\"}\n",
+                     response, sizeof(response)) != 0) {
+        return -1;
+    }
+    char status[32];
+    if (!qmp_string_field(response, "status", status, sizeof(status))) {
+        // До первой миграции статуса нет вовсе: `query-migrate` отвечает `{}`.
+        return 0;
+    }
+    if (strcmp(status, "completed") == 0) {
+        return 1;
+    }
+    if (strcmp(status, "failed") == 0 || strcmp(status, "cancelled") == 0) {
+        // Причина отказа уже в ответе: её и показываем, а не «не удалось».
+        char reason[STEAD_ERROR_MAX];
+        if (qmp_string_field(response, "error-desc", reason, sizeof(reason))) {
+            set_failure(code_for_text(reason), reason);
+        } else {
+            set_failure("write-failed", response);
+        }
+        return -1;
+    }
+    return 0;
+}
+
+/// Работала ли машина до съёмки.
+///
+/// `stop` перед миграцией останавливает VCPU, но вернуть `cont` нужно только
+/// тогда, когда гость не стоял на паузе сам: в фоне его уже поставил на паузу
+/// `ScenePark`, и `cont` после съёмки снова заставлял бы эмулятор жечь CPU в
+/// фоне — ровно то, из-за чего сторож сцен убивал приложение (`0x8BADF00D`).
+///
+/// Ответ: 1 — работала, 0 — стояла, -1 — спросить не удалось.
+static int machine_running(int monitor_port)
+{
+    char response[4096];
+    if (qmp_exchange(monitor_port, "{\"execute\":\"query-status\"}\n",
+                     response, sizeof(response)) != 0) {
+        return -1;
+    }
+    const char *key = strstr(response, "\"status\"");
+    if (key == NULL) {
+        return -1;
+    }
+    const char *colon = strchr(key, ':');
+    if (colon == NULL) {
+        return -1;
+    }
+    colon++;
+    while (*colon == ' ') {
+        colon++;
+    }
+    // Значение статуса сравниваем по началу: `"running": false` в том же
+    // ответе — другое поле и совпадением не считается.
+    if (strncmp(colon, "\"running\"", strlen("\"running\"")) == 0) {
+        return 1;
+    }
+    static const char *stopped[] = {
+        "\"paused\"", "\"inmigrate\"", "\"prelaunch\"",
+        "\"postmigrate\"", "\"finish-migrate\"", "\"save-vm\"",
+    };
+    for (size_t index = 0; index < sizeof(stopped) / sizeof(stopped[0]); index++) {
+        if (strncmp(colon, stopped[index], strlen(stopped[index])) == 0) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int stead_qemu_save_state(stead_qemu *instance, const char *path)
+{
+    // Код прошлой ошибки не должен пережить эту попытку: иначе удачная съёмка
+    // оставит рядом с собой чужую причину.
+    g_last_error_code[0] = '\0';
+    if (instance == NULL || path == NULL) {
+        set_failure("engine-gone", "не передано состояние Docker или файл для него");
+        return -1;
+    }
+    if (!stead_qemu_is_alive(instance)) {
+        set_failure("engine-gone", "Docker завершился — состояние не снять");
+        return -1;
+    }
+
+    // Файл от прошлой попытки мог остаться: QEMU пишет с начала и обрезает в
+    // конце, но пусть лучше его не будет вовсе, чем он будет недописанным.
+    unlink(path);
+
+    // Запоминаем, стоял ли гость на паузе до съёмки: от этого зависит, надо ли
+    // возвращать его в работу. В фоне он уже на паузе, и `cont` был бы ошибкой.
+    const int was_running = machine_running(instance->monitor_port);
+
+    // VCPU останавливаем до миграции: иначе в файл попадает память, которую
+    // гость продолжает менять, — восстановление из такого снимка это лотерея.
+    if (qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n") != 0) {
+        return -1;
+    }
+
+    // Состояние машины в файл, а не в образ диска: `savevm` требует qcow2, а
+    // диски здесь raw, и менять формат ради снимка — отдельное решение.
+    char command[PATH_MAX + 128];
+    snprintf(command, sizeof(command),
+             "{\"execute\":\"migrate\",\"arguments\":{\"uri\":\"file:%s\"}}\n", path);
+    if (qmp_command(instance->monitor_port, command) != 0) {
+        if (was_running != 0) {
+            qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        }
+        unlink(path);
+        return -1;
+    }
+
+    int waited = 0;
+    int status = 0;
+    while (waited < STEAD_SNAPSHOT_TIMEOUT_MS) {
+        status = migration_status(instance->monitor_port);
+        if (status != 0) {
+            break;
+        }
+        sleep_ms(250);
+        waited += 250;
+    }
+    if (status != 1) {
+        qmp_command(instance->monitor_port, "{\"execute\":\"migrate_cancel\"}\n");
+        if (was_running != 0) {
+            qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        }
+        unlink(path);
+        if (status == 0) {
+            // Своего кода у молчания движка нет: файл недописан, а причина —
+            // время. Причину отказа (`status == -1`) уже выставил `query-migrate`.
+            set_failure("timeout",
+                        "состояние снимается дольше 25 с — недописанный файл удалён");
+        }
+        return -1;
+    }
+
+    // Гость остаётся в том состоянии, в котором его застали: работал — работаем
+    // дальше, стоял на паузе в фоне — стоит до возврата на экран (`ScenePark`
+    // снимет паузу сам).
+    if (was_running != 0) {
+        qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+    }
+    return 0;
+}
+
+void stead_qemu_set_restore_source(const char *path);
+void stead_qemu_clear_restore_source(void);
+
+void stead_qemu_set_restore_source(const char *path)
+{
+    if (path == NULL) {
+        stead_qemu_clear_restore_source();
+        return;
+    }
+    snprintf(g_restore_path, sizeof(g_restore_path), "%s", path);
+    g_restore_armed = 1;
+}
+
+void stead_qemu_clear_restore_source(void)
+{
+    g_restore_armed = 0;
+    g_restore_path[0] = '\0';
+}
+
+/// Похож ли файл на состояние QEMU: первые четыре байта — `QEVM`.
+///
+/// Проверка дешёвая, но нужная: `-incoming` с посторонним файлом QEMU не
+/// отвергает словами, а вызывает `exit()` — приложение исчезло бы без строки
+/// на экране. Не сошлось — честный холодный старт.
+int stead_qemu_state_file_valid(const char *path)
+{
+    if (path == NULL) {
+        set_error("не передан файл состояния");
+        return 0;
+    }
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        set_error("файла состояния нет");
+        return 0;
+    }
+    unsigned char magic[4] = { 0, 0, 0, 0 };
+    size_t got = fread(magic, 1, sizeof(magic), file);
+    fclose(file);
+    if (got != sizeof(magic) || magic[0] != 'Q' || magic[1] != 'E'
+        || magic[2] != 'V' || magic[3] != 'M') {
+        set_error("файл состояния повреждён");
+        return 0;
+    }
+    return 1;
 }
 
 /// Перезагрузка гостя без пересоздания движка: `system_reset` в QMP.
@@ -531,11 +912,11 @@ int stead_qemu_savevm(stead_qemu *instance)
 int stead_qemu_reset(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     if (!stead_qemu_is_alive(instance)) {
-        set_error("движок уже завершился — перезагрузка невозможна");
+        set_error("Docker уже завершился — перезагрузка невозможна");
         return -1;
     }
     return qmp_command(instance->monitor_port, "{\"execute\":\"system_reset\"}\n");
@@ -544,7 +925,7 @@ int stead_qemu_reset(stead_qemu *instance)
 int stead_qemu_pause(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     return qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n");
@@ -553,7 +934,7 @@ int stead_qemu_pause(stead_qemu *instance)
 int stead_qemu_resume(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     return qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
@@ -572,7 +953,7 @@ int stead_qemu_stop(stead_qemu *instance)
         qmp_command(instance->monitor_port, "{\"execute\":\"quit\"}\n");
         if (!wait_for_engine_exit(instance, STEAD_STOP_TIMEOUT_MS)) {
             char message[STEAD_ERROR_MAX];
-            snprintf(message, sizeof(message), "движок не остановился (таймаут %d с)",
+            snprintf(message, sizeof(message), "Docker не остановился (таймаут %d с)",
                      STEAD_STOP_TIMEOUT_MS / 1000);
             set_error(message);
             fprintf(stderr, "Stead: %s\n", message);

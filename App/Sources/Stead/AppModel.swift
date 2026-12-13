@@ -5,6 +5,9 @@ import Foundation
 import Observation
 import os
 import SteadCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// os.Logger, а не NSLog: при запуске через `developer dvt launch` NSLog пишет
 /// в stderr и в syslog не попадает — по логам видно только системные фреймворки.
@@ -49,6 +52,18 @@ final class AppModel {
     var budget: SectionBudget
     var device: DeviceProfile
     private let host: EngineHosting
+    /// Момент старта, который восстановил состояние машины: по нему считается
+    /// «до готовности N с» для журнала запусков. `nil` — это была загрузка.
+    private var restoreStartedAt: Date?
+    /// Среда поднялась из файла состояния: контейнеры после этого надо
+    /// остановить (гость продолжил работу с того места, где его сняли).
+    private var restoredFromSnapshot = false
+    /// Итог проверки «восстановиться или грузиться с нуля»: причина холодного
+    /// старта видна в интерфейсе и «Диагностике», а не только в журнале.
+    private(set) var snapshotDiagnosis: SnapshotDiagnosis?
+    /// Был ли прошлый запуск. На первом запуске после установки сообщение
+    /// «восстановление недоступно» — шум: восстанавливать было нечего.
+    private(set) var hadPreviousRun = false
     /// Открытые страницы сервисов: живут дольше окна просмотра.
     let browser = BrowserSessionStore()
     /// Среда приостановлена системой: приложение побывало в фоне, и запрос к
@@ -74,6 +89,9 @@ final class AppModel {
         self.runLog = RunLogStore(directory: logsDirectory)
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
+        // Хранилище на телефоне: каталоги, чистка недокачанных хвостов и список
+        // образов, скачанных без движка.
+        ImageStore.prepare()
         loadCachedImages()
         loadCachedContainers()
         loadPorts()
@@ -82,6 +100,9 @@ final class AppModel {
         // не остановив): закрываем причиной, иначе список вечно показывает
         // «текущий» запуск, которого уже нет.
         runLog.closeAbandoned()
+        // Прошлые запуски есть — значит, этот запуск мог быть восстановлением
+        // из состояния, и причина холодного старта должна быть видна.
+        hadPreviousRun = !runLog.runs.isEmpty
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -108,44 +129,55 @@ final class AppModel {
         note("каталог: \(catalog.services.count) сервис(ов)")
 
         if GuestImage.isPrepared() {
-            note("среда: уже распакована")
+            note("Docker: уже распакован")
         } else {
-            note("среда: распаковка…")
+            note("Docker: распаковка…")
             await prepareGuest()
         }
-        note("среда: \(guestStatus)")
+        note("Docker: \(guestStatus)")
 
         guard device.isSupported else {
             engineState = .failed
-            note("движок: устройство не поддерживается")
+            note("Docker: устройство не поддерживается")
             return
         }
+
+        // Восстановимся ли — считаем до журнала прошлого запуска: от этого
+        // зависит, ждать ли 8 секунд ради читаемости лога. Требование владельца
+        // «до готовности ≤10 с» эта пауза съела бы почти целиком.
+        let restoreAhead = restoreReadyForNextStart
 
         // Движок падал через exit(), поэтому лог прошлого запуска показываем
         // до попытки старта: иначе узнать причину неоткуда.
         if let log = engineLogURL, fileSize(log) > 0 {
-            note("движок: прошлый запуск оставил qemu.log")
+            note("Docker: прошлый запуск оставил qemu.log")
             appendEngineLog()
             // Разбор хвоста прошлого запуска: знакомый фатальный отказ значит,
             // что в тех же условиях новый запуск даст тот же `exit()` — и
             // приложение исчезнет снова, не показав ни строки. Честнее сказать
             // причину сразу после открытия и дать кнопку перезапуска.
             if let failure = EngineLogScan.firstFailure(in: QEMUEngineHost.engineLogTail(lines: 60)) {
-                note("отказ прошлого запуска опознан по журналу движка")
+                note("отказ прошлого запуска опознан по журналу Docker")
                 bootFailed(failure)
                 return
             }
             if engineRestartNote == nil {
-                // Даём время прочитать лог на экране, затем пробуем снова.
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
-                try? FileManager.default.removeItem(at: log)
-                note("движок: повторная попытка")
+                if restoreAhead {
+                    // Это журнал запуска, который сохранил состояние, а не
+                    // улика отказа: новый движок допишет его сам.
+                    note("Docker: журнал прошлого запуска не удаляю — следующий старт продолжается с сохранённого места")
+                } else {
+                    // Даём время прочитать лог на экране, затем пробуем снова.
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    try? FileManager.default.removeItem(at: log)
+                    note("Docker: повторная попытка")
+                }
             } else {
                 // Автоматический перезапуск: это не лог упавшего движка, а
                 // журнал застрявшего — файл открыт им на запись, и в нём
                 // единственный след того, почему QMP перестал отвечать.
                 // Удаление стёрло бы ровно то, ради чего он нужен.
-                note("движок: журнал сохраняю — в нём причина отказа QMP")
+                note("Docker: журнал сохраняю — в нём причина отказа QMP")
             }
         }
 
@@ -160,15 +192,21 @@ final class AppModel {
 
         engineState = .preparing
         bootFailure = nil
-        bootStalledSeconds = nil
+        // Новый подъём — новый счётчик: накопленное время прошлой попытки к
+        // нему отношения не имеет.
+        bootTicker = nil
         bootStage = 0
         // Настоящий подъём: прогресс показывается сразу, паузы возврата здесь нет.
         showBootProgressNow()
+        // Восстановление вместо загрузки: снимок состояния снимается при уходе
+        // в фон, поэтому следующий процесс продолжает работу, а не грузит
+        // систему с нуля девяносто секунд.
+        let stateURL = prepareRestoreSource()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
         beginRun()
-        note("движок: запуск…")
+        note("Docker: запуск…")
         do {
-            try await host.start(budget: budget)
+            try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
             // Пока среда распаковывалась, приложение могли свернуть. Тогда
             // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
@@ -176,7 +214,7 @@ final class AppModel {
                 try? await host.pause()
                 parkedInBackground = .paused
                 engineState = .paused
-                note("движок: гость на паузе — приложение в фоне")
+                note("Docker: гость на паузе — приложение в фоне")
                 return
             }
             // Гость загружен, но `dockerd` ещё стартует. «Готова» до ответа
@@ -184,11 +222,23 @@ final class AppModel {
             // «Запустить» было доступно при неготовой среде.
             engineState = .booting
             bootStage = 2
-            note("движок: гость загружен, жду docker")
+            note("Docker: гость загружен, жду docker")
             waitForDocker()
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
             // классификацией: у неё есть «что случилось» и «что делать».
+            if let stateURL {
+                // Восстановление не поднялось: файл состояния непригоден.
+                // Оставлять его нельзя — следующий старт упал бы так же, и
+                // приложение застряло бы на «Среда не запустилась».
+                let reason = "\(error)"
+                SnapshotStore(directory: stateURL.deletingLastPathComponent()).discard()
+                snapshotDiagnosis = SnapshotDiagnosis(
+                    restoreBlockers: [.engineRefused(reason)],
+                    saveBlockers: snapshotDiagnosis?.saveBlockers ?? []
+                )
+                note(SnapshotJournal.restoreRefused(.engineRefused(reason)))
+            }
             bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
         }
     }
@@ -231,13 +281,13 @@ final class AppModel {
             // завершается abort()'ом (крэш 13.12 «ran out of space in
             // drive_config_groups»), а выгрузка библиотеки на iOS не
             // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
-            note("перезапуск: движок уже запускался в этом процессе — нужен новый запуск приложения")
-            toast = "Движок среды завершился. Закройте приложение и откройте заново — только так среда поднимется снова."
+            note("перезапуск: Docker уже запускался в этом процессе — нужен новый запуск приложения")
+            toast = "Docker завершился. Закройте приложение и откройте заново — только так Docker поднимется снова."
             return
         }
         if liveness.alive == true {
             bootFailure = nil
-            bootStalledSeconds = nil
+            bootTicker = nil
             do {
                 try await host.reset()
                 // Гость мог стоять на паузе после отказа: снимаем её, иначе
@@ -248,7 +298,7 @@ final class AppModel {
                 dockerVersion = nil
                 engineState = .booting
                 bootStage = 2
-                beginRun("перезапуск среды")
+                beginRun("перезапуск Docker")
                 waitForDocker()
                 return
             } catch {
@@ -261,16 +311,14 @@ final class AppModel {
             // Движок не вышел за предел остановки: запустить новый в этом же
             // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
             // честно откажет словами из `EngineStop.refusal`.
-            note("движок: не остановился — \(error)")
+            note("Docker: не остановился — \(error)")
         }
         parkedInBackground = .none
         launchStarted = false
         engineState = .stopped
         bootFailure = nil
-        bootStalledSeconds = nil
+        bootTicker = nil
         dockerVersion = nil
-        enginePhase = nil
-        engineWaitingSeconds = nil
         // Автоматический перезапуск не стирает экранный журнал: строки «почему
         // QMP не ответил» — то, ради чего человек смотрит «Диагностику».
         if resetAutomaticBudget { launchLog.removeAll() }
@@ -280,33 +328,341 @@ final class AppModel {
     /// Порт, который QEMU пробрасывает на Docker API гостя.
     private let dockerPort = 23750
 
+    // MARK: - Состояние машины: снимок вместо загрузки с нуля
+
+    /// Строка на экран ровно в том виде, который просил владелец:
+    /// «Восстановление недоступно: <причина>». `nil` — восстановление возможно.
+    var snapshotNotice: String? {
+        guard let diagnosis = snapshotDiagnosis, !diagnosis.isRestorable else { return nil }
+        return diagnosis.notice
+    }
+
+    /// Показывать ли причину на главном экране.
+    ///
+    /// Только когда прошлый запуск был: закрыл и открыл — единственный случай,
+    /// когда человек ждёт восстановления. На первом запуске после установки
+    /// восстанавливать было нечего, и баннер был бы шумом.
+    var showsSnapshotNotice: Bool {
+        hadPreviousRun && snapshotNotice != nil
+            && (engineState == .ready || engineState == .paused)
+    }
+
+    /// Технические причины — для «Подробностей»: формат, файл, байты.
+    var snapshotDetails: String? {
+        guard let diagnosis = snapshotDiagnosis, !diagnosis.isRestorable else { return nil }
+        var lines = diagnosis.restoreBlockers.map(\.technical)
+        lines += diagnosis.saveBlockers.map { "сохранение: \($0.technical)" }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Строки для экрана «Диагностика»: причина видна без открытия журнала
+    /// запусков — в том числе после того, как приложение перезапустили.
+    var snapshotDiagnosticLines: [String] {
+        guard let diagnosis = snapshotDiagnosis else { return [] }
+        var lines = ["— восстановление после закрытия —"]
+        if diagnosis.isRestorable {
+            lines.append("возможно: файл состояния на месте")
+        } else {
+            for blocker in diagnosis.restoreBlockers {
+                lines.append("отказ: \(blocker.technical)")
+            }
+        }
+        for blocker in diagnosis.saveBlockers {
+            lines.append("сохранение: \(blocker.technical)")
+        }
+        return lines
+    }
+
+    /// Файлы состояния: пара «состояние + отпечаток» рядом с образами среды.
+    private var snapshotStore: SnapshotStore? {
+        guard let directory = GuestImage.guestDirectory() else { return nil }
+        return SnapshotStore(directory: directory)
+    }
+
+    /// Фоновая задача, под которой идут пауза гостя и съёмка состояния.
+    ///
+    /// Одна на весь уход в фон: система считает фоновое время по ней, и если
+    /// просить его отдельно на паузу и на запись, между ними процесс успевают
+    /// усыпить — тогда `.part` остаётся недописанным.
+    private var snapshotBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    /// Отпечаток сборки, движка и гостевого образа: по нему решается, можно ли
+    /// продолжать снимок или изменилось то, с чем он снят.
+    private var currentFingerprint: RuntimeFingerprint {
+        RuntimeFingerprint(
+            appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0",
+            qemuVersion: QEMUEngineHost.engineVersion,
+            guestImageDigest: GuestImage.bundleStamp()
+        )
+    }
+
+    /// Логический размер диска данных в гигабайтах — часть отпечатка: снимок
+    /// машины с диском другого размера не поднимется.
+    private var dataDiskSizeGB: Int {
+        guard let url = try? GuestImage.dataDiskURL(),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return 0 }
+        return size / (1 << 30)
+    }
+
+    /// Решает, восстанавливаться из снимка или грузиться с нуля, и говорит об
+    /// этом в журнале запусков.
+    ///
+    /// Холодный старт без причины — то, на что жаловался владелец: «система
+    /// молча уходит в холодный старт». Поэтому здесь нет ветки, которая просто
+    /// `return nil`: любое решение получает строку `boot.cold` со причиной, а
+    /// причина сохранения (`snapshot.save`) называет формат дисков и место.
+    ///
+    /// Несовместимый снимок — это **один** холодный старт со словами «состояние
+    /// несовместимо»: тихий сброс выглядел бы как потеря данных, а повторные
+    /// попытки восстановления — как бесконечный цикл.
+    private func prepareRestoreSource() -> URL? {
+        restoreStartedAt = nil
+        restoredFromSnapshot = false
+        guard let store = snapshotStore else {
+            note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
+            return nil
+        }
+        let diagnosis = makeDiagnosis(store: store)
+        snapshotDiagnosis = diagnosis
+        // Причины сохранения называются всегда: «почему состояние не
+        // снимается» — не догадка владельца, а строка журнала.
+        for blocker in diagnosis.saveBlockers {
+            note(SnapshotJournal.saveRefused(blocker))
+        }
+        guard let primary = diagnosis.primary else {
+            restoreStartedAt = Date()
+            restoredFromSnapshot = true
+            note(SnapshotJournal.restored(file: SnapshotFiles.stateName))
+            return store.stateURL
+        }
+        note(SnapshotJournal.coldBoot(primary))
+        note(SnapshotJournal.restoreRefused(primary))
+        // Несовместимый снимок — единственный случай, когда файлы удаляются:
+        // иначе следующая попытка упадёт так же.
+        if case .stale(let reason) = primary {
+            store.discard()
+            note(RunRecord.restoreDiscarded(reason: reason.description).line)
+            toast = SnapshotPolicy.incompatibleMessage
+        }
+        return nil
+    }
+
+    /// Восстановимся ли на следующем старте — по фактам, без запуска движка.
+    private var restoreReadyForNextStart: Bool {
+        guard let store = snapshotStore else { return false }
+        return makeDiagnosis(store: store).isRestorable
+    }
+
+    /// Одна проверка «восстановиться можно или нет» — по фактам на диске.
+    ///
+    /// Чистое правило живёт в ядре (`SnapshotGate`), здесь только сбор фактов:
+    /// что движок умеет, что лежит рядом с образами, что было в прошлой попытке.
+    private func makeDiagnosis(store: SnapshotStore) -> SnapshotDiagnosis {
+        let manifest = store.loadManifest()
+        // Манифест есть, а не читается — это не «снимка нет», а повреждённый
+        // отпечаток: разные причины, и обе должны называться по-своему.
+        let manifestError: String? = (manifest == nil && store.manifestBytes != nil)
+            ? "vmstate.json есть, но не читается"
+            : nil
+        return SnapshotGate.diagnose(
+            capability: host.snapshotCapability,
+            stateBytes: store.stateBytes,
+            partialBytes: store.partialBytes,
+            manifest: manifest,
+            manifestError: manifestError,
+            currentFingerprint: currentFingerprint,
+            requestedMemoryMB: budget.guestMemoryMB,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: dataDiskSizeGB,
+            lastSaveFailure: store.loadAttempt()?.failureReason,
+            freeMB: Int(Self.freeBytes(at: store.directory) / 1_000_000)
+        )
+    }
+
+    /// Снимает состояние машины в файл — при уходе в фон.
+    ///
+    /// Момент выбран не случайно: убийство из переключателя приложений идёт
+    /// через фон, а снимать состояние по ходу работы значило бы останавливать
+    /// VCPU каждые несколько секунд.
+    ///
+    /// Фоновое время запрошено вызывающим (`didEnterBackground`) на весь уход в
+    /// фон — паузу и запись. Гигабайт памяти пишется секунды, но не мгновенно:
+    /// без просьбы iOS усыпляет процесс на середине, и остаётся `.part`, из
+    /// которого восстанавливаться нечем (первый запуск 13.12 сказал ровно это).
+    ///
+    /// Каждый выход оставляет строку `snapshot.save` с кодом причины: раньше
+    /// молчаливый `return` при неготовой среде и молчаливое удаление `.part`
+    /// оставляли владельца с холодным стартом без причины.
+    private func captureSnapshotForRestore(backgroundTimeGranted: Bool) async {
+        guard let store = snapshotStore else {
+            note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
+            return
+        }
+        // Времени не дали — это не «снимали и не вышло», а «не начинали».
+        // Пишем именно так: код `bg-expired` называет виновника, а не движок.
+        guard backgroundTimeGranted else {
+            let failure = SnapshotSaveFailure.backgroundExpired
+            note(SnapshotJournal.saveFailed(failure))
+            store.writeAttempt(
+                SnapshotAttempt(result: .skipped, reason: failure.technical, code: failure.rawValue)
+            )
+            snapshotDiagnosis = makeDiagnosis(store: store)
+            return
+        }
+        guard engineState == .ready || engineState == .paused else {
+            let reason = "Docker ещё не готов (\(engineState.rawValue))"
+            let code = "engine-not-ready"
+            note(SnapshotJournal.saveSkipped(reason, code: code))
+            store.writeAttempt(SnapshotAttempt(result: .skipped, reason: reason, code: code))
+            return
+        }
+        // Проверка перед съёмкой: формат дисков и место важны до вызова движка,
+        // а не после его отказа.
+        let diagnosis = makeDiagnosis(store: store)
+        if let blocker = diagnosis.saveBlockers.first {
+            note(SnapshotJournal.saveRefused(blocker))
+            store.writeAttempt(
+                SnapshotAttempt(result: .skipped, reason: blocker.technical, code: blocker.code)
+            )
+            snapshotDiagnosis = diagnosis
+            return
+        }
+        let started = Date()
+        do {
+            try await host.saveState(to: store.partialURL)
+            let bytes = store.partialBytes ?? 0
+            // Файл становится настоящим только после того, как движок его
+            // дописал: `.part` → `vmstate.bin` — переименование в том же
+            // каталоге, поэтому снимок либо есть целиком, либо его нет.
+            try store.commit()
+            try store.writeManifest(
+                SnapshotManifest(
+                    fingerprint: currentFingerprint,
+                    memoryMB: budget.guestMemoryMB,
+                    cpuCount: 2,
+                    diskSizeGB: dataDiskSizeGB
+                )
+            )
+            let seconds = Date().timeIntervalSince(started)
+            store.writeAttempt(
+                SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds)
+            )
+            note(SnapshotJournal.saved(file: SnapshotFiles.stateName, bytes: bytes, seconds: seconds))
+        } catch {
+            // Недописанный файл не оставляем: из него не восстановиться, а
+            // следующий запуск принял бы его за снимок.
+            try? FileManager.default.removeItem(at: store.partialURL)
+            let typed = error as? SnapshotSaveError
+            let failure = typed?.failure ?? .unknown
+            let detail = typed?.detail ?? "\(error)"
+            store.writeAttempt(
+                SnapshotAttempt(
+                    result: .failed,
+                    reason: failure.technical,
+                    code: failure.rawValue,
+                    bytes: nil
+                )
+            )
+            note(SnapshotJournal.saveFailed(failure, detail: detail))
+        }
+        // Экран показывает причину: после успеха её нет, после отказа — есть.
+        snapshotDiagnosis = makeDiagnosis(store: store)
+    }
+
+    /// Просит у системы фоновое время на паузу гостя и запись состояния.
+    ///
+    /// `false` — времени не дали. Тогда съёмка не начинается вовсе, и в журнале
+    /// стоит `код=bg-expired`, а не «не удалось» без причины.
+    private func beginSnapshotBackgroundTask() -> Bool {
+        #if canImport(UIKit)
+        guard snapshotBackgroundTask == .invalid else { return true }
+        snapshotBackgroundTask = UIApplication.shared.beginBackgroundTask(
+            withName: "stead-park-snapshot"
+        ) { [weak self] in
+            // Время кончилось: сказать об этом журналу и вернуть просьбу, иначе
+            // система добьёт приложение за просроченную фоновую задачу.
+            Task { @MainActor in
+                self?.note("фон: время на паузу и запись состояния кончилось")
+                self?.endSnapshotBackgroundTask()
+            }
+        }
+        if snapshotBackgroundTask == .invalid {
+            note("фон: система не дала времени на запись состояния")
+        }
+        return snapshotBackgroundTask != .invalid
+        #else
+        return true
+        #endif
+    }
+
+    private func endSnapshotBackgroundTask() {
+        #if canImport(UIKit)
+        guard snapshotBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(snapshotBackgroundTask)
+        snapshotBackgroundTask = .invalid
+        #endif
+    }
+
+    /// После восстановления контейнеры обязаны быть остановлены: гость
+    /// продолжил работу с того места, где его сняли, и контейнеры в нём
+    /// считают себя запущенными. Данные при остановке не теряются.
+    private func stopContainersAfterRestore() async {
+        guard restoredFromSnapshot else { return }
+        restoredFromSnapshot = false
+        do {
+            let running = try await host.containers().filter { $0.state.isRunning }
+            guard !running.isEmpty else {
+                note("восстановление: работающих контейнеров нет")
+                return
+            }
+            note("восстановление: останавливаю \(running.count) контейнер(ов)")
+            for container in running {
+                try? await host.stopOnly(containerID: container.id, graceSeconds: 5)
+            }
+        } catch {
+            note("восстановление: список контейнеров не получен (\(error))")
+        }
+        await refreshEngineState()
+    }
+
+
     /// Состояние ожидания, которое видно на экране: спиннер и текст.
     var enginePhase: String?
 
-    /// Сколько секунд ждём `dockerd` — для строки «среда загружается · 42 с»
-    /// на карточке. Один источник с `enginePhase`.
-    private(set) var engineWaitingSeconds: Int?
+    /// Секундомеры подъёма: пока идёт ожидание демона, здесь опорные метки.
+    ///
+    /// Цифра на экране считается от них («сейчас − метка») и обновляется своим
+    /// таймером во вью. Опрос демона лишь сдвигает метки, а идёт он раз в 3 с:
+    /// раньше подпись тикала ровно с его частотой — секундомер шёл рывками
+    /// (дефект 13.12).
+    private(set) var bootTicker: BootTicker?
+
+    /// Метка для тикающей подписи: `nil` — секунды сейчас не показываются
+    /// (нет ожидания демона, среда готова или отказала).
+    var bootTickAnchor: Date? { bootTicker?.tickAnchor }
 
     /// Версия Docker API, которую отдал демон. nil — он ещё не ответил.
     private(set) var dockerVersion: String?
 
-    /// Строка карточки, пока среда не готова к работе.
+    /// Строка баннера над списком, пока среда не готова к работе. В карточках
+    /// контейнеров её нет: среда одна на приложение (`t_c2846e49`).
     ///
-    /// Счётчик секунд не имеет права молчать до бесконечности: как только
-    /// прогресса нет дольше ``BootWatch/Limits/stallLimit``, строка меняется на
+    /// Секунды считаются на момент показа (`now`), а не берутся из состояния,
+    /// которое обновляет опрос: иначе цифра шла бы рывками раз в 3 секунды.
+    /// Счётчик не имеет права и молчать до бесконечности: как только прогресса
+    /// нет дольше ``BootWatch/Limits/stallLimit``, строка меняется на
     /// «нет ответа N с…» — по ней видно, что приложение не просто «работает».
-    var engineLoadingLabel: String {
+    func engineLoadingLabel(at now: Date) -> String {
         if engineState == .failed {
-            if let failure = bootFailure { return "среда не запустилась: \(failure.headline)" }
-            return "среда не поднялась"
+            if let failure = bootFailure { return "Docker не запустился: \(failure.headline)" }
+            return "Docker не поднялся"
         }
-        if engineState == .paused { return "среда на паузе" }
+        if engineState == .paused { return "Docker на паузе" }
         // Пока идёт автоматический перезапуск, секунды загрузки ничего не
         // объясняют: человек должен видеть, что происходит и сколько ждать.
         if let restart = engineRestartNote { return restart }
-        if let silent = bootStalledSeconds { return "нет ответа \(silent) с…" }
-        guard let seconds = engineWaitingSeconds else { return "среда загружается" }
-        return "среда загружается · \(seconds) с"
+        guard let ticker = bootTicker else { return "Docker загружается" }
+        return ticker.bannerText(at: now)
     }
 
     /// Сколько ждём `dockerd`. Гость идёт под интерпретатором TCI: загрузка
@@ -332,10 +688,6 @@ final class AppModel {
     /// Почему среда не поднялась: причина словами для баннера и «Подробнее».
     /// `nil` — отказа нет (ждём, готово или ещё не начинали).
     private(set) var bootFailure: BootFailure?
-
-    /// Сколько секунд тишины на момент последней проверки: пока не предел, это
-    /// ещё не отказ, но баннер обязан это сказать («нет ответа 60 с…»).
-    private(set) var bootStalledSeconds: Int?
 
     /// Этап подъёма для сторожа: смена этапа — признак прогресса.
     /// 0 — готовим образ, 1 — движок запущен, 2 — ждём демон.
@@ -369,15 +721,9 @@ final class AppModel {
     private(set) var bootProgressQuiet = false
     private var bootProgressQuietTask: Task<Void, Never>?
 
-    /// Показывать ли на экране, что среда поднимается (баннер и строки карточек).
+    /// Показывать ли на экране, что среда поднимается (баннер над списком).
     var engineProgressVisible: Bool {
         BootBanner.isVisible(state: engineState, quiet: bootProgressQuiet)
-    }
-
-    /// Строка «среда загружается · N с» для карточки: `nil`, пока прогресс
-    /// скрыт. Иначе карточки мигают тем же словом, что и баннер.
-    var engineCardLoadingLabel: String? {
-        engineProgressVisible ? engineLoadingLabel : nil
     }
 
     /// Прогресс скрыт на время возврата из фона: гость снимается с паузы, а
@@ -416,6 +762,17 @@ final class AppModel {
         dockerWaitTask = nil
     }
 
+    /// Замораживает секундомер подъёма на время фона: гость стоит, и цифра
+    /// стоит — на накопленном значении, а не на нуле и не рывком потом.
+    ///
+    /// Тишина тоже замирает: «нет ответа» не должно набегать за погашенный
+    /// экран, где прогресса не бывает по определению.
+    private func freezeBootTicker() {
+        let frozenAt = Date()
+        bootTicker?.timer.pause(at: frozenAt)
+        bootTicker?.progressAt = frozenAt
+    }
+
     /// Опрос демона отменён уходом в фон, а среда ещё грузится: без новой
     /// задачи `.booting` не может ни стать `.ready`, ни упасть по ``BootWatch``.
     private func restartDockerWaitIfBooting() {
@@ -438,11 +795,10 @@ final class AppModel {
         guard policy.mayRestart(used: automaticRestarts) else { return false }
         automaticRestarts += 1
         engineRestartNote = policy.label(attempt: automaticRestarts)
-        note("возврат: QMP не отвечает — перезапускаю движок (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
+        note("возврат: QMP не отвечает — перезапускаю Docker (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
         engineState = .preparing
         loadError = nil
-        enginePhase = nil
-        engineWaitingSeconds = nil
+        bootTicker = nil
         dockerVersion = nil
         await restart(resetAutomaticBudget: false)
         return true
@@ -457,7 +813,26 @@ final class AppModel {
     /// `failed` с причиной, а не ещё один круг молчаливого счётчика.
     func checkDocker() async {
         let limits = bootWatchLimits
-        var watch = BootWatch(started: Date(), limits: limits)
+        let resumedAt = Date()
+        // Секундомер ожидания живёт в модели: так он переживает паузу в фоне —
+        // после возврата счёт продолжается с накопленного, а не с нуля.
+        if bootTicker == nil {
+            bootTicker = BootTicker(
+                timer: Stopwatch(startedAt: resumedAt),
+                progressAt: resumedAt,
+                stallLimit: limits.stallLimit,
+                attempt: 1
+            )
+        } else {
+            bootTicker?.timer.resume(at: resumedAt)
+            bootTicker?.stallLimit = limits.stallLimit
+        }
+        // Сторож получает старт, сдвинутый на уже накопленное время: его
+        // пределы и цифра на экране обязаны говорить об одном и том же.
+        var watch = BootWatch(
+            started: resumedAt.addingTimeInterval(-(bootTicker?.timer.elapsed(at: resumedAt) ?? 0)),
+            limits: limits
+        )
         var attempts = 0
         if limits.stallLimit != BootWatch.Limits().stallLimit
             || limits.hardLimit != BootWatch.Limits().hardLimit {
@@ -469,9 +844,10 @@ final class AppModel {
         var lastLoggedSilence = -1
         while true {
             if Task.isCancelled {
-                // Приложение ушло в фон: секунды не должны замирать на экране.
-                enginePhase = nil
-                engineWaitingSeconds = nil
+                // Приложение ушло в фон: гость стоит, и счётчик активной
+                // загрузки замирает на накопленном. После возврата он
+                // продолжается с этого же значения — не рывком и не с нуля.
+                freezeBootTicker()
                 return
             }
             attempts += 1
@@ -500,23 +876,31 @@ final class AppModel {
                 at: now
             )
 
+            // Метки для подписи на экране: сколько ждём демона и с какого
+            // момента нет прогресса. Цифру по ним считает и тикает вью раз в
+            // секунду, а опрос приходит раз в три и метки только сдвигает.
+            if var ticker = bootTicker {
+                // Тишина считается от возврата на экран, если прогресса после
+                // него ещё не было: в фоне прогресса не бывает по определению,
+                // и «нет ответа» не должно набегать за погашенный экран.
+                ticker.progressAt = max(watch.lastProgressAt, resumedAt)
+                ticker.attempt = attempts
+                bootTicker = ticker
+            }
+
             switch watch.verdict(at: now, engineAlive: alive) {
             case .failed(let failure):
                 bootFailed(failure)
                 return
             case .stalled(let seconds, let silent):
-                engineWaitingSeconds = seconds
-                bootStalledSeconds = silent
-                enginePhase = "нет ответа \(silent) с…"
+                // Слова и цифру на экране собирает `bootTicker` на момент
+                // показа; здесь только журнал — по нему видно историю.
                 if silent != lastLoggedSilence {
                     lastLoggedSilence = silent
                     note("сторож: нет признаков прогресса \(silent) с (ждали \(seconds) с)")
                 }
-            case .waiting(let seconds):
-                bootStalledSeconds = nil
+            case .waiting:
                 lastLoggedSilence = -1
-                engineWaitingSeconds = seconds
-                enginePhase = "загрузка · \(seconds) с (попытка \(attempts))"
             }
 
             // Пока ждём — показываем последнюю строку консоли гостя: видно,
@@ -531,23 +915,29 @@ final class AppModel {
             }
 
             if let version = await probeDocker() {
-                enginePhase = nil
-                engineWaitingSeconds = nil
-                bootStalledSeconds = nil
+                bootTicker = nil
                 engineRestartNote = nil
                 bootFailure = nil
                 dockerVersion = version
                 dockerLastOKAt = now
                 engineState = .ready
                 note("docker: \(version)")
+                // Восстановление закончилось готовностью демона: это и есть
+                // замер «перезаход до ready», и здесь же останавливаются
+                // контейнеры — контракт владельца после восстановления.
+                if let started = restoreStartedAt {
+                    restoreStartedAt = nil
+                    note(RunRecord.restore(seconds: Int(Date().timeIntervalSince(started))).line)
+                    Task { await stopContainersAfterRestore() }
+                }
                 return
             }
             do {
                 try await Task.sleep(nanoseconds: 3_000_000_000)
             } catch {
-                // Отмена — это уход в фон, а не ошибка.
-                enginePhase = nil
-                engineWaitingSeconds = nil
+                // Отмена — это уход в фон, а не ошибка: цифра замирает, чтобы
+                // продолжиться с этого же значения после возврата.
+                freezeBootTicker()
                 return
             }
         }
@@ -639,9 +1029,7 @@ final class AppModel {
     /// в том же процессе поднять нельзя).
     private func bootFailed(_ failure: BootFailure) {
         stopDockerWait()
-        enginePhase = nil
-        engineWaitingSeconds = nil
-        bootStalledSeconds = nil
+        bootTicker = nil
         engineRestartNote = nil
         dockerVersion = nil
         bootFailure = failure
@@ -680,7 +1068,7 @@ final class AppModel {
     /// хватает. Возвращает причину отказа или `nil`, если можно запускать.
     private func preflightFailure() -> BootFailure? {
         guard let directory = GuestImage.guestDirectory() else {
-            return BootFailure(kind: .unknown("каталог среды недоступен"))
+            return BootFailure(kind: .unknown("каталог Docker недоступен"))
         }
         // Проверочный крючок: `-steadInjectFailure imageCorrupt` имитирует
         // повреждённый образ, чтобы экран отказа проверялся на устройстве без
@@ -805,7 +1193,7 @@ final class AppModel {
     }
 
     /// Начинает новый запуск движка: свой номер, свой файл журнала.
-    private func beginRun(_ line: String = "запуск движка") {
+    private func beginRun(_ line: String = "запуск Docker") {
         runLog.begin(note: line)
         let early = pendingRunLines
         pendingRunLines.removeAll()
@@ -872,14 +1260,17 @@ final class AppModel {
         // Отказ проверки уже сформулирован словами для человека (например,
         // образ собран для другой архитектуры) — переписывать его незачем.
         if let draft = error as? ServiceDraftError { return draft.description }
+        // Значение расширенного параметра не прошло проверку: текст уже
+        // называет параметр по-человечески.
+        if let option = error as? ContainerOptionError { return option.description }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut:
-                return "Среда не отвечает. Крупный образ качается минутами — при повторе "
+                return "Docker не отвечает. Крупный образ качается минутами — при повторе "
                     + "уже скачанные слои не качаются."
             case NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost:
-                return "Связь со средой пропала. Проверь, что Stead на экране, и попробуй снова."
+                return "Связь с Docker пропала. Проверь, что Stead на экране, и попробуй снова."
             case NSURLErrorNotConnectedToInternet:
                 return "Нет доступа в интернет. Проверь мобильную сеть."
             case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted:
@@ -891,7 +1282,7 @@ final class AppModel {
         if isMissingImage(error) {
             return "В реестре нет такого образа. Проверь имя и тег."
         }
-        return "Среда не смогла выполнить действие. Попробуй ещё раз или открой «Подробности»."
+        return "Docker не смог выполнить действие. Попробуй ещё раз или открой «Подробности»."
     }
 
     /// Своя отмена приходит и как `CancellationError`, и как `-999` от URLSession.
@@ -950,6 +1341,9 @@ final class AppModel {
     private(set) var containers: [ContainerSummary] = []
     /// Образы, уже скачанные в гостя.
     private(set) var images: [ImageSummary] = []
+    /// Образы, скачанные на сам iPhone (`Store/oci`). Их видно и без движка:
+    /// это и есть смысл хранилища.
+    private(set) var storedImages: [StoredImage] = []
     /// Тома гостя.
     private(set) var volumes: [VolumeSummary] = []
 
@@ -965,12 +1359,18 @@ final class AppModel {
         let service: CatalogService?
         let containerID: String?
         let state: ContainerStatus?
+        /// Строка состояния от докера (`Exited (1) 5 seconds ago`): из неё берётся
+        /// код выхода для причины вместо «мёртвой» кнопки.
+        let status: String?
         let url: URL?
         let hostPort: Int?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
         let name: String
-        /// Среда ещё поднимается: состояние контейнера пока неизвестно.
-        let engineReady: Bool
+        /// Можно ли запускать контейнер: среда одна на приложение, и до её
+        /// готовности кнопке «Запустить» нечего делать. Вместе с ответом
+        /// приходит причина (`StartBlock.hint`) — карточка не выдумывает текст
+        /// и не пересказывает состояние среды.
+        let startBlock: StartBlock
         /// Порт уже отвечает — только тогда показываем ссылку и статус «работает».
         let reachable: Bool
         /// Контейнер останавливается прямо сейчас.
@@ -983,13 +1383,41 @@ final class AppModel {
         /// Краткая причина последней неудачи запуска: «порт уже занят».
         /// nil — запуск не падал (или причина уже отработана).
         let failure: String?
+        /// Строка «задано: DNS 1.1.1.1 · ещё 2»: только заданные параметры,
+        /// пустые не занимают место в карточке. nil — параметров нет.
+        let optionsSummary: String?
 
         var isRunning: Bool { !stopping && (state?.isRunning ?? false) }
         /// Работает и уже отвечает на запросы.
         var isServing: Bool { isRunning && reachable && !suspended }
+        /// Почему контейнер не работает: «завершился, код 0», «упал, код 1».
+        /// nil — работает (или ещё не создан).
+        var stoppedReason: String? {
+            ContainerDiagnosis.stoppedReason(state: state, status: status)
+        }
+        /// Есть что открывать в браузере: контейнер работает и порт опубликован.
+        ///
+        /// Иконка раньше появлялась у работающего контейнера без порта — нажать
+        /// её было можно, открывать нечего.
+        var canOpenBrowser: Bool {
+            guard !stopping, !suspended else { return false }
+            return ContainerDiagnosis.browserUnavailability(state: state, hostPort: hostPort) == nil
+        }
         var isOrphan: Bool { service == nil }
         /// Карточка в состоянии «Не удалось запустить».
         var hasFailed: Bool { failure != nil }
+    }
+
+    /// Что показать в карточке из расширенных параметров: не больше двух
+    /// значений и счётчик остальных. Сырые флаги и пустые параметры — не
+    /// показываем: карточка отвечает на вопрос «что задано», а не «что есть».
+    static func optionsSummary(_ options: ContainerOptions?) -> String? {
+        guard let options else { return nil }
+        let labels = options.assignedKeys.compactMap { options.shortLabel(for: $0) }
+        guard !labels.isEmpty else { return nil }
+        let shown = labels.prefix(2).joined(separator: ", ")
+        let rest = labels.count - min(labels.count, 2)
+        return rest > 0 ? "задано: \(shown) · ещё \(rest)" : "задано: \(shown)"
     }
 
     /// Карточки: все сервисы плюс контейнеры, у которых сервиса нет.
@@ -1011,16 +1439,18 @@ final class AppModel {
                     service: service,
                     containerID: container?.id,
                     state: container?.state,
+                    status: container?.status,
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
                     name: container?.displayName ?? service.resolvedName,
-                    engineReady: engineState == .ready,
+                    startBlock: StartBlock.of(engineState),
                     reachable: reachableServiceIDs.contains(service.id)
                         || servicePorts[service.id] == nil,
                     stopping: stoppingServiceIDs.contains(service.id),
                     suspended: isSuspended,
                     groupID: groupID(for: service.id),
-                    failure: startFailures[service.id]?.reason
+                    failure: startFailures[service.id]?.reason,
+                    optionsSummary: Self.optionsSummary(service.options)
                 )
             )
         }
@@ -1035,17 +1465,19 @@ final class AppModel {
                     service: nil,
                     containerID: container.id,
                     state: container.state,
+                    status: container.status,
                     url: nil,
                     hostPort: nil,
                     name: container.displayName,
-                    engineReady: engineState == .ready,
+                    startBlock: StartBlock.of(engineState),
                     reachable: true,
                     stopping: false,
                     suspended: isSuspended,
                     groupID: nil,
                     // У контейнера без сервиса нет и записи о запуске: причина
                     // живёт на сервисе, а его здесь нет.
-                    failure: nil
+                    failure: nil,
+                    optionsSummary: nil
                 )
             )
         }
@@ -1059,21 +1491,47 @@ final class AppModel {
     /// прошлый список, а не «образов нет». Сами образы живут в госте — здесь
     /// только их имена и размеры.
     func loadCachedImages() {
-        guard let url = Self.imagesCacheURL,
-              let data = try? Data(contentsOf: url),
-              let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) else { return }
-        if images.isEmpty { images = cached }
-        // Снимок с диска — это последнее подтверждение демона. Пока среда
-        // грузится, список из него и считается правдой: иначе предложение
-        // «скачать» появлялось бы для образов, которые никуда не пропадали.
-        knownImages.formUnion(cached.flatMap { $0.repoTags })
+        if let url = Self.imagesCacheURL,
+           let data = try? Data(contentsOf: url),
+           let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) {
+            if images.isEmpty { images = cached }
+            // Снимок с диска — это последнее подтверждение демона. Пока среда
+            // грузится, список из него и считается правдой: иначе предложение
+            // «скачать» появлялось бы для образов, которые никуда не пропадали.
+            knownImages.formUnion(cached.flatMap { $0.repoTags })
+        }
+        // Образы на самом телефоне читаются без движка и дополняют снимок.
+        reloadStoredImages()
+    }
+
+    /// Перечитывает `Store/oci` и подмешивает скачанное на iPhone к строкам
+    /// движка. Источник правды для этих строк — индекс хранилища, движок о них
+    /// пока не знает (`docker load` — этап 4).
+    func reloadStoredImages() {
+        guard let catalog = ImageStore.catalog() else { return }
+        let loaded: [StoredImage]
+        do {
+            loaded = try catalog.load()
+        } catch {
+            // Битый индекс — ошибка, а не «образов нет»: говорим вслух, но
+            // список движка не трогаем.
+            note("список образов iPhone: \(error)")
+            return
+        }
+        storedImages = loaded
+        let engineRows = images.filter { !ImageCatalog.isStoredID($0.id) }
+        images = ImageCatalog.merge(stored: loaded, engine: engineRows)
+        knownImages.formUnion(loaded.map(\.reference))
     }
 
     private func saveCachedImages() {
         // Запись на диск — не дело главного потока: при уходе в фон он в этот
         // момент обслуживает снимок сцены, и любая задержка здесь стоит кадра.
+        // Строки идущих загрузок не сохраняем: после перезапуска загрузки нет,
+        // а строка «скачивается» осталась бы навсегда.
+        let settled = images.filter { !$0.id.hasPrefix("downloading-") && !$0.id.hasPrefix("pending-") }
         guard let url = Self.imagesCacheURL,
-              let data = try? JSONEncoder().encode(images) else { return }
+              let data = try? JSONEncoder().encode(settled) else { return }
         Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }
     }
 
@@ -1142,6 +1600,8 @@ final class AppModel {
         let inUse = Set(containers.map { $0.image })
         let victims = images.filter { image in
             guard !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") else { return false }
+            // Скачанные на iPhone убираются по одной: здесь чистка движка.
+            guard !ImageCatalog.isStoredID(image.id) else { return false }
             let tags = Set(image.repoTags)
             if !tags.isDisjoint(with: wanted) { return false }
             if !tags.isDisjoint(with: inUse) { return false }
@@ -1248,6 +1708,13 @@ final class AppModel {
             return
         }
 
+        // Образ, скачанный на iPhone, лежит в хранилище телефона, а не в движке:
+        // удалять его нужно там же, и движок для этого не нужен.
+        if ImageCatalog.isStoredID(image.id) {
+            deleteStoredImage(reference: image.repoTags.first ?? "")
+            return
+        }
+
         let imagesBefore = images
         let tags = Set(image.repoTags)
         deletingImageIDs.insert(image.id)
@@ -1278,6 +1745,21 @@ final class AppModel {
         // скачать его заново.
         knownImages.subtract(tags)
         await refreshEngineState()
+    }
+
+    /// Удаляет образ из хранилища iPhone вместе с его блобами (общие с другими
+    /// образами слои остаются — это считает `ImageLayout`).
+    private func deleteStoredImage(reference: String) {
+        guard !reference.isEmpty, let layout = ImageStore.layout() else { return }
+        do {
+            try layout.removeImage(reference: reference)
+            note("образ \(reference): удалён с iPhone")
+        } catch {
+            fail("Не удалось удалить образ \(reference): \(error)", error: error)
+            return
+        }
+        reloadStoredImages()
+        saveCachedImages()
     }
 
     /// Контейнеры, которые живут из этого образа (по тегу или по id).
@@ -1395,11 +1877,11 @@ final class AppModel {
             // Человеку — причина и «Повторить» за `removalSilenceLimit`, а сам
             // запрос продолжает идти: «зомби»-карточки не будет ни в одну
             // сторону. Успех с опозданием снимет ошибку и не вернёт сервис.
-            note("удаление контейнера \(String(id.prefix(12))): среда не отвечает")
+            note("удаление контейнера \(String(id.prefix(12))): Docker не отвечает")
             failDelete(
                 id: id,
                 title: title,
-                reason: "среда не отвечает",
+                reason: "Docker не отвечает",
                 serviceID: serviceID,
                 dropVolumes: dropVolumes
             )
@@ -1502,10 +1984,26 @@ final class AppModel {
         }
     }
 
-    /// Сервис занят: стартует, останавливается или уже существует контейнер.
-    func isRunning(serviceID: String) -> Bool {
-        if running.contains(where: { $0.id == serviceID }) { return true }
-        return ownership.containerByService[serviceID] != nil
+    /// Фактическое состояние контейнера сервиса: то, что видно в настройках.
+    ///
+    /// Не путать с «у сервиса есть контейнер»: остановленный контейнер — это
+    /// тоже контейнер, но назвать его запущенным нельзя, и настройки у него
+    /// менять можно. Раньше настройки отвечали именно на второй вопрос, и
+    /// владелец видел «запущен» у остановленного контейнера.
+    func runtimeState(serviceID: String) -> ContainerRuntimeState {
+        let containerID = ownership.containerByService[serviceID]
+        let container = containerID.flatMap { id in containers.first { $0.id == id } }
+        let launched = running.contains { $0.id == serviceID }
+        return ContainerRuntime.state(
+            engineReady: engineState == .ready,
+            containerExists: container != nil || launched,
+            containerIsRunning: (container?.state.isRunning ?? false) || launched
+        )
+    }
+
+    /// Контейнер сервиса жив прямо сейчас — та же правда, что на карточке.
+    func isContainerLive(serviceID: String) -> Bool {
+        runtimeState(serviceID: serviceID) == .running
     }
 
     /// Кто чей контейнер: разбор текущего снимка гостя (правила — в
@@ -1541,17 +2039,24 @@ final class AppModel {
             volumes = fetchedVolumes.sorted { $0.name < $1.name }
         }
         if let fetchedImages = try? await host.images() {
-            images = fetchedImages.filter { image in
+            let fromEngine = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)
                     && !image.repoTags.contains(where: { tag in
                         deletingImageIDs.contains("tag:\(tag)")
                     })
             }
-            knownImages = Set(images.flatMap { $0.repoTags })
+            // Строки движка — его правда; скачанные на iPhone дополняют список:
+            // образ может лежать в хранилище и ещё не быть в движке. Идущие
+            // загрузки движок не знает вовсе — их строки возвращаем сами, иначе
+            // образ пропадает из списка на очередном обновлении.
+            images = ImageCatalog.merge(stored: storedImages, engine: fromEngine) + downloadingRows
+            knownImages = Set(fromEngine.flatMap { $0.repoTags })
+                .union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
-            images = retry
+            images = ImageCatalog.merge(stored: storedImages, engine: retry) + downloadingRows
             knownImages = Set(retry.flatMap { $0.repoTags })
+                .union(storedImages.map(\.reference))
             saveCachedImages()
         }
         let alive = Set(fetched.map { $0.id })
@@ -1703,26 +2208,28 @@ final class AppModel {
         }
 
         do {
-            // «80» значит «дай мне любой свободный порт снаружи»: держать на
-            // телефоне тот же номер, что внутри контейнера, незачем — он может
-            // быть занят другим сервисом.
+            // Свежий снимок гостя: он нужен и для портов, и для имён. Один
+            // запрос на запуск, а не по одному на каждый порт.
+            let live = (try? await host.containers()) ?? containers
+            let livePorts = Set(live.flatMap { $0.publicPorts })
+            // «80» значит «тот же номер, если свободен, иначе ближайший»: держать
+            // на телефоне тот же порт, что внутри контейнера, удобно — адрес
+            // предсказуем, а занятый соседним сервисом получает соседний номер.
             var allocated = Set<Int>()
             var ports: [PortMapping] = []
             for raw in service.ports {
                 var mapping = try PortMapping.parse(raw)
                 if !raw.contains(":") {
-                    mapping.hostPort = await freeHostPort(
-                        excluding: allocated,
+                    mapping.hostPort = hostPort(
+                        preferring: mapping.hostPort,
+                        avoiding: allocated,
                         serviceID: service.id,
-                        preferring: mapping.hostPort
+                        alsoOccupied: livePorts
                     )
                 }
                 allocated.insert(mapping.hostPort)
                 ports.append(mapping)
             }
-            // Свежий снимок гостя: имя могли занять между сохранением сервиса и
-            // запуском, и кэш `containers` тут не годится.
-            let live = (try? await host.containers()) ?? containers
             let owners = ContainerOwnership.resolve(
                 services: allServices,
                 containers: live,
@@ -1796,7 +2303,8 @@ final class AppModel {
                     memoryMB: service.memoryLimitMB,
                     serviceID: service.id,
                     imagePresent: true,
-                    replaceContainerID: replaceContainerID
+                    replaceContainerID: replaceContainerID,
+                    options: service.options
                 )
             } catch {
                 guard Self.isMissingImage(error) else { throw error }
@@ -1895,19 +2403,71 @@ final class AppModel {
         /// Название сервиса, который начал скачивание. Пусто — скачали кнопкой.
         var serviceTitle: String
         var started: Date
-        /// Доля скачанного, если Docker уже сообщил размеры слоёв.
-        var progress: Double?
+        /// Последний снимок прогресса: байты, слои, фаза. Живёт здесь, в модели,
+        /// а не во вьюхе: ушёл с вкладки и вернулся — видишь настоящий прогресс.
+        var snapshot: PullProgress?
+        /// Почему загрузка не удалась. Запись с причиной остаётся на месте:
+        /// ошибка видна, пока человек её не закрыл или не повторил.
+        var failure: String?
         /// Сервис, ради которого идёт загрузка. nil — скачали кнопкой: такую
         /// загрузку удаление контейнера не отменяет, она не его.
         var serviceID: String?
+
+        /// Идёт ли загрузка прямо сейчас (не закончилась отказом).
+        var isRunning: Bool { failure == nil }
 
         /// Кто начал скачивание: словами, а не служебным «вручную».
         var sourceLabel: String {
             serviceTitle.isEmpty ? "по запросу" : "для «\(serviceTitle)»"
         }
+
+        /// Принимает новый снимок прогресса.
+        ///
+        /// Проценты никогда не убывают: снимок хранится по максимуму. Рост
+        /// знаменателя (нашли новые слои) не откатывает число — он отмечается
+        /// как «размер уточняется». Новая попытка (`attempt`) — не откат, а
+        /// явно новое состояние: она начинается с нуля честно.
+        mutating func apply(_ next: PullProgress) {
+            guard let current = snapshot else {
+                snapshot = next
+                return
+            }
+            // Снимки разных попыток не смешиваются: у каждой своя шкала отсчёта.
+            // Свежая попытка заменяет состояние целиком (честный ноль, «попытка N»),
+            // а запоздавший снимок прошлой — выбрасывается. Смешать их нельзя:
+            // прошлый поднял бы проценты и байты, а следующий честный снимок новой
+            // попытки уронил бы проценты обратно — тот самый скачок назад, который
+            // эта карточка и убирает (события идут своими задачами и обгоняют друг
+            // друга).
+            guard next.attempt == current.attempt else {
+                if next.attempt > current.attempt { snapshot = next }
+                return
+            }
+            var merged = next
+            merged.fraction = max(current.fraction, next.fraction)
+            merged.downloadedBytes = max(current.downloadedBytes, next.downloadedBytes)
+            merged.totalBytes = max(current.totalBytes, next.totalBytes)
+            merged.layersDone = max(current.layersDone, next.layersDone)
+            merged.layersKnown = max(current.layersKnown, next.layersKnown)
+            merged.sizeRefined = current.sizeRefined || next.sizeRefined
+            snapshot = merged
+        }
     }
 
     private(set) var downloading: [String: Download] = [:]
+
+    /// Строки «скачивается» для идущих загрузок.
+    ///
+    /// Список образов приходит от движка и из хранилища iPhone — про идущую
+    /// загрузку не знает ни тот, ни другой. Поэтому её строку держим сами: образ
+    /// не пропадает из списка, пока качается, и после завершения становится
+    /// обычной строкой хранилища («скачан»).
+    private var downloadingRows: [ImageSummary] {
+        downloading.keys.sorted().map { reference in
+            images.first { $0.id == "downloading-\(reference)" }
+                ?? ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0)
+        }
+    }
 
     /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
     /// при чтении списка и сразу после скачивания: без этого каждый запуск
@@ -1929,24 +2489,33 @@ final class AppModel {
 
     private(set) var bindings: [String: ContainerBinding] = [:]
 
-    /// Порт на телефоне для сервиса.
+    /// Порт на телефоне для сервиса: тот же номер, что внутри, если свободен,
+    /// иначе ближайший свободный (`80` занят → `81` или `79`).
     ///
-    /// Сначала пробуем тот же номер, что внутри контейнера (`80` → `80:80`):
-    /// так адрес предсказуем. Если он занят — берём случайный свободный из пула
-    /// 8000–9999, чтобы не упираться в соседние сервисы.
-    func freeHostPort(excluding taken: Set<Int>, serviceID: String? = nil, preferring preferred: Int? = nil) async -> Int {
-        var used = taken
+    /// Занятость — из последнего снимка контейнеров и из настроек сервисов, то
+    /// есть из памяти. Под TCI один запрос списка контейнеров — это сетевой
+    /// раунд-трип к демону в госте; на каждое нажатие в поле порта он и делал
+    /// ввод невыносимым («слишком долго ищет свободные порты»). Снимок обновляют
+    /// опрос карточки (раз в 15 с) и каждое действие.
+    ///
+    /// Отвечает мгновенно — без обращения к движку: правило — `PortPicker`.
+    /// `extra` — свежий снимок контейнеров, когда он уже под рукой (запуск).
+    func hostPort(
+        preferring preferred: Int,
+        avoiding taken: Set<Int> = [],
+        serviceID: String? = nil,
+        alsoOccupied extra: Set<Int> = []
+    ) -> Int {
+        var used = Set(containers.flatMap { $0.publicPorts })
+        // Свой порт не считается занятым: сервис перезапускают на том же номере.
         used.formUnion(servicePorts.filter { $0.key != (serviceID ?? "") }.values)
-        if let live = try? await host.containers() {
-            used.formUnion(live.flatMap { $0.publicPorts })
+        used.formUnion(taken)
+        used.formUnion(extra)
+        if let port = PortPicker.nearestFree(preferred: preferred, taken: used) {
+            return port
         }
-
-        let candidate = preferred ?? serviceID.flatMap { servicePorts[$0] }
-        if let candidate, !used.contains(candidate) {
-            return candidate
-        }
-
-        for port in (8000...9999).shuffled() where !used.contains(port) {
+        // Рядом всё занято — далёкий порт из пула, как раньше.
+        for port in 8000...9999 where !used.contains(port) {
             return port
         }
         var port = 10_000
@@ -1958,6 +2527,8 @@ final class AppModel {
     private func fingerprint(_ service: CatalogService) -> String {
         // Правило одно и то же у запуска и у пересоздания — оно в ядре, чтобы
         // «Пересоздать» не могло создать контейнер с другим конфигом.
+        // Параметры входят в отпечаток: иначе «сохранил DNS, а контейнер
+        // остался прежним» — молчаливая потеря настройки.
         ContainerConfig(service: service).fingerprint
     }
 
@@ -2097,13 +2668,24 @@ final class AppModel {
         browser.releaseAll()
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
-        note("фон: среда приостановлена, работающих сервисов: \(working)")
-        // У системы есть секунды на завершение работы, а не минуты: пауза —
-        // это один запрос в QMP.
-        guard case .pause(let unload) = ScenePark.action(
-            phase: .background, guest: engineState, parked: scenePark
-        ) else { return }
-        Task { await parkGuest(unloadIfPauseFails: unload) }
+        note("фон: Docker приостановлен, работающих сервисов: \(working)")
+        // Фоновое время просим сразу и одно на весь уход в фон: под ним идут и
+        // пауза гостя, и запись состояния. Иначе система усыпляет процесс
+        // между ними — и в каталоге остаётся недописанный `vmstate.bin.part`.
+        let backgroundTime = beginSnapshotBackgroundTask()
+        let action = ScenePark.action(phase: .background, guest: engineState, parked: scenePark)
+        // Порядок важен: пока гигабайт памяти пишется в файл, гость не должен
+        // её менять. Пауза — это один запрос в QMP, так что съёмка идёт следом.
+        Task {
+            if case .pause(let unloadIfPauseFails) = action {
+                await parkGuest(unloadIfPauseFails: unloadIfPauseFails)
+            }
+            // Снимок состояния — здесь же: убийство из переключателя приложений
+            // идёт через фон, и следующий процесс продолжит с этого места, а не
+            // будет грузить систему с нуля.
+            await captureSnapshotForRestore(backgroundTimeGranted: backgroundTime)
+            endSnapshotBackgroundTask()
+        }
     }
 
     /// Останавливает VCPU гостя, пока приложение не на экране.
@@ -2116,8 +2698,21 @@ final class AppModel {
         // N с» замирает на числе, на котором приложение ушло в фон.
         stopDockerWait()
         guard engineState.canPark else { return }
-        do {
-            try await host.pause()
+        // Один отбитый `connect()` к QMP — ещё не гибель гостя: на переходе к
+        // локскрину первое подключение к монитору отбивается, хотя гость жив
+        // (замер 13.12, 12:02:57.088), а выгрузка в ответ стоила всего
+        // состояния — возврат был холодной загрузкой 110–127 с. Поэтому в фоне
+        // паузу повторяем (``BootResume/ParkRetry``) и выгружаем только после
+        // исчерпания попыток. На `.inactive` попытка одна, как и было: пауза
+        // обязана встать до снимка сцены, а выгрузки там нет.
+        let retry = BootResume.ParkRetry()
+        let outcome = await retry.run(
+            unloadIfPauseFails: unloadIfPauseFails,
+            isScreenBack: { self.isOnScreen },
+            pause: { try await self.host.pause() }
+        )
+        switch outcome.verdict {
+        case .paused:
             // Пока пауза шла в QMP, пользователь мог вернуться на экран:
             // гость, стоящий при живом экране, — это «среда на паузе» без
             // причины. Снимаем её сами.
@@ -2132,24 +2727,37 @@ final class AppModel {
             }
             parkedInBackground = .paused
             // «Готова» в фоне — неправда: VCPU стоят, и демон не отвечает.
+            // Счётчик подъёма остаётся на паузе (его заморозил `freezeBootTicker`
+            // до паузы гостя) и продолжается после возврата.
             engineState = .paused
-            enginePhase = nil
-            engineWaitingSeconds = nil
             note("гость на паузе")
-        } catch {
-            guard unloadIfPauseFails, !isOnScreen else {
-                // Экран потерян, но приложение вот-вот вернётся: врать про
-                // «паузу» нельзя, а убивать контейнеры ради этого — тем более.
-                note("пауза не удалась (\(error)) — гость продолжает работать")
-                return
-            }
+        case .keptRunning:
+            // Экран потерян, но приложение вот-вот вернётся (или это
+            // `.inactive`): врать про «паузу» нельзя, а убивать контейнеры
+            // ради этого — тем более. Чем кончилась каждая попытка — в журнал.
+            logFailedPauses(outcome, limit: retry.attempts)
+            note("пауза не удалась (\(outcome.lastError ?? "неизвестная ошибка")) — гость продолжает работать")
+        case .unload:
+            logFailedPauses(outcome, limit: retry.attempts)
             try? await host.stop()
             parkedInBackground = .unloaded
             engineState = .stopped
             dockerVersion = nil
+            // Гостя нет — числа ожидания тоже: подъём начнётся заново.
+            bootTicker = nil
             enginePhase = nil
-            engineWaitingSeconds = nil
-            note("фон: пауза не удалась (\(error)) — среда выгружена")
+            note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — Docker выгружен")
+        }
+    }
+
+    /// Строки журнала о провалившихся попытках паузы: сколько было и чем
+    /// кончилась каждая. Один отказ на `.inactive` — это одна строка ниже, без
+    /// списка: повтор там не делается.
+    private func logFailedPauses(_ outcome: BootResume.ParkRetry.Outcome, limit: Int) {
+        guard outcome.failures.count > 1 else { return }
+        for (index, failure) in outcome.failures.enumerated() {
+            let next = index + 1 < outcome.failures.count ? " — повторяю" : ""
+            note("пауза не удалась (\(failure)), попытка \(index + 1) из \(limit)\(next)")
         }
     }
 
@@ -2203,17 +2811,16 @@ final class AppModel {
             note("возврат: пауза не снялась после \(retry.attempts) попыток — QMP не отвечает")
             if await restartAutomaticallyIfAllowed() { return }
             engineState = .failed
-            loadError = "Среда не снялась с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
-            enginePhase = nil
-            engineWaitingSeconds = nil
+            loadError = "Docker не снялся с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
+            bootTicker = nil
             dockerVersion = nil
-            note("возврат: пауза не снялась — среда не поднялась, нужен перезапуск приложения")
+            note("возврат: пауза не снялась — Docker не поднялся, нужен перезапуск приложения")
             return
         case .restart:
             parkedInBackground = .none
             // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
             // среда осталась бы остановленной без объяснения почему.
-            note("возврат: среда была выгружена в фоне — поднимаю заново")
+            note("возврат: Docker был выгружен в фоне — поднимаю заново")
             await restart()
             return
         case .none, .pause:
@@ -2221,8 +2828,8 @@ final class AppModel {
         }
 
         guard engineState == .ready else {
-            // Среда ещё не готова — карточки и так пишут «среда загружается»,
-            // но огонь по демону должен идти: в сценарии «пауза отменилась
+            // Среда ещё не готова — об этом говорит баннер над списком, но
+            // огонь по демону должен идти: в сценарии «пауза отменилась
             // сама» его никто не возобновил, и ожидание не закончится никогда.
             restartDockerWaitIfBooting()
             return
@@ -2268,23 +2875,16 @@ final class AppModel {
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
             do {
-                // Архитектура — до скачивания: `amd64`-образ иначе тянется
-                // целиком и падает на старте сырым текстом Docker.
-                try await self.ensureImageRunsOnPhone(reference: reference)
-                try await self.host.pullImage(reference: reference) { [weak self] fraction in
-                    guard let fraction else { return }
-                    Task { @MainActor [weak self] in
-                        self?.downloading[reference]?.progress = fraction
-                    }
-                }
+                // Образ качается напрямую из реестра в хранилище телефона, а не
+                // через `dockerd`: при выключенной среде `docker pull` невозможен
+                // (`connectedClient()` бросает `engineMissing`), а образ нужен.
+                let stored = try await self.pullFromRegistry(reference: reference)
                 self.knownImages.insert(reference)
-                if !self.images.contains(where: { $0.repoTags.contains(reference) }) {
-                    self.images.append(
-                        ImageSummary(id: "pending-\(reference)", repoTags: [reference], sizeBytes: 0)
-                    )
-                }
+                self.storedImages.removeAll { $0.reference == stored.reference }
+                self.storedImages.append(stored)
+                self.reloadStoredImages()
                 self.saveCachedImages()
-                self.note("образ \(reference): скачан")
+                self.note("образ \(reference): скачан на iPhone — в Docker попадёт при запуске")
             } catch is CancellationError {
                 self.note("образ \(reference): скачивание отменено")
             } catch {
@@ -2296,7 +2896,12 @@ final class AppModel {
                     return
                 }
                 self.note("образ \(reference): не скачался — \(error)")
-                self.fail(Self.downloadFailure(reference: reference, error: error), error: error)
+                // Отказ не прячем: запись с причиной остаётся в модели, и блок
+                // загрузки показывает её на любой вкладке с «Повторить».
+                self.failDownload(reference, message: Self.downloadFailure(reference: reference, error: error))
+                self.downloadTasks[reference] = nil
+                await self.refreshEngineState()
+                return
             }
             self.downloading[reference] = nil
             self.images.removeAll { $0.id == "downloading-\(reference)" }
@@ -2305,8 +2910,28 @@ final class AppModel {
         }
     }
 
-    /// Проверка архитектуры до скачивания: `amd64`-образ не запустится на
-    /// телефоне, а качается целиком. Реестр говорит это заранее — манифестом,
+    /// Скачивает образ в хранилище iPhone по OCI Distribution API.
+    ///
+    /// Движок здесь не участвует: `RegistryClient` сам ходит за токеном,
+    /// манифестом и слоями, проверяет платформу (`amd64` отклоняется словами до
+    /// скачивания) и контрольные суммы. Сеть — `URLSessionRegistryTransport`.
+    private func pullFromRegistry(reference: String) async throws -> StoredImage {
+        guard let layout = ImageStore.layout() else {
+            throw RegistryError.badReference("хранилище на iPhone недоступно")
+        }
+        let client = RegistryClient(
+            transport: URLSessionRegistryTransport(),
+            availableBytes: { ImageStore.availableBytes() }
+        )
+        return try await client.pull(reference: reference, into: layout) { [weak self] snapshot in
+            Task { @MainActor [weak self] in
+                self?.applyProgress(snapshot, to: reference)
+            }
+        }
+    }
+
+    /// Проверка архитектуры до предложения скачать: `amd64`-образ не запустится
+    /// на телефоне, а качается целиком. Реестр говорит это заранее — манифестом,
     /// без слоёв.
     ///
     /// Неудачный запрос — не отказ: `/distribution` есть не во всяком движке, и
@@ -2321,7 +2946,16 @@ final class AppModel {
     /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
     private static func downloadFailure(reference: String, error: Error) -> String {
         if let draft = error as? ServiceDraftError { return draft.description }
-        return "Не удалось скачать \(reference): \(Self.reason(for: error))"
+        let reason = Self.reason(for: error)
+        if let registry = error as? RegistryError { return registry.description }
+        // `/distribution` молчал (закрытый реестр, старый API), а демон при
+        // `platform=linux/arm64` не нашёл варианта: это тот же отказ по
+        // архитектуре, и текст должен быть человеческим.
+        if ImagePlatformInfo.isMissingARM64(reason) {
+            return "образ «\(reference)» не запустится на iPhone: в реестре нет варианта arm64. "
+                + "Возьми образ с arm64-сборкой — эмуляцию мы ещё не добавили"
+        }
+        return "Не удалось скачать \(reference): \(reason)"
     }
 
     /// Выполняет команду в контейнере: `/bin/sh -c <команда>`.
@@ -2368,24 +3002,31 @@ final class AppModel {
             at: 0
         )
         do {
-            try await host.pullImage(reference: offer.reference) { [weak self] fraction in
-                guard let fraction else { return }
+            // Архитектура — до скачивания: так же, как в `downloadImage`.
+            // Иначе `amd64`-образ тянулся целиком ради сырого текста на старте.
+            try await ensureImageRunsOnPhone(reference: offer.reference)
+            try await host.pullImage(reference: offer.reference) { [weak self] snapshot in
                 Task { @MainActor [weak self] in
-                    self?.downloading[offer.reference]?.progress = fraction
+                    self?.applyProgress(snapshot, to: offer.reference)
                 }
             }
             knownImages.insert(offer.reference)
         } catch {
-            downloading[offer.reference] = nil
-            images.removeAll { $0.id == "downloading-\(offer.reference)" }
             servicePhases[offer.serviceID] = nil
             // Отмена — не ошибка: либо человек нажал «отменить», либо сервис
             // удалили, пока шла загрузка. Молчим, объяснять нечего.
             guard !Self.isCancellation(error) else {
                 note("образ \(offer.reference): скачивание отменено")
+                downloading[offer.reference] = nil
+                images.removeAll { $0.id == "downloading-\(offer.reference)" }
                 return
             }
-            fail("Не удалось скачать \(offer.reference): \(Self.reason(for: error))", error: error)
+            // Отказ остаётся в блоке загрузки с причиной: человек увидит, что
+            // не так, и повторит, не разыскивая сообщение в журнале.
+            failDownload(
+                offer.reference,
+                message: Self.downloadFailure(reference: offer.reference, error: error)
+            )
             return
         }
         downloading[offer.reference] = nil
@@ -2403,6 +3044,39 @@ final class AppModel {
         }
 
         start(service)
+    }
+
+    /// Новый снимок прогресса для записи загрузки.
+    ///
+    /// Снимок кладём через `Download.apply(_:)`: проценты в модели не убывают,
+    /// даже если события пришли не по порядку (каждое идёт своей задачей).
+    private func applyProgress(_ snapshot: PullProgress, to reference: String) {
+        guard var download = downloading[reference] else { return }
+        download.apply(snapshot)
+        downloading[reference] = download
+    }
+
+    /// Загрузка не удалась: запись остаётся, причина — в ней.
+    private func failDownload(_ reference: String, message: String) {
+        guard var download = downloading[reference] else { return }
+        download.failure = message
+        downloading[reference] = download
+        // Недокачанный образ в списке не нужен: место занимает блок загрузки.
+        images.removeAll { $0.id == "downloading-\(reference)" || $0.id == "pending-\(reference)" }
+    }
+
+    /// Повтор после отказа: запись снимаем и начинаем честно с нуля.
+    func retryDownload(_ reference: String) {
+        guard downloading[reference]?.failure != nil else { return }
+        downloading[reference] = nil
+        downloadImage(image: reference)
+    }
+
+    /// Человек прочитал причину и закрыл: запись об отказе убираем.
+    func dismissDownloadFailure(_ reference: String) {
+        guard downloading[reference]?.failure != nil else { return }
+        downloading[reference] = nil
+        images.removeAll { $0.id == "downloading-\(reference)" }
     }
 
     /// Отменяет скачивание образа: пользователь передумал ждать.
@@ -2436,16 +3110,6 @@ final class AppModel {
             downloading: Set(downloading.keys)
         ).map { MissingImage(reference: $0.reference, serviceTitle: $0.serviceTitle) }
     }
-
-    /// Подсказывает свободный порт на телефоне для формы настроек.
-    func suggestHostPort(
-        for serviceID: String?,
-        preferring preferred: Int,
-        avoiding taken: Set<Int> = []
-    ) async -> Int {
-        await freeHostPort(excluding: taken, serviceID: serviceID, preferring: preferred)
-    }
-
 
     /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.
     ///
@@ -2494,7 +3158,8 @@ final class AppModel {
 
     /// Добавляет пользовательский сервис: проверяет ввод, сохраняет на диск.
     /// Ошибки проверки возвращаются текстом — форма показывает их под полем.
-    func addCustomService(_ draft: ServiceDraft) throws {
+    @discardableResult
+    func addCustomService(_ draft: ServiceDraft) throws -> CatalogService {
         let service = try draft.makeService(id: "custom-\(UUID().uuidString.prefix(8).lowercased())")
         try validateName(of: service, ignoringID: nil)
         customServices.append(service)
@@ -2503,6 +3168,7 @@ final class AppModel {
             throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
         }
         note("сервис \(service.title): добавлен пользователем")
+        return service
     }
 
     /// Имя контейнера не должно совпадать с именем другого сервиса.
@@ -2518,33 +3184,58 @@ final class AppModel {
         throw ServiceDraftError.nameTaken(service.resolvedName, owner.title)
     }
 
+    /// Имена, которые копия взять не может: имена всех сервисов (включая
+    /// клонируемый — копия не носит имя источника) и имена контейнеров,
+    /// которые принадлежат другим сервисам.
+    ///
+    /// Считается на месте: между открытием шторки клонирования и нажатием
+    /// «Клонировать» имя могли занять.
+    private func takenContainerNames(excluding service: CatalogService) -> Set<String> {
+        let owners = ownership
+        var taken = Set(allServices.map { $0.resolvedName })
+        for container in containers where owners.serviceByContainer[container.id] != service.id {
+            taken.insert(container.displayName)
+        }
+        return taken
+    }
+
+    /// Предлагаемое имя клона: `<имя>-<id источника>-copy`.
+    ///
+    /// Токен — из id **источника**: видно, из какого контейнера сделана копия.
+    /// Правила — в `CloneName` (ядро, покрыто тестами).
+    func proposedCloneName(for service: CatalogService) -> String {
+        CloneName.propose(
+            root: service.containerName ?? Self.slug(service.title),
+            sourceID: service.id,
+            taken: takenContainerNames(excluding: service)
+        )
+    }
+
     /// Клонирует сервис: тот же образ и настройки, но своё имя и свои порты.
+    ///
+    /// Имя выдаёт приложение (`proposedCloneName` — `<имя>-<id4>-copy`), шторки с
+    /// предзаполненным именем больше нет: владелец просил клонировать сразу.
+    /// Переименовать копию можно потом, в настройках, как любой контейнер.
     ///
     /// Порты сдвигаются на первый свободный: копия с тем же host-портом упадёт на
     /// «address already in use», и пользователь получит непонятную ошибку вместо
     /// второго контейнера.
     @discardableResult
     func cloneService(_ service: CatalogService) throws -> CatalogService {
-        // Имя копии свободно: занятыми считаются имена сервисов и имена
-        // контейнеров, которые принадлежат другим сервисам.
-        let owners = ownership
-        var taken = Set(allServices.map { $0.resolvedName })
-        for container in containers where owners.serviceByContainer[container.id] != service.id {
-            taken.insert(container.displayName)
-        }
-        let base = service.containerName ?? Self.slug(service.title)
-        let name = ContainerName.clone(of: base, taken: taken)
-
+        let name = proposedCloneName(for: service)
         let usedPorts = Set(
             allServices.flatMap { $0.ports.compactMap { try? PortMapping.parse($0) }.map { $0.hostPort } }
-        )
+        ).union(containers.flatMap { $0.publicPorts })
         var ports: [String] = []
+        var allocated = Set<Int>()
         for raw in service.ports {
             guard let mapping = try? PortMapping.parse(raw) else { continue }
-            var port = mapping.hostPort + 1
-            while usedPorts.contains(port) || ports.contains(where: { $0.hasPrefix("\(port):") }) {
-                port += 1
-            }
+            let preferred = min(mapping.hostPort + 1, PortPicker.validPorts.upperBound)
+            let port = PortPicker.nearestFree(
+                preferred: preferred,
+                taken: usedPorts.union(allocated)
+            ) ?? preferred
+            allocated.insert(port)
             let proto = mapping.proto == .tcp ? "" : "/udp"
             ports.append("\(port):\(mapping.containerPort)\(proto)")
         }
@@ -2556,10 +3247,11 @@ final class AppModel {
             volumes: service.volumes,
             environment: service.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
             memoryMB: service.memoryLimitMB,
-            containerName: name
+            containerName: name,
+            // Копия несёт параметры: иначе «клон с DNS» тихо терял бы DNS.
+            options: service.options
         )
-        try addCustomService(draft)
-        guard let created = customServices.last else { throw ServiceDraftError.badName(name) }
+        let created = try addCustomService(draft)
         note("сервис \(service.title): клонирован как \(name)")
         return created
     }
@@ -2723,13 +3415,17 @@ final class AppModel {
     ///
     /// Править можно только остановленный: конфигурация контейнера в docker
     /// неизменяема, для новых значений его пришлось бы пересоздавать — это уже
-    /// не «правка», а другой запуск, и решать его должен пользователь.
+    /// не «правка», а другой запуск, и решать его должен пользователь. Поэтому
+    /// запрет называет причину словами, а не просто гасит кнопку.
     func updateCustomService(id: String, draft: ServiceDraft) throws {
         guard let index = customServices.firstIndex(where: { $0.id == id }) else {
             throw ServiceDraftError.badEnvironment("сервис не найден")
         }
-        guard !isRunning(serviceID: id) else {
-            throw ServiceDraftError.badEnvironment("сначала останови контейнер")
+        let state = runtimeState(serviceID: id)
+        guard state.allowsSettingsEdit else {
+            throw ServiceDraftError.badEnvironment(
+                "контейнер \(state.title) — сначала останови его: docker не меняет настройки живого контейнера"
+            )
         }
         let updated = try draft.makeService(id: id)
         try validateName(of: updated, ignoringID: id)
@@ -2954,17 +3650,10 @@ final class AppModel {
         pumpBatch()
     }
 
-    /// Контейнер сервиса жив прямо сейчас. `isRunning(serviceID:)` отвечает на
-    /// другой вопрос — «есть ли у сервиса контейнер», и остановленный тоже
-    /// считается, поэтому для очереди запуска он не годится.
+    /// Контейнер сервиса жив прямо сейчас: очередь запуска не берёт занятый.
     private func hasLiveContainer(_ serviceID: String) -> Bool {
-        if running.contains(where: { $0.id == serviceID }) { return true }
-        if stoppingServiceIDs.contains(serviceID) { return true }
-        guard let containerID = ownership.containerByService[serviceID],
-              let container = containers.first(where: { $0.id == containerID }) else {
-            return false
-        }
-        return container.state.isRunning
+        isContainerLive(serviceID: serviceID)
+            || stoppingServiceIDs.contains(serviceID)
     }
 
     private func pumpBatch() {
@@ -3018,6 +3707,20 @@ final class AppModel {
         } catch {
             return Self.logsFailure(error)
         }
+    }
+
+    /// Снимок лога строками — для экрана, который за логом следит.
+    ///
+    /// `nil` — прочитать не удалось: следящий оставляет то, что уже показано,
+    /// а не стирает экран из-за одного неудачного опроса.
+    func containerLog(containerID: String, tail: Int = 300) async -> [String]? {
+        guard let text = try? await host.logs(containerID: containerID, tail: tail) else {
+            return nil
+        }
+        return text
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     /// Логи контейнера сервиса: stdout+stderr из Docker API.
@@ -3143,8 +3846,10 @@ final class AppModel {
     /// простой интерфейса в первые секунды после запуска.
     func runDiagnostics() async {
         let lines = await Task.detached(priority: .utility) { Self.collectDiagnostics() }.value
-        diagnostics = lines
-        for line in lines { guestLog.notice("\(line, privacy: .public)") }
+        // Восстановление после закрытия — первым делом: это то, на что
+        // смотрит владелец, когда «среда загружается заново».
+        diagnostics = snapshotDiagnosticLines + lines
+        for line in diagnostics { guestLog.notice("\(line, privacy: .public)") }
     }
 
     private nonisolated static func collectDiagnostics() -> [String] {
@@ -3184,7 +3889,7 @@ final class AppModel {
             lines.append(contentsOf: text.split(separator: "\n").suffix(6).map(String.init))
         }
 
-        lines.append("— каталог среды —")
+        lines.append("— каталог Docker —")
         lines.append(contentsOf: GuestImage.describeContents())
         return lines
     }
@@ -3216,7 +3921,7 @@ final class AppModel {
         guard !isPreparingGuest else { return }
         isPreparingGuest = true
         guestStatus = "подготовка…"
-        guestLog.notice("подготовка среды начата")
+        guestLog.notice("подготовка Docker начата")
         let started = Date()
         let status = await Task.detached(priority: .userInitiated) { () -> String in
             do {
@@ -3235,7 +3940,7 @@ final class AppModel {
             }
         }.value
         guestStatus = status
-        guestLog.notice("среда: \(status, privacy: .public)")
+        guestLog.notice("Docker: \(status, privacy: .public)")
         isPreparingGuest = false
     }
 
@@ -3249,14 +3954,15 @@ final class AppModel {
         parkedInBackground = .none
         engineState = .stopped
         dockerVersion = nil
-        enginePhase = nil
-        engineWaitingSeconds = nil
+        bootTicker = nil
     }
 
     func changeResources(memoryMB: Int, cpus: Int) {
         budget = SectionBudget(guestMemoryMB: memoryMB)
         engineState = .preparing
         dockerVersion = nil
+        // Смена ресурсов — новый подъём, то есть и новый счётчик секунд.
+        bootTicker = nil
         stopDockerWait()
         // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
         beginRun("перезапуск с новыми ресурсами")

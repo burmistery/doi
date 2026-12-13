@@ -20,7 +20,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         var description: String {
             switch self {
             case .engineMissing:
-                return "движок не вкомпилирован: нужен QEMU.xcframework"
+                return "Docker не вкомпилирован: нужен QEMU.xcframework"
             case .guestImageMissing(let name):
                 return "в бандле нет \(name)"
             case .startFailed(let message):
@@ -28,7 +28,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 // запустился» только путал, когда дело было в образе.
                 return message
             case .notReady(let message):
-                return "среда не готова: \(message)"
+                return "Docker не готов: \(message)"
             }
         }
     }
@@ -51,13 +51,22 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         GuestImage.guestDirectory()?.appendingPathComponent("console.log")
     }
 
-    func start(budget: SectionBudget) async throws {
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {
         stead_qemu_set_library_dir(Self.libraryDirectory)
 
         // Сначала проверяем движок: распаковывать образ среды ради сообщения
         // «движок не вкомпилирован» бессмысленно.
         guard stead_qemu_is_available() == 1 else {
             throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+        }
+
+        // Файл состояния проверяем до запуска: `-incoming` с посторонним
+        // файлом QEMU не отвергает словами, а вызывает `exit()` — приложение
+        // исчезло бы без строки на экране.
+        if let stateURL, stead_qemu_state_file_valid(stateURL.path) == 0 {
+            throw HostError.startFailed(
+                "состояние несовместимо: \(String(cString: stead_qemu_last_error()))"
+            )
         }
 
         // Готовим среду: ядро и initramfs из бандла, диск распакуется при
@@ -74,6 +83,15 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             defer { lock.unlock() }
             guard instance == nil else { return }
             guard stead_qemu_is_available() == 1 else { throw HostError.engineMissing }
+
+            // Путь к состоянию ставится до запуска: `-incoming` читается
+            // `qemu_init` один раз и только в момент старта.
+            if let stateURL {
+                stead_qemu_set_restore_source(stateURL.path)
+            } else {
+                stead_qemu_clear_restore_source()
+            }
+            defer { stead_qemu_clear_restore_source() }
 
             let console = Self.consoleLogURL?.path ?? "/dev/null"
             guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, 2, port) else {
@@ -259,7 +277,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         memoryMB: Int,
         serviceID: String,
         imagePresent: Bool,
-        replaceContainerID: String?
+        replaceContainerID: String?,
+        options: ContainerOptions?
     ) async throws -> String {
         let client = try await connectedClient()
 
@@ -267,24 +286,24 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         // `No such image`, если его нет. Решение «скачать» принимает приложение,
         // где есть и кэш имён, и карточка прогресса.
         _ = imagePresent
-        var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
-        var exposed: [String: [String: String]] = [:]
-        for mapping in ports where mapping.proto == .tcp {
-            let key = "\(mapping.containerPort)/tcp"
-            bindings[key] = [.init(hostIP: "", hostPort: "\(mapping.hostPort)")]
-            exposed[key] = [:]
+        // Тело запроса собирает ядро (`ContainerCreateSpec`): там же живут
+        // порты, память и параметры `docker run`. Хост только отправляет.
+        let config: CreateContainerRequest
+        do {
+            config = try ContainerCreateSpec(
+                image: image,
+                environment: environment,
+                ports: ports,
+                volumes: volumes,
+                memoryMB: memoryMB,
+                options: options,
+                labels: ["stead.service": serviceID]
+            ).request()
+        } catch {
+            // Кривое значение параметра: ошибка с именем параметра, до демона
+            // запрос не уходит.
+            throw Self.friendly(error, image: image, options: options)
         }
-        let config = CreateContainerRequest(
-            image: image,
-            environment: environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
-            exposedPorts: exposed,
-            hostConfig: .init(
-                memoryBytes: memoryMB > 0 ? Int64(memoryMB) * 1_000_000 : nil,
-                portBindings: bindings,
-                binds: volumes
-            ),
-            labels: ["stead.service": serviceID]
-        )
         // Контейнер с тем же именем от прошлой попытки заставит docker ответить
         // 409, поэтому его надо убрать — но только свой. Чей это контейнер,
         // решает приложение: у хоста нет списка сервисов, и поиск по имени
@@ -299,7 +318,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         do {
             id = try await retrying { try await client.createContainer(config, name: name) }
         } catch {
-            throw Self.friendly(error, image: image)
+            throw Self.friendly(error, image: image, options: options)
         }
         try await retrying { try await client.startContainer(id: id) }
         return id
@@ -307,15 +326,33 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     /// Понятный текст вместо сырого NSURLError: пользователю нужен ответ
     /// «что делать», а не домен ошибки CFNetwork.
-    private static func friendly(_ error: Error, image: String) -> Error {
+    ///
+    /// Когда заданы расширенные параметры, отказ движка называет их: без этого
+    /// «движок ответил 400» не говорит, какой из двадцати параметров не принят.
+    private static func friendly(_ error: Error, image: String, options: ContainerOptions?) -> Error {
         if isConnectionLost(error) {
-            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите")
+            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что Docker загрузился, и повторите")
         }
         let text = "\(error)"
         if text.contains("No such image") {
             return HostError.startFailed("образ \(image) не скачался. Проверьте сеть и скачайте его во вкладке «Образы»")
         }
+        // Значение параметра проверено до демона — сюда доходит только отказ
+        // движка. Параметр не выкидываем молча: контейнер не создаётся, а
+        // человек видит имена заданных параметров и текст движка.
+        if let options, !options.isEmpty, isRejection(error) {
+            let names = options.assignedKeys.map(\.rawValue).joined(separator: ", ")
+            return HostError.startFailed(
+                "Docker не принял параметры (\(names)): \(text). Убери или исправь их в настройках контейнера"
+            )
+        }
         return error
+    }
+
+    /// Отказ по содержимому запроса, а не обрыв связи: 400/500 от демона.
+    private static func isRejection(_ error: Error) -> Bool {
+        guard case DockerClientError.unexpectedStatus(let code, _) = error else { return false }
+        return code >= 400
     }
 
     /// Повторяет операцию, если связь с демоном оборвалась. hostfwd под
@@ -420,7 +457,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     }
 
     /// Скачивает образ в гостя.
-    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {
+    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {
         let client = try await connectedClient()
         try await client.pullImage(reference: reference, progress: progress)
     }
@@ -441,6 +478,57 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     func logs(containerID: String, tail: Int) async throws -> String {
         let client = try await connectedClient()
         return try await client.logs(id: containerID, tail: tail)
+    }
+
+    /// Снимает состояние машины в файл: следующий запуск приложения продолжит
+    /// с этого места — без загрузки ядра и `dockerd` с нуля.
+    ///
+    /// Файл пишет сама QEMU (`migrate` в `file:`), приложение только решает,
+    /// когда и куда: снимать состояние по ходу работы было бы дорого, а при
+    /// убийстве из переключателя приложение сначала уходит в фон — там и
+    /// снимаем.
+    func saveState(to url: URL) async throws {
+        try await runBlocking { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else {
+                throw SnapshotSaveError(.engineGone, detail: "Docker не запущен в этом процессе")
+            }
+            if stead_qemu_save_state(instance, url.path) != 0 {
+                // Причину называет движок кодом (`timeout`, `no-space`, …), а не
+                // приложение по тексту: формулировки QEMU меняются, коды — нет.
+                throw SnapshotSaveError(
+                    SnapshotSaveFailure(token: String(cString: stead_qemu_last_error_code())),
+                    detail: String(cString: stead_qemu_last_error())
+                )
+            }
+        }
+    }
+
+    /// Что движок умеет с состоянием машины — по факту, а не по замыслу.
+    ///
+    /// Диски QEMU получает в `App/Sources/QEMUShim/shim.c` (`format=raw` у обоих),
+    /// состояние снимает миграцией в файл (`stead_qemu_save_state`), а поднимает
+    /// `-incoming file:`. Поэтому формат дисков восстановлению не мешает, и в
+    /// причинах он появляться не должен: «raw — значит нельзя» было бы неправдой
+    /// для этого пути.
+    var snapshotCapability: SnapshotCapability {
+        SnapshotCapability(
+            disks: [
+                SnapshotDisk(fileName: GuestImage.diskFileName, format: "raw"),
+                SnapshotDisk(fileName: GuestImage.dataFileName, format: "raw"),
+            ],
+            saveMethod: .fileMigration,
+            canRestore: true
+        )
+    }
+
+    /// Отпечаток движка: размер его dylib'а. Подменили QEMU — размер другой,
+    /// а снимок от прежнего движка всё равно не загрузится.
+    static var engineVersion: String {
+        let url = Bundle.main.bundleURL.appendingPathComponent("libqemu-aarch64-softmmu.dylib")
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return "qemu-\(size)"
     }
 
     /// Просит QEMU сохранить состояние машины для быстрого следующего старта.
