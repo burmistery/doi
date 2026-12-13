@@ -218,6 +218,16 @@ final class AppModel {
         dockerWaitTask = nil
     }
 
+    /// Опрос демона отменён уходом в фон, а среда ещё грузится: без новой
+    /// задачи `.booting` не может ни стать `.ready`, ни упасть по ``BootWatch``.
+    private func restartDockerWaitIfBooting() {
+        guard BootResume.shouldRestartWait(
+            guest: engineState, waitIsRunning: dockerWaitTask != nil
+        ) else { return }
+        note("возврат: гость ещё грузится — снова спрашиваю демона")
+        waitForDocker()
+    }
+
     /// Спрашивает у гостя версию Docker API, пока она не ответит.
     /// Пока ждём, крутится индикатор: иначе экран выглядит зависшим.
     func checkDocker() async {
@@ -1393,6 +1403,10 @@ final class AppModel {
             guard !isOnScreen else {
                 try? await host.resume()
                 note("пауза отменена: экран вернулся")
+                // Гость остался жив и всё ещё грузится, а опрос демона уже
+                // отменён: возврат на экран его не перезапускает, потому что
+                // паузы не было (`parkedInBackground == .none`).
+                restartDockerWaitIfBooting()
                 return
             }
             parkedInBackground = .paused
@@ -1428,22 +1442,41 @@ final class AppModel {
         switch ScenePark.action(phase: .active, guest: engineState, parked: scenePark) {
         case .resume:
             parkedInBackground = .none
-            do {
-                try await host.resume()
-                // Гость ожил, но демону нужно ответить, прежде чем карточки
-                // снова станут «работает». Если не ответит — сработает
-                // ``BootWatch`` и экран честно позовёт перезапустить среду.
-                engineState = .booting
-                dockerVersion = nil
-                note("возврат: гость снят с паузы")
-                waitForDocker()
-                return
-            } catch {
-                note("возврат: пауза не пережила фон (\(error)) — поднимаю среду заново")
-                engineState = .stopped
-                await restart()
-                return
+            // Один отказ QMP сразу после возврата — ещё не гибель гостя: первое
+            // подключение к монитору отбивается, со второй попытки `cont` идёт.
+            // Прежний путь после первого же отказа звал `restart()`, упирался в
+            // остановку застрявшего движка и оставлял «среда загружается»
+            // навсегда (замер 13.12: 59-я секунда загрузки, блокировка экрана).
+            let retry = BootResume.Retry()
+            var lastError: String?
+            for attempt in 0..<retry.attempts {
+                do {
+                    try await host.resume()
+                    // Гость ожил, но демону нужно ответить, прежде чем карточки
+                    // снова станут «работает». Если не ответит — сработает
+                    // ``BootWatch`` и экран честно позовёт перезапустить среду.
+                    engineState = .booting
+                    dockerVersion = nil
+                    note("возврат: гость снят с паузы")
+                    waitForDocker()
+                    return
+                } catch {
+                    lastError = "\(error)"
+                    note("возврат: пауза не снялась (\(error)), попытка \(attempt + 1) из \(retry.attempts)")
+                    guard retry.shouldRetry(afterFailedAttempt: attempt) else { break }
+                    try? await Task.sleep(nanoseconds: UInt64(retry.delay * 1_000_000_000))
+                }
             }
+            // Пауза не снимается: честно говорим об этом, а не показываем вечное
+            // «среда загружается». Перезапуск здесь не годится — он останавливает
+            // того же гостя и на застрявшем движке встаёт навсегда.
+            engineState = .failed
+            loadError = "Среда не снялась с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
+            enginePhase = nil
+            engineWaitingSeconds = nil
+            dockerVersion = nil
+            note("возврат: пауза не снялась — среда не поднялась, нужен перезапуск приложения")
+            return
         case .restart:
             parkedInBackground = .none
             // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
@@ -1457,7 +1490,9 @@ final class AppModel {
 
         guard engineState == .ready else {
             // Среда ещё не готова — карточки и так пишут «среда загружается»,
-            // а ожидание демона само закончится честной ошибкой.
+            // но огонь по демону должен идти: в сценарии «пауза отменилась
+            // сама» его никто не возобновил, и ожидание не закончится никогда.
+            restartDockerWaitIfBooting()
             return
         }
         await refreshEngineState()
