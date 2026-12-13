@@ -497,10 +497,14 @@ struct ContainersView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button("Перезапустить среду") {
-                        Task { await model.restart() }
+                    // Та же функция, что и у кнопки в окне «Состояние»:
+                    // `AppModel.restartEnvironment(from:)`. Своей ветки логики у
+                    // баннера нет.
+                    Button(model.restartTitle("Перезапустить среду")) {
+                        Task { await model.restartEnvironment(from: .failureBanner) }
                     }
                     .font(.footnote.weight(.semibold))
+                    .disabled(model.isRestarting)
                     .accessibilityIdentifier("restartEnvironment")
                     Button("Показать логи") {
                         showingFailureLogs = true
@@ -2069,10 +2073,14 @@ struct SettingsView: View {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
-                Button("Перезапустить движок") {
-                    Task { await model.restart() }
+                // Тот же путь, что у кнопки в окне «Состояние» и в баннере
+                // отказа (`AppModel.restartEnvironment(from:)`). Блокировка —
+                // только на время самого перезапуска: раньше здесь стоял
+                // `isPreparingGuest`, и кнопка молчала всё время распаковки.
+                Button(model.restartTitle("Перезапустить движок")) {
+                    Task { await model.restartEnvironment(from: .settings) }
                 }
-                .disabled(model.isPreparingGuest)
+                .disabled(model.isRestarting)
             }
 
             Section("Фон") {

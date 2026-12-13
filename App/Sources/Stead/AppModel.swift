@@ -243,6 +243,26 @@ final class AppModel {
         }
     }
 
+    /// Единственный путь кнопки «Перезапустить»: её зовут окно «Состояние»,
+    /// «Настройки» → «Среда» и баннер отказа над списком контейнеров.
+    ///
+    /// Здесь же решается всё, что раньше было разложено по окнам и потому
+    /// расходилось (`t_d3dafdd1`): и ответ на нажатие, и признак «перезапуск
+    /// уже идёт» — по нему кнопки говорят «перезапускаю…» и не принимают
+    /// второе нажатие. Отдельной ветки логики у кнопки нет.
+    ///
+    /// - Parameter source: окно, из которого нажали; попадает только в журнал —
+    ///   на ответ и переход состояния не влияет.
+    func restartEnvironment(from source: RestartSource) async {
+        guard engineRestart.begin() else {
+            note("перезапуск: уже идёт — второе нажатие из окна «\(source.label)» ничего не добавляет")
+            return
+        }
+        defer { engineRestart.finish() }
+        note("перезапуск: нажатие из окна «\(source.label)»")
+        await restart()
+    }
+
     /// Повторный прогон запуска после ошибки.
     ///
     /// - Parameter resetAutomaticBudget: ручной запуск («Перезапустить движок»)
@@ -275,17 +295,28 @@ final class AppModel {
         // следующий запуск начинается с чистых глобальных переменных движка.
         stopDockerWait()
         let liveness = await host.engineLiveness()
-        if liveness.everStarted, liveness.alive != true {
-            // Движок уже запускался в этом процессе и умер. Поднять его снова
-            // нельзя: второй `qemu_init` в той же загруженной библиотеке QEMU
-            // завершается abort()'ом (крэш 13.12 «ran out of space in
-            // drive_config_groups»), а выгрузка библиотеки на iOS не
-            // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
-            note("перезапуск: движок уже запускался в этом процессе — нужен новый запуск приложения")
-            toast = "Движок среды завершился. Закройте приложение и откройте заново — только так среда поднимется снова."
+        // Ответ на нажатие — из одного правила на все окна (`EngineRestart`):
+        // живой движок сбрасываем, не заведённый — поднимаем заново, уже
+        // умерший — не поднимаем вовсе (второй `qemu_init` в той же
+        // библиотеке QEMU зовёт abort(), крэш 13.12 «ran out of space in
+        // drive_config_groups»).
+        let decision = EngineRestart.decision(
+            liveness: EngineRestart.Liveness(
+                everStarted: liveness.everStarted,
+                alive: liveness.alive
+            ),
+            // Пока среда распаковывается, запуск движка писал бы в тот же
+            // образ: честнее сказать это словами, чем молча ничего не сделать.
+            preparing: isPreparingGuest
+        )
+        switch decision {
+        case .alreadyRunning:
             return
-        }
-        if liveness.alive == true {
+        case .refuse(let refusal):
+            note("перезапуск: не начинаю — \(refusal.rawValue)")
+            toast = refusal.message
+            return
+        case .resetGuest:
             bootFailure = nil
             bootTicker = nil
             do {
@@ -303,26 +334,28 @@ final class AppModel {
                 return
             } catch {
                 note("перезапуск: сброс гостя не удался — \(error)")
+                fallthrough
             }
+        case .coldStart:
+            do {
+                try await host.stop()
+            } catch {
+                // Движок не вышел за предел остановки: запустить новый в этом же
+                // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
+                // честно откажет словами из `EngineStop.refusal`.
+                note("движок: не остановился — \(error)")
+            }
+            parkedInBackground = .none
+            launchStarted = false
+            engineState = .stopped
+            bootFailure = nil
+            bootTicker = nil
+            dockerVersion = nil
+            // Автоматический перезапуск не стирает экранный журнал: строки «почему
+            // QMP не ответил» — то, ради чего человек смотрит «Диагностику».
+            if resetAutomaticBudget { launchLog.removeAll() }
+            await startIfNeeded()
         }
-        do {
-            try await host.stop()
-        } catch {
-            // Движок не вышел за предел остановки: запустить новый в этом же
-            // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
-            // честно откажет словами из `EngineStop.refusal`.
-            note("движок: не остановился — \(error)")
-        }
-        parkedInBackground = .none
-        launchStarted = false
-        engineState = .stopped
-        bootFailure = nil
-        bootTicker = nil
-        dockerVersion = nil
-        // Автоматический перезапуск не стирает экранный журнал: строки «почему
-        // QMP не ответил» — то, ради чего человек смотрит «Диагностику».
-        if resetAutomaticBudget { launchLog.removeAll() }
-        await startIfNeeded()
     }
 
     /// Порт, который QEMU пробрасывает на Docker API гостя.
@@ -2009,6 +2042,20 @@ final class AppModel {
     /// («Запуск отменён»). Сам гаснет через несколько секунд.
     var toast: String?
     private var toastTask: Task<Void, Never>?
+
+    /// Состояние кнопки «Перезапустить»: одна на три окна — «Состояние»,
+    /// «Настройки» и баннер отказа. Хранит признак «перезапуск уже идёт», по
+    /// которому кнопки блокируются и пишут «перезапускаю…».
+    private(set) var engineRestart = EngineRestart()
+
+    /// Идёт перезапуск: кнопки всех окон на это время неактивны.
+    var isRestarting: Bool { engineRestart.isInFlight }
+
+    /// Подпись кнопки: во время перезапуска она говорит, что происходит.
+    /// Берётся из того же места, что и решение, — чтобы окна не разошлись.
+    func restartTitle(_ idle: String) -> String {
+        EngineRestart.buttonTitle(idle, inFlight: isRestarting)
+    }
 
     /// Показывает короткое сообщение и снимает его через три секунды.
     func flash(_ text: String) {

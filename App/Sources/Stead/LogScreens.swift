@@ -436,10 +436,15 @@ struct StateFactsView: View {
             // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
             // человек сразу идёт перезапускать или читать логи.
             Section {
-                Button("Перезапустить движок") {
-                    Task { await model.restart() }
+                // Кнопка зовёт тот же путь, что и «Перезапустить среду» в
+                // баннере отказа на «Контейнерах»: `AppModel.restartEnvironment`.
+                // Пока перезапуск идёт, кнопка говорит «перезапускаю…» и второе
+                // нажатие не принимает.
+                Button(model.restartTitle("Перезапустить движок")) {
+                    Task { await model.restartEnvironment(from: .statusWindow) }
                 }
-                .disabled(model.isPreparingGuest)
+                .disabled(model.isRestarting)
+                .accessibilityIdentifier("restartEnvironmentState")
                 NavigationLink {
                     LogsScreen()
                 } label: {
