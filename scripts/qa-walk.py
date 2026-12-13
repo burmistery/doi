@@ -60,6 +60,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -591,7 +592,33 @@ def main() -> int:
     if args.cmd == "demo":
         print(DEMO)
         return 0
+    rc = claim_guard()
+    if rc:
+        return rc
     return run_route(args.route, args.name, not args.no_shots, args.sheet)
+
+
+def claim_guard() -> int:
+    """Право на устройство обязательно: второй прогон на том же телефоне врёт.
+
+    Аренда берётся заранее — `./scripts/device-claim.sh acquire`. Здесь только
+    проверка: `guard` отвечает кодом 2, если право у другой карточки или не взято.
+    `STEAD_DEVICE_CLAIM=off` оставлен для разбора старых прогонов без устройства.
+    """
+    if os.environ.get("STEAD_DEVICE_CLAIM", "").lower() in {"off", "0", "false"}:
+        return 0
+    claim = Path(__file__).with_name("device-claim.sh")
+    if not claim.is_file():
+        return 0
+    done = subprocess.run([str(claim), "guard"], capture_output=True, text=True)
+    if done.returncode == 0:
+        return 0
+    sys.stderr.write(done.stderr or "право на устройство не взято\n")
+    sys.stderr.write(
+        "Сначала ./scripts/device-claim.sh acquire --note \"<что гоняю>\", "
+        "в конце — release и `press lock`.\n"
+    )
+    return 2
 
 
 if __name__ == "__main__":
