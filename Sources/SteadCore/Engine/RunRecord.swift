@@ -71,20 +71,58 @@ public struct RunRecord: Equatable, Sendable {
         self.detail = detail
     }
 
-    /// Строка журнала: `итог: Docker не запустился · код BOOT-EXIT · источник qemu.log · деталь: …`.
+    /// Строка журнала: человеческий заголовок записи — только слова.
     ///
-    /// Разделители — не украшение: по ним строку разбирают глазами в чужом
-    /// чате, куда её вставили.
+    /// ADR 0006: в журнале человек читает, что произошло, без машинных кодов.
+    /// Код и улика не выброшены, а лежат отдельной строкой «Подробности»
+    /// (``detailsLine``): их видно под раскрытием, и они уезжают с копией
+    /// журнала, но не мешают первому взгляду.
     public var line: String {
-        var parts = ["итог: \(text)", "код \(code.rawValue)"]
+        "итог: \(text)"
+    }
+
+    /// Техническая часть записи: код, файл улики, сырая деталь.
+    public var details: String {
+        var parts = ["код \(code.rawValue)"]
         if let source, !source.isEmpty { parts.append("источник \(source)") }
         if let detail, !detail.isEmpty { parts.append("деталь: \(detail)") }
         return parts.joined(separator: " · ")
     }
 
+    /// Строка «Подробности» в формате журнала: `подробности: код BOOT-EXIT ·
+    /// источник qemu.log · деталь: …`.
+    public var detailsLine: String {
+        "\(RunRecord.detailsPrefix) \(details)"
+    }
+
     /// Есть ли в строке код события.
     public func matches(_ line: String) -> Bool {
         line.contains("код \(code.rawValue)")
+    }
+}
+
+extension RunRecord {
+    /// Префикс технической строки записи в журнале.
+    public static let detailsPrefix = "подробности:"
+
+    /// Техническая ли строка журнала: код, улика, деталь.
+    ///
+    /// Строки такого вида экран журнала прячет под раскрытие «Подробности».
+    public static func isDetailsLine(_ line: String) -> Bool {
+        RunLogLine.text(of: line).hasPrefix(detailsPrefix)
+    }
+
+    /// Разделяет строки запуска на то, что читает человек, и «Подробности».
+    ///
+    /// Порядок строк сохраняется: журнал копируют в чат и читают там, поэтому
+    /// склейка `summary + details` даёт исходный список без потерь.
+    public static func split(_ lines: [String]) -> (summary: [String], details: [String]) {
+        var summary: [String] = []
+        var details: [String] = []
+        for line in lines {
+            if isDetailsLine(line) { details.append(line) } else { summary.append(line) }
+        }
+        return (summary, details)
     }
 }
 

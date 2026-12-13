@@ -62,10 +62,12 @@ final class RunLogTests: XCTestCase {
         log.append("docker: 1.57", at: t0.addingTimeInterval(5))
 
         let lines = log.lines(of: 1)
-        XCTAssertEqual(lines.count, 3, "строка начала запуска плюс две записи")
+        // Начало запуска — заголовок и «Подробности» (две строки), затем две
+        // записи: код начала не в заголовке, но и не потерян.
+        XCTAssertEqual(lines.count, 4, "две строки начала запуска плюс две записи")
         XCTAssertTrue(lines.allSatisfy { $0.hasPrefix("#1 ") })
-        XCTAssertEqual(RunLogLine.parse(lines[1])?.text, "гость: загрузка")
-        XCTAssertEqual(RunLogLine.parse(lines[1])?.run, 1)
+        XCTAssertEqual(RunLogLine.parse(lines[2])?.text, "гость: загрузка")
+        XCTAssertEqual(RunLogLine.parse(lines[2])?.run, 1)
     }
 
     func testStartOfNewRunClosesPreviousAsReplaced() {

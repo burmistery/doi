@@ -19,6 +19,7 @@ struct LogsScreen: View {
     @State private var filter = LogFilter()
     @State private var lines: [String] = []
     @State private var follow = true
+    @State private var showDetails = false
     @State private var showingClearConfirmation = false
     @State private var copied = false
 
@@ -32,6 +33,12 @@ struct LogsScreen: View {
     }
 
     private var visible: [String] { filter.apply(to: lines) }
+
+    /// Строки для первого плана и «Подробности» (код, улика, деталь записи).
+    ///
+    /// ADR 0006: в журнале человек читает, что произошло, без кодов — они
+    /// лежат под раскрытием, но из копии журнала не пропадают.
+    private var split: (summary: [String], details: [String]) { RunRecord.split(visible) }
 
     private var previousRuns: [RunLogEntry] {
         model.runLog.runs.filter { $0.id != model.runLog.currentRunID }
@@ -210,14 +217,18 @@ struct LogsScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(visible.enumerated()), id: \.offset) { index, line in
+                    ForEach(Array(split.summary.enumerated()), id: \.offset) { index, line in
                         Text(line)
-                            .font(.caption2.monospaced())
+                            .font(Self.isHeadline(line) ? .caption.monospaced() : .caption2.monospaced())
+                            .fontWeight(Self.isHeadline(line) ? .semibold : .regular)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(index)
                     }
-                    if visible.isEmpty {
+                    if !split.details.isEmpty {
+                        detailsGroup
+                    }
+                    if split.summary.isEmpty {
                         Text(visibleEmptyText)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -240,13 +251,46 @@ struct LogsScreen: View {
                 follow = LogTail.shouldFollow(distanceFromBottom: distance)
             }
             .onChange(of: visible.count) { _, count in
-                guard follow, count > 0 else { return }
-                proxy.scrollTo(count - 1, anchor: .bottom)
+                guard follow, count > 0, bottomID >= 0 else { return }
+                proxy.scrollTo(bottomID, anchor: .bottom)
             }
             .safeAreaInset(edge: .bottom) {
                 bottomBar(proxy)
             }
         }
+    }
+
+    /// «Подробности» записи: код, файл улики, сырая деталь.
+    ///
+    /// Свёрнуты по умолчанию: первый взгляд на журнал отвечает на вопрос «что
+    /// произошло», а не «под каким кодом». Коды не выброшены — по ним ищут и
+    /// их уносят с копией журнала (ADR 0006).
+    private var detailsGroup: some View {
+        DisclosureGroup(isExpanded: $showDetails) {
+            ForEach(Array(split.details.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } label: {
+            Text("Подробности · \(split.details.count)")
+                .font(.caption)
+        }
+        .tint(.secondary)
+        .padding(.top, 8)
+        .id(bottomID)
+    }
+
+    /// Строка-заголовок записи журнала («итог: …»): её человек ищет глазами.
+    static func isHeadline(_ line: String) -> Bool {
+        RunLogLine.text(of: line).hasPrefix("итог:")
+    }
+
+    /// Номер строки, к которой возвращает «В конец».
+    private var bottomID: Int {
+        split.summary.count + (split.details.isEmpty ? -1 : 0)
     }
 
     private func bottomBar(_ proxy: ScrollViewProxy) -> some View {
@@ -261,7 +305,7 @@ struct LogsScreen: View {
 
             Button {
                 follow = true
-                if !visible.isEmpty { proxy.scrollTo(visible.count - 1, anchor: .bottom) }
+                if bottomID >= 0 { proxy.scrollTo(bottomID, anchor: .bottom) }
             } label: {
                 Label("В конец", systemImage: "arrow.down.to.line")
             }
@@ -290,6 +334,9 @@ struct LogsScreen: View {
     }
 
     private var visibleEmptyText: String {
+        // Совпадение только в коде: поиск «BOOT-EXIT» не должен выглядеть как
+        // «ничего не найдено» — строки есть, они под раскрытием.
+        if !split.details.isEmpty { return "Совпадения — в «Подробностях» ниже." }
         if filter.onlyErrors && !filter.query.isEmpty {
             return "Ни ошибок, ни совпадений с «\(filter.query)» в этом запуске нет."
         }
