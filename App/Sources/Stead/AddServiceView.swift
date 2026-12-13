@@ -6,10 +6,10 @@ import SteadCore
 
 /// Форма сервиса: и создание, и правка — экран один.
 ///
-/// Базовый экран минимальный: имя, образ, порт и папка. Переменные среды,
-/// память и параметры `docker run` — в «Расширенных»: 24 пункта в плоском списке
-/// превращались в кашу, поэтому параметр сначала выбирают из списка с поиском
-/// (`ParameterPickerView`), а в форме видно только выбранное.
+/// Базовый экран минимальный: имя, образ, порт и папка. Всё остальное —
+/// переменные среды, ограничение памяти, интерактивный режим и 24 параметра
+/// `docker run` — через «+ Добавить параметр»: параметр сначала выбирают из
+/// списка с поиском (`ParameterPickerView`), а в форме видно только выбранное.
 ///
 /// Порты, тома и переменные вводятся списком: одна строка на значение и кнопка
 /// «+», которая добавляет ещё одну. Пустые строки не сохраняются. Проверка
@@ -31,20 +31,16 @@ struct ServiceFormView: View {
     @State private var image: String
     @State private var registry: String
     @State private var containerName: String
-    @State private var interactive: Bool
     @State private var hardStop: Bool
-    @State private var shell: String
     @State private var ports: [String]
     @State private var volumes: [String]
-    @State private var environment: [String]
-    @State private var memoryMB: Int
+    /// Добавленные пункты формы: параметры `docker run`, переменные среды,
+    /// память и интерактивный режим. Не добавленное не показывается и в сервис
+    /// не попадает — это решает ядро (`ServiceFormParameters`).
+    @State private var form: ServiceFormParameters
     /// Расширенные параметры формы: один объект на все поля. Хранится целиком,
     /// поэтому сворачивание блока ничего не теряет.
     @State private var options: ContainerOptions
-    /// Выбранные параметры — в том порядке, в каком их добавили. Отдельный
-    /// список, а не `options.assignedKeys`: поле с пустым значением не должно
-    /// исчезать из формы, пока в него набирают.
-    @State private var selectedKeys: [ContainerOptions.Key]
     /// Открыт список «Добавить параметр».
     @State private var showingParameters = false
     /// Параметры, у которых раскрыт «?».
@@ -61,22 +57,14 @@ struct ServiceFormView: View {
         _image = State(initialValue: service?.image ?? initialImage ?? "")
         _registry = State(initialValue: service?.registry ?? "")
         _containerName = State(initialValue: service?.containerName ?? "")
-        _interactive = State(initialValue: service?.interactive ?? false)
         _hardStop = State(initialValue: service?.hardStop ?? false)
-        _shell = State(initialValue: service?.shell ?? "")
         _ports = State(initialValue: Self.initialList(service?.ports))
         _volumes = State(initialValue: Self.initialList(service?.volumes))
-        _environment = State(
-            initialValue: Self.initialList(
-                service?.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
-            )
-        )
-        _memoryMB = State(initialValue: service?.memoryLimitMB ?? 256)
+        // Заданные параметры видны сразу: иначе «сохранённое не видно» и человек
+        // не понимает, откуда у контейнера DNS, переменные или память.
+        _form = State(initialValue: service.map(ServiceFormParameters.init(service:)) ?? ServiceFormParameters())
         let storedOptions = service?.options ?? ContainerOptions()
         _options = State(initialValue: storedOptions)
-        // Заданные параметры видны сразу: иначе «сохранённое не видно» и человек
-        // не понимает, откуда у контейнера DNS.
-        _selectedKeys = State(initialValue: storedOptions.assignedKeys)
     }
 
     /// Честное состояние контейнера: из снимка гостя, а не из кэша запусков.
@@ -177,22 +165,15 @@ struct ServiceFormView: View {
                 }
 
                 Section {
-                    rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
-
-                    Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
-
-                    Toggle("Интерактивный (есть оболочка)", isOn: $interactive)
-                    if interactive {
-                        TextField("Оболочка: /bin/sh", text: $shell)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.callout.monospaced())
-                    }
-
-                    // Только выбранные параметры: добавлять их — через список с
-                    // поиском, а не листать двадцать четыре поля.
-                    ForEach(selectedKeys, id: \.rawValue) { key in
-                        parameterRow(for: key)
+                    // Только добавленные пункты: переменные среды, память,
+                    // интерактивный режим и параметры docker run. Добавлять —
+                    // через список с поиском, а не листать двадцать четыре поля.
+                    ForEach(form.selected, id: \.self) { id in
+                        if let key = ContainerOptions.Key(rawValue: id) {
+                            parameterRow(for: key)
+                        } else if let field = ContainerParameter.Field(rawValue: id) {
+                            fieldRow(field)
+                        }
                     }
 
                     Button {
@@ -202,9 +183,9 @@ struct ServiceFormView: View {
                             .font(.callout)
                     }
                 } header: {
-                    Text("Расширенные")
+                    Text("Параметры")
                 } footer: {
-                    Text("Обычно не нужно. Здесь переменные среды, память и параметры docker run; добавляй только то, что понимаешь.")
+                    Text("Базовый экран — имя, образ, порт и папка. Переменные среды, память, интерактивный режим и остальные параметры docker run добавляй здесь: обычно они не нужны.")
                 }
 
                 if editing != nil {
@@ -229,7 +210,7 @@ struct ServiceFormView: View {
                 if let previous { normalizePort(at: previous) }
             }
             .sheet(isPresented: $showingParameters) {
-                ParameterPickerView(assigned: Set(selectedKeys)) { parameter in
+                ParameterPickerView(assigned: Set(form.selected)) { parameter in
                     add(parameter)
                 }
             }
@@ -396,18 +377,19 @@ struct ServiceFormView: View {
         ports[index] = "\(hostPort):\(containerPort)"
     }
 
-    // MARK: - Расширенные параметры
+    // MARK: - Параметры формы
 
     private func add(_ parameter: ContainerParameter) {
-        guard let key = parameter.key, !selectedKeys.contains(key) else { return }
-        selectedKeys.append(key)
+        form.add(parameter)
     }
 
-    private func remove(_ key: ContainerOptions.Key) {
-        selectedKeys.removeAll { $0 == key }
-        // Значение убираем вместе с пунктом: иначе оно ушло бы в тело запроса
-        // невидимым.
-        options.clear(key)
+    /// Убирает пункт вместе со значением: параметр docker — из `options`,
+    /// «своё» поле (среда, память, интерактив) — из формы.
+    private func remove(id: String) {
+        if let key = ContainerOptions.Key(rawValue: id) {
+            options.clear(key)
+        }
+        form.remove(id: id)
     }
 
     /// Как выглядит поле параметра: переключатель, список, обычный текст.
@@ -428,11 +410,12 @@ struct ServiceFormView: View {
         }
     }
 
-    /// Название пункта, «?» и «убрать»: один заголовок на все виды полей.
-    private func parameterHeader(_ key: ContainerOptions.Key) -> some View {
-        let parameter = ContainerParameterCatalog.parameter(id: key.rawValue)
+    /// Название пункта, «?» и «убрать»: один заголовок на все виды полей —
+    /// и на параметры docker, и на «свои» поля формы.
+    private func parameterHeader(_ id: String) -> some View {
+        let parameter = ContainerParameterCatalog.parameter(id: id)
         return HStack(spacing: 6) {
-            Text(parameter?.title ?? key.rawValue)
+            Text(parameter?.title ?? id)
                 .font(.callout)
                 // Опасный параметр помечен цветом, но не запрещён: решение
                 // остаётся за человеком.
@@ -449,7 +432,7 @@ struct ServiceFormView: View {
             }
             Spacer(minLength: 0)
             Button {
-                remove(key)
+                remove(id: id)
             } label: {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.secondary)
@@ -461,8 +444,8 @@ struct ServiceFormView: View {
 
     /// Текст «?»: первая строка — «Обычно не нужно», дальше объяснение.
     @ViewBuilder
-    private func helpText(_ key: ContainerOptions.Key) -> some View {
-        if let parameter = ContainerParameterCatalog.parameter(id: key.rawValue),
+    private func helpText(_ id: String) -> some View {
+        if let parameter = ContainerParameterCatalog.parameter(id: id),
            shownHelp.contains(parameter.id) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(parameter.helpWithHint)
@@ -491,7 +474,7 @@ struct ServiceFormView: View {
     @ViewBuilder
     private func parameterRow(for key: ContainerOptions.Key) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            parameterHeader(key)
+            parameterHeader(key.rawValue)
             switch kind(of: key) {
             case .flag:
                 Toggle("Включено", isOn: flagBinding(key))
@@ -503,7 +486,36 @@ struct ServiceFormView: View {
             case .text:
                 textRow(key)
             }
-            helpText(key)
+            helpText(key.rawValue)
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// «Своё» поле формы: переменные среды, память, интерактивный режим.
+    ///
+    /// Живёт в том же списке, что и параметры docker, но значения лежат в
+    /// записи сервиса, а не в `ContainerOptions`.
+    @ViewBuilder
+    private func fieldRow(_ field: ContainerParameter.Field) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            parameterHeader(field.rawValue)
+            switch field {
+            case .environment:
+                listRows($form.environment, placeholder: "KEY=VALUE")
+            case .memory:
+                Stepper("Память: \(form.memoryMB) МБ", value: $form.memoryMB, in: 16...3072, step: 64)
+                    .font(.callout)
+            case .interactive:
+                Toggle("Включено", isOn: $form.interactive)
+                    .font(.callout)
+                if form.interactive {
+                    TextField("Оболочка: /bin/sh", text: $form.shell)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                }
+            }
+            helpText(field.rawValue)
         }
         .padding(.vertical, 2)
     }
@@ -518,14 +530,18 @@ struct ServiceFormView: View {
     }
 
     private func listRow(_ key: ContainerOptions.Key) -> some View {
-        let parameter = ContainerParameterCatalog.parameter(id: key.rawValue)
-        let values = listBinding(key)
-        return VStack(alignment: .leading, spacing: 6) {
+        let example = ContainerParameterCatalog.parameter(id: key.rawValue)?.example ?? ""
+        return listRows(listBinding(key), placeholder: example)
+    }
+
+    /// Список значений с «+»: одна строка на значение.
+    private func listRows(_ values: Binding<[String]>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             // Пустой список всё равно показывает одно поле: иначе непонятно,
             // куда вводить значение.
             ForEach(0..<max(values.wrappedValue.count, 1), id: \.self) { index in
                 HStack(spacing: 8) {
-                    TextField(parameter?.example ?? "", text: elementBinding(values, index: index))
+                    TextField(placeholder, text: elementBinding(values, index: index))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
@@ -714,21 +730,21 @@ struct ServiceFormView: View {
         let name = containerName.trimmingCharacters(in: .whitespaces)
         // Пустой объект не храним: «параметров нет» и «пустой набор» — одно и то же.
         let trimmedOptions = options.isEmpty ? nil : options
-        let draft = ServiceDraft(
+        var draft = ServiceDraft(
             image: image,
             registry: registry,
             ports: cleaned(ports),
             volumes: cleaned(volumes),
-            environment: cleaned(environment),
-            memoryMB: memoryMB,
             // Имя и есть название: держать два поля, где одно — «как звать в
             // списке», а другое — «как звать в docker», бессмысленно.
             containerName: name,
-            interactive: interactive,
             hardStop: hardStop,
-            shell: shell,
             options: trimmedOptions
         )
+        // Переменные среды, память и интерактив попадают в сервис только
+        // добавленными через «+ Добавить параметр»: поле, которого нет в форме,
+        // не должно уходить в docker невидимым.
+        form.apply(to: &draft)
         do {
             if let editing {
                 try model.updateCustomService(id: editing.id, draft: draft)

@@ -19,7 +19,44 @@ final class ContainerParameterCatalogTests: XCTestCase {
     func testAdvancedBlockHasTwentyFourParameters() {
         XCTAssertEqual(ContainerParameterCatalog.advanced.count, 24)
         XCTAssertTrue(ContainerParameterCatalog.advanced.allSatisfy { !$0.isBasic })
-        XCTAssertEqual(ContainerParameterCatalog.all.count, 28)
+        // 4 базовых, 24 параметра docker run и 3 «своих» поля формы.
+        XCTAssertEqual(ContainerParameterCatalog.all.count, 31)
+    }
+
+    /// Переменные среды, память и интерактивный режим — в списке добавления
+    /// параметров, а не на базовом экране: этого просил владелец.
+    func testFormFieldsAreInThePickerList() {
+        let fields = ContainerParameterCatalog.formFields
+        XCTAssertEqual(Set(fields.map(\.id)), ["environment", "memory", "interactive"])
+        XCTAssertEqual(Set(fields.compactMap(\.field)), Set(ContainerParameter.Field.allCases))
+        for parameter in fields {
+            XCTAssertNil(parameter.key, "у «\(parameter.title)» нет флага docker run")
+            XCTAssertFalse(parameter.isBasic, "«\(parameter.title)» не базовое поле")
+            XCTAssertFalse(parameter.title.isEmpty)
+            // В списке видно и то, что пункт — редкая настройка.
+            XCTAssertTrue(parameter.helpWithHint.hasPrefix("Обычно не нужно."))
+        }
+        // Пункты есть в общем каталоге и в своих группах — иначе список их не покажет.
+        for parameter in fields {
+            XCTAssertEqual(ContainerParameterCatalog.parameter(id: parameter.id), parameter)
+            XCTAssertTrue(ContainerParameterCatalog.parameters(in: parameter.group).contains(parameter))
+        }
+        // Базовый экран их не содержит.
+        let basicIDs = Set(ContainerParameterCatalog.basic.map(\.id))
+        XCTAssertTrue(basicIDs.isDisjoint(with: Set(fields.map(\.id))))
+    }
+
+    /// Каждый пункт списка добавления можно выбрать: у него есть либо поле
+    /// модели параметров, либо «своё» поле формы.
+    func testEveryPickerItemIsSelectable() {
+        for group in ContainerParameter.Group.allCases where group != .basic {
+            for parameter in ContainerParameterCatalog.parameters(in: group) {
+                XCTAssertTrue(
+                    parameter.key != nil || parameter.field != nil,
+                    "пункт «\(parameter.title)» некуда положить"
+                )
+            }
+        }
     }
 
     /// Описание расширенного параметра начинается словами «Обычно не нужно»:

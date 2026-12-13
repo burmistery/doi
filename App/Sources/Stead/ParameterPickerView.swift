@@ -4,15 +4,18 @@
 import SwiftUI
 import SteadCore
 
-/// Список расширенных параметров: поиск и группы.
+/// Список параметров: поиск и группы.
 ///
-/// Двадцать четыре пункта в форме — каша, поэтому форма показывает только
-/// выбранные, а остальные живут здесь: одна строка поиска (название, объяснение,
-/// флаг, пример) и группы — сеть, права, процесс, здоровье, ресурсы, хранилище.
-/// Выбрал параметр — ввёл значение в форме; убрать можно там же.
+/// Параметров `docker run` двадцать четыре, плюс переменные среды, ограничение
+/// памяти и интерактивный режим — в форме они все превращаются в кашу, поэтому
+/// форма показывает только выбранные, а остальные живут здесь: одна строка
+/// поиска (название, объяснение, флаг, пример) и группы — запуск и режим, сеть,
+/// права, процесс, здоровье, ресурсы, хранилище. Выбрал параметр — ввёл значение
+/// в форме; убрать можно там же.
 struct ParameterPickerView: View {
-    /// Уже выбранные параметры: второй раз их не предлагаем.
-    let assigned: Set<ContainerOptions.Key>
+    /// Уже выбранные пункты каталога (по идентификатору). Второй раз их не
+    /// предлагаем — кроме переменных среды: их у контейнера сколько угодно.
+    let assigned: Set<String>
     let onPick: (ContainerParameter) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -29,9 +32,19 @@ struct ParameterPickerView: View {
     private func parameters(in group: ContainerParameter.Group) -> [ContainerParameter] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return ContainerParameterCatalog.parameters(in: group).filter { parameter in
-            guard let key = parameter.key, !assigned.contains(key) else { return false }
+            guard isAvailable(parameter) else { return false }
             return text.isEmpty || Self.matches(parameter, query: text)
         }
+    }
+
+    /// Пункт ещё можно добавить.
+    ///
+    /// «Переменные среды» предлагаем всегда: каждый выбор — ещё одна пара
+    /// «ключ=значение», их у контейнера сколько угодно. Остальные пункты стоят
+    /// в форме по одному.
+    private func isAvailable(_ parameter: ContainerParameter) -> Bool {
+        if parameter.field == .environment { return true }
+        return !assigned.contains(parameter.id)
     }
 
     /// Поиск по всему, что поможет вспомнить параметр: название по-русски, флаг
@@ -42,7 +55,7 @@ struct ParameterPickerView: View {
             parameter.title,
             parameter.help,
             parameter.example,
-            parameter.key?.rawValue ?? "",
+            parameter.key?.rawValue ?? parameter.field?.rawValue ?? "",
             parameter.group.title
         ].joined(separator: " ").lowercased()
         return haystack.contains(needle)
@@ -103,6 +116,7 @@ struct ParameterPickerView: View {
                 Text(parameter.title)
                     .font(.callout)
                     .foregroundStyle(parameter.risky ? Color.orange : Color.primary)
+                // У «своих» полей формы флага docker нет: показывать нечего.
                 if let key = parameter.key {
                     Text(key.rawValue)
                         .font(.caption2.monospaced())

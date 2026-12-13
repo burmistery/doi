@@ -17,6 +17,9 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
         case health
         case resources
         case storage
+        /// Переменные среды и интерактивный режим: не параметры `docker run`,
+        /// а поля формы, которые владелец попросил убрать в список параметров.
+        case runtime
 
         /// Заголовок группы в форме.
         public var title: String {
@@ -28,8 +31,20 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
             case .health: return "Здоровье"
             case .resources: return "Ресурсы"
             case .storage: return "Хранилище"
+            case .runtime: return "Запуск и режим"
             }
         }
+    }
+
+    /// Поле формы, которое не является параметром `docker run`.
+    ///
+    /// Переменные среды, память и интерактивный режим жили отдельными блоками
+    /// базового экрана; теперь они добавляются из того же списка, что и
+    /// параметры docker, и в форме видны только добавленные.
+    public enum Field: String, CaseIterable, Sendable {
+        case environment
+        case memory
+        case interactive
     }
 
     /// Идентификатор: для расширенного пункта — ``ContainerOptions/Key``,
@@ -48,6 +63,9 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
     public var isBasic: Bool
     /// Поле ``ContainerOptions`` для расширенного пункта; nil — базовое поле формы.
     public var key: ContainerOptions.Key?
+    /// Поле формы вне ``ContainerOptions``: переменные среды, память, интерактив.
+    /// nil — обычный пункт, у которого есть ``key``.
+    public var field: Field?
 
     /// Текст «?» для расширенного параметра: первая строка — «Обычно не нужно».
     ///
@@ -67,7 +85,8 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
         example: String = "",
         risky: Bool = false,
         isBasic: Bool = false,
-        key: ContainerOptions.Key? = nil
+        key: ContainerOptions.Key? = nil,
+        field: Field? = nil
     ) {
         self.id = id
         self.group = group
@@ -77,6 +96,7 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
         self.risky = risky
         self.isBasic = isBasic
         self.key = key
+        self.field = field
     }
 }
 
@@ -333,8 +353,41 @@ public enum ContainerParameterCatalog {
         )
     ]
 
-    /// Все пункты: сначала базовые, потом расширенные.
-    public static let all: [ContainerParameter] = basic + advanced
+    /// «Свои» поля формы: переменные среды, память и интерактивный режим.
+    ///
+    /// Владелец просил убрать их с базового экрана в тот же список добавления
+    /// параметров: базовый экран — только имя, образ, порт и папка. Это не
+    /// параметры `docker run`, а поля записи сервиса, поэтому они отдельным
+    /// списком: у них нет ``ContainerOptions/Key``.
+    public static let formFields: [ContainerParameter] = [
+        ContainerParameter(
+            id: ContainerParameter.Field.environment.rawValue,
+            group: .runtime,
+            title: "Переменные среды",
+            help: "Настройки, которые контейнер видит изнутри: часовой пояс, адрес базы, логин. По паре «ключ=значение» в строке, например `TZ=Europe/Moscow`; значений может быть сколько угодно.",
+            example: "KEY=VALUE",
+            field: .environment
+        ),
+        ContainerParameter(
+            id: ContainerParameter.Field.memory.rawValue,
+            group: .resources,
+            title: "Ограничение памяти",
+            help: "Сколько памяти контейнеру разрешено занять. Больше лимита он не возьмёт: при нехватке движок завершит процесс, а не отдаст ему память других сервисов. Пока пункт не добавлен, действует обычный лимит — 256 МБ.",
+            example: "512 МБ",
+            field: .memory
+        ),
+        ContainerParameter(
+            id: ContainerParameter.Field.interactive.rawValue,
+            group: .runtime,
+            title: "Интерактивный режим",
+            help: "Включает окно терминала у контейнера: команды выполняются в оболочке образа, по одной. Нужно для образов вроде busybox, с которыми работают из шелла. Если оболочки в образе нет, терминал не поможет.",
+            example: "-i -t",
+            field: .interactive
+        )
+    ]
+
+    /// Все пункты: сначала базовые, потом расширенные, потом «свои» поля формы.
+    public static let all: [ContainerParameter] = basic + advanced + formFields
 
     /// Пункты по идентификатору.
     public static func parameter(id: String) -> ContainerParameter? {

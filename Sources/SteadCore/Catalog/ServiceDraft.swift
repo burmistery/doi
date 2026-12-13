@@ -9,6 +9,10 @@ import Foundation
 /// а разбор и ошибки — здесь, в ядре, чтобы это можно было проверить тестами на
 /// Linux без сборки приложения.
 public struct ServiceDraft: Equatable, Sendable {
+    /// Обычный лимит памяти сервиса: пока «Ограничение памяти» не добавлено,
+    /// контейнер живёт с ним — как до появления этого пункта в форме.
+    public static let defaultMemoryMB = 256
+
     public var image: String
     public var title: String
     public var registry: String
@@ -34,7 +38,7 @@ public struct ServiceDraft: Equatable, Sendable {
         ports: [String] = [],
         volumes: [String] = [],
         environment: [String] = [],
-        memoryMB: Int = 256,
+        memoryMB: Int = ServiceDraft.defaultMemoryMB,
         containerName: String = "",
         interactive: Bool = false,
         hardStop: Bool = false,
