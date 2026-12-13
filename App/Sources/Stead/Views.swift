@@ -128,7 +128,7 @@ struct ContainersView: View {
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
-            engineLoading: model.engineLoadingLabel,
+            engineLoading: model.engineCardLoadingLabel,
             onStart: {
                 if let service = card.service { model.start(service) }
             },
@@ -429,7 +429,9 @@ struct ContainersView: View {
     /// хватало: сколько уже ждём и что остальным пользоваться можно.
     @ViewBuilder
     private var engineBootingBanner: some View {
-        if model.engineState == .preparing || model.engineState == .booting {
+        // Условие — не голое `.booting`: при возврате из фона состояние проходит
+        // через него за 300 мс, и баннер мигал на живом экране (``BootBanner``).
+        if model.engineProgressVisible {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
@@ -606,8 +608,10 @@ struct ServiceCardView: View {
     let busy: Bool
     let phase: String?
     /// Строка «среда загружается · 42 с»: секунды берутся из модели, чтобы
-    /// карточка и бейдж не расходились.
-    let engineLoading: String
+    /// карточка и бейдж не расходились. `nil` — прогресс сейчас скрыт
+    /// (мгновенный возврат из фона, ``BootBanner``): карточка показывает своё
+    /// прежнее состояние, а не мигает словом «загружается».
+    let engineLoading: String?
     let onStart: () -> Void
     let onStop: () -> Void
     let onLogs: () -> Void
@@ -829,7 +833,7 @@ struct ServiceCardView: View {
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if card.suspended { return "среда на паузе" }
-        if !card.engineReady { return engineLoading }
+        if !card.engineReady, let engineLoading { return engineLoading }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
@@ -1911,87 +1915,6 @@ struct SettingsView: View {
     }
 }
 
-struct DiagnosticsView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        List {
-            // Один источник правды на все три вопроса: работает ли движок,
-            // ответил ли демон, распаковалась ли среда. Раньше единственная
-            // строка «Среда» отвечала на второй вопрос словами третьего.
-            //
-            // Этот раздел — первый, а не последний: под ним лежит сырой qemu.log
-            // в сотню строк, и раньше до трёх строк доходили только прокруткой
-            // через него (на устройстве — вообще не дошли).
-            Section("Среда") {
-                LabeledContent("Движок") {
-                    EngineBadge(state: model.engineState, phase: model.enginePhase)
-                }
-                LabeledContent("Docker") {
-                    Text(model.dockerVersion.map { "отвечает, API \($0)" } ?? "не отвечает")
-                        .font(.callout.monospaced())
-                        .foregroundStyle(model.dockerVersion == nil ? .secondary : .primary)
-                }
-                LabeledContent("Распаковка среды", value: model.guestStatus)
-            }
-
-            Section {
-                Button("Собрать заново") { Task { await model.runDiagnostics() } }
-                Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
-            } footer: {
-                Text("Удаление заставляет приложение распаковать образ среды с нуля — это и есть повторная попытка.")
-            }
-
-            Section("Что видит приложение") {
-                if model.diagnostics.isEmpty {
-                    Text("ещё не собиралось")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(model.diagnostics.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.footnote.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-
-            if !model.running.isEmpty {
-                Section("Запущенные сервисы") {
-                    ForEach(model.running) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(item.title)  \(item.shortContainerID)")
-                                .font(.callout.monospaced())
-                            Text(item.url?.absoluteString ?? "порт не опубликован")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(item.url == nil ? .secondary : .primary)
-                        }
-                    }
-                }
-            }
-
-            Section("Docker API") {
-                if model.dockerAPILog.isEmpty {
-                    Text("пока пусто: запросов к демону не было")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(model.dockerAPILog.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.caption2.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-                Button("Обновить лог") { model.refreshDockerLog() }
-            }
-        }
-        .navigationTitle("Диагностика")
-        .onAppear {
-            Task { await model.runDiagnostics() }
-            model.refreshDockerLog()
-        }
-    }
-}
-
-
 struct ResourcesView: View {
     @Environment(AppModel.self) private var model
     @State private var memoryMB: Double = 2048
@@ -2041,130 +1964,17 @@ struct DiagnosticsHubView: View {
     var body: some View {
         List {
             NavigationLink {
-                DiagnosticsView()
+                StateFactsView()
             } label: {
                 Label("Состояние", systemImage: "gauge.with.dots.needle.bottom.50percent")
             }
             NavigationLink {
-                LogsView()
+                LogsScreen()
             } label: {
                 Label("Логи", systemImage: "doc.text.magnifyingglass")
             }
         }
         .navigationTitle("Диагностика")
-    }
-}
-
-/// Логи движка и Docker — отдельный экран, а не главный список.
-///
-/// Разделены намеренно: «Движок» отвечает на вопрос «как загружаются QEMU,
-/// Alpine и dockerd», «Docker» — «что приложение просит у демона и что он
-/// отвечает». Смешивать их в одном потоке бесполезно: у них разный ритм и
-/// разный адресат.
-struct LogsView: View {
-    @Environment(AppModel.self) private var model
-    @State private var tab = Tab.engine
-    @State private var engineLines: [String] = []
-    @State private var consoleLines: [String] = []
-    @State private var qemuLines: [String] = []
-    @State private var dockerLines: [String] = []
-    @State private var guestDockerLines: [String] = []
-    @State private var apiLines: [String] = []
-    @State private var showingClearConfirmation = false
-
-    enum Tab: String, CaseIterable {
-        case engine = "Движок"
-        case docker = "Docker"
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker("Раздел", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-
-            List {
-                switch tab {
-                case .engine:
-                    section("Шаги запуска", engineLines)
-                    section("QEMU (stderr)", qemuLines)
-                    section("Консоль гостя", consoleLines)
-                case .docker:
-                    section("Запросы приложения к Docker", apiLines)
-                    section("dockerd в госте", guestDockerLines)
-                }
-            }
-            .listStyle(.plain)
-        }
-        .navigationTitle("Логи")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    refresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .accessibilityLabel("Обновить")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // Очистка журнала — в меню, а не иконкой рядом с «Обновить»:
-                // одно случайное нажатие стирало журнал, по которому разбираются
-                // с остальными проблемами.
-                Menu {
-                    Button(role: .destructive) {
-                        showingClearConfirmation = true
-                    } label: {
-                        Label("Очистить логи…", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("Ещё")
-            }
-        }
-        .confirmationDialog(
-            "Очистить логи?",
-            isPresented: $showingClearConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Очистить", role: .destructive) {
-                model.clearLogs()
-                refresh()
-            }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            Text("Журнал QEMU, консоли гостя и запросов к Docker будет стёрт. Восстановить его нельзя.")
-        }
-        .task { refresh() }
-    }
-
-    @ViewBuilder
-    private func section(_ title: String, _ lines: [String]) -> some View {
-        Section(title) {
-            if lines.isEmpty {
-                Text("пусто")
-                    .foregroundStyle(.secondary)
-                    .font(.footnote)
-            } else {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.caption2.monospaced())
-                        .textSelection(.enabled)
-                }
-            }
-        }
-    }
-
-    private func refresh() {
-        engineLines = Array(model.launchLog.suffix(200))
-        qemuLines = model.engineLogTail()
-        consoleLines = model.guestConsoleTail()
-        model.refreshDockerLog()
-        apiLines = model.dockerAPILog
-        guestDockerLines = model.guestDockerLogTail()
     }
 }
 

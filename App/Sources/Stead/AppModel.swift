@@ -33,8 +33,17 @@ final class AppModel {
     var diagnostics: [String] = []
     /// Хвост лога Docker API: что приложение отправило демону и что он ответил.
     var dockerAPILog: [String] = []
-    /// Ход запуска: его видно на главном экране, а не только в логах.
+    /// Ход запуска текущего захода: то же, что пишется в журнал запуска, но в
+    /// памяти — для строк на главном экране. Файл журнала — источник правды для
+    /// экрана «Логи»: он переживает и уход в фон, и убийство приложения.
     var launchLog: [String] = []
+    /// Журналы запусков движка: файл на запуск, номера по возрастанию.
+    /// Каталог — рядом с образами среды, поэтому `resetGuest` их не касается, а
+    /// кнопка «Очистить все логи» не касается образов.
+    let runLog: RunLogStore
+    /// Когда демон последний раз ответил: по этому числу на диагностике видно,
+    /// «молчит давно» или «молчит только что».
+    private(set) var dockerLastOKAt: Date?
     private var launchStarted = false
     var loadError: String?
     var budget: SectionBudget
@@ -60,12 +69,19 @@ final class AppModel {
         // упирается в OOM. 1 ГБ — проверенный минимум; больше выставляет
         // пользователь на экране ресурсов.
         self.budget = SectionBudget(guestMemoryMB: 1024)
+        let logsDirectory = (GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent("logs", isDirectory: true)
+        self.runLog = RunLogStore(directory: logsDirectory)
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
         loadCachedImages()
         loadCachedContainers()
         loadPorts()
         loadBindings()
+        // Прошлый процесс мог оставить запуск открытым (приложение убили, среду
+        // не остановив): закрываем причиной, иначе список вечно показывает
+        // «текущий» запуск, которого уже нет.
+        runLog.closeAbandoned()
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -125,6 +141,10 @@ final class AppModel {
         }
 
         engineState = .preparing
+        // Настоящий подъём: прогресс показывается сразу, паузы возврата здесь нет.
+        showBootProgressNow()
+        // Каждый подъём движка — новый номер запуска и новый файл журнала.
+        beginRun()
         note("движок: запуск…")
         do {
             try await host.start(budget: budget)
@@ -148,6 +168,7 @@ final class AppModel {
             loadError = "\(error)"
             note("движок: \(error)")
             appendEngineLog()
+            runLog.end(.crashed)
         }
     }
 
@@ -244,6 +265,45 @@ final class AppModel {
     /// Строка на экране, пока идёт автоматический перезапуск.
     private var engineRestartNote: String?
 
+    /// Идёт пауза ``BootBanner`` после возврата из фона: прогресс подъёма не
+    /// рисуется, хотя `engineState` уже `.booting`. Без неё баннер мигал на
+    /// 301 мс у полностью рабочей среды (замер 13.12, `qemu.log`).
+    private(set) var bootProgressQuiet = false
+    private var bootProgressQuietTask: Task<Void, Never>?
+
+    /// Показывать ли на экране, что среда поднимается (баннер и строки карточек).
+    var engineProgressVisible: Bool {
+        BootBanner.isVisible(state: engineState, quiet: bootProgressQuiet)
+    }
+
+    /// Строка «среда загружается · N с» для карточки: `nil`, пока прогресс
+    /// скрыт. Иначе карточки мигают тем же словом, что и баннер.
+    var engineCardLoadingLabel: String? {
+        engineProgressVisible ? engineLoadingLabel : nil
+    }
+
+    /// Прогресс скрыт на время возврата из фона: гость снимается с паузы, а
+    /// демон отвечает через десятые доли секунды. Если за паузу он не
+    /// ответил — прогресс появляется сам, с секундами: это настоящая загрузка.
+    private func holdBootProgressAfterReturn() {
+        bootProgressQuietTask?.cancel()
+        bootProgressQuiet = true
+        note(BootBanner.quietLabel())
+        bootProgressQuietTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(BootBanner.quietMilliseconds))
+            guard !Task.isCancelled else { return }
+            self?.bootProgressQuiet = false
+            self?.bootProgressQuietTask = nil
+        }
+    }
+
+    /// Настоящий подъём среды: прогресс показывается сразу, без паузы.
+    private func showBootProgressNow() {
+        bootProgressQuietTask?.cancel()
+        bootProgressQuietTask = nil
+        bootProgressQuiet = false
+    }
+
     /// Запускает ожидание демона одной задачей, не задерживая вызывающего:
     /// `startIfNeeded` больше не висит десятки минут в ожидании ответа.
     private func waitForDocker() {
@@ -318,6 +378,7 @@ final class AppModel {
                 engineWaitingSeconds = nil
                 engineRestartNote = nil
                 dockerVersion = version
+                dockerLastOKAt = now
                 engineState = .ready
                 note("docker: \(version)")
                 return
@@ -331,6 +392,7 @@ final class AppModel {
                 loadError = reason
                 note("docker: \(reason)")
                 appendEngineLog()
+                runLog.end(.crashed)
                 return
             }
             do {
@@ -419,10 +481,31 @@ final class AppModel {
         }
     }
 
-    /// Записывает шаг запуска в экранный журнал и в syslog.
+    /// Строки, сказанные до начала запуска («каталог: 8 сервисов», «среда:
+    /// распакована»): они относятся к подъёму, который вот-вот начнётся, и
+    /// попадают в его журнал первыми.
+    private var pendingRunLines: [String] = []
+
+    /// Записывает шаг запуска в журнал текущего запуска и в syslog.
+    ///
+    /// В журнале строка получает номер запуска и время (`#12 10:40:31`): по
+    /// скопированному куску видно, к какому подъёму он относится.
     func note(_ line: String) {
         launchLog.append(line)
+        if runLog.currentRunID == nil {
+            pendingRunLines.append(line)
+        } else {
+            runLog.append(line)
+        }
         NSLog("Stead: %@", line)
+    }
+
+    /// Начинает новый запуск движка: свой номер, свой файл журнала.
+    private func beginRun(_ line: String = "запуск движка") {
+        runLog.begin(note: line)
+        let early = pendingRunLines
+        pendingRunLines.removeAll()
+        for text in early { runLog.append(text) }
     }
 
     // MARK: - Сервисы
@@ -1519,6 +1602,13 @@ final class AppModel {
                     // Гость ожил, но демону нужно ответить, прежде чем карточки
                     // снова станут «работает». Если не ответит — сработает
                     // ``BootWatch`` и экран честно позовёт перезапустить среду.
+                    //
+                    // Это возврат к живому гостю, а не подъём: демон отвечает
+                    // за десятые доли секунды (замер 13.12 — 301 мс), и баннер
+                    // загрузки на это время — мигание. Поэтому прогресс молчит
+                    // ``BootBanner/quietMilliseconds``; не ответил за них —
+                    // баннер появится сам, с секундами.
+                    holdBootProgressAfterReturn()
                     engineState = .booting
                     dockerVersion = nil
                     note("возврат: гость снят с паузы")
@@ -2188,26 +2278,48 @@ final class AppModel {
         GuestImage.guestDirectory()?.appendingPathComponent("logs.cut.json")
     }
 
-    /// Очищает логи в интерфейсе: запоминает текущие размеры файлов и
-    /// выбрасывает накопленное в памяти.
-    func clearLogs() {
-        var cuts = logCuts()
-        let files = [
-            ("console", "console.log"),
-            ("qemu", "qemu.log"),
-            ("api", "docker-api.log")
-        ]
-        for (key, name) in files {
-            guard let url = GuestImage.guestDirectory()?.appendingPathComponent(name) else { continue }
-            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-            cuts[key] = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
-        }
-        if let url = Self.logCutsURL, let data = try? JSONEncoder().encode(cuts) {
-            try? data.write(to: url, options: .atomic)
-        }
+    /// «Очистить все логи»: удаляет журналы всех запусков движка.
+    ///
+    /// Трогает только файлы журналов: образы среды (`guest.img`,
+    /// `docker-data.img`), контейнеры, образы и тома живут в гостевой файловой
+    /// системе, а настройки — в своих файлах; их этот вызов не касается.
+    func clearAllLogs() {
+        runLog.clearAll()
         launchLog.removeAll()
+        pendingRunLines.removeAll()
         dockerAPILog = []
-        note("логи очищены")
+        // Отметки «очищено» по файлам QEMU больше не нужны: журналы запусков
+        // удалены целиком, а новые файлы начнутся с нуля.
+        if let url = Self.logCutsURL { try? FileManager.default.removeItem(at: url) }
+        guestLog.notice("журналы запусков удалены")
+    }
+
+    /// Один факт для диагностики: последняя ошибка текущего запуска одной
+    /// строкой. `nil` — ошибок не было.
+    var lastErrorLine: String? {
+        guard let id = runLog.currentRunID ?? runLog.runs.first?.id else { return nil }
+        return runLog.tail(of: id, limit: 200)
+            .last(where: LogFilter.isError)
+            .map(RunLogLine.text(of:))
+    }
+
+    /// Сколько идёт текущий запуск движка. `nil` — движок не поднимали.
+    var currentRunUptime: TimeInterval? {
+        guard let id = runLog.currentRunID, let run = runLog.run(id: id) else { return nil }
+        return run.duration()
+    }
+
+    /// Свободное место там, где лежит образ среды: по нему решают, влезет ли
+    /// ещё один образ. Внутри гостя места не спросить без ответа демона.
+    func imageFreeSpace() -> (free: Int64, total: Int64)? {
+        guard let directory = GuestImage.guestDirectory(),
+              let values = try? directory.resourceValues(forKeys: [
+                .volumeAvailableCapacityForImportantUsageKey,
+                .volumeTotalCapacityKey
+              ]),
+              let free = values.volumeAvailableCapacityForImportantUsage,
+              let total = values.volumeTotalCapacity else { return nil }
+        return (Int64(free), Int64(total))
     }
 
     /// Собирает цифры о том, что реально лежит в бандле и на диске,
@@ -2309,6 +2421,7 @@ final class AppModel {
     func stop() async {
         stopDockerWait()
         try? await host.stop()
+        runLog.end(.manual)
         parkedInBackground = .none
         engineState = .stopped
         dockerVersion = nil
@@ -2321,6 +2434,8 @@ final class AppModel {
         engineState = .preparing
         dockerVersion = nil
         stopDockerWait()
+        // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
+        beginRun("перезапуск с новыми ресурсами")
         Task {
             try? await host.restart(budget: budget, cpus: cpus)
             // Та же дорога, что и при первом запуске: «готова» — только после

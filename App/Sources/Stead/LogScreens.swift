@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import SteadCore
+import SwiftUI
+import UIKit
+
+/// Экран «Логи»: журнал движка по номерам запусков.
+///
+/// Сделан для разбора, а не для красоты: по умолчанию виден только текущий
+/// запуск, экран открывается на последней строке, старые запуски — рядом и с
+/// датами. Строки несут номер запуска и время, поэтому скопированный кусок
+/// остаётся понятным вне приложения.
+struct LogsScreen: View {
+    @Environment(AppModel.self) private var model
+
+    /// Какой запуск смотрим. `nil` — текущий (он же первый в списке).
+    @State private var selectedRun: Int?
+    @State private var filter = LogFilter()
+    @State private var lines: [String] = []
+    @State private var follow = true
+    @State private var showingClearConfirmation = false
+    @State private var copied = false
+
+    private var shownRunID: Int? {
+        if let selectedRun, model.runLog.run(id: selectedRun) != nil { return selectedRun }
+        return model.runLog.currentRunID ?? model.runLog.runs.first?.id
+    }
+
+    private var shownRun: RunLogEntry? {
+        shownRunID.flatMap { model.runLog.run(id: $0) }
+    }
+
+    private var visible: [String] { filter.apply(to: lines) }
+
+    private var previousRuns: [RunLogEntry] {
+        model.runLog.runs.filter { $0.id != model.runLog.currentRunID }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            runPicker
+            if model.runLog.isEmpty {
+                emptyState
+            } else {
+                filterBar
+                Divider()
+                logList
+            }
+        }
+        .navigationTitle("Логи")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("Обновить логи")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button(role: .destructive) {
+                        showingClearConfirmation = true
+                    } label: {
+                        Label("Очистить все логи…", systemImage: "trash")
+                    }
+                    .disabled(model.runLog.isEmpty)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Ещё")
+            }
+        }
+        .confirmationDialog(
+            "Очистить все логи?",
+            isPresented: $showingClearConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Очистить все логи", role: .destructive) {
+                model.clearAllLogs()
+                selectedRun = nil
+                lines = []
+                refresh()
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Будут удалены логи всех запусков. Контейнеры, образы и тома не затрагиваются.")
+        }
+        // Журнал растёт, пока среда работает: подтягиваем хвост, не дёргая
+        // экран — прокрутка следует за концом только если человек внизу.
+        .task(id: shownRunID) {
+            refresh()
+            // Опроса нет только у пустого экрана: список запусков тоже должен
+            // обновляться, поэтому закрытый запуск перечитывается так же.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1500))
+                if Task.isCancelled { return }
+                refresh()
+            }
+        }
+        .onChange(of: filter) { _, _ in
+            // После фильтра экран снова показывает конец: иначе человек ищет
+            // «error» и видит пустоту выше найденных строк.
+            follow = true
+        }
+    }
+
+    // MARK: - Выбор запуска
+
+    private var runPicker: some View {
+        HStack(spacing: 8) {
+            Menu {
+                if let id = model.runLog.currentRunID, let run = model.runLog.run(id: id) {
+                    Button {
+                        selectedRun = nil
+                        follow = true
+                    } label: {
+                        Text("Текущий · №\(id) · \(Self.time(run.startedAt))")
+                    }
+                }
+                ForEach(previousRuns) { run in
+                    Button {
+                        selectedRun = run.id
+                        follow = true
+                    } label: {
+                        Text("#\(run.id) · \(Self.time(run.startedAt)) · \(Self.duration(run.duration())) · \(run.end?.label ?? "не закрыт") · \(run.lines) стр.")
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.arrow.circlepath")
+                    Text(pickerTitle)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2)
+                }
+                .font(.footnote)
+            }
+            .accessibilityLabel("Запуск движка: \(pickerTitle)")
+
+            Spacer()
+
+            if let run = shownRun, let end = run.end {
+                Text(end.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let run = shownRun {
+                Text("идёт · \(Self.duration(run.duration()))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
+
+    private var pickerTitle: String {
+        guard let run = shownRun else { return "логов нет" }
+        let number = "№\(run.id)"
+        if run.id == model.runLog.currentRunID { return "Текущий запуск \(number)" }
+        return "Запуск \(number)"
+    }
+
+    // MARK: - Фильтр
+
+    private var filterBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("поиск по запуску", text: $filter.query)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityLabel("Поиск по журналу")
+                if !filter.query.isEmpty {
+                    Button {
+                        filter.query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Сбросить поиск")
+                }
+            }
+            HStack {
+                Toggle("Только ошибки", isOn: $filter.onlyErrors)
+                    .toggleStyle(.switch)
+                    .font(.footnote)
+                Spacer()
+                Text(counter)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    private var counter: String {
+        if filter.isActive { return "\(visible.count) из \(lines.count) строк" }
+        return "\(lines.count) строк"
+    }
+
+    // MARK: - Строки
+
+    private var logList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(visible.enumerated()), id: \.offset) { index, line in
+                        Text(line)
+                            .font(.caption2.monospaced())
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(index)
+                    }
+                    if visible.isEmpty {
+                        Text(visibleEmptyText)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 24)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .id(-1)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+            // Экран открывается на последней строке: свежее — внизу, к нему и
+            // возвращаются, когда что-то сломалось.
+            .defaultScrollAnchor(.bottom)
+            .onScrollGeometryChange(for: Double.self) { geometry in
+                max(0, geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height)
+            } action: { _, distance in
+                // Прокрутка вверх не дёргается: следим за концом только пока
+                // человек внизу (``LogTail``).
+                follow = LogTail.shouldFollow(distanceFromBottom: distance)
+            }
+            .onChange(of: visible.count) { _, count in
+                guard follow, count > 0 else { return }
+                proxy.scrollTo(count - 1, anchor: .bottom)
+            }
+            .safeAreaInset(edge: .bottom) {
+                bottomBar(proxy)
+            }
+        }
+    }
+
+    private func bottomBar(_ proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                follow = false
+                proxy.scrollTo(0, anchor: .top)
+            } label: {
+                Label("В начало", systemImage: "arrow.up.to.line")
+            }
+            .accessibilityLabel("В начало")
+
+            Button {
+                follow = true
+                if !visible.isEmpty { proxy.scrollTo(visible.count - 1, anchor: .bottom) }
+            } label: {
+                Label("В конец", systemImage: "arrow.down.to.line")
+            }
+            .accessibilityLabel("В конец")
+
+            Spacer()
+
+            Button {
+                UIPasteboard.general.string = copiedText
+                copied = true
+            } label: {
+                Label(copied ? "Скопировано" : "Копировать", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .accessibilityLabel("Копировать")
+        }
+        .font(.footnote)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    /// Что попадает в буфер: показанные строки целиком, с номером запуска в
+    /// каждой — вставка в чат или в отчёт остаётся читаемой.
+    private var copiedText: String {
+        visible.joined(separator: "\n")
+    }
+
+    private var visibleEmptyText: String {
+        if filter.onlyErrors && !filter.query.isEmpty {
+            return "Ни ошибок, ни совпадений с «\(filter.query)» в этом запуске нет."
+        }
+        if filter.onlyErrors { return "В этом запуске ошибок нет." }
+        return "По запросу «\(filter.query)» ничего нет."
+    }
+
+    // MARK: - Пустое состояние
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text("Логов нет")
+                .font(.headline)
+            Text("Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске движка.")
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            NavigationLink {
+                StateFactsView()
+            } label: {
+                Label("Состояние", systemImage: "gauge.with.dots.needle.bottom.50percent")
+                    .font(.footnote)
+            }
+        }
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Данные
+
+    private func refresh() {
+        guard let id = shownRunID else {
+            lines = []
+            return
+        }
+        lines = model.runLog.tail(of: id, limit: 500)
+    }
+
+    static func time(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        if calendar.isDateInToday(date) {
+            formatter.dateFormat = "сегодня HH:mm:ss"
+        } else if calendar.isDateInYesterday(date) {
+            formatter.dateFormat = "вчера HH:mm:ss"
+        } else {
+            formatter.dateFormat = "dd.MM HH:mm:ss"
+        }
+        return formatter.string(from: date)
+    }
+
+    static func duration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        if total < 60 { return "\(total) с" }
+        let minutes = total / 60
+        if minutes < 60 { return "\(minutes) мин \(total % 60) с" }
+        return "\(minutes / 60) ч \(minutes % 60) мин"
+    }
+}
+
+/// Экран «Состояние»: только факты, по которым принимают решение.
+///
+/// Сырые дампы, каталог среды и журнал запросов к Docker не удалены, а убраны
+/// за «Подробнее»: они нужны для разбора, но не глазами при первом взгляде.
+struct StateFactsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var load = GuestLoad()
+    @State private var cpuPercent: Double?
+    @State private var thermal = ProcessInfo.processInfo.thermalState
+    @State private var showingDetails = false
+
+    private var engineText: String {
+        switch model.engineState {
+        case .stopped: return "остановлен"
+        case .preparing: return "подготовка"
+        case .booting: return "загружается"
+        case .ready: return "работает"
+        case .paused: return "на паузе"
+        case .failed: return "не поднялась"
+        }
+    }
+
+    private var runText: String {
+        guard let id = model.runLog.currentRunID,
+              let run = model.runLog.run(id: id) else { return "запуска не было" }
+        return "№\(id) · идёт \(LogsScreen.duration(run.duration()))"
+    }
+
+    private var guestText: String {
+        let cpu = cpuPercent.map { String(format: "CPU %.0f %%", $0) } ?? "CPU —"
+        let memory = "память \(model.budget.guestMemoryMB) МБ"
+        return "\(cpu) · \(memory) · \(ThermalText.label(thermal))"
+    }
+
+    private var spaceText: String {
+        guard let space = model.imageFreeSpace() else { return "неизвестно" }
+        let free = Double(space.free) / 1_000_000_000
+        let total = Double(space.total) / 1_000_000_000
+        return String(format: "свободно %.1f из %.0f ГБ", free, total)
+    }
+
+    private var daemonText: String {
+        guard let version = model.dockerVersion else { return "не отвечает" }
+        guard let at = model.dockerLastOKAt else { return "отвечает, API \(version)" }
+        return "отвечает, API \(version) · последний ответ \(LogsScreen.time(at))"
+    }
+
+    var body: some View {
+        List {
+            Section("Среда") {
+                LabeledContent("Движок") {
+                    EngineBadge(state: model.engineState, phase: model.enginePhase)
+                }
+                LabeledContent("Запуск", value: runText)
+                LabeledContent("Гость", value: guestText)
+                LabeledContent("Место", value: spaceText)
+                LabeledContent("Демон", value: daemonText)
+                if let error = model.lastErrorLine {
+                    LabeledContent("Последняя ошибка") {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+
+            // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
+            // человек сразу идёт перезапускать или читать логи.
+            Section {
+                Button("Перезапустить движок") {
+                    Task { await model.restart() }
+                }
+                .disabled(model.isPreparingGuest)
+                NavigationLink {
+                    LogsScreen()
+                } label: {
+                    Label("Открыть логи", systemImage: "doc.text.magnifyingglass")
+                }
+            }
+
+            Section {
+                DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
+                    LabeledContent("Распаковка среды", value: model.guestStatus)
+                    Button("Собрать заново") { Task { await model.runDiagnostics() } }
+                    Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
+                    if showingDetails {
+                        let qemu = model.engineLogTail()
+                        if !qemu.isEmpty {
+                            Text("— qemu.log —")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            ForEach(Array(qemu.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.caption2.monospaced())
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        let console = model.guestConsoleTail()
+                        if !console.isEmpty {
+                            Text("— консоль гостя —")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            ForEach(Array(console.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.caption2.monospaced())
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    if !model.diagnostics.isEmpty {
+                        ForEach(Array(model.diagnostics.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if !model.dockerAPILog.isEmpty {
+                        Text("— запросы к Docker —")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        ForEach(Array(model.dockerAPILog.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if !model.running.isEmpty {
+                        Text("— запущенные сервисы —")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        ForEach(model.running) { item in
+                            Text("\(item.title)  \(item.shortContainerID)  \(item.url?.absoluteString ?? "порт не опубликован")")
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Состояние")
+        .task {
+            // Замеры обновляются, пока экран открыт: CPU и термальное состояние
+            // — то, что меняется поминутно.
+            _ = load.sample()
+            while !Task.isCancelled {
+                cpuPercent = load.sample()
+                thermal = ProcessInfo.processInfo.thermalState
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        .onAppear {
+            model.refreshDockerLog()
+            if model.diagnostics.isEmpty { Task { await model.runDiagnostics() } }
+        }
+    }
+}
