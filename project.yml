@@ -50,6 +50,10 @@ targets:
         # (сборка xtool) подхватывает её сам, а xcodebuild — только если
         # каталог с modulemap есть в путях поиска модулей.
         SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/App/Sources/CZlib"
+        # Файлы собираются по одному, без batch-режима: в batch несколько
+        # файлов идут через один frontend, и на Views.swift его бюджет
+        # тайпчека кончается («unable to type-check in reasonable time»).
+        SWIFT_ENABLE_BATCH_MODE: NO
     info:
       path: Support/Info.plist
       properties:
