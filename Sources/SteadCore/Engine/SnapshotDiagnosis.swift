@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import Foundation
+
+/// Диск среды в том виде, в каком он передан движку в аргументах запуска
+/// (`App/Sources/QEMUShim/shim.c`: `format=raw` у `guest.img` и `docker-data.img`).
+///
+/// Формат — не мелочь: `savevm` (снимок «внутрь образа») работает только с
+/// образами, поддерживающими внутренние снапшоты, то есть с `qcow2`. На `raw`
+/// QEMU отвечает «Device is writable but does not support snapshots». Поэтому
+/// вопрос «почему не восстанавливается» начинается именно с этого значения.
+public struct SnapshotDisk: Equatable, Sendable, Codable {
+    public var fileName: String
+    public var format: String
+
+    public init(fileName: String, format: String) {
+        self.fileName = fileName
+        self.format = format
+    }
+
+    /// Поддерживает ли формат внутренние снапшоты QEMU.
+    public var supportsSnapshots: Bool {
+        format.lowercased() == "qcow2"
+    }
+}
+
+/// Как движок снимает состояние машины.
+///
+/// Разница принципиальна и стоила владельцу двух заходов: `savevm` пишет
+/// состояние **в образ диска** и требует `qcow2`, а миграция QEMU пишет
+/// состояние **в отдельный файл** и работает на любом формате дисков. Пока это
+/// не названо явно, любой разбор скатывается к «raw — значит нельзя», что для
+/// пути с файлом неверно.
+public enum SnapshotSaveMethod: String, Equatable, Sendable, Codable {
+    /// Движок состояние не снимает вовсе.
+    case none
+    /// `savevm`: состояние уходит внутрь образа, нужен `qcow2`.
+    case savevm
+    /// `migrate` в `file:`: состояние пишется отдельным файлом, формат дисков
+    /// не важен (`App/Sources/QEMUShim/shim.c`, `stead_qemu_save_state`).
+    case fileMigration
+}
+
+/// Что движок умеет с состоянием машины — по факту, а не по замыслу.
+///
+/// Заполняет хост (`QEMUEngineHost`), а не ядро: ядро не имеет права
+/// догадываться, вкомпилирован ли QEMU и какие аргументы ему дали.
+public struct SnapshotCapability: Equatable, Sendable {
+    public var disks: [SnapshotDisk]
+    public var saveMethod: SnapshotSaveMethod
+    /// Движок поднимает состояние из файла при старте (`-incoming file:`).
+    public var canRestore: Bool
+    /// Почему восстановление невозможно в этой сборке; `nil` — возможно.
+    /// Текст технический, для журнала.
+    public var restoreUnsupportedReason: String?
+
+    public init(
+        disks: [SnapshotDisk],
+        saveMethod: SnapshotSaveMethod,
+        canRestore: Bool,
+        restoreUnsupportedReason: String? = nil
+    ) {
+        self.disks = disks
+        self.saveMethod = saveMethod
+        self.canRestore = canRestore
+        self.restoreUnsupportedReason = restoreUnsupportedReason
+    }
+
+    /// Диски, на которых `savevm` откажет: не `qcow2`.
+    public var disksWithoutSnapshots: [String] {
+        disks.filter { !$0.supportsSnapshots }.map(\.fileName)
+    }
+}
+
+/// Почему сохранение или восстановление сейчас не состоится.
+///
+/// У каждой причины два текста: ``technical`` — для журнала запусков (там
+/// машинные коды и форматы разрешены и нужны), ``human`` — для экрана (без
+/// «снимок», «среда», «движок», «qemu»: словарь интерфейса,
+/// `openspec/specs/ui-terminology/spec.md`).
+public enum SnapshotBlocker: Equatable, Sendable {
+    /// Движок не поднимает состояние из файла: пути восстановления нет вовсе.
+    case engineCannotRestore(String)
+    /// `savevm` на дисках, которые снапшоты не поддерживают.
+    case savevmNeedsQcow2(disks: [String])
+    /// Движок состояние не снимает вовсе.
+    case engineCannotSave
+    /// Ни готового файла состояния, ни недописанного нет.
+    case noStateFile(lastSaveFailure: String?)
+    /// Есть только `.part`: снятие оборвалось на середине.
+    case partialStateOnly(bytes: Int64)
+    /// Файл состояния есть, но пуст.
+    case emptyStateFile(bytes: Int64)
+    /// Файл состояния есть, а отпечатка сборки к нему нет.
+    case stateWithoutManifest
+    /// Отпечаток не читается.
+    case unreadableManifest(String)
+    /// Отпечаток относится к другой сборке/ресурсам.
+    case stale(ColdBootReason)
+    /// Места под файл состояния не хватает.
+    case noSpace(freeMB: Int, neededMB: Int)
+    /// Прошлая попытка снять состояние провалилась — с причиной от движка.
+    case saveFailed(String)
+    /// Движок отказал при старте из файла состояния.
+    case engineRefused(String)
+
+    /// Для журнала запусков: формат, файл, байты — всё, что нужно разбирать.
+    public var technical: String {
+        switch self {
+        case .engineCannotRestore(let reason):
+            return "движок не поднимает состояние из файла: \(reason)"
+        case .savevmNeedsQcow2(let disks):
+            return "диски в format=raw (\(disks.joined(separator: ", "))): savevm на raw отказывает, нужен qcow2"
+        case .engineCannotSave:
+            return "движок не снимает состояние машины"
+        case .noStateFile(let last):
+            guard let last, !last.isEmpty else {
+                return "файла состояния нет (vmstate.bin отсутствует)"
+            }
+            return "файла состояния нет (vmstate.bin отсутствует); прошлая попытка сохранить: \(last)"
+        case .partialStateOnly(let bytes):
+            return "есть только недописанный vmstate.bin.part (\(bytes / 1_000_000) МБ): снятие состояния не закончилось"
+        case .emptyStateFile(let bytes):
+            return "файл состояния пуст (\(bytes) байт)"
+        case .stateWithoutManifest:
+            return "файл состояния есть, а отпечатка vmstate.json нет"
+        case .unreadableManifest(let reason):
+            return "отпечаток vmstate.json не читается: \(reason)"
+        case .stale(let reason):
+            return "состояние снято другой сборкой: \(reason)"
+        case .noSpace(let freeMB, let neededMB):
+            return "мало места под файл состояния: нужно \(neededMB) МБ, свободно \(freeMB) МБ"
+        case .saveFailed(let reason):
+            return "снятие состояния не удалось: \(reason)"
+        case .engineRefused(let reason):
+            return "движок отказал при восстановлении: \(reason)"
+        }
+    }
+
+    /// Для экрана: что произошло и без внутренних слов.
+    public var human: String {
+        switch self {
+        case .engineCannotRestore:
+            return "восстановление ещё не включено в этой сборке"
+        case .savevmNeedsQcow2:
+            return "Docker хранит состояние только на дисках особого формата, а сейчас диски обычные"
+        case .engineCannotSave:
+            return "Docker пока не умеет сохранять своё состояние"
+        case .noStateFile(let last):
+            return last == nil
+                ? "сохранённого состояния ещё нет"
+                : "прошлая попытка сохранить состояние не удалась"
+        case .partialStateOnly:
+            return "прошлое сохранение оборвалось на середине"
+        case .emptyStateFile:
+            return "сохранённое состояние пустое"
+        case .stateWithoutManifest:
+            return "сохранённое состояние неполное"
+        case .unreadableManifest:
+            return "сохранённое состояние испорчено"
+        case .stale(let reason):
+            // Тексты `ColdBootReason` написаны для журнала и содержат «среда»,
+            // «движок»: на экране эти слова запрещены
+            // (`openspec/specs/ui-terminology/spec.md`).
+            switch reason {
+            case .noSnapshot: return "сохранённого состояния ещё нет"
+            case .appUpdated: return "приложение обновилось"
+            case .qemuChanged: return "обновился Docker"
+            case .guestImageChanged: return "обновился образ Docker"
+            case .resourcesChanged: return "изменились память или процессоры"
+            }
+        case .noSpace(let freeMB, let neededMB):
+            return "не хватает места: нужно \(neededMB) МБ, свободно \(freeMB) МБ"
+        case .saveFailed:
+            return "прошлая попытка сохранить состояние не удалась"
+        case .engineRefused:
+            return "Docker не смог продолжить с сохранённого места"
+        }
+    }
+}
+
+/// Итог проверки: что мешает восстановлению и что мешает сохранению.
+///
+/// Два списка, а не один: «сохранить нельзя» и «восстановиться нельзя» — разные
+/// ответы. Состояние, снятое миграцией в файл, восстанавливается и на raw-дисках;
+/// а `savevm` на тех же дисках отказывает. Одна общая причина соврала бы в
+/// одном из двух случаев.
+public struct SnapshotDiagnosis: Equatable, Sendable {
+    public var restoreBlockers: [SnapshotBlocker]
+    public var saveBlockers: [SnapshotBlocker]
+
+    public init(restoreBlockers: [SnapshotBlocker] = [], saveBlockers: [SnapshotBlocker] = []) {
+        self.restoreBlockers = restoreBlockers
+        self.saveBlockers = saveBlockers
+    }
+
+    /// Восстановление состоится, только если причин нет вовсе.
+    public var isRestorable: Bool { restoreBlockers.isEmpty }
+
+    /// Главная причина — первая по важности.
+    public var primary: SnapshotBlocker? { restoreBlockers.first }
+
+    /// Строка на экран ровно в том виде, который просил владелец.
+    public var notice: String? {
+        primary.map { "Восстановление недоступно: \($0.human)" }
+    }
+
+    /// Техническая причина для журнала и «Подробностей».
+    public var technical: String? { primary?.technical }
+}
+
+/// Правило «восстанавливаться или грузиться с нуля» — вместе с причиной.
+///
+/// Чистая функция: на вход только факты (возможности движка, размеры файлов,
+/// отпечаток), на выход — списки причин. Поэтому «почему не восстановилось»
+/// проверяется тестом, а не прогоном на телефоне.
+public enum SnapshotGate {
+    public static func diagnose(
+        capability: SnapshotCapability,
+        stateBytes: Int64?,
+        partialBytes: Int64?,
+        manifest: SnapshotManifest?,
+        manifestError: String?,
+        currentFingerprint: RuntimeFingerprint,
+        requestedMemoryMB: Int,
+        requestedCPUCount: Int,
+        requestedDiskSizeGB: Int,
+        lastSaveFailure: String? = nil,
+        freeMB: Int? = nil
+    ) -> SnapshotDiagnosis {
+        var save: [SnapshotBlocker] = []
+        switch capability.saveMethod {
+        case .none:
+            save.append(.engineCannotSave)
+        case .savevm:
+            let offending = capability.disksWithoutSnapshots
+            if !offending.isEmpty { save.append(.savevmNeedsQcow2(disks: offending)) }
+        case .fileMigration:
+            break
+        }
+        if let freeMB, freeMB < requestedMemoryMB {
+            save.append(.noSpace(freeMB: freeMB, neededMB: requestedMemoryMB))
+        }
+
+        var restore: [SnapshotBlocker] = []
+        if !capability.canRestore {
+            restore.append(.engineCannotRestore(capability.restoreUnsupportedReason ?? "нет пути загрузки состояния"))
+        }
+        switch (stateBytes, partialBytes) {
+        case (nil, nil):
+            restore.append(.noStateFile(lastSaveFailure: lastSaveFailure))
+        case (nil, .some(let bytes)):
+            restore.append(.partialStateOnly(bytes: bytes))
+        case (.some(let bytes), _):
+            if bytes <= 0 {
+                restore.append(.emptyStateFile(bytes: bytes))
+            } else if let manifestError, !manifestError.isEmpty {
+                restore.append(.unreadableManifest(manifestError))
+            } else if manifest == nil {
+                restore.append(.stateWithoutManifest)
+            } else {
+                let decision = SnapshotPolicy.decide(
+                    snapshot: manifest,
+                    currentFingerprint: currentFingerprint,
+                    requestedMemoryMB: requestedMemoryMB,
+                    requestedCPUCount: requestedCPUCount,
+                    requestedDiskSizeGB: requestedDiskSizeGB
+                )
+                if case .coldBoot(let reason) = decision {
+                    restore.append(.stale(reason))
+                }
+            }
+        }
+        return SnapshotDiagnosis(restoreBlockers: restore, saveBlockers: save)
+    }
+}
+
+/// Строки журнала запусков про состояние машины.
+///
+/// Токены `snapshot.save`, `snapshot.restore`, `boot.cold` — не украшение:
+/// по ним владелец и разбор ищут ответ, не догадываясь, как эта строка названа.
+/// Префикс ставит `RunLogLine`, поэтому здесь только текст.
+public enum SnapshotJournal {
+    public static func saved(file: String, bytes: Int64, seconds: Double) -> String {
+        let megabytes = bytes / 1_000_000
+        let took = String(format: "%.1f", seconds)
+        return "snapshot.save: состояние снято — \(file), \(megabytes) МБ за \(took) с"
+    }
+
+    public static func saveRefused(_ blocker: SnapshotBlocker) -> String {
+        "snapshot.save: отказ — \(blocker.technical)"
+    }
+
+    public static func saveFailed(_ reason: String) -> String {
+        "snapshot.save: не удалось — \(reason)"
+    }
+
+    public static func saveSkipped(_ reason: String) -> String {
+        "snapshot.save: пропущен — \(reason)"
+    }
+
+    public static func restored(file: String) -> String {
+        "snapshot.restore: состояние поднято из \(file)"
+    }
+
+    public static func restoreRefused(_ blocker: SnapshotBlocker) -> String {
+        "snapshot.restore: отказ — \(blocker.technical)"
+    }
+
+    public static func coldBoot(_ blocker: SnapshotBlocker) -> String {
+        "boot.cold: причина — \(blocker.technical)"
+    }
+}
