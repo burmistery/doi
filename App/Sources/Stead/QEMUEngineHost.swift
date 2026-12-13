@@ -498,6 +498,24 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
     }
 
+    /// Что движок умеет с состоянием машины — по факту, а не по замыслу.
+    ///
+    /// Диски QEMU получает в `App/Sources/QEMUShim/shim.c` (`format=raw` у обоих),
+    /// состояние снимает миграцией в файл (`stead_qemu_save_state`), а поднимает
+    /// `-incoming file:`. Поэтому формат дисков восстановлению не мешает, и в
+    /// причинах он появляться не должен: «raw — значит нельзя» было бы неправдой
+    /// для этого пути.
+    var snapshotCapability: SnapshotCapability {
+        SnapshotCapability(
+            disks: [
+                SnapshotDisk(fileName: GuestImage.diskFileName, format: "raw"),
+                SnapshotDisk(fileName: GuestImage.dataFileName, format: "raw"),
+            ],
+            saveMethod: .fileMigration,
+            canRestore: true
+        )
+    }
+
     /// Отпечаток движка: размер его dylib'а. Подменили QEMU — размер другой,
     /// а снимок от прежнего движка всё равно не загрузится.
     static var engineVersion: String {

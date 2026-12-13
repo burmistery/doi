@@ -21,6 +21,10 @@ protocol EngineHosting: Sendable {
     /// Снимает состояние машины в файл. Следующий запуск приложения продолжит
     /// с этого места: контейнеры и списки на месте, загрузки с нуля нет.
     func saveState(to url: URL) async throws
+    /// Что движок умеет с состоянием машины — по факту, а не по замыслу.
+    /// По этому диагноз отвечает «почему не восстановилось», не догадываясь,
+    /// какой формат дисков и есть ли путь загрузки состояния.
+    var snapshotCapability: SnapshotCapability { get }
     func stop() async throws
     /// Ставит гостя на паузу: VCPU стоят, память и контейнеры живы.
     /// Приложение уходит в фон — иначе эмулятор жжёт CPU, телефон троттлит,
@@ -111,6 +115,12 @@ struct EngineLiveness: Equatable, Sendable {
 struct StubEngineHost: EngineHosting {
     func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {}
     func saveState(to url: URL) async throws {}
+    /// Заглушка ничего не сохраняет и не восстанавливает: так же, как сборка
+    /// без движка, она не имеет права обещать восстановление.
+    var snapshotCapability: SnapshotCapability {
+        SnapshotCapability(disks: [], saveMethod: .none, canRestore: false,
+                           restoreUnsupportedReason: "движок не вкомпилирован")
+    }
     func stop() async throws {}
     func pause() async throws {}
     func resume() async throws {}

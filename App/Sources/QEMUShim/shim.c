@@ -594,6 +594,50 @@ static int migration_status(int monitor_port)
     return 0;
 }
 
+/// Работала ли машина до съёмки.
+///
+/// `stop` перед миграцией останавливает VCPU, но вернуть `cont` нужно только
+/// тогда, когда гость не стоял на паузе сам: в фоне его уже поставил на паузу
+/// `ScenePark`, и `cont` после съёмки снова заставлял бы эмулятор жечь CPU в
+/// фоне — ровно то, из-за чего сторож сцен убивал приложение (`0x8BADF00D`).
+///
+/// Ответ: 1 — работала, 0 — стояла, -1 — спросить не удалось.
+static int machine_running(int monitor_port)
+{
+    char response[4096];
+    if (qmp_exchange(monitor_port, "{\"execute\":\"query-status\"}\n",
+                     response, sizeof(response)) != 0) {
+        return -1;
+    }
+    const char *key = strstr(response, "\"status\"");
+    if (key == NULL) {
+        return -1;
+    }
+    const char *colon = strchr(key, ':');
+    if (colon == NULL) {
+        return -1;
+    }
+    colon++;
+    while (*colon == ' ') {
+        colon++;
+    }
+    // Значение статуса сравниваем по началу: `"running": false` в том же
+    // ответе — другое поле и совпадением не считается.
+    if (strncmp(colon, "\"running\"", strlen("\"running\"")) == 0) {
+        return 1;
+    }
+    static const char *stopped[] = {
+        "\"paused\"", "\"inmigrate\"", "\"prelaunch\"",
+        "\"postmigrate\"", "\"finish-migrate\"", "\"save-vm\"",
+    };
+    for (size_t index = 0; index < sizeof(stopped) / sizeof(stopped[0]); index++) {
+        if (strncmp(colon, stopped[index], strlen(stopped[index])) == 0) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
 int stead_qemu_save_state(stead_qemu *instance, const char *path)
 {
     if (instance == NULL || path == NULL) {
@@ -609,6 +653,10 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path)
     // конце, но пусть лучше его не будет вовсе, чем он будет недописанным.
     unlink(path);
 
+    // Запоминаем, стоял ли гость на паузе до съёмки: от этого зависит, надо ли
+    // возвращать его в работу. В фоне он уже на паузе, и `cont` был бы ошибкой.
+    const int was_running = machine_running(instance->monitor_port);
+
     // VCPU останавливаем до миграции: иначе в файл попадает память, которую
     // гость продолжает менять, — восстановление из такого снимка это лотерея.
     if (qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n") != 0) {
@@ -621,7 +669,9 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path)
     snprintf(command, sizeof(command),
              "{\"execute\":\"migrate\",\"arguments\":{\"uri\":\"file:%s\"}}\n", path);
     if (qmp_command(instance->monitor_port, command) != 0) {
-        qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        if (was_running != 0) {
+            qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        }
         unlink(path);
         return -1;
     }
@@ -638,7 +688,9 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path)
     }
     if (status != 1) {
         qmp_command(instance->monitor_port, "{\"execute\":\"migrate_cancel\"}\n");
-        qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        if (was_running != 0) {
+            qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        }
         unlink(path);
         if (status == 0) {
             set_error("состояние снимается дольше трёх минут — недописанный файл удалён");
@@ -646,9 +698,12 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path)
         return -1;
     }
 
-    // Снятие состояния — пауза, а не остановка: человек снова вернётся в это
-    // приложение, и среда должна продолжать работать.
-    qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+    // Гость остаётся в том состоянии, в котором его застали: работал — работаем
+    // дальше, стоял на паузе в фоне — стоит до возврата на экран (`ScenePark`
+    // снимет паузу сам).
+    if (was_running != 0) {
+        qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+    }
     return 0;
 }
 
