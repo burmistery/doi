@@ -79,11 +79,14 @@ public enum PortPicker {
         ignoring serviceID: String? = nil,
         extra: Set<Int> = []
     ) -> Set<Int> {
-        var used = Set(containers.flatMap { $0.publicPorts })
-        used.formUnion(services.filter { $0.key != (serviceID ?? "") }.values)
-        used.formUnion(appReservedPorts)
-        used.formUnion(extra)
-        return used
+        PortOccupancy(
+            containers: containers,
+            claims: services.map {
+                PortOccupancy.Claim(serviceID: $0.key, title: $0.key, port: $0.value)
+            },
+            ignoring: serviceID,
+            extra: extra
+        ).occupiedPorts
     }
 
     /// Готовый порт для публикации: правило выше, а если рядом всё занято —
