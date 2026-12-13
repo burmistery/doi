@@ -48,7 +48,9 @@
    (`App/Sources/Stead/AppModel.swift`, ветка `probeDocker()` в `waitForDocker`):
    состояние снимается **до** строки `docker: <версия>`. Увидел готовность —
    значит точка отката уже на диске. Убийство через секунду после готовности
-   больше не даёт холодную загрузку.
+   больше не даёт холодную загрузку. После `snapshot.restore` базовая точка
+   **не** снимается: снимок только что был
+   (`docs/qa/2026-12-14-snapshot-fresh-after-restore.md`).
 2. **Строка `snapshot.save: начинаю — …`** пишется до вызова движка
    (`SnapshotJournal.saveStarted`, `Sources/SteadCore/Engine/SnapshotDiagnosis.swift`),
    поэтому окно тишины закрыто: в журнале либо `начинаю` + итог, либо причина

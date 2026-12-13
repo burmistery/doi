@@ -371,9 +371,15 @@ final class SnapshotDiagnosisTests: XCTestCase {
             SnapshotJournal.saveFailed(.timeout, detail: "QMP не ответил")
                 .hasPrefix("snapshot.save: отказ — код=timeout; ")
         )
-        XCTAssertTrue(
-            SnapshotJournal.saveSkipped("Docker ещё не готов")
-                .hasPrefix("snapshot.save: пропущен — код=skipped; Docker ещё не готов")
+        // Пропуск называется одним словом и с причиной: владелец ищет в
+        // журнале `snapshot.save: пропуск`, а не пять разных формулировок.
+        XCTAssertEqual(
+            SnapshotJournal.saveSkipped("Docker ещё не готов", code: "engine-not-ready"),
+            "snapshot.save: пропуск, причина=Docker ещё не готов (код=engine-not-ready)"
+        )
+        XCTAssertEqual(
+            SnapshotJournal.saveSkipped("каталог Docker недоступен"),
+            "snapshot.save: пропуск, причина=каталог Docker недоступен"
         )
         XCTAssertTrue(
             SnapshotJournal.restored(file: "vmstate.bin")

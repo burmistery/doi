@@ -70,7 +70,7 @@ qemu_add_drive_opts(&bdrv_runtime_opts)      (system/vl.c, v10.0.12)
    `.paused` — доказательство, что демон отвечал до паузы (`dockerVersion`
    известен); всё остальное — отказ с кодом (`engine-not-ready`,
    `docker-not-answering`, `containers-unreadable`). Отказ пишется в журнал
-   (`snapshot.save: пропущен — код=…`) и в `vmstate.attempt.json`.
+   (`snapshot.save: пропуск, причина=… (код=…)`) и в `vmstate.attempt.json`.
 2. **Отпечаток снимка знает готовность, диски и размер.**
    `vmstate.json` теперь содержит `valid: true`, набор дисков (`fileName`,
    `format`) и размер файла состояния. Отпечаток прежней сборки читается как

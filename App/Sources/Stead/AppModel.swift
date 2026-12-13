@@ -64,6 +64,11 @@ final class AppModel {
     /// Был ли прошлый запуск. На первом запуске после установки сообщение
     /// «восстановление недоступно» — шум: восстанавливать было нечего.
     private(set) var hadPreviousRun = false
+    /// Менялось ли состояние машины после последнего снимка: по этому флагу
+    /// уход в фон либо пишет 350 МБ, либо говорит `пропуск, причина=состояние не
+    /// менялось`. Заполняется действиями пользователя (контейнеры, образы, тома,
+    /// настройки, команды) — таймера здесь нет намеренно.
+    private var snapshotFreshness = SnapshotFreshness()
     /// Открытые страницы сервисов: живут дольше окна просмотра.
     let browser = BrowserSessionStore()
     /// Среда приостановлена системой: приложение побывало в фоне, и запрос к
@@ -557,6 +562,14 @@ final class AppModel {
         }
     }
 
+    /// Состояние машины изменили действием: следующий уход в фон обязан
+    /// перезаписать снимок. Флаг ставится по факту работы в госте, а не по
+    /// таймеру: гость пишет логи и без пользователя, и «прошло N секунд» давало
+    /// бы запись 350 МБ на каждом уходе в фон.
+    private func markGuestChanged(_ change: SnapshotFreshness.Change) {
+        snapshotFreshness.changed(change)
+    }
+
     /// Снимает состояние машины в файл — по уходу в фон и сразу после готовности.
     ///
     /// Момент выбран не случайно: убийство из переключателя приложений идёт
@@ -672,6 +685,9 @@ final class AppModel {
                 store.writeAttempt(
                     SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds)
                 )
+                // Снимок на диске и совпадает с состоянием: до следующего
+                // действия пользователя писать нечего.
+                snapshotFreshness.saved()
                 note(SnapshotJournal.saved(file: SnapshotFiles.stateName, bytes: bytes, seconds: seconds))
                 break
             } catch {
@@ -1118,12 +1134,25 @@ final class AppModel {
                 // Без неё убийство в первые секунды после готовности оставляло
                 // холодную загрузку без снимка (запуск #102, 13.12: пауза
                 // 23:24:40, дальше ни строки).
-                let containersReadable = (try? await host.containers()) != nil
-                await captureSnapshotForRestore(
-                    origin: .basePoint,
-                    backgroundTimeGranted: true,
-                    phase: .ready(dockerAnswers: true, containersReadable: containersReadable)
+                //
+                // После **восстановления** снимать нечего: снимок только что
+                // был, и владелец видел ровно обратное — приложение сразу после
+                // `snapshot.restore` писало 350 МБ на каждом старте. Решает
+                // `SnapshotSavePolicy`, строка пропуска остаётся в журнале.
+                let decision = SnapshotSavePolicy.decide(
+                    origin: cameFromRestore ? .restored : .coldBoot,
+                    freshness: snapshotFreshness,
+                    snapshotOnDisk: snapshotStore?.isComplete ?? false
                 )
+                if let line = decision.journalLine { note(line) }
+                if decision.saves {
+                    let containersReadable = (try? await host.containers()) != nil
+                    await captureSnapshotForRestore(
+                        origin: .basePoint,
+                        backgroundTimeGranted: true,
+                        phase: .ready(dockerAnswers: true, containersReadable: containersReadable)
+                    )
+                }
                 bootTicker = nil
                 engineRestartNote = nil
                 bootFailure = nil
@@ -1772,6 +1801,7 @@ final class AppModel {
         do {
             _ = try await host.createVolume(name: name)
             note("папка с данными \(name): создана")
+            markGuestChanged(.volumes)
         } catch {
             fail("Не удалось создать папку с данными \(name): \(Self.reason(for: error))", error: error)
         }
@@ -1792,6 +1822,7 @@ final class AppModel {
         }
         for container in victims {
             try? await host.removeService(containerID: container.id, dropVolumes: false)
+            markGuestChanged(.containers)
             note("убран контейнер без сервиса: \(container.displayName)")
         }
         containers.removeAll { container in victims.contains { $0.id == container.id } }
@@ -1824,6 +1855,7 @@ final class AppModel {
         for image in victims {
             do {
                 try await host.removeImage(id: image.id)
+                markGuestChanged(.images)
                 // Убранный образ больше не «есть в госте» — иначе предложение
                 // скачать его не вернулось бы (дефект 1).
                 knownImages.subtract(image.repoTags)
@@ -1845,6 +1877,7 @@ final class AppModel {
         try? await host.removeVolume(name: name)
         _ = try? await host.createVolume(name: name)
         note("папка с данными \(name): данные сброшены")
+        markGuestChanged(.volumes)
         await refreshEngineState()
     }
 
@@ -1865,6 +1898,7 @@ final class AppModel {
         for volume in victims {
             try? await host.removeVolume(name: volume.name)
             note("убрана неиспользуемая папка с данными: \(volume.name)")
+            markGuestChanged(.volumes)
         }
         volumes.removeAll { volume in victims.contains { $0.name == volume.name } }
         await refreshEngineState()
@@ -1875,6 +1909,7 @@ final class AppModel {
         do {
             try await host.removeVolume(name: volume.name)
             note("папка с данными \(volume.name): удалена")
+            markGuestChanged(.volumes)
         } catch {
             fail("Не удалось удалить папку с данными \(volume.name): \(Self.reason(for: error))", error: error)
         }
@@ -1891,6 +1926,7 @@ final class AppModel {
             do {
                 try await host.removeVolume(name: name)
                 note("папка с данными \(name): удалена")
+                markGuestChanged(.volumes)
             } catch {
                 if failed == nil { failed = (name, error) }
             }
@@ -1936,6 +1972,7 @@ final class AppModel {
         var failed: Error?
         do {
             try await host.removeImage(id: image.id)
+            markGuestChanged(.images)
             note("образ \(tags.first ?? image.id): удалён")
         } catch {
             failed = error
@@ -2064,6 +2101,7 @@ final class AppModel {
         // опрашиваем не «до», а само удаление: молчание дольше
         // `removalSilenceLimit` показываем человеку, но запрос не отменяем —
         // среда может просто долго думать, и запоздавший успех снимает ошибку.
+        markGuestChanged(.containers)
         let removal = Task { [host] () -> RemovalStep in
             do {
                 try await host.removeService(containerID: id, dropVolumes: dropVolumes)
@@ -2475,6 +2513,7 @@ final class AppModel {
                 servicePhases[service.id] = "запускаю контейнер…"
                 record("контейнер \(String(binding.containerID.prefix(12))): запускаю существующий (данные сохранятся)", for: service.id)
                 try await host.startExisting(containerID: binding.containerID)
+                markGuestChanged(.containers)
                 if let port = service.ports.first, let mapping = try? PortMapping.parse(port) {
                     let hostPort = servicePorts[service.id] ?? mapping.hostPort
                     try? await host.publish(localPort: hostPort, guestPort: hostPort)
@@ -2506,6 +2545,9 @@ final class AppModel {
             // повторяем. Кэш образов для этого решения не используется: он
             // бывает устаревшим и приводил к «образ не скачан» при живом образе.
             var containerID: String
+            // Контейнер в госте — изменение состояния: снимок, снятый до него,
+            // помнил бы среду без этого контейнера.
+            markGuestChanged(.containers)
             do {
                 containerID = try await host.startService(
                     image: reference,
@@ -2852,8 +2894,19 @@ final class AppModel {
             }
             // Снимок состояния — здесь же: убийство из переключателя приложений
             // идёт через фон, и следующий процесс продолжит с этого места, а не
-            // будет грузить систему с нуля.
-            await captureSnapshotForRestore(origin: .background, backgroundTimeGranted: backgroundTime)
+            // будет грузить систему с нуля. Пишем только если состояние
+            // менялось: сразу после восстановления или базовой точки снимок уже
+            // актуален, и 350 МБ на флеш ничего не добавляют.
+            let decision = SnapshotSavePolicy.decide(
+                origin: .leavingScreen,
+                freshness: snapshotFreshness,
+                snapshotOnDisk: snapshotStore?.isComplete ?? false
+            )
+            if decision.saves {
+                await captureSnapshotForRestore(origin: .background, backgroundTimeGranted: backgroundTime)
+            } else if let line = decision.journalLine {
+                note(line)
+            }
             endSnapshotBackgroundTask()
         }
     }
@@ -3184,6 +3237,9 @@ final class AppModel {
                 }
             }
             knownImages.insert(reference)
+            // Образ лёг в гостя — это изменение состояния машины, даже если
+            // контейнер ещё не создан.
+            markGuestChanged(.images)
         } catch {
             if let serviceID { servicePhases[serviceID] = nil }
             // Отмена — не ошибка: либо человек нажал «отменить», либо сервис
@@ -3269,6 +3325,7 @@ final class AppModel {
         guard !trimmed.isEmpty else { return "" }
         do {
             let result = try await host.exec(containerID: containerID, command: [shell, "-c", trimmed])
+            markGuestChanged(.command)
             var text = result.output
             if result.exitCode != 0 {
                 text += text.isEmpty ? "" : "\n"
@@ -3452,6 +3509,7 @@ final class AppModel {
 
         do {
             try await host.stopOnly(containerID: containerID, graceSeconds: 3)
+            markGuestChanged(.containers)
             record("контейнер остановлен (данные сохранены)", for: service.id)
             note("сервис \(service.title): остановлен")
         } catch {
@@ -3743,6 +3801,7 @@ final class AppModel {
             customServices[index] = previous
             throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
         }
+        markGuestChanged(.settings)
         note("сервис \(updated.title): изменён")
     }
 
