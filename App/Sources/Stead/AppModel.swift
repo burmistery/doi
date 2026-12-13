@@ -108,6 +108,21 @@ final class AppModel {
     /// Таймер выключения: `nil` — гасить нечего.
     private var idleStopTask: Task<Void, Never>?
 
+    /// Срок выключения по простою: `nil` — окно не идёт.
+    ///
+    /// По нему тикает строка «остановлю через N с» в окне «Состояние»: число
+    /// считается от срока, а не от обновления списка, поэтому цифра не отстаёт
+    /// от настоящего выключения.
+    var idleStopDeadline: Date? { idleStop.deadline }
+
+    /// Начало отсчёта простоя: фаза тикающей строки в окне «Состояние».
+    var idleStopSince: Date? { idleStop.idleSince }
+
+    /// Сколько секунд осталось до выключения по простою. `nil` — окно не идёт.
+    func idleStopRemaining(at now: Date = Date()) -> Int? {
+        idleStop.remaining(at: now)
+    }
+
     /// Подъём Docker по требованию: один на всех, кто его просит.
     ///
     /// Пакетный запуск и два быстрых нажатия по карточкам приходят сюда
@@ -1970,6 +1985,9 @@ final class AppModel {
         /// Краткая причина последней неудачи запуска: «порт уже занят».
         /// nil — запуск не падал (или причина уже отработана).
         let failure: String?
+        /// Род неудачи. Отказ Docker (`environmentUnavailable`) лечится не
+        /// контейнером, а подъёмом среды — карточка предлагает «Повторить».
+        let failureKind: StartFailure.Kind?
         /// Строка «задано: DNS 1.1.1.1 · ещё 2»: только заданные параметры,
         /// пустые не занимают место в карточке. nil — параметров нет.
         let optionsSummary: String?
@@ -1996,6 +2014,8 @@ final class AppModel {
         var isOrphan: Bool { service == nil }
         /// Карточка в состоянии «Не удалось запустить».
         var hasFailed: Bool { failure != nil }
+        /// «Повторить» вместо лечения контейнера: виноват Docker, а не сервис.
+        var offersRetry: Bool { EngineDemand.offersRetry(failureKind) }
     }
 
     /// Сеть группы в карточке: только когда человек включил общую сеть.
@@ -2102,6 +2122,7 @@ final class AppModel {
                     suspended: isSuspended,
                     groupID: groupID(for: service.id),
                     failure: startFailures[service.id]?.reason,
+                    failureKind: startFailures[service.id]?.kind,
                     optionsSummary: Self.optionsSummary(service.options),
                     network: networkInfo(for: service)
                 )
@@ -2133,6 +2154,7 @@ final class AppModel {
                     // У контейнера без сервиса нет и записи о запуске: причина
                     // живёт на сервисе, а его здесь нет.
                     failure: nil,
+                    failureKind: nil,
                     optionsSummary: nil,
                     network: nil
                 )
@@ -3125,12 +3147,21 @@ final class AppModel {
                     note("сервис \(service.resolvedDisplayName): запуск отменён на подъёме Docker")
                     return
                 }
+                // Отказ среды — не отказ контейнера: карточка получает причину
+                // и «Повторить» (`EngineDemand.offersRetry`), а не «Пересоздать».
+                // Молчаливой очереди нет: человек видит, что Docker не поднялся.
                 let reason = bootFailure?.headline ?? "Docker не ответил"
+                startFailures[service.id] = EngineDemand.environmentFailure(
+                    reason: reason,
+                    details: "запуск контейнера \(service.resolvedName): Docker не поднялся — \(reason)"
+                )
                 serviceError = "\(service.resolvedDisplayName): \(reason)"
                 flash("Docker не запустился: \(reason)")
+                record("Docker не поднялся — \(reason); «Повторить» поднимет среду заново", for: service.id)
                 note("сервис \(service.resolvedDisplayName): Docker не поднялся — \(reason)")
                 return
             }
+            record("Docker готов — запускаю контейнер", for: service.id)
             servicePhases[service.id] = "запуск…"
         }
 
@@ -4866,6 +4897,20 @@ final class AppModel {
         idleStopTask?.cancel()
         idleStopTask = nil
         if let reason { note(reason) }
+    }
+
+    /// «Остановить сейчас»: окно простоя не дожидаемся — так решил человек.
+    ///
+    /// Тот же путь выключения, что по таймеру (`stopIdleEngine`): пауза гостя,
+    /// снимок состояния, выход движка. Отличается только ожиданием — его нет.
+    func stopIdleEngineNow() {
+        guard idleStop.idleSince != nil || idleStopTask != nil else { return }
+        note("простой: остановка по нажатию — окно не дожидаюсь")
+        idleStopTask?.cancel()
+        idleStopTask = nil
+        Task { [weak self] in
+            await self?.stopIdleEngine()
+        }
     }
 
     /// Гасит Docker после паузы простоя.

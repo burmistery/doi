@@ -1032,32 +1032,49 @@ struct ServiceCardView: View {
             // «Не удалось запустить»: лечение на месте кнопки запуска.
             // Удаления здесь нет и не будет — оно остаётся обычным пунктом
             // меню, а не лекарством от ошибки.
-            HStack(spacing: 6) {
-                Button(action: onRecreate) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
+            //
+            // Отказ среды (`offersRetry`) лечится подъёмом Docker, а не
+            // пересозданием контейнера: «Пересоздать» на лежащей среде — это
+            // второй отказ подряд. У такого отказа один выход.
+            if card.offersRetry {
+                Button(action: onStart) {
+                    Text("Повторить")
+                        .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Пересоздать")
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(busy)
+                .accessibilityIdentifier("containerRetryStart")
+                .accessibilityLabel("Повторить")
+                .accessibilityHint("Поднять Docker и запустить контейнер заново")
+            } else {
+                HStack(spacing: 6) {
+                    Button(action: onRecreate) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Пересоздать")
 
-                Button(action: onResetState) {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Сбросить состояние")
+                    Button(action: onResetState) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Сбросить состояние")
 
-                Button(action: onShowFailure) {
-                    Image(systemName: "info.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    Button(action: onShowFailure) {
+                        Image(systemName: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Подробности")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Подробности")
+                .disabled(busy)
             }
-            .disabled(busy)
         } else if let stop {
             // Остановка идёт: та же кнопка тикает секундами и на десятой
             // секунде становится принудительной — второй кнопки не появляется.

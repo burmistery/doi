@@ -197,6 +197,30 @@ struct EngineStatusSheet: View {
                     Text("Docker запускается только вместе с первым контейнером и выключается через минуту после остановки последнего. Списки контейнеров, образов и папок видны и без него.")
                 }
 
+                // Окно простоя: работающих контейнеров нет, Docker гаснет через
+                // минуту (`EngineDemand.idleStopDelay`). Пока идёт окно, человек
+                // видит, сколько осталось, и может погасить сразу — не дожидаясь
+                // снимка по таймеру.
+                if let since = model.idleStopSince {
+                    Section {
+                        TickingText(anchor: since) { date in
+                            EngineDemand.idleStopLabel(remaining: model.idleStopRemaining(at: date) ?? 0)
+                        }
+                        .accessibilityIdentifier("idleStopCountdown")
+                        .accessibilityLabel("Docker выключится по простою")
+
+                        Button("Остановить сейчас") {
+                            model.stopIdleEngineNow()
+                        }
+                        .accessibilityIdentifier("idleStopNow")
+                        .accessibilityHint("Не ждать конца окна и выключить Docker со снимком состояния")
+                    } header: {
+                        Text("Простой")
+                    } footer: {
+                        Text("Работающих контейнеров нет. Запустите контейнер — остановка отменится.")
+                    }
+                }
+
                 Section {
                     if model.engineState != .ready {
                         Button("Запустить Docker") {
