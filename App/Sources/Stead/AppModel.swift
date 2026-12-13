@@ -5,6 +5,9 @@ import Foundation
 import Observation
 import os
 import SteadCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// os.Logger, а не NSLog: при запуске через `developer dvt launch` NSLog пишет
 /// в stderr и в syslog не попадает — по логам видно только системные фреймворки.
@@ -49,6 +52,18 @@ final class AppModel {
     var budget: SectionBudget
     var device: DeviceProfile
     private let host: EngineHosting
+    /// Момент старта, который восстановил состояние машины: по нему считается
+    /// «до готовности N с» для журнала запусков. `nil` — это была загрузка.
+    private var restoreStartedAt: Date?
+    /// Среда поднялась из файла состояния: контейнеры после этого надо
+    /// остановить (гость продолжил работу с того места, где его сняли).
+    private var restoredFromSnapshot = false
+    /// Итог проверки «восстановиться или грузиться с нуля»: причина холодного
+    /// старта видна в интерфейсе и «Диагностике», а не только в журнале.
+    private(set) var snapshotDiagnosis: SnapshotDiagnosis?
+    /// Был ли прошлый запуск. На первом запуске после установки сообщение
+    /// «восстановление недоступно» — шум: восстанавливать было нечего.
+    private(set) var hadPreviousRun = false
     /// Открытые страницы сервисов: живут дольше окна просмотра.
     let browser = BrowserSessionStore()
     /// Среда приостановлена системой: приложение побывало в фоне, и запрос к
@@ -82,6 +97,9 @@ final class AppModel {
         // не остановив): закрываем причиной, иначе список вечно показывает
         // «текущий» запуск, которого уже нет.
         runLog.closeAbandoned()
+        // Прошлые запуски есть — значит, этот запуск мог быть восстановлением
+        // из состояния, и причина холодного старта должна быть видна.
+        hadPreviousRun = !runLog.runs.isEmpty
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -121,6 +139,11 @@ final class AppModel {
             return
         }
 
+        // Восстановимся ли — считаем до журнала прошлого запуска: от этого
+        // зависит, ждать ли 8 секунд ради читаемости лога. Требование владельца
+        // «до готовности ≤10 с» эта пауза съела бы почти целиком.
+        let restoreAhead = restoreReadyForNextStart
+
         // Движок падал через exit(), поэтому лог прошлого запуска показываем
         // до попытки старта: иначе узнать причину неоткуда.
         if let log = engineLogURL, fileSize(log) > 0 {
@@ -136,10 +159,16 @@ final class AppModel {
                 return
             }
             if engineRestartNote == nil {
-                // Даём время прочитать лог на экране, затем пробуем снова.
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
-                try? FileManager.default.removeItem(at: log)
-                note("движок: повторная попытка")
+                if restoreAhead {
+                    // Это журнал запуска, который сохранил состояние, а не
+                    // улика отказа: новый движок допишет его сам.
+                    note("движок: журнал прошлого запуска не удаляю — следующий старт продолжается с сохранённого места")
+                } else {
+                    // Даём время прочитать лог на экране, затем пробуем снова.
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    try? FileManager.default.removeItem(at: log)
+                    note("движок: повторная попытка")
+                }
             } else {
                 // Автоматический перезапуск: это не лог упавшего движка, а
                 // журнал застрявшего — файл открыт им на запись, и в нём
@@ -164,11 +193,15 @@ final class AppModel {
         bootStage = 0
         // Настоящий подъём: прогресс показывается сразу, паузы возврата здесь нет.
         showBootProgressNow()
+        // Восстановление вместо загрузки: снимок состояния снимается при уходе
+        // в фон, поэтому следующий процесс продолжает работу, а не грузит
+        // систему с нуля девяносто секунд.
+        let stateURL = prepareRestoreSource()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
         beginRun()
         note("движок: запуск…")
         do {
-            try await host.start(budget: budget)
+            try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
             // Пока среда распаковывалась, приложение могли свернуть. Тогда
             // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
@@ -189,6 +222,18 @@ final class AppModel {
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
             // классификацией: у неё есть «что случилось» и «что делать».
+            if let stateURL {
+                // Восстановление не поднялось: файл состояния непригоден.
+                // Оставлять его нельзя — следующий старт упал бы так же, и
+                // приложение застряло бы на «Среда не запустилась».
+                let reason = "\(error)"
+                SnapshotStore(directory: stateURL.deletingLastPathComponent()).discard()
+                snapshotDiagnosis = SnapshotDiagnosis(
+                    restoreBlockers: [.engineRefused(reason)],
+                    saveBlockers: snapshotDiagnosis?.saveBlockers ?? []
+                )
+                note(SnapshotJournal.restoreRefused(.engineRefused(reason)))
+            }
             bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
         }
     }
@@ -279,6 +324,239 @@ final class AppModel {
 
     /// Порт, который QEMU пробрасывает на Docker API гостя.
     private let dockerPort = 23750
+
+    // MARK: - Состояние машины: снимок вместо загрузки с нуля
+
+    /// Строка на экран ровно в том виде, который просил владелец:
+    /// «Восстановление недоступно: <причина>». `nil` — восстановление возможно.
+    var snapshotNotice: String? {
+        guard let diagnosis = snapshotDiagnosis, !diagnosis.isRestorable else { return nil }
+        return diagnosis.notice
+    }
+
+    /// Показывать ли причину на главном экране.
+    ///
+    /// Только когда прошлый запуск был: закрыл и открыл — единственный случай,
+    /// когда человек ждёт восстановления. На первом запуске после установки
+    /// восстанавливать было нечего, и баннер был бы шумом.
+    var showsSnapshotNotice: Bool {
+        hadPreviousRun && snapshotNotice != nil
+            && (engineState == .ready || engineState == .paused)
+    }
+
+    /// Технические причины — для «Подробностей»: формат, файл, байты.
+    var snapshotDetails: String? {
+        guard let diagnosis = snapshotDiagnosis, !diagnosis.isRestorable else { return nil }
+        var lines = diagnosis.restoreBlockers.map(\.technical)
+        lines += diagnosis.saveBlockers.map { "сохранение: \($0.technical)" }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Строки для экрана «Диагностика»: причина видна без открытия журнала
+    /// запусков — в том числе после того, как приложение перезапустили.
+    var snapshotDiagnosticLines: [String] {
+        guard let diagnosis = snapshotDiagnosis else { return [] }
+        var lines = ["— восстановление после закрытия —"]
+        if diagnosis.isRestorable {
+            lines.append("возможно: файл состояния на месте")
+        } else {
+            for blocker in diagnosis.restoreBlockers {
+                lines.append("отказ: \(blocker.technical)")
+            }
+        }
+        for blocker in diagnosis.saveBlockers {
+            lines.append("сохранение: \(blocker.technical)")
+        }
+        return lines
+    }
+
+    /// Файлы состояния: пара «состояние + отпечаток» рядом с образами среды.
+    private var snapshotStore: SnapshotStore? {
+        guard let directory = GuestImage.guestDirectory() else { return nil }
+        return SnapshotStore(directory: directory)
+    }
+
+    /// Отпечаток сборки, движка и гостевого образа: по нему решается, можно ли
+    /// продолжать снимок или изменилось то, с чем он снят.
+    private var currentFingerprint: RuntimeFingerprint {
+        RuntimeFingerprint(
+            appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0",
+            qemuVersion: QEMUEngineHost.engineVersion,
+            guestImageDigest: GuestImage.bundleStamp()
+        )
+    }
+
+    /// Логический размер диска данных в гигабайтах — часть отпечатка: снимок
+    /// машины с диском другого размера не поднимется.
+    private var dataDiskSizeGB: Int {
+        guard let url = try? GuestImage.dataDiskURL(),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return 0 }
+        return size / (1 << 30)
+    }
+
+    /// Решает, восстанавливаться из снимка или грузиться с нуля, и говорит об
+    /// этом в журнале запусков.
+    ///
+    /// Холодный старт без причины — то, на что жаловался владелец: «система
+    /// молча уходит в холодный старт». Поэтому здесь нет ветки, которая просто
+    /// `return nil`: любое решение получает строку `boot.cold` со причиной, а
+    /// причина сохранения (`snapshot.save`) называет формат дисков и место.
+    ///
+    /// Несовместимый снимок — это **один** холодный старт со словами «состояние
+    /// несовместимо»: тихий сброс выглядел бы как потеря данных, а повторные
+    /// попытки восстановления — как бесконечный цикл.
+    private func prepareRestoreSource() -> URL? {
+        restoreStartedAt = nil
+        restoredFromSnapshot = false
+        guard let store = snapshotStore else {
+            note(SnapshotJournal.saveSkipped("каталог среды недоступен"))
+            return nil
+        }
+        let diagnosis = makeDiagnosis(store: store)
+        snapshotDiagnosis = diagnosis
+        // Причины сохранения называются всегда: «почему состояние не
+        // снимается» — не догадка владельца, а строка журнала.
+        for blocker in diagnosis.saveBlockers {
+            note(SnapshotJournal.saveRefused(blocker))
+        }
+        guard let primary = diagnosis.primary else {
+            restoreStartedAt = Date()
+            restoredFromSnapshot = true
+            note(SnapshotJournal.restored(file: SnapshotFiles.stateName))
+            return store.stateURL
+        }
+        note(SnapshotJournal.coldBoot(primary))
+        note(SnapshotJournal.restoreRefused(primary))
+        // Несовместимый снимок — единственный случай, когда файлы удаляются:
+        // иначе следующая попытка упадёт так же.
+        if case .stale(let reason) = primary {
+            store.discard()
+            note(RunRecord.restoreDiscarded(reason: reason.description).line)
+            toast = SnapshotPolicy.incompatibleMessage
+        }
+        return nil
+    }
+
+    /// Восстановимся ли на следующем старте — по фактам, без запуска движка.
+    private var restoreReadyForNextStart: Bool {
+        guard let store = snapshotStore else { return false }
+        return makeDiagnosis(store: store).isRestorable
+    }
+
+    /// Одна проверка «восстановиться можно или нет» — по фактам на диске.
+    ///
+    /// Чистое правило живёт в ядре (`SnapshotGate`), здесь только сбор фактов:
+    /// что движок умеет, что лежит рядом с образами, что было в прошлой попытке.
+    private func makeDiagnosis(store: SnapshotStore) -> SnapshotDiagnosis {
+        let manifest = store.loadManifest()
+        // Манифест есть, а не читается — это не «снимка нет», а повреждённый
+        // отпечаток: разные причины, и обе должны называться по-своему.
+        let manifestError: String? = (manifest == nil && store.manifestBytes != nil)
+            ? "vmstate.json есть, но не читается"
+            : nil
+        return SnapshotGate.diagnose(
+            capability: host.snapshotCapability,
+            stateBytes: store.stateBytes,
+            partialBytes: store.partialBytes,
+            manifest: manifest,
+            manifestError: manifestError,
+            currentFingerprint: currentFingerprint,
+            requestedMemoryMB: budget.guestMemoryMB,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: dataDiskSizeGB,
+            lastSaveFailure: store.loadAttempt()?.failureReason,
+            freeMB: Int(Self.freeBytes(at: store.directory) / 1_000_000)
+        )
+    }
+
+    /// Снимает состояние машины в файл — при уходе в фон.
+    ///
+    /// Момент выбран не случайно: убийство из переключателя приложений идёт
+    /// через фон, а снимать состояние по ходу работы значило бы останавливать
+    /// VCPU каждые несколько секунд.
+    ///
+    /// Каждый выход из этой функции оставляет строку `snapshot.save`: раньше
+    /// молчаливый `return` при неготовой среде и молчаливое удаление `.part`
+    /// оставляли владельца с холодным стартом без причины.
+    private func captureSnapshotForRestore() async {
+        guard let store = snapshotStore else {
+            note(SnapshotJournal.saveSkipped("каталог среды недоступен"))
+            return
+        }
+        guard engineState == .ready || engineState == .paused else {
+            let reason = "Docker ещё не готов (\(engineState.rawValue))"
+            note(SnapshotJournal.saveSkipped(reason))
+            store.writeAttempt(SnapshotAttempt(result: .skipped, reason: reason))
+            return
+        }
+        // Проверка перед съёмкой: формат дисков и место важны до вызова движка,
+        // а не после его отказа.
+        var diagnosis = makeDiagnosis(store: store)
+        if let blocker = diagnosis.saveBlockers.first {
+            note(SnapshotJournal.saveRefused(blocker))
+            store.writeAttempt(SnapshotAttempt(result: .skipped, reason: blocker.technical))
+            snapshotDiagnosis = diagnosis
+            return
+        }
+        // Запись гигабайта памяти длится секунды, а приложение уже в фоне: без
+        // этой просьбы iOS усыпит его на середине, и останется `.part`, из
+        // которого восстанавливаться нечем.
+        #if canImport(UIKit)
+        let task = UIApplication.shared.beginBackgroundTask(withName: "stead-snapshot")
+        defer {
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+        }
+        #endif
+        let started = Date()
+        do {
+            try await host.saveState(to: store.partialURL)
+            let bytes = store.partialBytes ?? 0
+            try store.commit()
+            try store.writeManifest(
+                SnapshotManifest(
+                    fingerprint: currentFingerprint,
+                    memoryMB: budget.guestMemoryMB,
+                    cpuCount: 2,
+                    diskSizeGB: dataDiskSizeGB
+                )
+            )
+            let seconds = Date().timeIntervalSince(started)
+            store.writeAttempt(
+                SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds)
+            )
+            note(SnapshotJournal.saved(file: SnapshotFiles.stateName, bytes: bytes, seconds: seconds))
+        } catch {
+            try? FileManager.default.removeItem(at: store.partialURL)
+            store.writeAttempt(SnapshotAttempt(result: .failed, reason: "\(error)"))
+            note(SnapshotJournal.saveFailed("\(error)"))
+        }
+        // Экран показывает причину: после успеха её нет, после отказа — есть.
+        diagnosis = makeDiagnosis(store: store)
+        snapshotDiagnosis = diagnosis
+    }
+
+    /// После восстановления контейнеры обязаны быть остановлены: гость
+    /// продолжил работу с того места, где его сняли, и контейнеры в нём
+    /// считают себя запущенными. Данные при остановке не теряются.
+    private func stopContainersAfterRestore() async {
+        guard restoredFromSnapshot else { return }
+        restoredFromSnapshot = false
+        do {
+            let running = try await host.containers().filter { $0.state.isRunning }
+            guard !running.isEmpty else {
+                note("восстановление: работающих контейнеров нет")
+                return
+            }
+            note("восстановление: останавливаю \(running.count) контейнер(ов)")
+            for container in running {
+                try? await host.stopOnly(containerID: container.id, graceSeconds: 5)
+            }
+        } catch {
+            note("восстановление: список контейнеров не получен (\(error))")
+        }
+        await refreshEngineState()
+    }
+
 
     /// Состояние ожидания, которое видно на экране: спиннер и текст.
     var enginePhase: String?
@@ -535,6 +813,14 @@ final class AppModel {
                 dockerLastOKAt = now
                 engineState = .ready
                 note("docker: \(version)")
+                // Восстановление закончилось готовностью демона: это и есть
+                // замер «перезаход до ready», и здесь же останавливаются
+                // контейнеры — контракт владельца после восстановления.
+                if let started = restoreStartedAt {
+                    restoreStartedAt = nil
+                    note(RunRecord.restore(seconds: Int(Date().timeIntervalSince(started))).line)
+                    Task { await stopContainersAfterRestore() }
+                }
                 return
             }
             do {
@@ -2138,6 +2424,10 @@ final class AppModel {
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
         note("фон: среда приостановлена, работающих сервисов: \(working)")
+        // Снимок состояния — здесь: убийство из переключателя приложений идёт
+        // через фон, и следующий процесс продолжит с этого места, а не будет
+        // грузить систему с нуля.
+        Task { await captureSnapshotForRestore() }
         // У системы есть секунды на завершение работы, а не минуты: пауза —
         // это один запрос в QMP.
         guard case .pause(let unload) = ScenePark.action(
@@ -3151,8 +3441,10 @@ final class AppModel {
     /// простой интерфейса в первые секунды после запуска.
     func runDiagnostics() async {
         let lines = await Task.detached(priority: .utility) { Self.collectDiagnostics() }.value
-        diagnostics = lines
-        for line in lines { guestLog.notice("\(line, privacy: .public)") }
+        // Восстановление после закрытия — первым делом: это то, на что
+        // смотрит владелец, когда «среда загружается заново».
+        diagnostics = snapshotDiagnosticLines + lines
+        for line in diagnostics { guestLog.notice("\(line, privacy: .public)") }
     }
 
     private nonisolated static func collectDiagnostics() -> [String] {

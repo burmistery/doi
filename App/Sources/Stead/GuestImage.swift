@@ -126,7 +126,10 @@ enum GuestImage {
 
     /// Отпечаток гостевых артефактов из бандла: размеры сжатого образа,
     /// initramfs и ядра. Меняется при каждой пересборке гостя.
-    private static func bundleStamp() -> String {
+    ///
+    /// Тот же отпечаток входит в условие восстановления из снимка: состояние
+    /// машины, снятое с другим rootfs, не поднимется.
+    static func bundleStamp() -> String {
         [compressedAsset, initramfsAsset, kernelAsset].map { asset in
             "\(asset):\(fileSize(of: Bundle.main.url(forResource: asset, withExtension: nil)))"
         }.joined(separator: "|")
