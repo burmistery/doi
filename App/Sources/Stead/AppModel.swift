@@ -1275,7 +1275,6 @@ final class AppModel {
         }
         knownImages.formUnion(names)
         reloadStoredImages()
->>>>>>> origin/feature/t_d700d034-docker-load
     }
 
     private func saveCachedImages() {
@@ -2509,8 +2508,21 @@ final class AppModel {
         // бы «отдаю», пока VCPU стоят.
         cancelImageLoad()
         guard engineState.canPark else { return }
-        do {
-            try await host.pause()
+        // Один отбитый `connect()` к QMP — ещё не гибель гостя: на переходе к
+        // локскрину первое подключение к монитору отбивается, хотя гость жив
+        // (замер 13.12, 12:02:57.088), а выгрузка в ответ стоила всего
+        // состояния — возврат был холодной загрузкой 110–127 с. Поэтому в фоне
+        // паузу повторяем (``BootResume/ParkRetry``) и выгружаем только после
+        // исчерпания попыток. На `.inactive` попытка одна, как и было: пауза
+        // обязана встать до снимка сцены, а выгрузки там нет.
+        let retry = BootResume.ParkRetry()
+        let outcome = await retry.run(
+            unloadIfPauseFails: unloadIfPauseFails,
+            isScreenBack: { self.isOnScreen },
+            pause: { try await self.host.pause() }
+        )
+        switch outcome.verdict {
+        case .paused:
             // Пока пауза шла в QMP, пользователь мог вернуться на экран:
             // гость, стоящий при живом экране, — это «среда на паузе» без
             // причины. Снимаем её сами.
@@ -2529,20 +2541,32 @@ final class AppModel {
             enginePhase = nil
             engineWaitingSeconds = nil
             note("гость на паузе")
-        } catch {
-            guard unloadIfPauseFails, !isOnScreen else {
-                // Экран потерян, но приложение вот-вот вернётся: врать про
-                // «паузу» нельзя, а убивать контейнеры ради этого — тем более.
-                note("пауза не удалась (\(error)) — гость продолжает работать")
-                return
-            }
+        case .keptRunning:
+            // Экран потерян, но приложение вот-вот вернётся (или это
+            // `.inactive`): врать про «паузу» нельзя, а убивать контейнеры
+            // ради этого — тем более. Чем кончилась каждая попытка — в журнал.
+            logFailedPauses(outcome, limit: retry.attempts)
+            note("пауза не удалась (\(outcome.lastError ?? "неизвестная ошибка")) — гость продолжает работать")
+        case .unload:
+            logFailedPauses(outcome, limit: retry.attempts)
             try? await host.stop()
             parkedInBackground = .unloaded
             engineState = .stopped
             dockerVersion = nil
             enginePhase = nil
             engineWaitingSeconds = nil
-            note("фон: пауза не удалась (\(error)) — Docker выгружен")
+            note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — Docker выгружен")
+        }
+    }
+
+    /// Строки журнала о провалившихся попытках паузы: сколько было и чем
+    /// кончилась каждая. Один отказ на `.inactive` — это одна строка ниже, без
+    /// списка: повтор там не делается.
+    private func logFailedPauses(_ outcome: BootResume.ParkRetry.Outcome, limit: Int) {
+        guard outcome.failures.count > 1 else { return }
+        for (index, failure) in outcome.failures.enumerated() {
+            let next = index + 1 < outcome.failures.count ? " — повторяю" : ""
+            note("пауза не удалась (\(failure)), попытка \(index + 1) из \(limit)\(next)")
         }
     }
 
