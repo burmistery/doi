@@ -501,7 +501,29 @@ final class AppModel {
         )
     }
 
-    /// Снимает состояние машины в файл — при уходе в фон.
+    /// Откуда пришла съёмка состояния — и что об этом сказать в журнале.
+    ///
+    /// Механика одна, поводов два: базовая точка сразу после готовности Docker
+    /// (откат есть всегда) и обновление при уходе в фон.
+    private enum SnapshotOrigin {
+        /// Docker только что ответил на `/version`: приложение на экране.
+        case basePoint
+        /// Приложение уходит в фон: пауза гостя и запись под фоновым временем.
+        case background
+
+        /// Слова для строки `snapshot.save: начинаю — …`.
+        var journalReason: String {
+            switch self {
+            case .basePoint:
+                // «откат» набран кириллицей: в журнале это слово для человека.
+                return "Docker готов, снимаю базовую точку для отката"
+            case .background:
+                return "уход в фон, пишу состояние машины"
+            }
+        }
+    }
+
+    /// Снимает состояние машины в файл — по уходу в фон и сразу после готовности.
     ///
     /// Момент выбран не случайно: убийство из переключателя приложений идёт
     /// через фон, а снимать состояние по ходу работы значило бы останавливать
@@ -515,7 +537,10 @@ final class AppModel {
     /// Каждый выход оставляет строку `snapshot.save` с кодом причины: раньше
     /// молчаливый `return` при неготовой среде и молчаливое удаление `.part`
     /// оставляли владельца с холодным стартом без причины.
-    private func captureSnapshotForRestore(backgroundTimeGranted: Bool) async {
+    private func captureSnapshotForRestore(
+        origin: SnapshotOrigin,
+        backgroundTimeGranted: Bool
+    ) async {
         guard let store = snapshotStore else {
             note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
             return
@@ -558,6 +583,10 @@ final class AppModel {
             return
         }
         let started = Date()
+        // Начало попытки называется до вызова движка: строка «снято» появляется
+        // только после того, как 350 МБ дописаны (4–5 с), и убийство в этом окне
+        // раньше оставляло журнал молчащим (запуск #102, 13.12).
+        note(SnapshotJournal.saveStarted(origin.journalReason))
         // Съёмок максимум две: первая и один автоматический повтор. Повтор не
         // «на всякий случай», а по правилу `SnapshotRetry`: только оборванная
         // запись и только если остатка фонового времени хватает на целую
@@ -1031,24 +1060,39 @@ final class AppModel {
                 dockerVersion = version
                 dockerLastOKAt = now
                 engineState = .ready
-                note("docker: \(version)")
                 // Восстановление закончилось готовностью демона: это и есть
                 // замер «перезаход до ready», и здесь же останавливаются
                 // контейнеры — контракт владельца после восстановления.
+                let cameFromRestore = restoreStartedAt != nil
                 if let started = restoreStartedAt {
                     restoreStartedAt = nil
-                    let record = RunRecord.restore(seconds: Int(Date().timeIntervalSince(started)))
+                    let seconds = Int(Date().timeIntervalSince(started))
+                    note(SnapshotJournal.restoreSucceeded(
+                        file: SnapshotFiles.stateName,
+                        seconds: seconds
+                    ))
+                    let record = RunRecord.restore(seconds: seconds)
                     note(record.line)
                     note(record.detailsLine)
                     // Снимок одноразовый. Гость продолжил работу и пишет в
                     // диски, поэтому память в файле перестала им
                     // соответствовать: второе восстановление из него подняло
-                    // бы состояние, которого на дисках уже нет. Новый снимок
-                    // снимется при следующем уходе в фон.
+                    // бы состояние, которого на дисках уже нет. Новую точку
+                    // отката снимаем сразу ниже.
                     if let store = snapshotStore {
                         store.discard()
-                        note("snapshot.restore: файл состояния израсходован и удалён — следующий снимок при уходе в фон")
+                        note("snapshot.restore: файл состояния израсходован и удалён — снимаю новую точку отката")
                     }
+                }
+                // Базовая точка снимается здесь, а не только при уходе в фон.
+                // Между «Docker ответил» и «приложение ушло в фон» проходит
+                // время, и убийство в этом окне оставляло холодную загрузку без
+                // снимка (запуск #102, 13.12: пауза 23:24:40, дальше ни строки).
+                // Строка `docker: <версия>` печатается после съёмки: увидел
+                // готовность — значит точка отката уже на диске.
+                await captureSnapshotForRestore(origin: .basePoint, backgroundTimeGranted: true)
+                note("docker: \(version)")
+                if cameFromRestore {
                     Task { await stopContainersAfterRestore() }
                 }
                 return
@@ -2804,7 +2848,7 @@ final class AppModel {
             // Снимок состояния — здесь же: убийство из переключателя приложений
             // идёт через фон, и следующий процесс продолжит с этого места, а не
             // будет грузить систему с нуля.
-            await captureSnapshotForRestore(backgroundTimeGranted: backgroundTime)
+            await captureSnapshotForRestore(origin: .background, backgroundTimeGranted: backgroundTime)
             endSnapshotBackgroundTask()
         }
     }

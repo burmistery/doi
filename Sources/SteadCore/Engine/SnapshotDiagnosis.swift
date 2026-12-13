@@ -402,6 +402,18 @@ public enum SnapshotJournal {
         "snapshot.save: отказ — код=\(blocker.code); \(blocker.technical)"
     }
 
+    /// Начало съёмки: пишется **до** вызова движка.
+    ///
+    /// Строка «состояние снято» появляется только после того, как файл дописан
+    /// (4–5 с на 350 МБ). Если приложение убьют в этом окне (запуск #102, 13.12:
+    /// пауза 23:24:40, «фон» 23:24:41, дальше ни строки), журнал молчал бы
+    /// вовсе, и «снимка нет» было бы не отличить от «снимок не снимали».
+    /// Поэтому начало попытки называется заранее, а на следующем старте
+    /// причину называют по оставшемуся `vmstate.bin.part`.
+    public static func saveStarted(_ reason: String) -> String {
+        "snapshot.save: начинаю — \(reason)"
+    }
+
     /// Запись не удалась по причине от движка или от системы.
     public static func saveFailed(_ failure: SnapshotSaveFailure, detail: String? = nil) -> String {
         var line = "snapshot.save: отказ — код=\(failure.rawValue); \(failure.technical)"
@@ -439,6 +451,15 @@ public enum SnapshotJournal {
 
     public static func restored(file: String) -> String {
         "snapshot.restore: состояние поднято из \(file)"
+    }
+
+    /// Восстановление доказано: демон ответил, и вот сколько это заняло.
+    ///
+    /// Отдельная строка от `restored` (решение) и от `итог:` (запись запуска):
+    /// по `snapshot.restore: ok` видно, что перезаход действительно обошёлся без
+    /// холодной загрузки, а секунды — это «до ответа демона», а не «до старта».
+    public static func restoreSucceeded(file: String, seconds: Int) -> String {
+        "snapshot.restore: ok — состояние поднято из \(file), до ответа демона \(seconds) с"
     }
 
     public static func restoreRefused(_ blocker: SnapshotBlocker) -> String {

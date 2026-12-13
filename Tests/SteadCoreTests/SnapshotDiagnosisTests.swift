@@ -357,6 +357,12 @@ final class SnapshotDiagnosisTests: XCTestCase {
     }
 
     func testJournalLinesCarryMachineTokens() {
+        // Начало съёмки пишется **до** вызова движка: иначе убийство посреди
+        // записи 350 МБ оставляет журнал молчащим (запуск #102, 13.12).
+        XCTAssertTrue(
+            SnapshotJournal.saveStarted("уход в фон, пишу состояние машины")
+                .hasPrefix("snapshot.save: начинаю — уход в фон")
+        )
         XCTAssertTrue(
             SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4)
                 .hasPrefix("snapshot.save: состояние снято — vmstate.bin, 1024 МБ за 3.4 с")
@@ -372,6 +378,11 @@ final class SnapshotDiagnosisTests: XCTestCase {
         XCTAssertTrue(
             SnapshotJournal.restored(file: "vmstate.bin")
                 .hasPrefix("snapshot.restore: состояние поднято из vmstate.bin")
+        )
+        // Перезаход доказан: демон ответил, и время названо — это не «старт».
+        XCTAssertTrue(
+            SnapshotJournal.restoreSucceeded(file: "vmstate.bin", seconds: 51)
+                .hasPrefix("snapshot.restore: ok — состояние поднято из vmstate.bin, до ответа демона 51 с")
         )
         XCTAssertTrue(
             SnapshotJournal.restoreRefused(.partialStateOnly(bytes: 10, lastSaveFailure: nil))
