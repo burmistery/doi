@@ -21,6 +21,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.stead.qemushim
         DEFINES_MODULE: YES
         SWIFT_INSTALL_OBJC_HEADER: NO
+        # Фреймворк встраивается в приложение: без Info.plist xcodebuild
+        # отказывается его встраивать («did not contain an Info.plist»).
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
 
   Stead:
     type: application
