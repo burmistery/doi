@@ -980,11 +980,16 @@ final class AppModel {
         let suspended: Bool
         /// Группа, в которую входит сервис. nil — карточка в общем списке.
         let groupID: String?
+        /// Краткая причина последней неудачи запуска: «порт уже занят».
+        /// nil — запуск не падал (или причина уже отработана).
+        let failure: String?
 
         var isRunning: Bool { !stopping && (state?.isRunning ?? false) }
         /// Работает и уже отвечает на запросы.
         var isServing: Bool { isRunning && reachable && !suspended }
         var isOrphan: Bool { service == nil }
+        /// Карточка в состоянии «Не удалось запустить».
+        var hasFailed: Bool { failure != nil }
     }
 
     /// Карточки: все сервисы плюс контейнеры, у которых сервиса нет.
@@ -1014,7 +1019,8 @@ final class AppModel {
                         || servicePorts[service.id] == nil,
                     stopping: stoppingServiceIDs.contains(service.id),
                     suspended: isSuspended,
-                    groupID: groupID(for: service.id)
+                    groupID: groupID(for: service.id),
+                    failure: startFailures[service.id]?.reason
                 )
             )
         }
@@ -1036,7 +1042,10 @@ final class AppModel {
                     reachable: true,
                     stopping: false,
                     suspended: isSuspended,
-                    groupID: nil
+                    groupID: nil,
+                    // У контейнера без сервиса нет и записи о запуске: причина
+                    // живёт на сервисе, а его здесь нет.
+                    failure: nil
                 )
             )
         }
@@ -1570,6 +1579,24 @@ final class AppModel {
     var toast: String?
     private var toastTask: Task<Void, Never>?
 
+    /// Почему не удался запуск — по сервисам.
+    ///
+    /// Это состояние карточки, а не общий алерт: человек лечит его оттуда же,
+    /// где увидел, — «Пересоздать» или «Сбросить состояние». Удаления среди
+    /// этих выходов нет никогда: ошибка запуска не повод терять контейнер.
+    private(set) var startFailures: [String: StartFailure] = [:]
+
+    /// Почему не удался запуск конкретного сервиса: причина словами.
+    func startFailure(for serviceID: String) -> StartFailure? {
+        startFailures[serviceID]
+    }
+
+    /// Текст для «Подробностей»: причина, совет и журнал попытки целиком.
+    func startFailureDetails(for serviceID: String) -> String? {
+        guard let failure = startFailures[serviceID] else { return nil }
+        return "\(StartFailure.cardTitle): \(failure.reason)\n\n\(failure.advice)\n\n\(failure.details)"
+    }
+
     /// Показывает короткое сообщение и снимает его через три секунды.
     func flash(_ text: String) {
         toast = text
@@ -1655,6 +1682,9 @@ final class AppModel {
         // последовательность запросов к демону, и ждать чужой pull бессмысленно.
         guard !busyServiceIDs.contains(service.id) else { return }
         serviceError = nil
+        // Новая попытка — новая причина: старое «не удалось» на карточке
+        // висело бы, пока идёт запуск.
+        startFailures[service.id] = nil
         busyServiceIDs.insert(service.id)
         // Фаза ставится сразу: между нажатием и первым запросом проходит время,
         // и карточка успевала показать «остановлен».
@@ -1829,10 +1859,16 @@ final class AppModel {
                 servicePhases[service.id] = nil
                 return
             }
-            serviceError = "\(service.title): \(Self.reason(for: error))"
+            // Ошибка становится состоянием карточки, а не только тостом:
+            // причина словами и журнал попытки остаются на месте, пока
+            // человек не нажмёт «Пересоздать» или «Сбросить состояние».
+            // Контейнер при этом не удаляется ни при какой ошибке.
+            let failure = StartFailureRules.classify(error, log: activity[service.id] ?? [])
+            startFailures[service.id] = failure
+            serviceError = "\(service.title): \(failure.reason)"
             record("ошибка: \(error)", for: service.id)
-            note("сервис \(service.title): ошибка — \(error)")
-            fail("\(service.title): \(Self.reason(for: error))", error: error)
+            note("сервис \(service.title): не удалось запустить — \(failure.reason)")
+            fail("\(service.title): \(failure.reason). \(failure.advice)", error: error)
         }
         servicePhases[service.id] = nil
     }
@@ -1911,14 +1947,9 @@ final class AppModel {
 
     /// Отпечаток настроек: если он изменился, контейнер придётся пересоздать.
     private func fingerprint(_ service: CatalogService) -> String {
-        [
-            service.imageReference,
-            service.resolvedName,
-            service.ports.joined(separator: ","),
-            service.volumes.joined(separator: ","),
-            service.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
-            String(service.memoryLimitMB)
-        ].joined(separator: "|")
+        // Правило одно и то же у запуска и у пересоздания — оно в ядре, чтобы
+        // «Пересоздать» не могло создать контейнер с другим конфигом.
+        ContainerConfig(service: service).fingerprint
     }
 
     private func saveBindings() {
@@ -2427,6 +2458,9 @@ final class AppModel {
         guard let containerID else { return }
 
         serviceError = nil
+        // Остановка — уже ответ на ошибку: причина «не удалось запустить» с
+        // карточки уходит.
+        startFailures[service.id] = nil
         stoppingServiceIDs.insert(service.id)
         stoppingContainers[service.id] = containerID
         running.removeAll { $0.id == service.id }
@@ -2578,7 +2612,98 @@ final class AppModel {
         saveBindings()
         running.removeAll { $0.id == service.id }
         servicePorts[service.id] = nil
+        startFailures[service.id] = nil
         await refreshEngineState()
+    }
+
+    /// Остаток прошлой попытки по снимку гостя: план лечения зависит от него.
+    private func remnant(of service: CatalogService) -> ContainerRemnant {
+        let id = containerID(for: service) ?? bindings[service.id]?.containerID
+        guard let id, let container = containers.first(where: { $0.id == id }) else { return .absent }
+        switch container.state {
+        case .running, .restarting, .paused:
+            return .running
+        case .removing:
+            return .removing
+        case .created, .exited, .dead:
+            return .stopped
+        }
+    }
+
+    /// «Пересоздать»: остаток сначала останавливается и убирается, затем
+    /// создаётся новый контейнер с теми же образом, env, портами и томами.
+    ///
+    /// Конфиг берётся из записи сервиса (`ContainerConfig`), поэтому человеку
+    /// не приходится вводить настройки заново. Тома не удаляются: пересоздание
+    /// лечит контейнер, а не стирает данные. Идемпотентно: повторное нажатие —
+    /// в том числе после частичного прохода — продолжает с того же места.
+    func recreateService(_ service: CatalogService) async {
+        guard !busyServiceIDs.contains(service.id) else { return }
+        // Свежий снимок: остаток мог исчезнуть, пока человек читал причину.
+        await refreshEngineState()
+        let config = ContainerConfig(service: service)
+        let plan = StartRecovery.plan(for: .recreate, config: config, remnant: remnant(of: service))
+        startFailures[service.id] = nil
+        serviceError = nil
+        record("пересоздаю контейнер: \(plan.steps.map(\.rawValue).joined(separator: " → "))", for: service.id)
+        note("сервис \(service.title): пересоздаю контейнер")
+
+        let id = containerID(for: service) ?? bindings[service.id]?.containerID
+        for step in plan.steps {
+            guard step != .createContainer, let id else { break }
+            servicePhases[service.id] = step.phase
+            switch step {
+            case .stopRemnant:
+                try? await host.stopOnly(containerID: id, graceSeconds: 3)
+            case .removeRemnant:
+                try? await host.removeService(containerID: id, dropVolumes: false)
+            case .createContainer, .startExisting:
+                break
+            }
+            record("\(step.phase) готово", for: service.id)
+        }
+        bindings[service.id] = nil
+        saveBindings()
+        running.removeAll { $0.id == service.id }
+        reachableServiceIDs.remove(service.id)
+        stoppingServiceIDs.remove(service.id)
+        stoppingContainers[service.id] = nil
+        // Дальше — обычный запуск: он создаёт контейнер из той же записи
+        // сервиса, поэтому конфиг совпадает с исходным.
+        await startService(service)
+    }
+
+    /// «Сбросить состояние»: убрать застрявшее состояние приложения и
+    /// запустить снова, не удаляя контейнер.
+    ///
+    /// Застрявшим бывает разное: привязка к контейнеру, которого в госте уже
+    /// нет, незаконченная остановка, повисшая на карточке фаза. Так же лечится
+    /// причина «среда не отвечает»: после подъёма среды тот же запуск проходит.
+    func resetServiceState(_ service: CatalogService) async {
+        guard !busyServiceIDs.contains(service.id) else { return }
+        startFailures[service.id] = nil
+        serviceError = nil
+        servicePhases[service.id] = nil
+        stoppingServiceIDs.remove(service.id)
+        stoppingContainers[service.id] = nil
+        await refreshEngineState()
+        // Привязка к контейнеру, которого в госте нет, — это и есть застрявшее
+        // состояние: без неё запуск ищет остаток на пустом месте.
+        if let binding = bindings[service.id],
+           !containers.contains(where: { $0.id == binding.containerID }) {
+            bindings[service.id] = nil
+            saveBindings()
+            record("сброс: контейнера \(String(binding.containerID.prefix(12))) в госте нет — запись снята", for: service.id)
+        }
+        let plan = StartRecovery.plan(
+            for: .resetState,
+            config: ContainerConfig(service: service),
+            remnant: remnant(of: service)
+        )
+        servicePhases[service.id] = plan.steps.first?.phase
+        record("сброс состояния: запускаю снова", for: service.id)
+        note("сервис \(service.title): сброс состояния")
+        await startService(service)
     }
 
     /// Обновляет пользовательский сервис.
@@ -2660,6 +2785,7 @@ final class AppModel {
         running.removeAll { $0.id == service.id }
         reachableServiceIDs.remove(service.id)
         servicePhases[service.id] = nil
+        startFailures[service.id] = nil
         saveBindings()
         _ = CustomServiceStore.save(customServices)
         pruneGroups()

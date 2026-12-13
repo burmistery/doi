@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import Foundation
+
+/// Почему контейнер не запустился — словами, которые можно показать человеку.
+///
+/// Ошибка запуска — не повод убирать контейнер: у него могут быть данные.
+/// Поэтому у карточки три выхода: «Пересоздать», «Сбросить состояние» и
+/// «Подробности» с сырым текстом попытки. Удаление остаётся обычным действием
+/// меню и автоматически не делается никогда.
+public struct StartFailure: Equatable, Sendable {
+    /// На что жалуется запуск. По роду ошибки приложение решает, что
+    /// предлагать: чинить контейнер или сначала поднять среду.
+    public enum Kind: String, CaseIterable, Equatable, Sendable {
+        /// Порт на телефоне или в госте занят.
+        case portBusy
+        /// Образ не скачался или повреждён.
+        case imageCorrupted
+        /// Среда (движок, гость) не поднялась или не отвечает.
+        case environmentUnavailable
+        /// Всё остальное.
+        case other
+    }
+
+    public var kind: Kind
+    /// Краткая причина для карточки: «порт уже занят».
+    public var reason: String
+    /// Что делать человеку.
+    public var advice: String
+    /// Сырой текст ошибки и журнал попытки — для экрана «Подробности».
+    public var details: String
+
+    /// Заголовок состояния карточки.
+    public static let cardTitle = "Не удалось запустить"
+
+    /// Причина не в контейнере: чинить его бессмысленно, пока не поднялась
+    /// среда. Текст на карточке обязан говорить именно это.
+    public var blamesEnvironment: Bool { kind == .environmentUnavailable }
+
+    public init(kind: Kind, reason: String, advice: String, details: String) {
+        self.kind = kind
+        self.reason = reason
+        self.advice = advice
+        self.details = details
+    }
+}
+
+/// Остаток прошлой попытки: что стоит в госте под этим сервисом сейчас.
+public enum ContainerRemnant: Equatable, Sendable {
+    case running
+    case stopped
+    /// Демон ещё удаляет контейнер (409 «removal … in progress»).
+    case removing
+    case absent
+}
+
+/// Шаг лечения. Набор намеренно мал: остановить остаток, убрать остаток,
+/// создать заново, запустить существующий.
+public enum RecoveryStep: String, CaseIterable, Equatable, Sendable {
+    case stopRemnant
+    case removeRemnant
+    case createContainer
+    case startExisting
+
+    /// Что видно на карточке, пока шаг идёт.
+    public var phase: String {
+        switch self {
+        case .stopRemnant: return "останавливаю остаток…"
+        case .removeRemnant: return "убираю остаток…"
+        case .createContainer: return "создаю контейнер…"
+        case .startExisting: return "запускаю контейнер…"
+        }
+    }
+}
+
+/// Что человек попросил сделать с застрявшим сервисом.
+public enum RecoveryAction: Equatable, Sendable {
+    /// «Пересоздать»: тот же образ, env, порты и тома.
+    case recreate
+    /// «Сбросить состояние»: очистить застрявшее состояние и запустить снова.
+    case resetState
+    /// «Удалить» из меню — обычное действие, а не лечение.
+    case delete
+}
+
+/// Настройки, с которыми создаётся контейнер.
+///
+/// Пересоздание берёт их из записи сервиса, а не спрашивает заново: иначе
+/// «Пересоздать» означало бы «Создать с нуля» и человек вводил бы всё руками.
+public struct ContainerConfig: Equatable, Sendable {
+    public var image: String
+    public var name: String
+    public var ports: [String]
+    public var volumes: [String]
+    public var environment: [String: String]
+    public var memoryMB: Int
+
+    public init(
+        image: String,
+        name: String,
+        ports: [String],
+        volumes: [String],
+        environment: [String: String],
+        memoryMB: Int
+    ) {
+        self.image = image
+        self.name = name
+        self.ports = ports
+        self.volumes = volumes
+        self.environment = environment
+        self.memoryMB = memoryMB
+    }
+
+    /// Конфиг из записи сервиса. Ничего не спрашивает и ничего не выдумывает.
+    public init(service: CatalogService) {
+        self.init(
+            image: service.imageReference,
+            name: service.resolvedName,
+            ports: service.ports,
+            volumes: service.volumes,
+            environment: service.environment,
+            memoryMB: service.memoryLimitMB
+        )
+    }
+
+    /// Отпечаток настроек: по нему видно, что пересоздание сохранило конфиг.
+    public var fingerprint: String {
+        [
+            image,
+            name,
+            ports.joined(separator: ","),
+            volumes.joined(separator: ","),
+            environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
+            String(memoryMB)
+        ].joined(separator: "|")
+    }
+}
+
+/// План лечения: что сделать с остатком и с каким конфигом создать заново.
+public struct RecoveryPlan: Equatable, Sendable {
+    public var action: RecoveryAction
+    public var remnant: ContainerRemnant
+    public var config: ContainerConfig
+    public var steps: [RecoveryStep]
+
+    public init(action: RecoveryAction, remnant: ContainerRemnant, config: ContainerConfig, steps: [RecoveryStep]) {
+        self.action = action
+        self.remnant = remnant
+        self.config = config
+        self.steps = steps
+    }
+
+    /// Шаги, которые остаются после выполнения одного: нужны, чтобы повторное
+    /// нажатие продолжало с места, а не начинало с нуля.
+    public func remaining(after step: RecoveryStep) -> [RecoveryStep] {
+        guard let index = steps.firstIndex(of: step) else { return steps }
+        return Array(steps[(index + 1)...])
+    }
+}
+
+/// Правила лечения запуска, не зависящие от интерфейса: их можно проверить
+/// тестом без телефона.
+public enum StartRecovery {
+    /// План действия. Удаление контейнера появляется только тогда, когда
+    /// человек этого прямо попросил: `recreate` (пересоздать — да, убрать
+    /// остаток) или `delete` (меню). Ошибка сама по себе не убирает ничего.
+    public static func plan(
+        for action: RecoveryAction,
+        config: ContainerConfig,
+        remnant: ContainerRemnant
+    ) -> RecoveryPlan {
+        RecoveryPlan(
+            action: action,
+            remnant: remnant,
+            config: config,
+            steps: steps(for: action, remnant: remnant)
+        )
+    }
+
+    /// Шаги по действию и остатку. Идемпотентность: для любого остатка план
+    /// заканчивается одним и тем же — созданием (пересоздание) или запуском
+    /// (сброс состояния), и повторный вызов даёт тот же план.
+    public static func steps(for action: RecoveryAction, remnant: ContainerRemnant) -> [RecoveryStep] {
+        switch action {
+        case .recreate:
+            switch remnant {
+            case .absent:
+                return [.createContainer]
+            case .stopped, .removing:
+                return [.removeRemnant, .createContainer]
+            case .running:
+                return [.stopRemnant, .removeRemnant, .createContainer]
+            }
+        case .resetState:
+            // Сброс состояния контейнер не трогает: только приводит в порядок
+            // то, что приложение о нём помнит, и пробует запустить снова.
+            return [.startExisting]
+        case .delete:
+            switch remnant {
+            case .absent:
+                return []
+            case .stopped, .removing:
+                return [.removeRemnant]
+            case .running:
+                return [.stopRemnant, .removeRemnant]
+            }
+        }
+    }
+
+    /// Шаги, которые приложение делает само, получив ошибку запуска.
+    ///
+    /// Пусто и останется пустым: показ причины — всё лечение по умолчанию.
+    /// Удалять контейнер после ошибки нельзя ни при какой причине.
+    public static func automaticSteps(after failure: StartFailure) -> [RecoveryStep] {
+        []
+    }
+
+    /// Удаляется ли контейнер автоматически после этой ошибки. Нет: удаление
+    /// доступно только пунктом меню и только по нажатию.
+    public static func removesContainerAutomatically(after failure: StartFailure) -> Bool {
+        false
+    }
+}
+
+/// Разбор ошибки запуска: из кода, домена и текста — слова для человека.
+public enum StartFailureRules {
+    /// Классифицирует ошибку. `log` — журнал попытки (строки приложения и
+    /// Docker API), он уходит в «Подробности» целиком.
+    public static func classify(_ error: Error, log: [String] = []) -> StartFailure {
+        let kind = kind(of: error)
+        var details = "\(error)"
+        if !log.isEmpty {
+            details += "\n\nЖурнал попытки:\n" + log.suffix(40).joined(separator: "\n")
+        }
+        return StartFailure(
+            kind: kind,
+            reason: reason(for: kind, error: error),
+            advice: advice(for: kind),
+            details: details
+        )
+    }
+
+    public static func kind(of error: Error) -> StartFailure.Kind {
+        let text = "\(error)".lowercased()
+        if isPortBusyText(text) { return .portBusy }
+        if let client = error as? DockerClientError {
+            switch client {
+            case .unexpectedStatus(let code, let message):
+                let body = message.lowercased()
+                if isPortBusyText(body) { return .portBusy }
+                if isImageText(body) { return .imageCorrupted }
+                // 5xx при создании контейнера при живой среде — это не среда.
+                if (500...599).contains(code), !isEnvironmentText(body) { return .other }
+            case .decoding, .emptyResponse:
+                return .other
+            }
+        }
+        if isImageText(text) { return .imageCorrupted }
+        if isEnvironmentText(text) || isNetworkError(error) { return .environmentUnavailable }
+        return .other
+    }
+
+    /// Демон говорит «порт занят»: `Bind for 0.0.0.0:8080 failed: port is
+    /// already allocated`, `address already in use`, hostfwd QEMU на телефоне.
+    static func isPortBusyText(_ text: String) -> Bool {
+        text.contains("port is already allocated")
+            || text.contains("address already in use")
+            || text.contains("port is already in use")
+            || text.contains("bind for")
+            || text.contains("ports are not available")
+            || text.contains("порт уже занят")
+            || text.contains("порт занят")
+    }
+
+    /// Образ: нет в госте, не скачался, повреждён.
+    static func isImageText(_ text: String) -> Bool {
+        text.contains("no such image")
+            || text.contains("не скачал")
+            || text.contains("invalid image")
+            || text.contains("failed to register layer")
+            || text.contains("unexpected eof")
+            || text.contains("corrupt")
+            || text.contains("образ поврежд")
+    }
+
+    /// Среда: движок, гость, связь с демоном.
+    static func isEnvironmentText(_ text: String) -> Bool {
+        text.contains("среда не отвечает")
+            || text.contains("среда не готова")
+            || text.contains("среда не поднялась")
+            || text.contains("связь со средой")
+            || text.contains("связь с демоном")
+            || text.contains("движок не")
+            || text.contains("движок ответил")
+            || text.contains("environment unavailable")
+    }
+
+    static func isNetworkError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        switch ns.code {
+        case NSURLErrorTimedOut,
+             NSURLErrorNetworkConnectionLost,
+             NSURLErrorCannotConnectToHost,
+             NSURLErrorCannotFindHost,
+             NSURLErrorNotConnectedToInternet:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Краткая причина для карточки: одна строка, без кодов и доменов.
+    static func reason(for kind: StartFailure.Kind, error: Error) -> String {
+        switch kind {
+        case .portBusy:
+            return "порт уже занят"
+        case .imageCorrupted:
+            let text = "\(error)".lowercased()
+            if text.contains("no such image") || text.contains("не скачал") {
+                return "образ не скачался"
+            }
+            return "образ повреждён"
+        case .environmentUnavailable:
+            return "среда не отвечает"
+        case .other:
+            return "причина в «Подробностях»"
+        }
+    }
+
+    /// Что делать. Для ошибки среды текст прямо говорит, что дело не в
+    /// контейнере: иначе человек «лечит» его пересозданием впустую.
+    static func advice(for kind: StartFailure.Kind) -> String {
+        switch kind {
+        case .portBusy:
+            return "Порт занят другим контейнером. Освободи его или измени порт сервиса, затем нажми «Пересоздать»."
+        case .imageCorrupted:
+            return "Образ нужно скачать заново: «Сбросить состояние», затем скачивание из вкладки «Образы»."
+        case .environmentUnavailable:
+            return "Дело не в контейнере: не поднялась среда. Дождись загрузки, потом нажми «Сбросить состояние»."
+        case .other:
+            return "Посмотри «Подробности». Запуск можно повторить или пересоздать контейнер с теми же настройками."
+        }
+    }
+}
