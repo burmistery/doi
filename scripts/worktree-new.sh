@@ -5,10 +5,11 @@
 #
 # Что делает:
 #   1. `git fetch origin` и ветка `feature/<task-id>-<slug>` от `origin/develop`;
-#   2. worktree в `~/.hermes/wt/<task-id>/Stead` — **листовой каталог обязан
-#      называться `Stead`**: xtool определяет SwiftPM-пакет по имени каталога, и
-#      дерево `Stead-wt-<id>` падает с `unknown package 'Stead'`. Каталог с id
-#      уровнем выше, поэтому у каждой карточки свой путь и своё имя пакета;
+#   2. worktree в `~/.hermes/worktrees/stead/<task-id>/Stead` — вне `~/Projects`
+#      (там только папки владельца), **листовой каталог обязан называться
+#      `Stead`**: xtool определяет SwiftPM-пакет по имени каталога, и дерево
+#      `Stead-wt-<id>` падает с `unknown package 'Stead'`. Каталог с id уровнем
+#      выше, поэтому у каждой карточки свой путь и своё имя пакета;
 #   3. кладёт артефакты, которых нет в git (гостевые образы, dylib-ы ~380 МБ):
 #      без них `ios.sh build` падает на «в xtool.yml перечислены отсутствующие
 #      файлы». Копия — hardlink'ами (`cp -al`): места не занимает, файлы только
@@ -25,7 +26,7 @@ BASE="${3:-develop}"
 }
 
 MAIN="$(cd "$(dirname "$0")/.." && pwd)"
-WT="${STEAD_WT_ROOT:-$HOME/.hermes/wt}/${TASK}/Stead"
+WT="${STEAD_WT_ROOT:-$HOME/.hermes/worktrees/stead}/${TASK}/Stead"
 BRANCH="feature/${TASK}-${SLUG}"
 
 git -C "$MAIN" fetch origin --quiet
@@ -37,12 +38,14 @@ if [ -e "$WT/.git" ]; then
         printf '! развилка с %s — реши руками (не делай merge чужой работы)\n' "$BASE_REF"
 else
     mkdir -p "$(dirname "$WT")"
+    # HERMES_ALLOW_WORKTREE_ADD: единственное, что боту разрешено делать в
+    # основном дереве владельца (см. scripts/git-hooks/reference-transaction).
     if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$BRANCH"; then
         printf '==> ветка %s уже есть, только worktree\n' "$BRANCH"
-        git -C "$MAIN" worktree add "$WT" "$BRANCH"
+        HERMES_ALLOW_WORKTREE_ADD=1 git -C "$MAIN" worktree add "$WT" "$BRANCH"
     else
         printf '==> %s от %s → %s\n' "$BRANCH" "$BASE_REF" "$WT"
-        git -C "$MAIN" worktree add -b "$BRANCH" "$WT" "$BASE_REF"
+        HERMES_ALLOW_WORKTREE_ADD=1 git -C "$MAIN" worktree add -b "$BRANCH" "$WT" "$BASE_REF"
     fi
 fi
 
