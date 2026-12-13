@@ -128,6 +128,7 @@ struct ContainersView: View {
             card: card,
             busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
             phase: model.phase(for: card.id)
+                ?? downloadPhase(for: card)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
             onStart: {
@@ -169,6 +170,13 @@ struct ContainersView: View {
                 if selected.contains(card.id) { selected.remove(card.id) } else { selected.insert(card.id) }
             }
         )
+    }
+
+    /// Состояние загрузки образа, который нужен карточке: то же самое, что
+    /// показывает вкладка «Образы» — из одной модели загрузок.
+    private func downloadPhase(for card: AppModel.ServiceCard) -> String? {
+        guard let download = model.download(for: card.subtitle) else { return nil }
+        return DownloadWords.short(download)
     }
 
     var body: some View {
@@ -1295,7 +1303,9 @@ struct ImagesView: View {
         let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         let wanted = Set(model.allServices.map { $0.imageReference })
         let inUse = Set(model.containers.map { $0.image })
-        var items = model.images
+        // Строки идущих загрузок — производная от модели загрузок: они на месте
+        // при любом обновлении списка и любой смене вкладки.
+        var items = model.imageRows
         if !needle.isEmpty {
             items = items.filter { image in
                 image.repoTags.contains { $0.lowercased().contains(needle) }
@@ -1352,7 +1362,7 @@ struct ImagesView: View {
                 .padding([.horizontal, .top], 12)
             }
 
-            if model.images.contains(where: { ImageCatalog.isStoredID($0.id) }) {
+            if model.imageRows.contains(where: { ImageCatalog.isStoredID($0.id) }) {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "iphone")
                         .foregroundStyle(.tint)
@@ -1365,7 +1375,7 @@ struct ImagesView: View {
                 .padding(.top, 12)
             }
 
-            if model.images.isEmpty {
+            if model.imageRows.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.stack.3d.up")
                         .font(.largeTitle)
@@ -1413,18 +1423,18 @@ struct ImagesView: View {
             }
             if selecting {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(selected.count == model.images.count ? "Снять все" : "Выбрать все") {
-                        if selected.count == model.images.count {
+                    Button(selected.count == model.imageRows.count ? "Снять все" : "Выбрать все") {
+                        if selected.count == model.imageRows.count {
                             selected.removeAll()
                         } else {
-                            selected = Set(model.images.map { $0.id })
+                            selected = Set(model.imageRows.map { $0.id })
                         }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         // Число и список — в подтверждении, а не после удаления.
-                        pendingBatchImages = model.images.filter { selected.contains($0.id) }
+                        pendingBatchImages = model.imageRows.filter { selected.contains($0.id) }
                     } label: {
                         Image(systemName: "trash")
                     }
@@ -1579,10 +1589,13 @@ struct ImagesView: View {
                     .lineLimit(2)
                 Spacer(minLength: 0)
             }
-            if image.id.hasPrefix("downloading-") {
-                Text("скачивается…")
+            if let download = model.download(rowID: image.id) {
+                // Проценты и состояние — из общей модели загрузок: та же
+                // правда, что в блоке прогресса и на карточке контейнера.
+                Text(verbatim: DownloadWords.short(download))
                     .font(.caption2)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(download.state == .running ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.orange))
+                    .accessibilityIdentifier("image-download-\(download.reference)")
             } else {
                 Text(image.sizeBytes > 0
                      ? ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)

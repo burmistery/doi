@@ -42,6 +42,10 @@ struct RootView: View {
                 ImagesView()
             }
             .tabItem { Label("Образы", systemImage: "square.stack.3d.up") }
+            // Бейдж — число записей загрузки (идёт, ждёт данных, прервано):
+            // из той же модели, что строка списка и блок прогресса. Ноль не
+            // показывается, поэтому пустая вкладка выглядит как раньше.
+            .badge(model.downloads.records.count)
             .tag(Tab.images)
 
             NavigationStack {
