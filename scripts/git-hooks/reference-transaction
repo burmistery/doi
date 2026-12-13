@@ -77,8 +77,10 @@ $main — рабочая копия владельца: в ней его вет�
 работай в своём дереве:
   $HOME/.hermes/worktrees/stead/$task/Stead
 
-создать дерево (единственное разрешённое действие в основном каталоге):
-  ./scripts/worktree-new.sh $task <slug>
+создать дерево (единственное разрешённое действие в основном каталоге), одной строкой:
+  cd $main && HERMES_ALLOW_WORKTREE_ADD=1 git worktree add -b feature/$task-<slug> \$HOME/.hermes/worktrees/stead/$task/Stead origin/develop
+  (обёртка scripts/worktree-new.sh делает то же; если её нет в рабочей копии —
+   ветка ещё не слита — пользуйся командой выше, она самодостаточна)
 
 Подробности — docs/gitflow.md, раздел «Где работают боты».
 EOF
