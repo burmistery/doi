@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import sys
 import types
 from pathlib import Path
@@ -67,6 +68,9 @@ def _load(name: str, filename: str) -> Any:
 
 a11y_state = _load("a11y_state", "a11y-state.py")
 devcheck = _load("devcheck", "devcheck.py")
+# Настоящее чтение экрана: в тестах devcheck.screen_state подменяется заглушками,
+# а для проверки обработки таймаута нужна исходная функция.
+real_screen_state = devcheck.screen_state
 
 failures: list[str] = []
 
@@ -104,6 +108,17 @@ def dry_run(args: list[str]) -> tuple[int, str]:
     finally:
         devcheck.pmd3 = saved
     return code, out.getvalue()
+
+
+def call(func: Any, args: list[str]) -> tuple[int, str, str]:
+    """Вызвать команду devcheck без телефона: die() — это SystemExit, не падение."""
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = func(args)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+    return code, out.getvalue(), err.getvalue()
 
 
 def main() -> int:
@@ -157,6 +172,75 @@ def main() -> int:
     code, out = dry_run(["--dry-run"])
     check(code == 1, f"дерево не снялось — код выхода 1 (получено {code})")
     check("нажатий не будет" in out, "и честно говорит, что нажатий не будет")
+
+    print("Машинное состояние (devcheck.py unlock --state):")
+    devcheck.screen_state = lambda: screen("keypad", attempts_failed=9)
+    code, out, err = call(devcheck.cmd_unlock, ["--state"])
+    check(code == 0, f"состояние прочитано — код 0 (получено {code})")
+    check(out.strip() == "keypad", f"stdout — ровно состояние (получено {out!r})")
+    check("до стирания 1" in err, "остаток до стирания — в stderr, а не в машинном stdout")
+    check("unlock-phone" not in out, "в stdout нет ни слова прозы")
+
+    devcheck.screen_state = lambda: {"state": "error", "locked": None, "captions": [],
+                                     "entered": None, "wrong_code": False,
+                                     "emergency": False, "total_digits": None,
+                                     "attempts_left": None, "attempts_failed": None,
+                                     "error": "заглушка: телефон отключён"}
+    code, out, err = call(devcheck.cmd_unlock, ["--state"])
+    check(code == 1, f"телефон недоступен — код 1 (получено {code})")
+    check(out.strip() == "", "и никакого выдуманного состояния в stdout")
+    check("не прочитано" in err and "отключён" in err, "причина — словами")
+    check("Traceback" not in out + err, "без traceback")
+
+    print("Прямой ввод с клавиатуры закрыт:")
+    saved = os.environ.pop("STEAD_ALLOW_RAW_HID", None)
+    pressed: list[tuple[str, ...]] = []
+    saved_pmd3 = devcheck.pmd3
+    devcheck.pmd3 = lambda *args, **_kwargs: pressed.append(args)
+    try:
+        code, out, err = call(devcheck.cmd_type, ["1234"])
+        check(code == 1, f"type без обхода — отказ, код 1 (получено {code})")
+        check("unlock-phone.sh" in err, "и подсказка: разблокировка через unlock-phone.sh")
+        check(not pressed, "ни одной клавиши не нажато")
+        check("Traceback" not in out + err, "без traceback")
+
+        code, out, err = call(devcheck.cmd_key, ["backspace"])
+        check(code == 1, f"key без обхода — отказ, код 1 (получено {code})")
+        check("unlock-phone.sh" in err, "и та же подсказка")
+        check(not pressed, "и ни одной клавиши не нажато")
+        check("Traceback" not in out + err, "без traceback")
+
+        os.environ["STEAD_ALLOW_RAW_HID"] = "1"
+        code, out, err = call(devcheck.cmd_type, ["1234"])
+        check(code == 0, f"type с STEAD_ALLOW_RAW_HID=1 — работает, код 0 (получено {code})")
+        check(bool(pressed) and pressed[-1][:4] == ("developer", "core-device",
+                                                    "universal-hid-service", "type"),
+              "и печатает текст через universal-hid-service")
+
+        pressed.clear()
+        code, out, err = call(devcheck.cmd_key, ["backspace"])
+        check(code == 0 and bool(pressed) and pressed[-1][:4] == ("developer", "core-device",
+                                                                  "universal-hid-service", "key"),
+              "key с обходом — работает")
+    finally:
+        devcheck.pmd3 = saved_pmd3
+        os.environ.pop("STEAD_ALLOW_RAW_HID", None)
+        if saved is not None:
+            os.environ["STEAD_ALLOW_RAW_HID"] = saved
+
+    print("Чтение экрана без traceback:")
+    saved_run = devcheck.subprocess.run
+
+    def timed_out(*_args: object, **_kwargs: object) -> None:
+        raise devcheck.subprocess.TimeoutExpired(cmd="a11y-state.py", timeout=120)
+
+    devcheck.subprocess.run = timed_out
+    try:
+        state = real_screen_state()
+    finally:
+        devcheck.subprocess.run = saved_run
+    check(state["state"] == "error", "таймаут чтения — состояние error, а не падение")
+    check("120" in (state.get("error") or ""), "и причина по-человечески: не ответило за 120 с")
 
     print()
     if failures:
