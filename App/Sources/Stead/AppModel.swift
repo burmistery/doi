@@ -379,6 +379,13 @@ final class AppModel {
         return SnapshotStore(directory: directory)
     }
 
+    /// Фоновая задача, под которой идут пауза гостя и съёмка состояния.
+    ///
+    /// Одна на весь уход в фон: система считает фоновое время по ней, и если
+    /// просить его отдельно на паузу и на запись, между ними процесс успевают
+    /// усыпить — тогда `.part` остаётся недописанным.
+    private var snapshotBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
     /// Отпечаток сборки, движка и гостевого образа: по нему решается, можно ли
     /// продолжать снимок или изменилось то, с чем он снят.
     private var currentFingerprint: RuntimeFingerprint {
@@ -412,7 +419,7 @@ final class AppModel {
         restoreStartedAt = nil
         restoredFromSnapshot = false
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped("каталог среды недоступен"))
+            note(SnapshotJournal.saveSkipped("каталог среды недоступен", code: "no-directory"))
             return nil
         }
         let diagnosis = makeDiagnosis(store: store)
@@ -478,42 +485,55 @@ final class AppModel {
     /// через фон, а снимать состояние по ходу работы значило бы останавливать
     /// VCPU каждые несколько секунд.
     ///
-    /// Каждый выход из этой функции оставляет строку `snapshot.save`: раньше
+    /// Фоновое время запрошено вызывающим (`didEnterBackground`) на весь уход в
+    /// фон — паузу и запись. Гигабайт памяти пишется секунды, но не мгновенно:
+    /// без просьбы iOS усыпляет процесс на середине, и остаётся `.part`, из
+    /// которого восстанавливаться нечем (первый запуск 13.12 сказал ровно это).
+    ///
+    /// Каждый выход оставляет строку `snapshot.save` с кодом причины: раньше
     /// молчаливый `return` при неготовой среде и молчаливое удаление `.part`
     /// оставляли владельца с холодным стартом без причины.
-    private func captureSnapshotForRestore() async {
+    private func captureSnapshotForRestore(backgroundTimeGranted: Bool) async {
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped("каталог среды недоступен"))
+            note(SnapshotJournal.saveSkipped("каталог среды недоступен", code: "no-directory"))
+            return
+        }
+        // Времени не дали — это не «снимали и не вышло», а «не начинали».
+        // Пишем именно так: код `bg-expired` называет виновника, а не движок.
+        guard backgroundTimeGranted else {
+            let failure = SnapshotSaveFailure.backgroundExpired
+            note(SnapshotJournal.saveFailed(failure))
+            store.writeAttempt(
+                SnapshotAttempt(result: .skipped, reason: failure.technical, code: failure.rawValue)
+            )
+            snapshotDiagnosis = makeDiagnosis(store: store)
             return
         }
         guard engineState == .ready || engineState == .paused else {
             let reason = "Docker ещё не готов (\(engineState.rawValue))"
-            note(SnapshotJournal.saveSkipped(reason))
-            store.writeAttempt(SnapshotAttempt(result: .skipped, reason: reason))
+            let code = "engine-not-ready"
+            note(SnapshotJournal.saveSkipped(reason, code: code))
+            store.writeAttempt(SnapshotAttempt(result: .skipped, reason: reason, code: code))
             return
         }
         // Проверка перед съёмкой: формат дисков и место важны до вызова движка,
         // а не после его отказа.
-        var diagnosis = makeDiagnosis(store: store)
+        let diagnosis = makeDiagnosis(store: store)
         if let blocker = diagnosis.saveBlockers.first {
             note(SnapshotJournal.saveRefused(blocker))
-            store.writeAttempt(SnapshotAttempt(result: .skipped, reason: blocker.technical))
+            store.writeAttempt(
+                SnapshotAttempt(result: .skipped, reason: blocker.technical, code: blocker.code)
+            )
             snapshotDiagnosis = diagnosis
             return
         }
-        // Запись гигабайта памяти длится секунды, а приложение уже в фоне: без
-        // этой просьбы iOS усыпит его на середине, и останется `.part`, из
-        // которого восстанавливаться нечем.
-        #if canImport(UIKit)
-        let task = UIApplication.shared.beginBackgroundTask(withName: "stead-snapshot")
-        defer {
-            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
-        }
-        #endif
         let started = Date()
         do {
             try await host.saveState(to: store.partialURL)
             let bytes = store.partialBytes ?? 0
+            // Файл становится настоящим только после того, как движок его
+            // дописал: `.part` → `vmstate.bin` — переименование в том же
+            // каталоге, поэтому снимок либо есть целиком, либо его нет.
             try store.commit()
             try store.writeManifest(
                 SnapshotManifest(
@@ -529,13 +549,58 @@ final class AppModel {
             )
             note(SnapshotJournal.saved(file: SnapshotFiles.stateName, bytes: bytes, seconds: seconds))
         } catch {
+            // Недописанный файл не оставляем: из него не восстановиться, а
+            // следующий запуск принял бы его за снимок.
             try? FileManager.default.removeItem(at: store.partialURL)
-            store.writeAttempt(SnapshotAttempt(result: .failed, reason: "\(error)"))
-            note(SnapshotJournal.saveFailed("\(error)"))
+            let typed = error as? SnapshotSaveError
+            let failure = typed?.failure ?? .unknown
+            let detail = typed?.detail ?? "\(error)"
+            store.writeAttempt(
+                SnapshotAttempt(
+                    result: .failed,
+                    reason: failure.technical,
+                    code: failure.rawValue,
+                    bytes: nil
+                )
+            )
+            note(SnapshotJournal.saveFailed(failure, detail: detail))
         }
         // Экран показывает причину: после успеха её нет, после отказа — есть.
-        diagnosis = makeDiagnosis(store: store)
-        snapshotDiagnosis = diagnosis
+        snapshotDiagnosis = makeDiagnosis(store: store)
+    }
+
+    /// Просит у системы фоновое время на паузу гостя и запись состояния.
+    ///
+    /// `false` — времени не дали. Тогда съёмка не начинается вовсе, и в журнале
+    /// стоит `код=bg-expired`, а не «не удалось» без причины.
+    private func beginSnapshotBackgroundTask() -> Bool {
+        #if canImport(UIKit)
+        guard snapshotBackgroundTask == .invalid else { return true }
+        snapshotBackgroundTask = UIApplication.shared.beginBackgroundTask(
+            withName: "stead-park-snapshot"
+        ) { [weak self] in
+            // Время кончилось: сказать об этом журналу и вернуть просьбу, иначе
+            // система добьёт приложение за просроченную фоновую задачу.
+            Task { @MainActor in
+                self?.note("фон: время на паузу и запись состояния кончилось")
+                self?.endSnapshotBackgroundTask()
+            }
+        }
+        if snapshotBackgroundTask == .invalid {
+            note("фон: система не дала времени на запись состояния")
+        }
+        return snapshotBackgroundTask != .invalid
+        #else
+        return true
+        #endif
+    }
+
+    private func endSnapshotBackgroundTask() {
+        #if canImport(UIKit)
+        guard snapshotBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(snapshotBackgroundTask)
+        snapshotBackgroundTask = .invalid
+        #endif
     }
 
     /// После восстановления контейнеры обязаны быть остановлены: гость
@@ -2577,16 +2642,23 @@ final class AppModel {
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
         note("фон: среда приостановлена, работающих сервисов: \(working)")
-        // Снимок состояния — здесь: убийство из переключателя приложений идёт
-        // через фон, и следующий процесс продолжит с этого места, а не будет
-        // грузить систему с нуля.
-        Task { await captureSnapshotForRestore() }
-        // У системы есть секунды на завершение работы, а не минуты: пауза —
-        // это один запрос в QMP.
-        guard case .pause(let unload) = ScenePark.action(
-            phase: .background, guest: engineState, parked: scenePark
-        ) else { return }
-        Task { await parkGuest(unloadIfPauseFails: unload) }
+        // Фоновое время просим сразу и одно на весь уход в фон: под ним идут и
+        // пауза гостя, и запись состояния. Иначе система усыпляет процесс
+        // между ними — и в каталоге остаётся недописанный `vmstate.bin.part`.
+        let backgroundTime = beginSnapshotBackgroundTask()
+        let action = ScenePark.action(phase: .background, guest: engineState, parked: scenePark)
+        // Порядок важен: пока гигабайт памяти пишется в файл, гость не должен
+        // её менять. Пауза — это один запрос в QMP, так что съёмка идёт следом.
+        Task {
+            if case .pause(let unloadIfPauseFails) = action {
+                await parkGuest(unloadIfPauseFails: unloadIfPauseFails)
+            }
+            // Снимок состояния — здесь же: убийство из переключателя приложений
+            // идёт через фон, и следующий процесс продолжит с этого места, а не
+            // будет грузить систему с нуля.
+            await captureSnapshotForRestore(backgroundTimeGranted: backgroundTime)
+            endSnapshotBackgroundTask()
+        }
     }
 
     /// Останавливает VCPU гостя, пока приложение не на экране.

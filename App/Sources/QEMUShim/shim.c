@@ -28,6 +28,9 @@
 #define STEAD_QEMU_LIBRARY "libqemu-aarch64-softmmu.dylib"
 
 static char g_last_error[STEAD_ERROR_MAX];
+/// Машинный код последней ошибки: приложение по нему выбирает причину для
+/// журнала (`snapshot.save: отказ — код=timeout; ...`), а не разбирает текст.
+static char g_last_error_code[64];
 static char g_library_dir[PATH_MAX];
 static char g_log_path[PATH_MAX];
 static void *g_handle;
@@ -49,9 +52,21 @@ static void set_error(const char *message)
     snprintf(g_last_error, sizeof(g_last_error), "%s", message);
 }
 
+/// Ошибка с машинным кодом: код стабилен и попадает в журнал, текст — человеку.
+static void set_failure(const char *code, const char *message)
+{
+    snprintf(g_last_error_code, sizeof(g_last_error_code), "%s", code != NULL ? code : "unknown");
+    set_error(message);
+}
+
 const char *stead_qemu_last_error(void)
 {
     return g_last_error;
+}
+
+const char *stead_qemu_last_error_code(void)
+{
+    return g_last_error_code[0] != '\0' ? g_last_error_code : "unknown";
 }
 
 void stead_qemu_set_library_dir(const char *directory)
@@ -227,10 +242,140 @@ static void *run_qemu(void *opaque)
     return NULL;
 }
 
-/// Отправляет одну команду в QMP-монитор и проверяет ответ на "error".
+/// Читает из монитора одну строку JSON (до `\n`). Возвращает её длину, 0 — EOF
+/// или таймаут, -1 — строка не влезла в буфер.
+static int qmp_read_line(int fd, char *buffer, size_t size)
+{
+    size_t used = 0;
+    while (used + 1 < size) {
+        char byte = 0;
+        ssize_t got = read(fd, &byte, 1);
+        if (got <= 0) {
+            break;
+        }
+        if (byte == '\n') {
+            buffer[used] = '\0';
+            return (int)used;
+        }
+        if (byte == '\r') {
+            continue;
+        }
+        buffer[used++] = byte;
+    }
+    buffer[used] = '\0';
+    if (used + 1 >= size) {
+        return -1;
+    }
+    return (int)used;
+}
+
+/// Значение строкового поля ответа QMP; 0 — поля нет.
+static int qmp_string_field(const char *json, const char *field, char *out, size_t size)
+{
+    char key[64];
+    snprintf(key, sizeof(key), "\"%s\"", field);
+    const char *position = strstr(json, key);
+    if (position == NULL) {
+        return 0;
+    }
+    const char *colon = strchr(position + strlen(key), ':');
+    if (colon == NULL) {
+        return 0;
+    }
+    const char *open = strchr(colon, '"');
+    if (open == NULL) {
+        return 0;
+    }
+    const char *close = strchr(open + 1, '"');
+    if (close == NULL) {
+        return 0;
+    }
+    size_t length = (size_t)(close - open - 1);
+    if (length + 1 > size) {
+        length = size - 1;
+    }
+    memcpy(out, open + 1, length);
+    out[length] = '\0';
+    return 1;
+}
+
+/// Код причины по тексту отказа движка: место на диске и права — единственное,
+/// что различается словами самого QEMU.
+static const char *code_for_text(const char *text)
+{
+    if (text == NULL) {
+        return "engine-refused";
+    }
+    if (strstr(text, "No space left on device") != NULL || strstr(text, "ENOSPC") != NULL) {
+        return "no-space";
+    }
+    if (strstr(text, "Permission denied") != NULL || strstr(text, "EACCES") != NULL) {
+        return "write-failed";
+    }
+    if (strstr(text, "does not support snapshots") != NULL
+        || strstr(text, "non-migratable") != NULL) {
+        return "need-qcow2";
+    }
+    return "engine-refused";
+}
+
+/// Ошибка QMP: текст берётся из поля `desc`, если оно есть.
+static void set_error_from_reply(const char *line)
+{
+    char desc[STEAD_ERROR_MAX];
+    if (qmp_string_field(line, "desc", desc, sizeof(desc))) {
+        set_failure(code_for_text(desc), desc);
+        return;
+    }
+    set_failure(code_for_text(line), line);
+}
+
+/// Ждёт строку-ответ на отправленную команду, пропуская события QMP.
+///
+/// Событие (`"event"`) — не ответ: у него нет ни `return`, ни `error`. Пока
+/// этого не было, `stop` и `migrate` оставляли в потоке `STOP`, а клиент
+/// принимал за ответ следующий за ним мусор.
+static int qmp_read_reply(int fd, char *buffer, size_t size)
+{
+    for (int attempt = 0; attempt < 32; attempt++) {
+        int length = qmp_read_line(fd, buffer, size);
+        if (length == 0) {
+            set_failure("engine-refused", "QMP-монитор закрыл соединение, не ответив");
+            return -1;
+        }
+        if (length < 0) {
+            set_failure("engine-refused", "ответ QMP не влез в буфер");
+            return -1;
+        }
+        if (strstr(buffer, "\"event\"") != NULL && strstr(buffer, "\"return\"") == NULL
+            && strstr(buffer, "\"error\"") == NULL) {
+            continue;
+        }
+        if (strstr(buffer, "\"error\"") != NULL) {
+            set_error_from_reply(buffer);
+            return -1;
+        }
+        if (strstr(buffer, "\"return\"") != NULL) {
+            return 0;
+        }
+        // Не ответ и не событие — например, часть приветствия: пропускаем.
+    }
+    set_failure("engine-refused", "QMP не ответил на команду");
+    return -1;
+}
+
+/// Отправляет одну команду в QMP-монитор и возвращает её ответ.
 ///
 /// Монитор — TCP на loopback: unix-сокет не годится, у песочницы iOS путь
 /// длиннее 104 байт, а это жёсткий предел sockaddr_un.
+///
+/// Разговор с QEMU состоит из трёх шагов, и путать их нельзя: монитор
+/// здоровается сам, потом отвечает на `qmp_capabilities`, и только третья
+/// строка — ответ на команду. Раньше клиент читал ровно одну строку после
+/// рукопожатия и принимал её за ответ: `query-migrate` всегда возвращал пустое
+/// подтверждение рукопожатия, съёмка состояния не видела ни `completed`, ни
+/// `failed`, ждала три минуты и удаляла недописанный файл. Поэтому `vmstate.bin`
+/// не появлялся никогда.
 ///
 /// `out` (может быть NULL) получает сырой ответ целиком: по нему читается
 /// статус миграции (`query-migrate`), а не только факт отказа.
@@ -238,7 +383,7 @@ static int qmp_exchange(int monitor_port, const char *command_json, char *out, s
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        set_error("не удалось создать сокет для QMP");
+        set_failure("engine-refused", "не удалось создать сокет для QMP");
         return -1;
     }
 
@@ -257,61 +402,44 @@ static int qmp_exchange(int monitor_port, const char *command_json, char *out, s
 
     if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
         close(fd);
-        set_error("QMP-монитор недоступен");
-        return -1;
-    }
-
-    const char *handshake = "{\"execute\":\"qmp_capabilities\"}\n";
-    if (write(fd, handshake, strlen(handshake)) < 0) {
-        close(fd);
-        set_error("не удалось отправить QMP handshake");
+        set_failure("engine-refused", "QMP-монитор недоступен");
         return -1;
     }
 
     char buffer[4096];
-    ssize_t got = read(fd, buffer, sizeof(buffer) - 1);
-    if (got <= 0) {
+
+    // 1. Приветствие: монитор говорит первым, до любой команды.
+    if (qmp_read_line(fd, buffer, sizeof(buffer)) <= 0 || strstr(buffer, "QMP") == NULL) {
         close(fd);
-        set_error("QMP не ответил на handshake");
+        set_failure("engine-refused", "QMP-монитор не поздоровался");
         return -1;
     }
 
+    // 2. Рукопожатие: без него монитор не принимает команд. Ответ на него
+    //    обязан быть прочитан здесь, иначе он станет «ответом на команду».
+    const char *handshake = "{\"execute\":\"qmp_capabilities\"}\n";
+    if (write(fd, handshake, strlen(handshake)) < 0) {
+        close(fd);
+        set_failure("engine-refused", "не удалось отправить QMP handshake");
+        return -1;
+    }
+    if (qmp_read_reply(fd, buffer, sizeof(buffer)) != 0) {
+        close(fd);
+        return -1;
+    }
+
+    // 3. Команда и её ответ.
     if (write(fd, command_json, strlen(command_json)) < 0) {
         close(fd);
-        set_error("не удалось отправить команду QMP");
+        set_failure("engine-refused", "не удалось отправить команду QMP");
         return -1;
     }
-
-    // Ответ может прийти частями: QMP отдаёт строку JSON, и читаем до перевода
-    // строки, а не «сколько пришло за один read». `query-migrate` отвечает
-    // полутора килобайтами, и обрезанный ответ выглядел бы как «миграция идёт»
-    // до самого тайм-аута.
-    size_t used = 0;
-    while (used < sizeof(buffer) - 1) {
-        ssize_t got = read(fd, buffer + used, sizeof(buffer) - 1 - used);
-        if (got <= 0) {
-            break;
-        }
-        used += (size_t)got;
-        if (buffer[used - 1] == '\n') {
-            break;
-        }
-    }
+    int rc = qmp_read_reply(fd, buffer, sizeof(buffer));
     close(fd);
-    if (used == 0) {
-        set_error("QMP не ответил на команду");
-        return -1;
-    }
-    buffer[used] = '\0';
     if (out != NULL && out_size > 0) {
         snprintf(out, out_size, "%s", buffer);
     }
-
-    if (strstr(buffer, "\"error\"") != NULL) {
-        set_error(buffer);
-        return -1;
-    }
-    return 0;
+    return rc;
 }
 
 static int qmp_command(int monitor_port, const char *command_json)
@@ -565,9 +693,15 @@ int stead_qemu_savevm(stead_qemu *instance)
                        "{\"command-line\":\"savevm stead\"}}\n");
 }
 
-/// Предел снятия состояния: гигабайт памяти под интерпретатором пишется
-/// десятками секунд, а таймаут в 10 с обрывал бы удачную запись на середине.
-#define STEAD_SNAPSHOT_TIMEOUT_MS 180000
+/// Предел снятия состояния.
+///
+/// Не «сколько жалко ждать», а сколько его **есть**: съёмка идёт в фоне, а iOS
+/// снимает с приложения фоновое время примерно через тридцать секунд после
+/// ухода в фон. Ждать дольше — значит заведомо получить оборванный `.part`,
+/// который придётся выбросить. Гигабайт памяти пишется секунды, поэтому 25 с —
+/// запас, а не потолок: не уложились — честная причина `timeout`, а не пустой
+/// каталог.
+#define STEAD_SNAPSHOT_TIMEOUT_MS 25000
 
 static void sleep_ms(int milliseconds)
 {
@@ -583,12 +717,22 @@ static int migration_status(int monitor_port)
                      response, sizeof(response)) != 0) {
         return -1;
     }
-    if (strstr(response, "\"completed\"") != NULL) {
+    char status[32];
+    if (!qmp_string_field(response, "status", status, sizeof(status))) {
+        // До первой миграции статуса нет вовсе: `query-migrate` отвечает `{}`.
+        return 0;
+    }
+    if (strcmp(status, "completed") == 0) {
         return 1;
     }
-    if (strstr(response, "\"failed\"") != NULL || strstr(response, "\"cancelled\"") != NULL) {
+    if (strcmp(status, "failed") == 0 || strcmp(status, "cancelled") == 0) {
         // Причина отказа уже в ответе: её и показываем, а не «не удалось».
-        set_error(response);
+        char reason[STEAD_ERROR_MAX];
+        if (qmp_string_field(response, "error-desc", reason, sizeof(reason))) {
+            set_failure(code_for_text(reason), reason);
+        } else {
+            set_failure("write-failed", response);
+        }
         return -1;
     }
     return 0;
@@ -640,12 +784,15 @@ static int machine_running(int monitor_port)
 
 int stead_qemu_save_state(stead_qemu *instance, const char *path)
 {
+    // Код прошлой ошибки не должен пережить эту попытку: иначе удачная съёмка
+    // оставит рядом с собой чужую причину.
+    g_last_error_code[0] = '\0';
     if (instance == NULL || path == NULL) {
-        set_error("не передано состояние движка или файл для него");
+        set_failure("engine-gone", "не передано состояние движка или файл для него");
         return -1;
     }
     if (!stead_qemu_is_alive(instance)) {
-        set_error("движок завершился — состояние не снять");
+        set_failure("engine-gone", "движок завершился — состояние не снять");
         return -1;
     }
 
@@ -693,7 +840,10 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path)
         }
         unlink(path);
         if (status == 0) {
-            set_error("состояние снимается дольше трёх минут — недописанный файл удалён");
+            // Своего кода у молчания движка нет: файл недописан, а причина —
+            // время. Причину отказа (`status == -1`) уже выставил `query-migrate`.
+            set_failure("timeout",
+                        "состояние снимается дольше 25 с — недописанный файл удалён");
         }
         return -1;
     }

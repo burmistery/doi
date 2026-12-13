@@ -491,9 +491,16 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard let instance else { throw HostError.engineMissing }
+            guard let instance else {
+                throw SnapshotSaveError(.engineGone, detail: "движок не запущен в этом процессе")
+            }
             if stead_qemu_save_state(instance, url.path) != 0 {
-                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+                // Причину называет движок кодом (`timeout`, `no-space`, …), а не
+                // приложение по тексту: формулировки QEMU меняются, коды — нет.
+                throw SnapshotSaveError(
+                    SnapshotSaveFailure(token: String(cString: stead_qemu_last_error_code())),
+                    detail: String(cString: stead_qemu_last_error())
+                )
             }
         }
     }

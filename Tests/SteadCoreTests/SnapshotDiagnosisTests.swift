@@ -157,7 +157,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             [.savevmNeedsQcow2(disks: ["guest.img", "docker-data.img"])]
         )
         let line = SnapshotJournal.saveRefused(diagnosis.saveBlockers[0])
-        XCTAssertTrue(line.hasPrefix("snapshot.save: отказ — "))
+        XCTAssertTrue(line.hasPrefix("snapshot.save: отказ — код=need-qcow2; "))
         XCTAssertTrue(line.contains("qcow2"))
     }
 
@@ -260,12 +260,12 @@ final class SnapshotDiagnosisTests: XCTestCase {
                 .hasPrefix("snapshot.save: состояние снято — vmstate.bin, 1024 МБ за 3.4 с")
         )
         XCTAssertTrue(
-            SnapshotJournal.saveFailed("QMP не ответил")
-                .hasPrefix("snapshot.save: не удалось — QMP не ответил")
+            SnapshotJournal.saveFailed(.timeout, detail: "QMP не ответил")
+                .hasPrefix("snapshot.save: отказ — код=timeout; ")
         )
         XCTAssertTrue(
             SnapshotJournal.saveSkipped("Docker ещё не готов")
-                .hasPrefix("snapshot.save: пропущен — ")
+                .hasPrefix("snapshot.save: пропущен — код=skipped; Docker ещё не готов")
         )
         XCTAssertTrue(
             SnapshotJournal.restored(file: "vmstate.bin")
@@ -273,11 +273,11 @@ final class SnapshotDiagnosisTests: XCTestCase {
         )
         XCTAssertTrue(
             SnapshotJournal.restoreRefused(.partialStateOnly(bytes: 10))
-                .hasPrefix("snapshot.restore: отказ — есть только недописанный")
+                .hasPrefix("snapshot.restore: отказ — код=interrupted; есть только недописанный")
         )
         XCTAssertTrue(
             SnapshotJournal.coldBoot(.noStateFile(lastSaveFailure: nil))
-                .hasPrefix("boot.cold: причина — файла состояния нет")
+                .hasPrefix("boot.cold: причина — код=no-state; файла состояния нет")
         )
     }
 
