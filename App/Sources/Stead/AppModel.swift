@@ -2164,11 +2164,10 @@ final class AppModel {
         // исчерпания попыток. На `.inactive` попытка одна, как и было: пауза
         // обязана встать до снимка сцены, а выгрузки там нет.
         let retry = BootResume.ParkRetry()
-        let host = self.host
         let outcome = await retry.run(
             unloadIfPauseFails: unloadIfPauseFails,
-            isScreenBack: { [weak self] in self?.isOnScreen ?? true },
-            pause: { try await host.pause() }
+            isScreenBack: { self.isOnScreen },
+            pause: { try await self.host.pause() }
         )
         switch outcome.verdict {
         case .paused:
