@@ -1,8 +1,9 @@
 # CI: что собирается, как скачать артефакт, как поставить на телефон
 
-Два файла: `.github/workflows/ci.yml` (каждый push в `main`, pull request и
-ручной запуск) и `.github/workflows/release.yml` (только вручную, нужен
-Mac-подписи и секреты — см. ниже).
+Два файла: `.github/workflows/ci.yml` (push в `main`, `develop`, `feature/*`,
+pull request в `main` и `develop`, плюс ручной запуск) и
+`.github/workflows/release.yml` (только вручную, нужен
+Mac-подписи и секреты — см. ниже). Ветки и правила слияния — `docs/gitflow.md`.
 
 ## Что делает CI
 
@@ -10,6 +11,11 @@ Mac-подписи и секреты — см. ниже).
 |---|---|---|
 | `core` — «Ядро и тесты (Linux)» | `ubuntu-24.04`, контейнер `swift:6.4.2` | `swift test` пакета `SteadCore`: 104 теста. Отдельный шаг разбирает лог и валит прогон, если итоговой строки XCTest нет или не прошёл ни один тест |
 | `app` — «Приложение (iOS, без подписи)» | `macos-26`, Xcode 26.6 | `xcodegen generate` → `xcodebuild` под `generic/platform=iOS` → проверка бандла (arm64, бандл-id, версия) → `.ipa` → `swift test` на macOS → артефакт |
+| `tag` — «Тег версии (main)» | `ubuntu-24.04` | только на push в `main`: после зелёной сборки ставит тег `v<MARKETING_VERSION>` из `project.yml`. Уже существует — не двигает и не падает |
+
+`core` и `app` — обязательные проверки PR: ruleset `gitflow` не даёт смержить PR
+без обоих зелёными. На push в `feature/*` идёт только `core` (быстро, Linux):
+macOS-сборка там стоила бы 20 минут runner'а без пользы — полная сборка будет на PR.
 
 Сборка идёт **на чистом runner'е**: ни `App/Frameworks/`, ни гостевых образов
 там нет и быть не может — они не в git (см. `.gitignore`). Поэтому CI
