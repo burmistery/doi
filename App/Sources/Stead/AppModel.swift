@@ -2948,7 +2948,6 @@ final class AppModel {
             engineState = .stopped
             dockerVersion = nil
             enginePhase = nil
-            engineWaitingSeconds = nil
             // Гостя нет — числа ожидания тоже: подъём начнётся заново.
             bootTicker = nil
             note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — Docker выгружен")
@@ -3018,7 +3017,6 @@ final class AppModel {
             engineState = .failed
             loadError = "Docker не снялся с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
             enginePhase = nil
-            engineWaitingSeconds = nil
             bootTicker = nil
             dockerVersion = nil
             note("возврат: пауза не снялась — Docker не поднялся, нужен перезапуск приложения")

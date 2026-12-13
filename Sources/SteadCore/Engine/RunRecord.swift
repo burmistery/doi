@@ -215,6 +215,7 @@ extension RunRecord {
     static func code(for kind: BootFailure.Kind) -> RunEventCode {
         switch kind {
         case .engineExited: return .bootExit
+        case .restartBlocked: return .bootExit
         case .imageMissing: return .bootImageMissing
         case .imageEmpty: return .bootImageEmpty
         case .imageCorrupt: return .bootImageCorrupt
