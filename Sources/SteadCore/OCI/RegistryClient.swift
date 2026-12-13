@@ -125,7 +125,8 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
 
 /// Клиент OCI Distribution API: токен, манифест, слои — без участия движка.
 ///
-/// Это то, что делает `docker pull`, только на стороне приложения: движок может
+/// Это то, что делает демон по `POST /images/create`, только на стороне
+/// приложения: движок может
 /// быть выключен, а образ всё равно нужен. Раскладка — `ImageLayout`,
 /// сеть — `RegistryTransport`.
 public struct RegistryClient: Sendable {

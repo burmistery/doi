@@ -55,7 +55,7 @@ final class ImageImportTests: XCTestCase {
     func testStatusStoredWhenOnlyOnPhone() {
         let status = ImageImport.status(reference: reference, engine: [], stored: [reference])
         XCTAssertEqual(status.phase, .stored)
-        XCTAssertEqual(status.title, "скачано, ждёт Docker")
+        XCTAssertEqual(status.title, "в хранилище")
         XCTAssertFalse(status.canDownload)
     }
 

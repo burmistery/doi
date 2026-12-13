@@ -105,3 +105,39 @@
   предложения скачать; автоимпорт сразу после скачивания при живом Docker и в
   очереди — при старте; отказ импорта — статус с причиной и «Повторить импорт».
   Проверка: `./scripts/ios.sh build`; на устройстве — владелец.
+
+## 7. Прогресс по байтам с ETA и импорт после скачивания (`t_6d0e7bb4`)
+
+Правило владельца: образы качаем только нашим клиентом на iPhone, потом
+импортируем в Docker — `docker pull` не используется вовсе.
+
+- [x] 7.1 `Sources/SteadCore/OCI/TransferMeter.swift`: скорость по скользящему
+  окну (5 с) и остаток времени по точному общему объёму из манифеста; пауза в
+  сети обнуляет оценку вместо вчерашней цифры. Проверка:
+  `Tests/SteadCoreTests/TransferMeterTests.swift` (8 тестов).
+- [x] 7.2 `PullProgress.bytesPerSecond`/`secondsRemaining` — едут в снимке
+  прогресса; старые `downloads.json` читаются без них (ручной `init(from:)` с
+  `decodeIfPresent`). Проверка: те же тесты плюс
+  `DownloadBoardTests.testEstimateIsCurrentAndResumeClearsIt`.
+- [x] 7.3 Этап `PullProgress.Phase.verifying` («проверка digest») между слоями и
+  «скачано»: образ считается скачанным только после проверки, что каждый блоб
+  лежит в хранилище. Проверка: `RegistryClientTests.testVerifyingStageComesBeforeDone`.
+- [x] 7.4 `RegistryClient.pull` отдаёт скорость и остаток в каждом снимке;
+  обновления ограничены пятью в секунду (`ProgressThrottle`), смена фазы
+  проходит всегда. Проверка: `testProgressCarriesSpeedAndRemainingTime`,
+  `TransferMeterTests.testThrottleKeepsPhaseChangesAndLimitsBytes`.
+- [x] 7.5 `AppModel`: путь скачивания один — `runRegistryDownload`; канал
+  `engine` и `host.pullImage` удалены. После `скачано` («готов» на 4 с из
+  `DownloadBoard.complete`) сразу `importStoredImage` (с продолжением запуска
+  сервиса); при выключенном движке импорт остаётся в очереди и ждёт старта
+  Docker. Проверка: `./scripts/test.sh` собирает приложение.
+- [x] 7.6 Слова этапов — в общей модели статусов ядра (`DownloadStatus`, она же
+  у `t_7d63356c`): «получаю манифест…» → «скачивается слой N из M — X из Y МБ»
+  → «проверка digest» → «сохранение» → «готов»; пауза — «нет данных от
+  registry, ждём». Скорость и остаток добавлены в `facts` («1.4 МБ/с · осталось
+  ~5 с»), а не в отдельную третью реализацию. Проверка:
+  `DownloadStatusTests.testDigestStageAndTransferEstimate`.
+- [x] 7.7 `./scripts/test.sh` — 654 теста, 0 падений; приложение собирается.
+- [ ] 7.8 На устройстве: скачать крупный образ, скриншоты на 30/60/120 с,
+  скорость и остаток, пауза («нет данных, ждём»), автоматический импорт и
+  «готов». Гейт устройства выключен — проверяет владелец.
