@@ -129,7 +129,24 @@ def cmd_press(args: list[str]) -> int:
     return 0
 
 
+def _require_raw_hid_permission(what: str) -> None:
+    """Ручной ввод с клавиатуры — только через ./scripts/unlock-phone.sh.
+
+    Правило словами боты нарушают, а отказ в коде — нет. Через обёртку печать
+    идёт с STEAD_ALLOW_RAW_HID=1: там бюджет попыток, блокировка от второй
+    разблокировки и проверка состояния до нажатий. Прямой вызов `type`/`key` из
+    шелла — это и есть «плохо разблокировал»: цифры уходят в чужое поле, попытки
+    сгорают, следов нет.
+    """
+    if os.environ.get("STEAD_ALLOW_RAW_HID") == "1":
+        return
+    die(f"{what}: ручной ввод с устройства выключен. Разблокировка — "
+        "./scripts/unlock-phone.sh (сначала --dry-run), шаги прогона — маршрутом "
+        "qa-walk. Нужен осознанный обход — STEAD_ALLOW_RAW_HID=1 в окружении.")
+
+
 def cmd_type(args: list[str]) -> int:
+    _require_raw_hid_permission("type")
     if not args:
         die("нужен текст")
     # Ввод идёт физическими кодами клавиш: при русской раскладке на телефоне
@@ -139,6 +156,7 @@ def cmd_type(args: list[str]) -> int:
 
 
 def cmd_key(args: list[str]) -> int:
+    _require_raw_hid_permission("key")
     if not args:
         die("нужна клавиша: backspace | enter | escape | tab | left | right | up | down")
     extra = args[1:]
