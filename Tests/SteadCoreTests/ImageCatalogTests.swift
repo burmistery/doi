@@ -119,4 +119,39 @@ final class ImageCatalogTests: XCTestCase {
         XCTAssertTrue(ImageCatalog.isStoredID(merged.first { $0.repoTags.contains("nginx:alpine") }?.id ?? ""))
         XCTAssertFalse(ImageCatalog.isStoredID("sha256:bbbb"))
     }
+
+    /// Отметка «отдан движку» живёт только в `images.json`, а `load()`
+    /// пересобирает список из OCI-индекса. Без переноса поля отметка стиралась
+    /// бы при каждом чтении, и образ грузился бы в движок снова и снова.
+    func testLoadedMarkSurvivesReload() throws {
+        _ = try addImage(reference: "nginx:alpine")
+        _ = try catalog.load()
+
+        let loadedAt = Date(timeIntervalSince1970: 1_797_000_000)
+        try catalog.markLoaded(reference: "nginx:alpine", at: loadedAt)
+
+        let rows = try catalog.load()
+        XCTAssertEqual(rows.first?.loadedIntoEngineAt, loadedAt)
+
+        // Снятие отметки — тоже рабочее состояние: образ удалили из движка.
+        try catalog.markLoaded(reference: "nginx:alpine", at: nil)
+        XCTAssertNil(try catalog.load().first?.loadedIntoEngineAt)
+    }
+
+    /// Старый `images.json` без нового поля читается: обновление приложения не
+    /// должно превращать список образов в ошибку.
+    func testOldCatalogWithoutLoadedMarkStillReads() throws {
+        _ = try addImage(reference: "redis:7")
+        _ = try catalog.load()
+        let old = """
+        [{"digest":"sha256:\(String(repeating: "a", count: 64))","downloadedAt":"2026-12-13T12:00:00Z",\
+        "platform":"linux/arm64","reference":"redis:7","sizeBytes":1000,\
+        "sourceRegistry":"registry-1.docker.io"}]
+        """
+        try Data(old.utf8).write(to: catalog.catalogURL)
+
+        let rows = try catalog.load()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertNil(rows.first?.loadedIntoEngineAt)
+    }
 }

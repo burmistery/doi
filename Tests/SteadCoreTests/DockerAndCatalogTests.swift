@@ -356,3 +356,224 @@ final class PullRetryTests: XCTestCase {
         XCTAssertFalse(DockerClient.isInterruptedTransfer(DockerClientError.emptyResponse))
     }
 }
+
+/// Источник кусков тела для тестов: забирает по одному и забывает.
+private final class ChunkSource: @unchecked Sendable {
+    private var chunks: [Data]
+
+    init(_ chunks: [Data]) {
+        self.chunks = chunks
+    }
+
+    func next() -> Data? {
+        guard !chunks.isEmpty else { return nil }
+        return chunks.removeFirst()
+    }
+}
+
+/// Подделка транспорта, который умеет отправлять тело кусками: настоящий
+/// `LoopbackDockerTransport` на Linux не собрать (FoundationNetworking), а
+/// проверить разбор ответа и подсчёт байт нужно.
+private final class FakeUploadTransport: DockerUploading, @unchecked Sendable {
+    private(set) var request: DockerRequest?
+    private(set) var sentBytes = 0
+    private(set) var chunks = 0
+    private let response: DockerResponse?
+
+    init(response: DockerResponse?) {
+        self.response = response
+    }
+
+    func send(_ request: DockerRequest) async throws -> DockerResponse {
+        DockerResponse(status: 404, body: Data())
+    }
+
+    func upload(
+        _ request: DockerRequest,
+        body: DockerBody,
+        onSent: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DockerResponse {
+        self.request = request
+        var sent: Int64 = 0
+        while let chunk = try body.next() {
+            chunks += 1
+            sent += Int64(chunk.count)
+            onSent(sent)
+        }
+        sentBytes = Int(sent)
+        guard let response else { throw URLError(.cannotConnectToHost) }
+        return response
+    }
+}
+
+/// Транспорт, который не замечает отмену до конца передачи: так ведёт себя
+/// URLSession, если отмена пришла, когда ответ уже собирался.
+private final class SlowUploadTransport: DockerUploading, @unchecked Sendable {
+    func send(_ request: DockerRequest) async throws -> DockerResponse {
+        DockerResponse(status: 404, body: Data())
+    }
+
+    func upload(
+        _ request: DockerRequest,
+        body: DockerBody,
+        onSent: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DockerResponse {
+        _ = try body.next()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return DockerResponse(
+            status: 200,
+            body: Data(#"{"stream":"Loaded image: nginx:alpine\n"}"#.utf8)
+        )
+    }
+}
+
+/// `POST /images/load`: тело кусками, ответ — NDJSON.
+final class ImageLoadTests: XCTestCase {
+    private func makeBody(_ chunks: [Data]) -> DockerBody {
+        let source = ChunkSource(chunks)
+        let total = chunks.reduce(Int64(0)) { $0 + Int64($1.count) }
+        return DockerBody(contentLength: total, next: { source.next() })
+    }
+
+    func testLoadedImageLinesBecomeReferences() async throws {
+        let ndjson = """
+        {"stream":"Loading layer 1\\n"}
+        {"stream":"Loaded image: nginx:alpine\\n"}
+        {"stream":"Loaded image: nginx:latest\\n"}
+
+        """
+        let transport = FakeUploadTransport(
+            response: DockerResponse(status: 200, body: Data(ndjson.utf8))
+        )
+        let client = DockerClient(transport: transport)
+        let body = makeBody([Data(repeating: 0x41, count: 1000), Data(repeating: 0x42, count: 500)])
+
+        let fractions = DoubleBox()
+        let loaded = try await client.loadImage(body: body) { snapshot in
+            if let fraction = snapshot.fraction { fractions.append(fraction) }
+        }
+
+        XCTAssertEqual(loaded, ["nginx:alpine", "nginx:latest"])
+        XCTAssertEqual(transport.request?.path, "/images/load")
+        XCTAssertEqual(transport.request?.method, "POST")
+        XCTAssertEqual(transport.request?.query["quiet"], "1")
+        XCTAssertEqual(transport.request?.headers["Content-Type"], "application/x-tar")
+        // Оба куска ушли, и сумма — ровно длина тела: прогресс считается по ней.
+        XCTAssertEqual(transport.chunks, 2)
+        XCTAssertEqual(transport.sentBytes, 1500)
+        XCTAssertEqual(fractions.last, 1)
+    }
+
+    func testDaemonErrorInsideNDJSONIsAnError() async throws {
+        // `docker load` при битом архиве отвечает 500, а причину пишет строкой.
+        let body = Data(
+            #"{"errorDetail":{"message":"invalid tar header"},"error":"invalid tar header"}"#.utf8
+        )
+        let transport = FakeUploadTransport(response: DockerResponse(status: 500, body: body))
+        let client = DockerClient(transport: transport)
+        do {
+            _ = try await client.loadImage(body: makeBody([Data("tar".utf8)]))
+            XCTFail("отказ демона не должен выглядеть успехом")
+        } catch let error as DockerClientError {
+            guard case .unexpectedStatus(let code, let message) = error else {
+                return XCTFail("ожидали unexpectedStatus, получили \(error)")
+            }
+            XCTAssertEqual(code, 500)
+            XCTAssertEqual(message, "invalid tar header")
+        }
+    }
+
+    func testErrorLineUnder200IsAnError() async throws {
+        // Бывает и так: код 200, а в потоке — отказ. Проверять только код
+        // значит записать образ в «загруженные», которого в движке нет.
+        let ndjson = #"{"stream":"Loaded image: nginx:alpine\n"}"# + "\n"
+            + #"{"error":"no space left on device"}"#
+        let transport = FakeUploadTransport(response: DockerResponse(status: 200, body: Data(ndjson.utf8)))
+        let client = DockerClient(transport: transport)
+        do {
+            _ = try await client.loadImage(body: makeBody([Data("tar".utf8)]))
+            XCTFail("ошибка в потоке не должна теряться")
+        } catch let error as DockerClientError {
+            guard case .unexpectedStatus(_, let message) = error else {
+                return XCTFail("ожидали unexpectedStatus, получили \(error)")
+            }
+            XCTAssertEqual(message, "no space left on device")
+        }
+    }
+
+    func testCancelledStreamIsNotLoaded() async throws {
+        let client = DockerClient(transport: SlowUploadTransport())
+        let gate = AsyncGate()
+        let body = DockerBody(
+            contentLength: 1000,
+            next: {
+                if gate.isOpen { return nil }
+                gate.open()
+                return Data(repeating: 0x41, count: 500)
+            }
+        )
+        let task = Task { try await client.loadImage(body: body) }
+        // Дождаться, что первый кусок ушёл: иначе отмена придёт до начала.
+        await gate.wait()
+        task.cancel()
+        do {
+            let loaded = try await task.value
+            XCTFail("отмена не должна оставлять «загружено»: \(loaded)")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "ожидали отмену, получили \(error)")
+        }
+    }
+}
+
+/// Сборщик долей из замыкания прогресса: оно `@Sendable`, и обычный `var`
+/// рядом с ним Swift 6 не пропускает.
+private final class DoubleBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Double] = []
+
+    func append(_ value: Double) {
+        lock.lock()
+        values.append(value)
+        lock.unlock()
+    }
+
+    var last: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values.last
+    }
+}
+
+/// Флажок «отдача началась»: тесту нужно знать момент, когда поток реально
+/// тронулся, а не спать вслепую.
+private final class AsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    private let ready = DispatchSemaphore(value: 0)
+
+    var isOpen: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return opened
+    }
+
+    func open() {
+        lock.lock()
+        let first = !opened
+        opened = true
+        lock.unlock()
+        if first { ready.signal() }
+    }
+
+    func wait() async {
+        let semaphore = ready
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                semaphore.wait()
+                continuation.resume()
+            }
+        }
+    }
+}

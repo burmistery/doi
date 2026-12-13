@@ -499,6 +499,19 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return try await client.listImages()
     }
 
+    /// Отдаёт движку образ из хранилища iPhone (`POST /images/load`).
+    ///
+    /// Повтора здесь нет намеренно: оборванная передача стоит полного
+    /// повторного прохода по сотням мегабайт под TCI, и «не удалось» с
+    /// возможностью попробовать снова честнее молчаливого второго захода.
+    func loadImage(
+        body: DockerBody,
+        progress: (@Sendable (ImageLoadProgress) -> Void)?
+    ) async throws -> [String] {
+        let client = try await connectedClient()
+        return try await client.loadImage(body: body, progress: progress)
+    }
+
     /// Выполняет команду в контейнере (без TTY).
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
         let client = try await connectedClient()
