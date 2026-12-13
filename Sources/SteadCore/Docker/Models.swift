@@ -98,17 +98,50 @@ public struct ImageSummary: Codable, Equatable, Sendable {
     public var id: String
     public var repoTags: [String]
     public var sizeBytes: Int64
+    /// `busybox@sha256:…` — digest манифестов, под которыми образ лежит в
+    /// демоне. По ним строка движка сводится со строкой хранилища iPhone:
+    /// один и тот же образ, скачанный и отданный движку, — это одна строка,
+    /// а не две (жалоба владельца 13.12).
+    public var repoDigests: [String]
 
-    public init(id: String, repoTags: [String], sizeBytes: Int64) {
+    public init(
+        id: String,
+        repoTags: [String],
+        sizeBytes: Int64,
+        repoDigests: [String] = []
+    ) {
         self.id = id
         self.repoTags = repoTags
         self.sizeBytes = sizeBytes
+        self.repoDigests = repoDigests
+    }
+
+    /// Digest'ы манифестов без имени: `sha256:…`. Пусто — демон их не отдал.
+    public var manifestDigests: [String] {
+        repoDigests.compactMap(Self.digest(fromRepoDigest:))
+    }
+
+    /// `busybox@sha256:abc` → `sha256:abc`. `nil` — это не `repo@digest`.
+    public static func digest(fromRepoDigest text: String) -> String? {
+        guard let at = text.firstIndex(of: "@") else { return nil }
+        let digest = String(text[text.index(after: at)...])
+        return digest.hasPrefix("sha256:") && digest.count > "sha256:".count ? digest : nil
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case repoTags = "RepoTags"
         case sizeBytes = "Size"
+        case repoDigests = "RepoDigests"
+    }
+
+    /// `RepoDigests` в старых ответах может отсутствовать: это не ошибка.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        repoTags = try container.decodeIfPresent([String].self, forKey: .repoTags) ?? []
+        sizeBytes = try container.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
+        repoDigests = try container.decodeIfPresent([String].self, forKey: .repoDigests) ?? []
     }
 }
 

@@ -103,19 +103,88 @@ public struct ImageCatalog: Sendable {
     /// приходят от него (он знает и про `docker build`), а скачанные на iPhone —
     /// из индекса. Строка хранилища получает id `oci:<digest>`: по нему видно,
     /// что образ ещё не в движке, и удалять его нужно из хранилища.
+    ///
+    /// Сводим **по digest манифеста**, а не по строке тега: один и тот же образ
+    /// приходит из двух источников с разными записями имени
+    /// (`nginx:alpine` и `docker.io/library/nginx:alpine`) и давал две строки.
+    /// Тег сравниваем нормализованным — на случай, когда демон digest не отдал.
     public static func merge(stored: [StoredImage], engine: [ImageSummary]) -> [ImageSummary] {
         var result = engine
-        var present = Set(engine.flatMap { $0.repoTags })
-        for image in stored where present.insert(image.reference).inserted {
+        var tags = Set(engine.flatMap { $0.repoTags.map(normalized) })
+        var digests = Set(engine.flatMap(\.manifestDigests))
+        for image in stored {
+            if digests.contains(image.digest) || tags.contains(normalized(image.reference)) {
+                continue
+            }
             result.append(
                 ImageSummary(
                     id: "oci:\(image.digest)",
                     repoTags: [image.reference],
-                    sizeBytes: image.sizeBytes
+                    sizeBytes: image.sizeBytes,
+                    repoDigests: ["\(image.reference)@\(image.digest)"]
                 )
             )
+            tags.insert(normalized(image.reference))
+            digests.insert(image.digest)
         }
         return result
+    }
+
+    /// Как имя образа сравнивается между источниками: без реестра по умолчанию,
+    /// без `library/` и с явным `:latest`. `docker.io/library/nginx` и
+    /// `nginx:latest` — это один образ.
+    public static func normalized(_ reference: String) -> String {
+        var name = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefixes = [
+            "docker.io/library/", "index.docker.io/library/", "registry-1.docker.io/library/",
+            "docker.io/", "index.docker.io/", "registry-1.docker.io/",
+        ]
+        for prefix in prefixes where name.hasPrefix(prefix) {
+            name = String(name.dropFirst(prefix.count))
+            break
+        }
+        if name.hasPrefix("library/") { name = String(name.dropFirst("library/".count)) }
+        // Скачано по digest — сравнивать по тегу нечего.
+        guard !name.contains("@") else { return name }
+        // Тег есть, только если двоеточие правее последнего слэша:
+        // `registry:5000/app` — это репозиторий без тега.
+        let slash = name.lastIndex(of: "/")
+        let colon = name.lastIndex(of: ":")
+        let hasTag: Bool
+        switch (slash, colon) {
+        case (nil, .some): hasTag = true
+        case let (.some(slash), .some(colon)): hasTag = colon > slash
+        default: hasTag = false
+        }
+        return hasTag ? name : name + ":latest"
+    }
+
+    /// Три состояния образа для интерфейса.
+    ///
+    /// «Скачано» — это не одно состояние: файлы могут лежать на iPhone, а Docker
+    /// о них не знать (тогда контейнер не создаётся), и наоборот. Интерфейс
+    /// обязан называть разницу, иначе «скачано» превращается в «образ не
+    /// скачан» при запуске (жалоба владельца 13.12).
+    public enum ImageStage: String, Equatable, Sendable {
+        /// Байты идут прямо сейчас.
+        case downloading
+        /// Лежит в хранилище iPhone, в Docker его нет.
+        case stored
+        /// Есть в Docker — из него можно создать контейнер.
+        case ready
+    }
+
+    public static func stage(
+        reference: String,
+        digest: String? = nil,
+        engine: [ImageSummary],
+        downloading: Set<String> = []
+    ) -> ImageStage {
+        if downloading.contains(reference) { return .downloading }
+        let tags = Set(engine.flatMap { $0.repoTags.map(normalized) })
+        if tags.contains(normalized(reference)) { return .ready }
+        if let digest, Set(engine.flatMap(\.manifestDigests)).contains(digest) { return .ready }
+        return .stored
     }
 
     /// Строка списка пришла из хранилища, а не от движка.

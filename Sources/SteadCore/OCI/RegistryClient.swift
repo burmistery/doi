@@ -92,6 +92,8 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
     case transferInterrupted(String)
     case notEnoughSpace(needed: Int64, available: Int64)
     case manifestUnreadable(String)
+    /// Не все слои на месте: образ НЕ готов, в индекс не пишем.
+    case downloadIncomplete(missing: [String])
 
     public var description: String {
         switch self {
@@ -119,6 +121,10 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
                 + "свободно \(formatter.string(fromByteCount: available))"
         case .manifestUnreadable(let reason):
             return "реестр прислал манифест, который не читается: \(reason)"
+        case .downloadIncomplete(let missing):
+            return "образ скачался не полностью: нет \(missing.count) "
+                + (missing.count == 1 ? "слоя" : "слоёв")
+                + " — повторите загрузку"
         }
     }
 }
@@ -206,9 +212,9 @@ public struct RegistryClient: Sendable {
         try checkSpace(layers: layers, configBytes: Int64(configData.count), layout: layout)
 
         var downloaded = layers
-            .filter { layout.hasBlob($0.digest) }
+            .filter { isUsable($0, in: layout) }
             .reduce(Int64(0)) { $0 + $1.size }
-        var done = layers.filter { layout.hasBlob($0.digest) }.count
+        var done = layers.filter { isUsable($0, in: layout) }.count
         let known = max(layers.count, 1)
         progress?(
             PullProgress(
@@ -223,7 +229,7 @@ public struct RegistryClient: Sendable {
 
         for layer in layers {
             try Task.checkCancellation()
-            if layout.hasBlob(layer.digest) { continue }
+            if isUsable(layer, in: layout) { continue }
             downloaded += try await downloadBlob(
                 layer,
                 reference: reference,
@@ -253,6 +259,19 @@ public struct RegistryClient: Sendable {
                     phase: .downloading
                 )
             )
+        }
+
+        // «Готово» — только когда на диске все слои объявленного размера и
+        // конфиг. Обрыв связи после последнего куска, чужой блоб с тем же
+        // именем и недокачанный хвост прошлой попытки выглядят одинаково —
+        // файл есть, — поэтому размер сверяем с манифестом, а не с фактом
+        // существования файла.
+        var missing = layers.filter { !isUsable($0, in: layout) }.map(\.digest)
+        if !isUsable(configDescriptor, in: layout) {
+            missing.insert(configDescriptor.digest, at: 0)
+        }
+        guard missing.isEmpty else {
+            throw RegistryError.downloadIncomplete(missing: missing)
         }
 
         let platform = OCIPlatform(architecture: "arm64", os: "linux", variant: nil)
@@ -448,6 +467,18 @@ public struct RegistryClient: Sendable {
 
     // MARK: - Слои
 
+    /// Блоб уже на месте **и** его размер совпадает с манифестом.
+    ///
+    /// Проверять только существование файла нельзя: недокачанный хвост прошлой
+    /// попытки или чужой блоб с тем же digest лежат на диске, но образом не
+    /// являются, — и «скачано» превращалось в «образ не скачан» при запуске.
+    /// Полный SHA-256 повторно не считаем: имя файла — это digest, а размер
+    /// ловит обрезанный файл без чтения сотен мегабайт.
+    private func isUsable(_ descriptor: OCIDescriptor, in layout: ImageLayout) -> Bool {
+        guard let size = layout.blobSize(descriptor.digest) else { return false }
+        return size == descriptor.size
+    }
+
     private func checkSpace(
         layers: [OCIDescriptor],
         configBytes: Int64,
@@ -456,7 +487,7 @@ public struct RegistryClient: Sendable {
         guard let availableBytes, let available = availableBytes() else { return }
         // Дважды: сами слои и временный файл, который станет блобом только после
         // проверки контрольной суммы.
-        let missing = layers.reduce(Int64(0)) { $0 + (layout.hasBlob($1.digest) ? 0 : $1.size) }
+        let missing = layers.reduce(Int64(0)) { $0 + (isUsable($1, in: layout) ? 0 : $1.size) }
         let required = (missing + configBytes) * 2
         if available < required {
             throw RegistryError.notEnoughSpace(needed: required, available: available)

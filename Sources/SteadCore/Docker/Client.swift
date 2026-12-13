@@ -65,6 +65,8 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
     case unexpectedStatus(code: Int, message: String)
     case decoding(String)
     case emptyResponse
+    /// Демон ответил «скачано», а образа у него нет (или он не распаковался).
+    case imageNotUsable(String)
 
     public var description: String {
         switch self {
@@ -74,6 +76,9 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
             return "не удалось разобрать ответ движка: \(message)"
         case .emptyResponse:
             return "движок вернул пустой ответ"
+        case .imageNotUsable(let reference):
+            return "образ «\(reference)» скачался не полностью: Docker его не видит. "
+                + "Нажмите «Перезагрузить образ» — он скачается заново"
         }
     }
 }
@@ -120,6 +125,22 @@ public struct DockerClient: Sendable {
         )
         guard response.status == 200 else { return nil }
         return ImagePlatformInfo.parse(response.body)
+    }
+
+    /// Есть ли образ в демоне.
+    ///
+    /// `/images/{name}/json` — 200 с описанием или 404, если образа нет. Нужен
+    /// именно после скачивания: демон отвечает 200 на `/images/create`, даже
+    /// если образ не распаковался (Docker 28 с containerd-хранилищем пишет
+    /// `Error unpacking image …` в поток и не отменяет загрузку). Такой образ
+    /// в списке есть, а контейнер из него создаётся и падает на старте
+    /// `RWLayer of container … is unexpectedly nil`.
+    public func hasImage(_ reference: String) async -> Bool {
+        let path = reference.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? reference
+        guard let response = try? await transport.send(
+            DockerRequest(method: "GET", path: "/images/\(path)/json")
+        ) else { return false }
+        return response.status == 200
     }
 
     /// Скачивает образ, если его нет. `docker create` сам этого не делает: он

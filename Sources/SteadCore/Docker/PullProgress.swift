@@ -63,6 +63,44 @@ public struct PullProgress: Equatable, Sendable {
     public var hasBytes: Bool { totalBytes > 0 }
 }
 
+/// Зависание загрузки: байты перестали идти.
+///
+/// Проценты считаются от сетевых кусков, поэтому при зависшем сервере число
+/// замирает на одном значении — владелец видел «висел на одном проценте».
+/// Молчать нельзя: человеку нужно знать, что мы ждём сервер, а не что
+/// приложение повисло. Чистая арифметика от времени — без таймеров и
+/// `async`, поэтому проверяется тестом.
+public struct PullStall: Equatable, Sendable {
+    /// Сколько тишины терпим до «нет данных от сервера».
+    public static let defaultLimit: TimeInterval = 20
+
+    /// Когда в последний раз менялись байты/фаза.
+    public var lastChange: Date
+    public var limit: TimeInterval
+
+    public init(lastChange: Date, limit: TimeInterval = PullStall.defaultLimit) {
+        self.lastChange = lastChange
+        self.limit = limit
+    }
+
+    /// Сколько секунд тишины к моменту `now`.
+    public func silence(at now: Date) -> TimeInterval {
+        max(0, now.timeIntervalSince(lastChange))
+    }
+
+    /// Тишина дольше порога — загрузка зависла.
+    public func isStalled(at now: Date) -> Bool {
+        silence(at: now) > limit
+    }
+
+    /// Что сказать человеку. `nil` — данные идут (или тишина ещё в пределах
+    /// порога): выдумывать «ждём сервер» на ровном месте незачем.
+    public func message(at now: Date) -> String? {
+        guard isStalled(at: now) else { return nil }
+        return "нет данных от сервера, ждём \(Int(silence(at: now))) с"
+    }
+}
+
 /// Считает прогресс скачивания образа из потока Docker.
 ///
 /// `POST /images/create` отвечает NDJSON-строками вида

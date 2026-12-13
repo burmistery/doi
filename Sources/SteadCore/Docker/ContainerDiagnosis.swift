@@ -47,6 +47,39 @@ public enum ContainerDiagnosis {
         return Int(status[status.index(after: open)..<close].trimmingCharacters(in: .whitespaces))
     }
 
+    /// Признаки того, что образ в Docker есть, а слоёв для запуска нет.
+    ///
+    /// Docker 28 с containerd-хранилищем отвечает на `/images/load` и
+    /// `/images/create` «успешно», даже если образ не распаковался: строку
+    /// `Error unpacking image …` он пишет в поток, но загрузку не отменяет
+    /// (`moby/daemon/containerd/image_exporter.go`, «the image failed to unpack,
+    /// but is already imported, log the error but don't fail the whole load»).
+    /// После этого контейнер создаётся, а старт падает
+    /// `RWLayer of container … is unexpectedly nil`. Для человека это не
+    /// объяснение, поэтому такие ответы переводим словами.
+    static let brokenImageMarks = [
+        "rwlayer of container",
+        "unexpectedly nil",
+        "layer does not exist",
+        "error unpacking image",
+        "failed to unpack image",
+        "no such image",
+    ]
+
+    public static func isBrokenImage(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return brokenImageMarks.contains { lower.contains($0) }
+    }
+
+    /// Что сказать вместо сырого 500. `nil` — ответ демона не про образ:
+    /// переводить его не нам.
+    public static func brokenImageExplanation(_ text: String, image: String) -> String? {
+        guard isBrokenImage(text) else { return nil }
+        let reference = image.isEmpty ? "образ" : "образ «\(image)»"
+        return "\(reference) повреждён: Docker его видит, но слоёв для запуска нет. "
+            + "Нажмите «Перезагрузить образ» — он скачается заново."
+    }
+
     /// Причина завершения одной строкой для карточки. `nil` — контейнер жив,
     /// ещё не запускался или остановлен человеком: говорить нечего.
     ///
