@@ -79,6 +79,7 @@ final class AppModel {
         ImageStore.prepare()
         loadCachedImages()
         loadCachedContainers()
+        reloadStoredVolumes()
         loadPorts()
         loadBindings()
         // Прошлый процесс мог оставить запуск открытым (приложение убили, среду
@@ -1107,6 +1108,14 @@ final class AppModel {
         knownImages.formUnion(loaded.map(\.reference))
     }
 
+    /// Перечитывает томы с диска. Том — каталог `Store/volumes/<имя>/`, поэтому
+    /// список виден и без движка: он нужен форме сервиса и вкладке «Тома», а
+    /// `docker volume ls` такие тома не показывает.
+    func reloadStoredVolumes() {
+        guard let store = ImageStore.volumeStore() else { return }
+        volumes = store.summaries().sorted { $0.name < $1.name }
+    }
+
     private func saveCachedImages() {
         // Запись на диск — не дело главного потока: при уходе в фон он в этот
         // момент обслуживает снимок сцены, и любая задержка здесь стоит кадра.
@@ -1215,10 +1224,9 @@ final class AppModel {
         await refreshEngineState()
     }
 
-    /// Сбрасывает том: удаляет и создаёт пустой. Данные внутри пропадают.
+    /// Сбрасывает том: данные пропадают, каталог остаётся пустым.
     func resetVolume(name: String) async {
-        try? await host.removeVolume(name: name)
-        _ = try? await host.createVolume(name: name)
+        try? await host.resetVolume(name: name)
         note("том \(name): данные сброшены")
         await refreshEngineState()
     }
@@ -1593,15 +1601,14 @@ final class AppModel {
     /// Перечитывает контейнеры и образы. Вызывается после каждого действия и по
     /// кнопке «обновить»: под эмуляцией состояние меняется медленно и асинхронно.
     func refreshEngineState() async {
+        // Тома читаются с диска и видны без движка; остальное — только от демона.
+        reloadStoredVolumes()
         guard engineState == .ready else { return }
         guard let fetched = try? await host.containers() else { return }
         containers = fetched
         // Демон ответил — значит среда жива, и «на паузе» больше не правда.
         isSuspended = false
         saveCachedContainers()
-        if let fetchedVolumes = try? await host.volumes() {
-            volumes = fetchedVolumes.sorted { $0.name < $1.name }
-        }
         if let fetchedImages = try? await host.images() {
             let fromEngine = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)

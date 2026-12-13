@@ -29,6 +29,7 @@
 
 static char g_last_error[STEAD_ERROR_MAX];
 static char g_library_dir[PATH_MAX];
+static char g_volumes_dir[PATH_MAX];
 static char g_log_path[PATH_MAX];
 static void *g_handle;
 
@@ -52,6 +53,20 @@ void stead_qemu_set_library_dir(const char *directory)
         return;
     }
     snprintf(g_library_dir, sizeof(g_library_dir), "%s", directory);
+}
+
+/// Каталог томов приложения: один общий проброс в гостя (`-virtfs`, 9p).
+///
+/// Путь задаёт Swift (каталог `Store/volumes` в песочнице), а не shim: на
+/// iPhone путь к песочнице знает только приложение. NULL — проброса нет, и
+/// QEMU запускается без него (гость тогда поднимется, но томов не увидит).
+void stead_qemu_set_volumes_dir(const char *directory)
+{
+    if (directory == NULL) {
+        g_volumes_dir[0] = '\0';
+        return;
+    }
+    snprintf(g_volumes_dir, sizeof(g_volumes_dir), "%s", directory);
 }
 
 /// Загружает движок один раз. Возвращает NULL и пишет причину в g_last_error.
@@ -346,6 +361,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     char monitor_arg[PATH_MAX + 32];
     char netdev_arg[256];
     char serial_arg[PATH_MAX + 32];
+    char volumes_arg[PATH_MAX + 128];
     char memory_arg[32];
     char smp_arg[32];
 
@@ -364,7 +380,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     snprintf(memory_arg, sizeof(memory_arg), "%d", memory_mb);
     snprintf(smp_arg, sizeof(smp_arg), "%d", cpus);
 
-    const char *args[48];
+    const char *args[52];
     int argc = 0;
     args[argc++] = "qemu-system-aarch64";
     args[argc++] = "-M";
@@ -387,6 +403,17 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = root_arg;
     args[argc++] = "-drive";
     args[argc++] = data_arg;
+    // Тома приложения — один общий проброс в гостя, а не устройство на том:
+    // гость монтирует его как /mnt/stead-volumes (guest/init/stead-volumes),
+    // и контейнеры получают тома подкаталогами. security_model=none — внутри
+    // песочницы iPhone владелец файлов один и тот же, xattr-модели не нужны.
+    if (g_volumes_dir[0] != '\0') {
+        snprintf(volumes_arg, sizeof(volumes_arg),
+                 "local,path=%s,mount_tag=steadvol,security_model=none,multidevs=remap",
+                 g_volumes_dir);
+        args[argc++] = "-virtfs";
+        args[argc++] = volumes_arg;
+    }
     args[argc++] = "-netdev";
     args[argc++] = netdev_arg;
     args[argc++] = "-device";

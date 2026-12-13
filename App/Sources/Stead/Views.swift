@@ -1660,7 +1660,7 @@ struct VolumesView: View {
                     Image(systemName: "externaldrive")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("Томов нет. Нажми «+» и создай том — данные в нём останутся, даже если контейнер пересоздать.")
+                    Text("Томов нет. Нажми «+» и создай том — данные в нём останутся, даже если контейнер пересоздать. Том хранится в песочнице приложения на iPhone и виден при запущенной среде.")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
@@ -1872,6 +1872,13 @@ struct VolumesView: View {
             Text(volume.name)
                 .font(.caption.monospaced())
                 .lineLimit(2)
+            // Том — каталог в песочнице приложения, а не внутри docker: без
+            // этой подписи пользователь ищет его в `docker volume ls` и не находит.
+            if volume.labels?["stead.storage"] == "iphone" {
+                Label("на iPhone", systemImage: "iphone")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             Spacer(minLength: 0)
             Text(usageLabel(volume))
                 .font(.caption2)
