@@ -294,11 +294,16 @@ arm64 (`file` на бинарнике выше).
 ```
 gh auth status   → Logged in to github.com account burmistery (keyring),
                    protocol ssh, scopes: gist, read:org, repo
-git remote -v    → origin git@github.com:burmistery/stead.git (fetch/push)
+git remote -v    → origin git@github.com:burmistery/doi.git (fetch/push)
 git ls-remote    → отвечает, HEAD aeb2e19   (SSH на чтение работает)
 gh repo view     → name doi, visibility PUBLIC, defaultBranch main,
                    pushedAt 2026-12-11T20:10:56Z
 ```
+
+Вывод выше — как его напечатали команды 12.12.2026, в день ревизии. 13.12.2026
+репозиторий переименован `gh repo rename`: `doi` → `stead`, старые адреса
+редиректятся. Исторический срез не переписывается; актуальные адреса — `docs/CI.md`,
+раздел «Адрес репозитория».
 
 Репозиторий доступен, `gh` авторизован. Локально **88 коммитов не отправлено**
 (`git rev-list --count origin/main..main`) — push в этой карточке не делал, он
