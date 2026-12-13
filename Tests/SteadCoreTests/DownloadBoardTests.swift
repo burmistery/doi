@@ -243,4 +243,36 @@ final class DownloadBoardTests: XCTestCase {
         XCTAssertNil(board.record("nginx:alpine")?.progress?.secondsRemaining)
         XCTAssertEqual(board.record("nginx:alpine")?.attempt, 2)
     }
+
+    // MARK: - Одно имя образа — одна загрузка (`t_322a4e89`)
+
+    /// Сценарий владельца: `codercom/code-server` и `codercom/code-server:latest`
+    /// — одна запись, второй загрузки нет.
+    func testDifferentSpellingsOfOneImageShareOneRecord() {
+        var board = DownloadBoard()
+        XCTAssertNotNil(board.start(reference: "codercom/code-server", at: base))
+        XCTAssertNil(
+            board.start(reference: "codercom/code-server:latest", at: base),
+            "вторая загрузка того же образа не начинается"
+        )
+        XCTAssertEqual(board.records.count, 1)
+        XCTAssertEqual(board.record("codercom/code-server")?.reference, "codercom/code-server:latest")
+    }
+
+    /// `docker.io/library/nginx:latest` — то же, что `nginx:latest`: и запись, и
+    /// строка списка совпадают.
+    func testHubSpellingsAreOneDownloadAndOneRow() {
+        var board = DownloadBoard()
+        board.start(reference: "nginx", at: base)
+        XCTAssertEqual(board.records.count, 1)
+        XCTAssertEqual(board.records.first?.reference, "nginx:latest")
+        XCTAssertEqual(board.rows(present: []).map(\.id), ["downloading-nginx:latest"])
+        // Образ уже в списке под полным написанием — второй строки нет.
+        let engineRow = ImageSummary(
+            id: "sha256:abc",
+            repoTags: ["docker.io/library/nginx:latest"],
+            sizeBytes: 1_000
+        )
+        XCTAssertTrue(board.rows(present: [engineRow]).isEmpty)
+    }
 }

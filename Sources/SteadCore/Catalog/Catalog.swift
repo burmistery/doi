@@ -166,6 +166,17 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         return "\(registry.trimmingCharacters(in: .whitespaces))/\(image)"
     }
 
+    /// Каноническая ссылка на образ (`docker.io/library/nginx:latest`) — ключ
+    /// всех сравнений: «скачан ли образ», поиск в хранилище, проверка в docker.
+    ///
+    /// Хранимое поле (`image` + `registry`) остаётся как ввёл человек, поэтому
+    /// экспорт/импорт настроек ничего не теряет и не меняет формата: сравнения
+    /// идут через эту ссылку (`t_322a4e89`).
+    public var imageCanonical: String { ImageName.key(imageReference) }
+
+    /// Ссылка на образ в одном написании для экрана (`codercom/code-server:latest`).
+    public var imageDisplay: String { ImageName.display(of: imageReference) }
+
     public init(
         id: String,
         title: String,

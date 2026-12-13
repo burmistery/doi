@@ -40,6 +40,57 @@ final class ImageImportTests: XCTestCase {
         XCTAssertEqual(plan, .download)
     }
 
+    // MARK: - Одно имя образа — одно состояние (`t_322a4e89`)
+
+    /// Сценарий владельца: контейнер с `codercom/code-server`, скачан
+    /// `codercom/code-server:latest` — второй загрузки быть не должно.
+    func testTaggedImageInEngineMatchesUntaggedReference() {
+        let plan = ImageImport.plan(
+            reference: "codercom/code-server",
+            engine: ["codercom/code-server:latest"],
+            stored: []
+        )
+        XCTAssertEqual(plan, .present)
+    }
+
+    /// `nginx`, `nginx:latest`, `docker.io/library/nginx:latest` — один образ и в
+    /// движке, и в хранилище: ни второй загрузки, ни второго импорта.
+    func testAllDockerSpellingsAreOneImage() {
+        for engine in [["nginx"], ["nginx:latest"], ["docker.io/library/nginx:latest"]] {
+            XCTAssertEqual(
+                ImageImport.plan(reference: "nginx:latest", engine: Set(engine), stored: []),
+                .present,
+                engine.joined(separator: ",")
+            )
+        }
+        XCTAssertEqual(
+            ImageImport.plan(reference: "nginx", engine: [], stored: ["docker.io/library/nginx:latest"]),
+            .importFromStore
+        )
+    }
+
+    /// Приватный реестр: без тега — `:latest`, и это тот же образ.
+    func testPrivateRegistryWithoutTagIsLatest() {
+        XCTAssertEqual(
+            ImageImport.plan(
+                reference: "ghcr.io/owner/app",
+                engine: ["ghcr.io/owner/app:latest"],
+                stored: []
+            ),
+            .present
+        )
+    }
+
+    /// Импорт идёт по написанию хранилища, а не по канонической ссылке: архив
+    /// ищут в индексе по тому имени, под которым скачали.
+    func testStoredSpellingIsFoundForImport() {
+        XCTAssertEqual(
+            ImageImport.storedSpelling(of: "nginx", in: ["docker.io/library/nginx:latest"]),
+            "docker.io/library/nginx:latest"
+        )
+        XCTAssertNil(ImageImport.storedSpelling(of: "nginx", in: ["redis:7"]))
+    }
+
     // MARK: - Статусы
 
     func testStatusLoadedWhenEngineConfirms() {

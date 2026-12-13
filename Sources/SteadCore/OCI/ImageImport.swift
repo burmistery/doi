@@ -115,9 +115,23 @@ public enum ImageImport {
         engine: Set<String>,
         stored: Set<String>
     ) -> ImageImportPlan {
-        if engine.contains(reference) { return .present }
-        if stored.contains(reference) { return .importFromStore }
+        // Сравнение — по канонической ссылке, а не строкой: `codercom/code-server`
+        // и `codercom/code-server:latest` — один образ, и второй загрузки быть не
+        // должно (`t_322a4e89`).
+        let wanted = ImageName.key(reference)
+        if engine.contains(where: { ImageName.key($0) == wanted }) { return .present }
+        if stored.contains(where: { ImageName.key($0) == wanted }) { return .importFromStore }
         return .download
+    }
+
+    /// Имя, под которым образ лежит в хранилище iPhone: то же правило сравнения,
+    /// что в ``plan(reference:engine:stored:)``.
+    ///
+    /// Нужно вызывающему: импорт (`docker load`) ищет архив в индексе по тому
+    /// написанию, которое записано при скачивании, а не по канонической ссылке.
+    public static func storedSpelling(of reference: String, in stored: [String]) -> String? {
+        let wanted = ImageName.key(reference)
+        return stored.first { ImageName.key($0) == wanted }
     }
 
     /// Статус строки списка образов.
@@ -132,10 +146,11 @@ public enum ImageImport {
         stored: Set<String>,
         importState: ImageImportState = .idle
     ) -> ImageStatus {
-        status(
+        let wanted = ImageName.key(reference)
+        return status(
             reference: reference,
-            inStore: stored.contains(reference),
-            inDocker: engine.contains(reference),
+            inStore: stored.contains(where: { ImageName.key($0) == wanted }),
+            inDocker: engine.contains(where: { ImageName.key($0) == wanted }),
             importState: importState
         )
     }
@@ -201,8 +216,11 @@ public enum ImageImport {
         var seen = Set<String>()
         var result: [String] = []
         for reference in references {
-            guard seen.insert(reference).inserted else { continue }
-            guard !engine.contains(reference) else { continue }
+            // Ключ — каноническая ссылка: `nginx` и `nginx:latest` в очередь не
+            // встают дважды (`t_322a4e89`).
+            let key = ImageName.key(reference)
+            guard seen.insert(key).inserted else { continue }
+            guard !engine.contains(where: { ImageName.key($0) == key }) else { continue }
             switch states[reference] {
             case .importing?, .failed?:
                 continue

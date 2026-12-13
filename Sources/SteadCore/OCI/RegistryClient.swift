@@ -29,54 +29,29 @@ public struct RegistryReference: Equatable, Sendable {
 
     /// Как образ называется в интерфейсе: без `library/` и без реестра по
     /// умолчанию, чтобы совпадало с именами движка (`nginx:alpine`).
+    ///
+    /// Написание берётся у `ImageName` — одна нормализация на приложение, а не
+    /// вторая рядом (`t_322a4e89`).
     public var display: String {
-        let repository = self.repository.hasPrefix("library/") && registry == Self.defaultRegistry
-            ? String(self.repository.dropFirst("library/".count))
-            : self.repository
-        let name = registry == Self.defaultRegistry ? repository : "\(registry)/\(repository)"
-        if let digest { return "\(name)@\(digest)" }
-        return "\(name):\(tag)"
+        ImageName(
+            registry: registry == Self.defaultRegistry ? ImageName.dockerRegistry : registry,
+            repository: repository,
+            tag: tag,
+            digest: digest
+        ).display
     }
 
+    /// Разбор ссылки — у `ImageName`: правила docker (`docker.io` по умолчанию,
+    /// `library/` у официальных, `latest` без тега) живут в одном месте. Здесь
+    /// только перевод имени хаба в адрес демона (`registry-1.docker.io`).
     public static func parse(_ raw: String) -> RegistryReference? {
-        var rest = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !rest.isEmpty, !rest.contains(" ") else { return nil }
-
-        var registry = defaultRegistry
-        if let slash = rest.firstIndex(of: "/") {
-            let first = String(rest[rest.startIndex..<slash])
-            // Реестр — первый компонент с точкой/двоеточием или localhost:
-            // `docker.io/library/nginx`, `ghcr.io/foo/bar`, `127.0.0.1:5000/app`.
-            if first.contains(".") || first.contains(":") || first == "localhost" {
-                registry = first
-                rest = String(rest[rest.index(after: slash)...])
-            }
-        }
-        if registry == "docker.io" || registry == "index.docker.io" {
-            registry = defaultRegistry
-        }
-
-        var digest: String?
-        if let at = rest.firstIndex(of: "@") {
-            digest = String(rest[rest.index(after: at)...])
-            rest = String(rest[rest.startIndex..<at])
-            guard let digest, ImageLayout.hex(from: digest) != nil else { return nil }
-        }
-
-        var tag = "latest"
-        let slash = rest.lastIndex(of: "/") ?? rest.startIndex
-        if let colon = rest.lastIndex(of: ":"), colon > slash {
-            tag = String(rest[rest.index(after: colon)...])
-            rest = String(rest[rest.startIndex..<colon])
-            if tag.isEmpty { tag = "latest" }
-        }
-        guard !rest.isEmpty else { return nil }
-
-        var repository = rest
-        if registry == defaultRegistry, !repository.contains("/") {
-            repository = "library/" + repository
-        }
-        return RegistryReference(registry: registry, repository: repository, tag: tag, digest: digest)
+        guard let name = ImageName.parse(raw) else { return nil }
+        return RegistryReference(
+            registry: name.registry == ImageName.dockerRegistry ? defaultRegistry : name.registry,
+            repository: name.repository,
+            tag: name.tag,
+            digest: name.digest
+        )
     }
 }
 

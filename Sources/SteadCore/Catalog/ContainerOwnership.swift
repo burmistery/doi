@@ -74,12 +74,15 @@ public enum ContainerOwnership {
 
         // 4. Образ — только для контейнеров без метки и только один раз:
         //    контейнер прошлых сборок находится, но второму сервису с тем же
-        //    образом уже не достаётся.
+        //    образом уже не достаётся. Сравнение по канонической ссылке:
+        //    `codercom/code-server` в настройках и `codercom/code-server:latest`
+        //    в docker — один образ (`t_322a4e89`).
         for service in services where containerByService[service.id] == nil {
-            let images: Set<String> = [service.imageReference, service.image]
+            let images = Set([service.imageReference, service.image].map(ImageName.key))
             if let container = containers.first(where: {
                 let label = $0.labels["stead.service"] ?? ""
-                return serviceByContainer[$0.id] == nil && label.isEmpty && images.contains($0.image)
+                return serviceByContainer[$0.id] == nil && label.isEmpty
+                    && images.contains(ImageName.key($0.image))
             }) {
                 claim(container, service)
             }

@@ -1815,12 +1815,15 @@ final class AppModel {
             // Снимок с диска — это последнее подтверждение демона. Пока среда
             // грузится, список из него и считается правдой: иначе предложение
             // «скачать» появлялось бы для образов, которые никуда не пропадали.
-            knownImages.formUnion(cached.flatMap { $0.repoTags })
+            // Наборы «образ есть» хранят канонические ссылки (`ImageName.key`),
+            // а не то, как образ набрали: `nginx` и `nginx:latest` — один образ
+            // (`t_322a4e89`).
+            knownImages.formUnion(cached.flatMap { $0.repoTags }.map(ImageName.key))
             // Снимок смешанный: в нём и строки движка, и строки хранилища
             // (`oci:`). Движку принадлежат только первые — иначе скачанный на
             // iPhone образ считался бы уже загруженным в Docker.
             engineImageTags.formUnion(
-                cached.filter { !ImageCatalog.isStoredID($0.id) }.flatMap { $0.repoTags }
+                cached.filter { !ImageCatalog.isStoredID($0.id) }.flatMap { $0.repoTags }.map(ImageName.key)
             )
         }
         // Образы на самом телефоне читаются без движка и дополняют снимок.
@@ -1844,7 +1847,7 @@ final class AppModel {
         storedImages = loaded
         let engineRows = images.filter { !ImageCatalog.isStoredID($0.id) }
         images = ImageCatalog.merge(stored: loaded, engine: engineRows)
-        knownImages.formUnion(loaded.map(\.reference))
+        knownImages.formUnion(loaded.map(\.canonical))
     }
 
     private func saveCachedImages() {
@@ -1932,13 +1935,15 @@ final class AppModel {
     /// Убирает образы, которые не нужны ни одному сервису и не используются
     /// контейнерами.
     func removeUnusedImages() async {
-        let wanted = Set(allServices.map { $0.imageReference })
-        let inUse = Set(containers.map { $0.image })
+        // Сравнение — по канонической ссылке: `nginx` у сервиса и `nginx:latest`
+        // в движке это один образ, и удалять его нельзя (`t_322a4e89`).
+        let wanted = Set(allServices.map(\.imageCanonical))
+        let inUse = Set(containers.map { ImageName.key($0.image) })
         let victims = images.filter { image in
             guard !image.id.hasPrefix("pending-") else { return false }
             // Скачанные на iPhone убираются по одной: здесь чистка движка.
             guard !ImageCatalog.isStoredID(image.id) else { return false }
-            let tags = Set(image.repoTags)
+            let tags = Set(image.repoTags.map(ImageName.key))
             if !tags.isDisjoint(with: wanted) { return false }
             if !tags.isDisjoint(with: inUse) { return false }
             if inUse.contains(image.id) { return false }
@@ -1958,8 +1963,8 @@ final class AppModel {
                 markGuestChanged(.images)
                 // Убранный образ больше не «есть в госте» — иначе предложение
                 // скачать его не вернулось бы (дефект 1).
-                knownImages.subtract(image.repoTags)
-                engineImageTags.subtract(image.repoTags)
+                knownImages.subtract(image.repoTags.map(ImageName.key))
+                engineImageTags.subtract(image.repoTags.map(ImageName.key))
                 note("убран неиспользуемый образ: \(image.repoTags.first ?? image.id)")
             } catch {
                 failed = error
@@ -2112,8 +2117,8 @@ final class AppModel {
         // Образа в госте больше нет — и «мы точно знаем, что он есть» тоже нет:
         // иначе сервис, которому он нужен, никогда не получит предложения
         // скачать его заново.
-        knownImages.subtract(tags)
-        engineImageTags.subtract(tags)
+        knownImages.subtract(tags.map(ImageName.key))
+        engineImageTags.subtract(tags.map(ImageName.key))
         await refreshEngineState()
     }
 
@@ -2124,7 +2129,9 @@ final class AppModel {
         if let match = storedImages.first(where: { digests.contains($0.digest) }) {
             return match.reference
         }
-        return storedImages.first { image.repoTags.contains($0.reference) }?.reference
+        return storedImages.first { stored in
+            image.repoTags.contains { ImageName.same($0, stored.reference) }
+        }?.reference
     }
 
     /// Удаляет образ из хранилища iPhone вместе с его блобами (общие с другими
@@ -2148,9 +2155,12 @@ final class AppModel {
     /// контейнерами, и молчать об этом нельзя — перезапустить их без образа
     /// не получится.
     func containerNames(using image: ImageSummary) -> [String] {
-        let tags = Set(image.repoTags)
+        // «Живёт из этого образа» — по канонической ссылке: контейнер помнит
+        // `codercom/code-server:latest`, строка может быть названа иначе
+        // (`t_322a4e89`).
+        let keys = Set(image.repoTags.map(ImageName.key))
         return containers
-            .filter { tags.contains($0.image) || $0.image == image.id }
+            .filter { keys.contains(ImageName.key($0.image)) || $0.image == image.id }
             .map(\.displayName)
     }
 
@@ -2465,14 +2475,14 @@ final class AppModel {
             // обновление списка, ни смена вкладки не могут стереть строку
             // качающегося образа.
             images = ImageCatalog.merge(stored: storedImages, engine: fromEngine)
-            engineImageTags = Set(fromEngine.flatMap { $0.repoTags })
-            knownImages = engineImageTags.union(storedImages.map(\.reference))
+            engineImageTags = Set(fromEngine.flatMap { $0.repoTags }.map(ImageName.key))
+            knownImages = engineImageTags.union(storedImages.map(\.canonical))
             saveCachedImages()
         } else if let retry = try? await host.images() {
             imagesFetchNoteSent = false
             images = ImageCatalog.merge(stored: storedImages, engine: retry)
-            engineImageTags = Set(retry.flatMap { $0.repoTags })
-            knownImages = engineImageTags.union(storedImages.map(\.reference))
+            engineImageTags = Set(retry.flatMap { $0.repoTags }.map(ImageName.key))
+            knownImages = engineImageTags.union(storedImages.map(\.canonical))
             saveCachedImages()
         } else {
             // Список движка не прочитался — это не «образов нет», а «мы их не
@@ -2766,7 +2776,10 @@ final class AppModel {
                 ?? ContainerName.unique(service.resolvedName, taken: taken)
             // Пересоздаём только свой контейнер: чужой с этим именем не трогаем.
             let replaceContainerID = ownContainer?.id
-            let reference = service.imageReference
+            // Одно согласованное написание для docker, журнала и подписей:
+            // `codercom/code-server:latest`, а не `codercom/code-server`
+            // (`t_322a4e89`). Сравнения при этом идут по `imageCanonical`.
+            let reference = service.imageDisplay
             let print = fingerprint(service)
 
             // Тот же контейнер, те же настройки — просто запускаем его. Иначе
@@ -2857,11 +2870,18 @@ final class AppModel {
                     engine: engineReferences,
                     stored: storedReferences
                 )
-                if plan == .importFromStore {
+                // Импорт ищет архив в индексе по тому написанию, под которым
+                // образ скачали: `nginx` в настройках против `nginx:latest` в
+                // хранилище — один образ, но имя другое (`t_322a4e89`).
+                if plan == .importFromStore,
+                   let stored = ImageImport.storedSpelling(
+                       of: reference,
+                       in: storedImages.map(\.reference)
+                   ) {
                     record("образа \(reference) нет в Docker — импортирую из хранилища iPhone", for: service.id)
                     note("сервис \(service.resolvedDisplayName): импортирую образ \(reference) из хранилища")
                     servicePhases[service.id] = "импортирую образ…"
-                    importStoredImage(reference, thenStart: service.id)
+                    importStoredImage(stored, thenStart: service.id)
                     return
                 }
                 // Образа нет нигде: не качаем молча, а спрашиваем. Пользователь
@@ -3573,7 +3593,7 @@ final class AppModel {
               let data = try? Data(contentsOf: url),
               var restored = try? DownloadBoard(decoding: data) else { return }
         restored.restoreAfterRelaunch()
-        for record in restored.records where knownImages.contains(record.reference) {
+        for record in restored.records where knownImages.contains(ImageName.key(record.reference)) {
             restored.finish(record.reference)
         }
         downloads = restored
@@ -3640,6 +3660,10 @@ final class AppModel {
         serviceTitle: String,
         serviceID: String?
     ) -> Bool {
+        // Одно написание на образ — в записи, задаче и подписи; сравнения по
+        // канонической ссылке. Так `codercom/code-server` и
+        // `codercom/code-server:latest` — одна загрузка (`t_322a4e89`).
+        let reference = ImageName.display(of: reference)
         guard downloads.start(
             reference: reference,
             serviceTitle: serviceTitle,
@@ -3667,7 +3691,8 @@ final class AppModel {
         let waitingService = downloads.record(reference)?.serviceID
         do {
             let stored = try await pullFromRegistry(reference: reference)
-            knownImages.insert(reference)
+            // Ключ набора — каноническая ссылка (см. `knownImages`).
+            knownImages.insert(ImageName.key(reference))
             storedImages.removeAll { $0.reference == stored.reference }
             storedImages.append(stored)
             reloadStoredImages()
@@ -3992,7 +4017,12 @@ final class AppModel {
             reference: reference,
             engine: engineReferences,
             stored: storedReferences,
-            importState: importStates[reference] ?? .idle
+            // Состояние импорта могло быть записано под другим написанием того
+            // же образа (`nginx` против `nginx:latest`) — ищем по канонической
+            // ссылке (`t_322a4e89`).
+            importState: importStates[reference]
+                ?? importStates.first { ImageName.same($0.key, reference) }?.value
+                ?? .idle
         )
     }
 
@@ -4070,8 +4100,8 @@ final class AppModel {
             note("образ \(reference): импортирую в Docker")
             try await host.importImage(archive: file, reference: reference)
             importStates[reference] = .loaded
-            knownImages.insert(reference)
-            engineImageTags.insert(reference)
+            knownImages.insert(ImageName.key(reference))
+            engineImageTags.insert(ImageName.key(reference))
             // `docker load` меняет состояние машины: снимок до него образом не
             // содержит.
             markGuestChanged(.images)

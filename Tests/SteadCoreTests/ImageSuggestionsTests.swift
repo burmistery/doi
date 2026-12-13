@@ -75,4 +75,28 @@ final class ImageSuggestionsTests: XCTestCase {
             ImageSuggestion(reference: "nginx:alpine", serviceTitle: "b")
         )
     }
+
+    // MARK: - Одно имя образа — одна строка (`t_322a4e89`)
+
+    /// Сценарий владельца: сервис с `codercom/code-server`, в госте
+    /// `codercom/code-server:latest` — предлагать скачать нечего.
+    func testNoProposalWhenImageIsPresentUnderAnotherSpelling() {
+        let service = ImageSuggestions.Service(id: "s1", title: "код", reference: "codercom/code-server")
+        let result = ImageSuggestions.missing(services: [service], present: ["codercom/code-server:latest"])
+        XCTAssertTrue(result.isEmpty)
+    }
+
+    /// `nginx` и `docker.io/library/nginx:latest` в одном списке — одна строка, и
+    /// она одна тянет одну загрузку.
+    func testDifferentSpellingsOfOneImageAreOneRow() {
+        let services = [
+            ImageSuggestions.Service(id: "s1", title: "веб", reference: "nginx"),
+            ImageSuggestions.Service(id: "s2", title: "веб-2", reference: "nginx:latest"),
+            ImageSuggestions.Service(id: "s3", title: "веб-3", reference: "docker.io/library/nginx:latest"),
+        ]
+        let result = ImageSuggestions.missing(services: services, present: [])
+        XCTAssertEqual(result.count, 1)
+        XCTAssertEqual(result.first?.reference, "nginx:latest")
+        XCTAssertEqual(result.first?.canonical, "docker.io/library/nginx:latest")
+    }
 }

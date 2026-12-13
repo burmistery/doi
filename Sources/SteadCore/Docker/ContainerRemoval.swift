@@ -80,7 +80,10 @@ public enum ContainerRemovalRules {
         wasManual: Bool
     ) -> Bool {
         guard !wasManual else { return false }
-        return !remaining.contains(reference)
+        // «Остался ли образ нужен другим» — по канонической ссылке: `nginx` и
+        // `nginx:latest` у двух сервисов это один образ, и отменять общую
+        // загрузку нельзя (`t_322a4e89`).
+        return !remaining.contains(where: { ImageName.same($0, reference) })
     }
 
     /// Демон говорит «такого контейнера нет».

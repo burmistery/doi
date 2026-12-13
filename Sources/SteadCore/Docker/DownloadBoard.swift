@@ -56,6 +56,11 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
 
     public var id: String { reference }
 
+    /// Подпись для экрана: короткое согласованное написание
+    /// (`codercom/code-server:latest`). Ключ записи при этом канонический —
+    /// сравнения и кэш идут по нему (`t_322a4e89`).
+    public var display: String { ImageName.display(of: reference) }
+
     public init(
         reference: String,
         serviceTitle: String = "",
@@ -144,8 +149,12 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     /// Загрузки, которые идут прямо сейчас (включая «нет данных, ждём»).
     public var active: [ImageDownload] { records.filter(\.isRunning) }
 
+    /// Запись по имени образа. Сравнение — по канонической ссылке: `nginx` и
+    /// `nginx:latest` — один образ, второй записи на него не бывает
+    /// (`t_322a4e89`).
     public func record(_ reference: String) -> ImageDownload? {
-        records.first { $0.reference == reference }
+        let key = ImageName.key(reference)
+        return records.first { ImageName.key($0.reference) == key }
     }
 
     // MARK: - Ход загрузки
@@ -159,6 +168,10 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
         serviceID: String? = nil,
         at date: Date
     ) -> ImageDownload? {
+        // Ключ записи — короткое согласованное написание (`nginx:alpine`): одно
+        // на образ, поэтому `nginx` и `nginx:latest` — одна загрузка, а не две.
+        // Все сравнения при этом идут по канонической ссылке (`t_322a4e89`).
+        let reference = ImageName.display(of: reference)
         if let existing = record(reference), existing.isRunning { return nil }
         let attempt = (record(reference)?.attempt ?? 0) + 1
         let fresh = ImageDownload(
@@ -247,7 +260,8 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
 
     /// Образ скачан: запись уходит, обычная строка списка остаётся за списком.
     public mutating func finish(_ reference: String) {
-        records.removeAll { $0.reference == reference }
+        let key = ImageName.key(reference)
+        records.removeAll { ImageName.key($0.reference) == key }
     }
 
     /// Образ скачан, но запись пока остаётся — со статусом «готов».
@@ -283,12 +297,14 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
 
     /// Отмена человеком: записи больше нет, строки в списке тоже.
     public mutating func cancel(_ reference: String) {
-        records.removeAll { $0.reference == reference }
+        let key = ImageName.key(reference)
+        records.removeAll { ImageName.key($0.reference) == key }
     }
 
     /// Человек закрыл сообщение об отказе или об обрыве.
     public mutating func dismiss(_ reference: String) {
-        records.removeAll { $0.reference == reference }
+        let key = ImageName.key(reference)
+        records.removeAll { ImageName.key($0.reference) == key }
     }
 
     /// После перезапуска приложения задач загрузки нет: всё, что шло, стало
@@ -313,10 +329,12 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     /// Образ, который уже виден в списке (свершившийся факт важнее), второй
     /// строкой не дублируется.
     public func rows(present known: [ImageSummary] = []) -> [ImageSummary] {
-        let present = Set(known.flatMap(\.repoTags))
+        // Строка «качается» не дублирует образ, который уже в списке под другим
+        // написанием: сравнение по канонической ссылке (`t_322a4e89`).
+        let present = Set(known.flatMap(\.repoTags).map(ImageName.key))
         return records
             .filter { $0.state != .failed && $0.state != .done }
-            .filter { !present.contains($0.reference) }
+            .filter { !present.contains(ImageName.key($0.reference)) }
             .sorted { $0.startedAt < $1.startedAt }
             .map {
                 ImageSummary(
@@ -365,7 +383,8 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     }
 
     private mutating func replace(_ record: ImageDownload) {
-        if let index = records.firstIndex(where: { $0.reference == record.reference }) {
+        let key = ImageName.key(record.reference)
+        if let index = records.firstIndex(where: { ImageName.key($0.reference) == key }) {
             records[index] = record
         } else {
             records.append(record)

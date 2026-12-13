@@ -119,4 +119,55 @@ final class ImageCatalogTests: XCTestCase {
         XCTAssertTrue(ImageCatalog.isStoredID(merged.first { $0.repoTags.contains("nginx:alpine") }?.id ?? ""))
         XCTAssertFalse(ImageCatalog.isStoredID("sha256:bbbb"))
     }
+
+    /// Один образ под разными написаниями — одна строка списка (`t_322a4e89`):
+    /// `nginx` в движке и `docker.io/library/nginx:latest` в хранилище не дают
+    /// двух записей.
+    func testMergeCountsDifferentSpellingsAsOneImage() throws {
+        let stored = [
+            StoredImage(
+                reference: "docker.io/library/nginx:latest",
+                digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                sizeBytes: 1_000,
+                platform: "linux/arm64",
+                downloadedAt: Date(timeIntervalSince1970: 0),
+                sourceRegistry: "registry-1.docker.io"
+            )
+        ]
+        let engine = [ImageSummary(id: "sha256:aaaa", repoTags: ["nginx"], sizeBytes: 1_000)]
+        let merged = ImageCatalog.merge(stored: stored, engine: engine)
+
+        XCTAssertEqual(merged.count, 1, "одно имя — одна строка")
+        XCTAssertTrue(merged[0].inDocker)
+        XCTAssertTrue(merged[0].inStore)
+        XCTAssertEqual(merged[0].repoTags.count, 1, "двух разных строк у одного образа нет")
+    }
+
+    /// Тот же манифест под другим написанием — тоже одна строка: сводим по
+    /// digest, даже если теги не совпадают.
+    func testMergeJoinsByDigest() throws {
+        let digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        let stored = [
+            StoredImage(
+                reference: "nginx:alpine",
+                digest: digest,
+                sizeBytes: 1_000,
+                platform: "linux/arm64",
+                downloadedAt: Date(timeIntervalSince1970: 0),
+                sourceRegistry: "registry-1.docker.io"
+            )
+        ]
+        let engine = [
+            ImageSummary(
+                id: "sha256:cccc",
+                repoTags: ["nginx:1.27"],
+                sizeBytes: 1_000,
+                repoDigests: ["nginx@\(digest)"]
+            )
+        ]
+        let merged = ImageCatalog.merge(stored: stored, engine: engine)
+
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertTrue(merged[0].inStore)
+    }
 }

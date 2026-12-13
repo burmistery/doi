@@ -195,15 +195,22 @@ public struct DockerClient: Sendable {
         attempt: Int,
         progress: (@Sendable (PullProgress) -> Void)?
     ) async throws {
-        let parts = ImageReference.split(reference)
+        // Имя образа — по одному правилу на всё приложение (`ImageName`):
+        // `fromImage` без тега, как его ждёт демон, `tag` отдельно.
+        guard let image = ImageName.parse(reference) else {
+            throw DockerClientError.unexpectedStatus(
+                code: 400,
+                message: "непонятное имя образа «\(reference)»: нужно имя и тег, например nginx:alpine"
+            )
+        }
         let tracker = PullProgressTracker(attempt: attempt)
         // Вариант из манифест-списка выбирает демон, но только когда знает, что
         // нам нужен arm64. Без `platform` он брал сборку по своей конфигурации,
         // и на телефоне оказывался amd64-образ — он падал на старте с
         // `exec /bin/sh: exec format error`.
         let query = [
-            "fromImage": parts.repository,
-            "tag": parts.tag,
+            "fromImage": image.name,
+            "tag": image.tag,
             "platform": ImagePlatformInfo.phone
         ]
         let response: DockerResponse
@@ -231,20 +238,9 @@ public struct DockerClient: Sendable {
         }
     }
 
-    /// Разбирает `nginx:alpine` на репозиторий и тег.
-    public enum ImageReference {
-        public static func split(_ reference: String) -> (repository: String, tag: String) {
-            // Тег — после последнего двоеточия, но только если оно правее
-            // последнего слэша: `registry:5000/app` — это репозиторий без тега.
-            let slash = reference.lastIndex(of: "/") ?? reference.startIndex
-            if let colon = reference.lastIndex(of: ":"), colon > slash {
-                let repository = String(reference[..<colon])
-                let tag = String(reference[reference.index(after: colon)...])
-                return (repository, tag.isEmpty ? "latest" : tag)
-            }
-            return (reference, "latest")
-        }
-    }
+    /// Разбор `nginx:alpine` на репозиторий и тег — теперь в `ImageName`, чтобы
+    /// правила docker были в одном месте (`t_322a4e89`). Здесь остался только
+    /// перевод «имя из ссылки» в пару для `POST /images/create`.
 
     /// Загружает образ из `docker-archive` (`docker load`).
     ///

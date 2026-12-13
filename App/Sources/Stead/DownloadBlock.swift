@@ -228,7 +228,9 @@ struct DownloadStrip: View {
             VStack(spacing: 8) {
                 ForEach(records) { download in
                     DownloadBlock(
-                        reference: download.reference,
+                        // Подпись — короткое написание; ключом записи остаётся
+                        // каноническая ссылка (`t_322a4e89`).
+                        reference: download.display,
                         download: download,
                         onCancel: { model.cancelDownload(download.reference) },
                         onRetry: { model.retryDownload(download.reference) },

@@ -6,8 +6,13 @@ import Foundation
 /// Образ, который лежит в песочнице приложения: то, что видит вкладка «Образы»,
 /// когда движок выключен.
 public struct StoredImage: Codable, Equatable, Sendable {
-    /// `<repo>:<tag>` — как образ называли при скачивании.
+    /// Ссылка на образ в одном написании (`nginx:latest`). Ключ сравнения и
+    /// поиска — ``canonical``: одно и то же написание для одного образа, чем бы
+    /// его ни назвали при скачивании (`t_322a4e89`).
     public var reference: String
+    /// Каноническая ссылка (`docker.io/library/nginx:latest`) — тот же ключ, что
+    /// у движка: по нему сводятся строки списка, ищется архив и строится кэш.
+    public var canonical: String { ImageName.key(reference) }
     /// Digest манифеста: по нему же блоб в `Store/oci/blobs/sha256/`.
     public var digest: String
     /// Сколько сжатых блобов образа занимает на диске.
@@ -120,24 +125,28 @@ public struct ImageCatalog: Sendable {
             return row
         }
 
-        // Индексы: digest манифеста и имя образа. Номер строки, а не сама
-        // строка: признак «в хранилище» дописывается в тот же элемент.
+        // Индексы: digest манифеста и **каноническая** ссылка на образ. Номер
+        // строки, а не сама строка: признак «в хранилище» дописывается в тот же
+        // элемент. Ключ канонический, потому что `nginx`, `nginx:latest` и
+        // `docker.io/library/nginx:latest` — один образ (`t_322a4e89`).
         var byDigest: [String: Int] = [:]
         var byTag: [String: Int] = [:]
         for (index, row) in result.enumerated() {
             for digest in row.manifestDigests where byDigest[digest] == nil {
                 byDigest[digest] = index
             }
-            for tag in row.repoTags where byTag[tag] == nil {
-                byTag[tag] = index
+            for tag in row.repoTags where byTag[ImageName.key(tag)] == nil {
+                byTag[ImageName.key(tag)] = index
             }
         }
 
         for image in stored {
             let digest = image.digest.trimmingCharacters(in: .whitespaces)
-            if let index = byDigest[digest] ?? byTag[image.reference] {
+            if let index = byDigest[digest] ?? byTag[image.canonical] {
                 result[index].inStore = true
-                if !result[index].repoTags.contains(image.reference) {
+                // Одна строка — одно написание: второй тег того же образа
+                // (`nginx` рядом с `nginx:latest`) не добавляем (`t_322a4e89`).
+                if !result[index].repoTags.contains(where: { ImageName.key($0) == image.canonical }) {
                     result[index].repoTags.append(image.reference)
                 }
                 if !result[index].repoDigests.contains(digest) {
@@ -157,7 +166,7 @@ public struct ImageCatalog: Sendable {
                 )
             )
             if !digest.isEmpty { byDigest[digest] = result.count - 1 }
-            byTag[image.reference] = result.count - 1
+            byTag[image.canonical] = result.count - 1
         }
         return result
     }

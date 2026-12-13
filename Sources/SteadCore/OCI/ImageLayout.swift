@@ -229,7 +229,7 @@ public struct ImageLayout: Sendable {
     }
 
     public func image(reference: String) throws -> OCIDescriptor? {
-        try images().first { $0.reference == reference }
+        try images().first { $0.reference.map { ImageName.same($0, reference) } ?? false }
     }
 
     /// Добавляет образ в индекс (или заменяет дескриптор с той же ссылкой).
@@ -239,7 +239,9 @@ public struct ImageLayout: Sendable {
     public func addImage(_ descriptor: OCIDescriptor) throws {
         var index = try readIndex()
         if let reference = descriptor.reference,
-           let position = index.manifests.firstIndex(where: { $0.reference == reference }) {
+           let position = index.manifests.firstIndex(where: {
+               $0.reference.map { ImageName.same($0, reference) } ?? false
+           }) {
             index.manifests[position] = descriptor
         } else {
             index.manifests.append(descriptor)
@@ -251,7 +253,9 @@ public struct ImageLayout: Sendable {
     /// другого образа остаётся: перед удалением считаем, что ещё используется.
     public func removeImage(reference: String) throws {
         var index = try readIndex()
-        guard let position = index.manifests.firstIndex(where: { $0.reference == reference }) else {
+        guard let position = index.manifests.firstIndex(where: {
+            $0.reference.map { ImageName.same($0, reference) } ?? false
+        }) else {
             return
         }
         let removed = index.manifests.remove(at: position)

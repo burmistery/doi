@@ -1458,8 +1458,10 @@ struct ImagesView: View {
 
     private var visibleImages: [ImageSummary] {
         let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        let wanted = Set(model.allServices.map { $0.imageReference })
-        let inUse = Set(model.containers.map { $0.image })
+        // Сравнение по канонической ссылке: `nginx` у сервиса и `nginx:latest`
+        // в строке образа — один образ (`t_322a4e89`).
+        let wanted = Set(model.allServices.map(\.imageCanonical))
+        let inUse = Set(model.containers.map { ImageName.key($0.image) })
         // Строки идущих загрузок — производная от модели загрузок: они на месте
         // при любом обновлении списка и любой смене вкладки.
         var items = model.imageRows
@@ -1474,11 +1476,13 @@ struct ImagesView: View {
             break
         case .used:
             items = items.filter { image in
-                !Set(image.repoTags).isDisjoint(with: wanted) || !Set(image.repoTags).isDisjoint(with: inUse)
+                let keys = Set(image.repoTags.map(ImageName.key))
+                return !keys.isDisjoint(with: wanted) || !keys.isDisjoint(with: inUse)
             }
         case .unused:
             items = items.filter { image in
-                Set(image.repoTags).isDisjoint(with: wanted) && Set(image.repoTags).isDisjoint(with: inUse)
+                let keys = Set(image.repoTags.map(ImageName.key))
+                return keys.isDisjoint(with: wanted) && keys.isDisjoint(with: inUse)
             }
         }
         return items.sorted(by: sortKey.compare)
