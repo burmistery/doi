@@ -84,6 +84,53 @@ public enum SnapshotFiles {
     public static let partialName = "vmstate.bin.part"
     /// Отпечаток: с чем снимок совместим и когда снят.
     public static let manifestName = "vmstate.json"
+    /// Итог последней попытки снять состояние: его читает следующий запуск,
+    /// чтобы сказать причину, а не молча грузиться с нуля.
+    public static let attemptName = "vmstate.attempt.json"
+}
+
+/// Итог одной попытки снять состояние машины.
+///
+/// Пишется в каталог среды сразу после попытки, потому что следующий процесс
+/// приложения уже не застаёт её в памяти: он видит только файлы. Без этой
+/// записи «снимок не снялся» выглядит как «снимка не было» — именно так
+/// холодная загрузка и оставалась молчаливой.
+public struct SnapshotAttempt: Equatable, Sendable, Codable {
+    public enum Result: String, Equatable, Sendable, Codable {
+        /// Состояние снято и зафиксировано.
+        case saved
+        /// Попытка была и провалилась — с причиной.
+        case failed
+        /// Попытки не было: например, приложение ушло в фон до готовности.
+        case skipped
+    }
+
+    public var result: Result
+    /// Причина отказа или пропуска — техническим текстом, как сказал движок.
+    public var reason: String?
+    public var bytes: Int64?
+    public var seconds: Double?
+    public var at: Date
+
+    public init(
+        result: Result,
+        reason: String? = nil,
+        bytes: Int64? = nil,
+        seconds: Double? = nil,
+        at: Date = Date()
+    ) {
+        self.result = result
+        self.reason = reason
+        self.bytes = bytes
+        self.seconds = seconds
+        self.at = at
+    }
+
+    /// Причина для журнала: `nil`, если попытка удалась.
+    public var failureReason: String? {
+        guard result != .saved else { return nil }
+        return reason ?? (result == .skipped ? "попытки не было" : "причина не записана")
+    }
 }
 
 public enum SnapshotPolicy {
@@ -168,6 +215,40 @@ public struct SnapshotStore: Sendable {
     public var stateURL: URL { directory.appendingPathComponent(SnapshotFiles.stateName) }
     public var partialURL: URL { directory.appendingPathComponent(SnapshotFiles.partialName) }
     public var manifestURL: URL { directory.appendingPathComponent(SnapshotFiles.manifestName) }
+    public var attemptURL: URL { directory.appendingPathComponent(SnapshotFiles.attemptName) }
+
+    /// Размер готового файла состояния; `nil` — файла нет или он не читается.
+    public var stateBytes: Int64? { Self.size(of: stateURL) }
+
+    /// Размер недописанного файла: по нему видно, где оборвалось снятие.
+    public var partialBytes: Int64? { Self.size(of: partialURL) }
+
+    /// Размер отпечатка. Нужен, чтобы отличить «манифеста нет» от «манифест
+    /// есть, но не читается»: это разные причины холодного старта.
+    public var manifestBytes: Int64? { Self.size(of: manifestURL) }
+
+    private static func size(of url: URL) -> Int64? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let size = values.fileSize, size >= 0 else { return nil }
+        return Int64(size)
+    }
+
+    /// Итог последней попытки. `nil` — попыток не было вовсе.
+    public func loadAttempt() -> SnapshotAttempt? {
+        guard let data = try? Data(contentsOf: attemptURL) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(SnapshotAttempt.self, from: data)
+    }
+
+    /// Запоминает итог попытки для следующего запуска: без этого «состояние не
+    /// снялось» неотличимо от «состояния не было».
+    public func writeAttempt(_ attempt: SnapshotAttempt) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        try? encoder.encode(attempt).write(to: attemptURL, options: .atomic)
+    }
 
     /// Снимок дописан: файл состояния на месте и манифест к нему есть.
     public var isComplete: Bool {
