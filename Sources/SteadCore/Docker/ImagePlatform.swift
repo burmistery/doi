@@ -64,6 +64,17 @@ public struct ImagePlatformInfo: Equatable, Sendable {
 }
 
 public extension ImagePlatformInfo {
+    /// Демон не нашёл варианта для телефона. Так отвечает `POST /images/create`
+    /// с `platform=linux/arm64`, когда в манифест-списке нет arm64:
+    /// `no matching manifest for linux/arm64/v8 in the manifest list entries`.
+    ///
+    /// Нужен, когда `/distribution` промолчал (закрытый реестр, старый API):
+    /// иначе человек получил бы сырой текст Docker вместо «образ не для этого
+    /// устройства».
+    static func isMissingARM64(_ message: String) -> Bool {
+        message.lowercased().contains("no matching manifest for linux/arm64")
+    }
+
     /// Разбирает ответ реестра или демона об образе. `nil` — архитектуры в
     /// ответе нет (не JSON, пустой манифест, только служебные записи).
     static func parse(_ data: Data) -> ImagePlatformInfo? {
