@@ -75,6 +75,10 @@ protocol EngineHosting: Sendable {
     /// отдаёт слои; `nil` — размеры ещё неизвестны.
     func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws
 
+    /// Архитектура образа по данным реестра — до скачивания. `nil` — спросить
+    /// не удалось (старый API движка, закрытый реестр): проверять нечем.
+    func imagePlatform(reference: String) async throws -> ImagePlatformInfo?
+
     /// Жив ли процесс движка. Сторож подъёма спрашивает это перед каждым
     /// вердиктом: мёртвый движок — отказ, а не «медленная загрузка».
     ///
@@ -128,6 +132,7 @@ struct StubEngineHost: EngineHosting {
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
     func removeVolume(name: String) async throws {}
     func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {}
+    func imagePlatform(reference: String) async throws -> ImagePlatformInfo? { nil }
     func engineLiveness() async -> EngineLiveness { EngineLiveness(alive: true, logSize: 0) }
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
         ("", 0)

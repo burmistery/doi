@@ -425,6 +425,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await client.pullImage(reference: reference, progress: progress)
     }
 
+    /// Архитектура образа по данным реестра — до скачивания слоёв.
+    func imagePlatform(reference: String) async throws -> ImagePlatformInfo? {
+        let client = try await connectedClient()
+        return try await client.imagePlatform(reference: reference)
+    }
+
     /// Удаляет образ из гостя.
     func removeImage(id: String) async throws {
         let client = try await connectedClient()

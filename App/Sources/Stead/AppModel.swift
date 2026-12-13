@@ -833,6 +833,12 @@ final class AppModel {
     func isBusy(serviceID: String) -> Bool { busyServiceIDs.contains(serviceID) }
     /// Запуски, которые идут прямо сейчас: по ним работает кнопка «отменить».
     private var startTasks: [String: Task<Void, Never>] = [:]
+    /// «Скачать и запустить» из предложения: отдельная задача на сервис, чтобы
+    /// удаление сервиса могло её отменить, а не ждать конца загрузки. Раньше она
+    /// жила только внутри нажатия на кнопку алерта, и после удаления контейнера
+    /// докачивала образ и создавала контейнер заново — «зомби»-карточка
+    /// (`t_f41db789`, дефект 2).
+    private var offerTasks: [String: Task<Void, Never>] = [:]
 
     /// Что именно происходит с сервисом: «скачивание образа…», «создаю контейнер…».
     private(set) var servicePhases: [String: String] = [:]
@@ -863,6 +869,9 @@ final class AppModel {
     /// экран «Подробности». Здесь только слова.
     static func reason(for error: Error) -> String {
         if isCancellation(error) { return "Действие отменено." }
+        // Отказ проверки уже сформулирован словами для человека (например,
+        // образ собран для другой архитектуры) — переписывать его незачем.
+        if let draft = error as? ServiceDraftError { return draft.description }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
@@ -1045,6 +1054,10 @@ final class AppModel {
               let data = try? Data(contentsOf: url),
               let cached = try? JSONDecoder().decode([ImageSummary].self, from: data) else { return }
         if images.isEmpty { images = cached }
+        // Снимок с диска — это последнее подтверждение демона. Пока среда
+        // грузится, список из него и считается правдой: иначе предложение
+        // «скачать» появлялось бы для образов, которые никуда не пропадали.
+        knownImages.formUnion(cached.flatMap { $0.repoTags })
     }
 
     private func saveCachedImages() {
@@ -1137,6 +1150,9 @@ final class AppModel {
         for image in victims {
             do {
                 try await host.removeImage(id: image.id)
+                // Убранный образ больше не «есть в госте» — иначе предложение
+                // скачать его не вернулось бы (дефект 1).
+                knownImages.subtract(image.repoTags)
                 note("убран неиспользуемый образ: \(image.repoTags.first ?? image.id)")
             } catch {
                 failed = error
@@ -1248,6 +1264,10 @@ final class AppModel {
             fail("Не удалось удалить образ: \(Self.reason(for: failed))", error: failed)
             return
         }
+        // Образа в госте больше нет — и «мы точно знаем, что он есть» тоже нет:
+        // иначе сервис, которому он нужен, никогда не получит предложения
+        // скачать его заново.
+        knownImages.subtract(tags)
         await refreshEngineState()
     }
 
@@ -1269,15 +1289,185 @@ final class AppModel {
         reference.hasPrefix("sha256:") ? "образ удалён" : reference
     }
 
-    /// Останавливает и удаляет контейнер, у которого нет сервиса.
-    func removeContainer(id: String) async {
-        do {
-            try await host.removeService(containerID: id, dropVolumes: true)
-            note("контейнер \(String(id.prefix(12))): удалён")
-        } catch {
-            note("контейнер не удалился — \(error)")
+    /// Сколько ждём ответа демона, прежде чем сказать «среда не отвечает».
+    ///
+    /// Молчащий движок не должен держать человека у экрана: причина и
+    /// «Повторить» появляются за эти секунды. Замер идёт по одному запросу к
+    /// демону, а не по самому удалению: под TCI stop+remove честно идут
+    /// десятки секунд, и это не повод называть удаление провалившимся.
+    static let removalSilenceLimit: Duration = .seconds(5)
+
+    /// Чем закончилась попытка удаления.
+    private enum RemovalStep: Sendable, Equatable {
+        case removed
+        case failed(String)
+    }
+
+    /// Останавливает и удаляет контейнер.
+    ///
+    /// Три правила, без которых карточка «залипала» (`t_f41db789`, дефект 2):
+    /// - **идемпотентность**: «нет такого контейнера» — успех, а не ошибка;
+    /// - **причина словами**: неудача не прячется в журнал, а называется на
+    ///   карточке и в диалоге с кнопкой «Повторить»;
+    /// - **никакой «зомби»-карточки**: пока удаление не удалось, контейнер
+    ///   остаётся видимым с подписью, а не исчезает молча.
+    ///
+    /// Возвращает `true`, если контейнера больше нет.
+    @discardableResult
+    func removeContainer(
+        id: String,
+        title: String? = nil,
+        serviceID: String? = nil,
+        dropVolumes: Bool = true
+    ) async -> Bool {
+        // Убираем карточку сразу: ответ демона под TCI идёт десятки секунд, и
+        // держать человека у «удаляется…» незачем. Не вышло — вернём ниже.
+        let before = containers
+        containers.removeAll { $0.id == id }
+        running.removeAll { $0.containerID == id }
+
+        // Сначала — быстрая проверка, что среда вообще отвечает. Молчащий
+        // движок не должен держать человека у экрана: причина и «Повторить»
+        // появляются за `removalSilenceLimit`, а не через полминуты. Само
+        // удаление дедлайна не имеет: под TCI stop+remove честно идут
+        // десятки секунд, и это не провал.
+        guard await environmentAnswers() else {
+            containers = before
+            note("удаление контейнера \(String(id.prefix(12))): среда не отвечает")
+            failDelete(
+                id: id,
+                title: title,
+                reason: "среда не отвечает",
+                serviceID: serviceID,
+                dropVolumes: dropVolumes
+            )
+            return false
         }
-        await refreshEngineState()
+
+        // `host.removeService` сам останавливает контейнер и только потом
+        // удаляет: иначе docker ответит 409 «container is running», и это
+        // выглядело как «удаление не удалось» — та самая карточка, которая
+        // «удалилась со второго раза».
+        let step: RemovalStep
+        do {
+            try await host.removeService(containerID: id, dropVolumes: dropVolumes)
+            step = .removed
+        } catch {
+            note("контейнер \(String(id.prefix(12))) не удалился — \(error)")
+            switch ContainerRemovalRules.outcome(for: error) {
+            case .removed, .alreadyGone:
+                // Повторный вызов на уже удалённом контейнере — успех.
+                step = .removed
+            case .failed(let reason):
+                step = .failed(reason)
+            }
+        }
+        switch step {
+        case .removed:
+            note("контейнер \(String(id.prefix(12))): удалён")
+            deleteFailure = nil
+            if let serviceID { servicePhases[serviceID] = nil }
+            await refreshEngineState()
+            return true
+        case .failed(let reason):
+            // Демон ответил отказом — контейнер в госте остался: вернуть строку
+            // списка, иначе исчезнувшая карточка врёт, что его нет.
+            containers = before
+            note("удаление контейнера \(String(id.prefix(12))): \(reason)")
+            failDelete(id: id, title: title, reason: reason, serviceID: serviceID, dropVolumes: dropVolumes)
+            return false
+        }
+    }
+
+    /// Отвечает ли среда: не дольше `removalSilenceLimit` на всё.
+    ///
+    /// Две попытки: первый запрос после запуска приложения часто рвётся на
+    /// пробросе порта (`-1005`), и это не «среда не отвечает» — иначе первое же
+    /// удаление после старта объявляло бы ложную причину.
+    private func environmentAnswers() async -> Bool {
+        let perAttempt = Duration.milliseconds(2000)
+        if await probeEnvironment(within: perAttempt) { return true }
+        return await probeEnvironment(within: perAttempt)
+    }
+
+    /// Один запрос к демону с дедлайном.
+    private func probeEnvironment(within limit: Duration) async -> Bool {
+        let probe = Task { [host] () -> Bool in
+            (try? await host.containers()) != nil
+        }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await probe.value }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// Запоминает неудачу удаления: причина на карточке + диалог с «Повторить».
+    private func failDelete(
+        id: String,
+        title: String?,
+        reason: String,
+        serviceID: String?,
+        dropVolumes: Bool
+    ) {
+        if let serviceID {
+            servicePhases[serviceID] = "не удалось удалить: \(reason)"
+        }
+        deleteFailure = DeleteFailure(
+            id: id,
+            title: title ?? String(id.prefix(12)),
+            reason: reason,
+            containerID: id,
+            serviceID: serviceID,
+            dropVolumes: dropVolumes
+        )
+    }
+
+    /// Неудачное удаление: что именно не удалилось, почему и чем повторить.
+    ///
+    /// Отдельный тип, а не строка: диалог должен уметь повторить **ту же**
+    /// операцию, а не «удалить вообще всё».
+    struct DeleteFailure: Identifiable, Equatable {
+        var id: String
+        var title: String
+        var reason: String
+        var containerID: String
+        var serviceID: String?
+        var dropVolumes: Bool
+
+        var message: String { "«\(title)»: \(reason)" }
+    }
+
+    /// Последняя неудача удаления — показывается диалогом с «Повторить».
+    private(set) var deleteFailure: DeleteFailure?
+
+    func dismissDeleteFailure() {
+        deleteFailure = nil
+    }
+
+    /// Повтор удаления после неудачи: та же операция, тот же контейнер.
+    ///
+    /// Сервис возвращался в список после неудачи — значит, перед повтором его
+    /// надо снова убрать, а если не выйдет опять, вернуть обратно: карточка не
+    /// должна исчезать, пока контейнер жив.
+    func retryDelete(_ failure: DeleteFailure) async {
+        deleteFailure = nil
+        let service = failure.serviceID.flatMap { id in
+            allServices.first { $0.id == id }
+        }
+        if let service { forgetService(service) }
+        let removed = await removeContainer(
+            id: failure.containerID,
+            title: failure.title,
+            serviceID: failure.serviceID,
+            dropVolumes: failure.dropVolumes
+        )
+        if !removed, let service { restoreService(service) }
     }
 
     /// Запущенные контейнеры сверху, остальные — по имени.
@@ -1333,10 +1523,11 @@ final class AppModel {
                         deletingImageIDs.contains("tag:\(tag)")
                     })
             }
-            knownImages.formUnion(fetchedImages.flatMap { $0.repoTags })
+            knownImages = Set(images.flatMap { $0.repoTags })
             saveCachedImages()
         } else if let retry = try? await host.images() {
             images = retry
+            knownImages = Set(retry.flatMap { $0.repoTags })
             saveCachedImages()
         }
         let alive = Set(fetched.map { $0.id })
@@ -1558,12 +1749,28 @@ final class AppModel {
                 // Образа нет: не качаем молча, а спрашиваем. Пользователь мог
                 // ошибиться в имени — тогда скачивание только добавит мусор.
                 record("образа \(reference) нет в госте — спрашиваю про скачивание", for: service.id)
+                // Архитектуру узнаём ещё до вопроса о скачивании: `amd64`-образ
+                // тянется сотнями мегабайт и падает на старте сырым текстом
+                // Docker. Отказ — словами и сразу, без похода в реестр за слоями.
+                try await ensureImageRunsOnPhone(reference: reference)
                 offerDownload(DownloadOffer(
                     reference: reference,
                     serviceID: service.id,
                     serviceTitle: service.title
                 ))
                 servicePhases[service.id] = nil
+                return
+            }
+
+            // Пока качался образ и создавался контейнер, сервис могли удалить.
+            // Тогда контейнер — сирота: он «всё равно запустился» и висел в
+            // списке как «работает без сервиса», ни остановить, ни удалить
+            // (жалоба владельца, 13.12). Убираем его сразу и молча выходим:
+            // задача жизненного цикла не переживает свой объект.
+            if Task.isCancelled || !allServices.contains(where: { $0.id == service.id }) {
+                try? await host.removeService(containerID: containerID, dropVolumes: true)
+                record("сервис удалён во время запуска: контейнер убран", for: service.id)
+                note("сервис \(service.title): удалён во время запуска — контейнер убран")
                 return
             }
             var hostPort: Int?
@@ -1630,6 +1837,9 @@ final class AppModel {
         var started: Date
         /// Доля скачанного, если Docker уже сообщил размеры слоёв.
         var progress: Double?
+        /// Сервис, ради которого идёт загрузка. nil — скачали кнопкой: такую
+        /// загрузку удаление контейнера не отменяет, она не его.
+        var serviceID: String?
 
         /// Кто начал скачивание: словами, а не служебным «вручную».
         var sourceLabel: String {
@@ -1643,6 +1853,11 @@ final class AppModel {
     /// при чтении списка и сразу после скачивания: без этого каждый запуск
     /// начинался с сетевого запроса, и его таймаут превращался в «образ не
     /// скачался».
+    ///
+    /// Это **снимок последнего подтверждения демона, а не память навсегда**:
+    /// множество заменяется при каждом успешном чтении списка и чистится при
+    /// удалении образа. Иначе «предложить скачать» не возвращалось после
+    /// «скачал → удалил образ» (`t_f41db789`, дефект 1).
     private var knownImages: Set<String> = []
     /// Привязка сервиса к его контейнеру. Нужна, чтобы при повторном запуске не
     /// создавать контейнер заново: вместе с ним пропадали анонимные тома, то есть
@@ -1998,6 +2213,9 @@ final class AppModel {
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
             do {
+                // Архитектура — до скачивания: `amd64`-образ иначе тянется
+                // целиком и падает на старте сырым текстом Docker.
+                try await self.ensureImageRunsOnPhone(reference: reference)
                 try await self.host.pullImage(reference: reference) { [weak self] fraction in
                     guard let fraction else { return }
                     Task { @MainActor [weak self] in
@@ -2023,13 +2241,32 @@ final class AppModel {
                     return
                 }
                 self.note("образ \(reference): не скачался — \(error)")
-                self.fail("Не удалось скачать \(reference): \(Self.reason(for: error))", error: error)
+                self.fail(Self.downloadFailure(reference: reference, error: error), error: error)
             }
             self.downloading[reference] = nil
             self.images.removeAll { $0.id == "downloading-\(reference)" }
             self.downloadTasks[reference] = nil
             await self.refreshEngineState()
         }
+    }
+
+    /// Проверка архитектуры до скачивания: `amd64`-образ не запустится на
+    /// телефоне, а качается целиком. Реестр говорит это заранее — манифестом,
+    /// без слоёв.
+    ///
+    /// Неудачный запрос — не отказ: `/distribution` есть не во всяком движке, и
+    /// запрещать скачивание из-за него нельзя. Тогда всё как раньше — демон сам
+    /// скажет, что образ не запустился.
+    private func ensureImageRunsOnPhone(reference: String) async throws {
+        guard let platforms = try? await host.imagePlatform(reference: reference) else { return }
+        try platforms.verify(image: reference)
+    }
+
+    /// Текст отказа скачивания. Отказ проверки (`amd64`-образ, кривой ввод) уже
+    /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
+    private static func downloadFailure(reference: String, error: Error) -> String {
+        if let draft = error as? ServiceDraftError { return draft.description }
+        return "Не удалось скачать \(reference): \(Self.reason(for: error))"
     }
 
     /// Выполняет команду в контейнере: `/bin/sh -c <команда>`.
@@ -2050,12 +2287,27 @@ final class AppModel {
     }
 
     /// Пользователь согласился скачать образ: качаем и повторяем запуск.
+    ///
+    /// Задача привязана к сервису (`offerTasks`): удаление сервиса отменяет её
+    /// через `cancelPendingWork`, и загрузка не переживает контейнер.
+    func beginDownloadAndStart(_ offer: DownloadOffer) {
+        guard offerTasks[offer.serviceID] == nil else { return }
+        offerTasks[offer.serviceID] = Task { [weak self] in
+            await self?.confirmDownloadAndStart(offer)
+            self?.offerTasks[offer.serviceID] = nil
+        }
+    }
+
     func confirmDownloadAndStart(_ offer: DownloadOffer) async {
         dismissDownloadOffer()
         guard let service = allServices.first(where: { $0.id == offer.serviceID }) else { return }
 
         servicePhases[service.id] = "скачивание образа…"
-        downloading[offer.reference] = Download(serviceTitle: offer.serviceTitle, started: Date())
+        downloading[offer.reference] = Download(
+            serviceTitle: offer.serviceTitle,
+            started: Date(),
+            serviceID: service.id
+        )
         images.insert(
             ImageSummary(id: "downloading-\(offer.reference)", repoTags: [offer.reference], sizeBytes: 0),
             at: 0
@@ -2071,45 +2323,63 @@ final class AppModel {
         } catch {
             downloading[offer.reference] = nil
             images.removeAll { $0.id == "downloading-\(offer.reference)" }
-            servicePhases[service.id] = nil
+            servicePhases[offer.serviceID] = nil
+            // Отмена — не ошибка: либо человек нажал «отменить», либо сервис
+            // удалили, пока шла загрузка. Молчим, объяснять нечего.
+            guard !Self.isCancellation(error) else {
+                note("образ \(offer.reference): скачивание отменено")
+                return
+            }
             fail("Не удалось скачать \(offer.reference): \(Self.reason(for: error))", error: error)
             return
         }
         downloading[offer.reference] = nil
         images.removeAll { $0.id == "downloading-\(offer.reference)" }
-        servicePhases[service.id] = nil
+        servicePhases[offer.serviceID] = nil
+
+        // Пока шёл образ, сервис могли удалить: тогда запускать нечего, а
+        // контейнер, созданный «вдогонку», стал бы сиротой с красной корзиной —
+        // тем самым «удалился со второго раза». Загрузку в этом случае не
+        // бросаем: образы общие, и остальным сервисам он нужен.
+        guard !Task.isCancelled,
+              allServices.contains(where: { $0.id == offer.serviceID }) else {
+            note("образ \(offer.reference): скачан, но запускать нечего — сервис удалён")
+            return
+        }
 
         start(service)
     }
 
     /// Отменяет скачивание образа: пользователь передумал ждать.
-    func cancelDownload(_ reference: String) {
+    ///
+    /// `quiet` — отмена не по нажатию человека (например, удалили контейнер):
+    /// итог уже назван в журнале, и тост «Скачивание отменено» был бы вторым
+    /// голосом про то же самое.
+    func cancelDownload(_ reference: String, quiet: Bool = false) {
         downloadTasks[reference]?.cancel()
         downloadTasks[reference] = nil
         downloading[reference] = nil
         images.removeAll { $0.id == "downloading-\(reference)" }
         note("образ \(reference): скачивание отменено")
+        guard !quiet else { return }
         // Отмена без подтверждения и без алерта: человек только что нажал сам.
         flash("Скачивание отменено")
     }
 
     /// Образы, которые нужны сервисам, но ещё не скачаны: во вкладке «Образы»
     /// показываются предложением скачать.
+    ///
+    /// Считается на месте, из живого состояния (`ImageSuggestions`): нет ни
+    /// флага «уже предлагали», ни отметки «отклонил». Скачанный и снова
+    /// удалённый образ возвращается в список, пока его ждёт хоть один сервис.
     var missingImages: [MissingImage] {
-        var seen = Set<String>()
-        var result: [MissingImage] = []
-        for service in allServices {
-            let reference = service.imageReference
-            guard !seen.contains(reference) else { continue }
-            seen.insert(reference)
-            let known = knownImages.contains(reference)
-                || images.contains { $0.repoTags.contains(reference) }
-                || downloading.keys.contains(reference)
-            if !known {
-                result.append(MissingImage(reference: reference, serviceTitle: service.title))
-            }
-        }
-        return result
+        ImageSuggestions.missing(
+            services: allServices.map {
+                ImageSuggestions.Service(id: $0.id, title: $0.title, reference: $0.imageReference)
+            },
+            present: knownImages,
+            downloading: Set(downloading.keys)
+        ).map { MissingImage(reference: $0.reference, serviceTitle: $0.serviceTitle) }
     }
 
     /// Подсказывает свободный порт на телефоне для формы настроек.
@@ -2323,19 +2593,105 @@ final class AppModel {
     /// рецепт, а не данные.
     func deleteCustomService(id: String) {
         guard let service = customServices.first(where: { $0.id == id }) else { return }
-        // Контейнер мог пережить перезапуск приложения: тогда записи в `running`
-        // нет, и удалять надо по имени контейнера, иначе он останется жить.
-        if isRunning(serviceID: id) {
-            Task { await stopService(service) }
-            running.removeAll { $0.id == id }
+        deleteService(service)
+    }
+
+    /// Удаление сервиса вместе с его контейнером — одна дорога для карточки
+    /// списка и для «Выбрать несколько».
+    ///
+    /// Порядок важен:
+    /// 1. незавершённые работы (запуск, загрузка, очередь пакетного запуска)
+    ///    **отменяются** — иначе задача переживает сервис и создаёт контейнер
+    ///    «вдогонку»: карточка «работает без сервиса», которую нельзя ни
+    ///    остановить, ни удалить с первого раза;
+    /// 2. контейнер запоминается до того, как сервис забыт;
+    /// 3. сервис убирается из списка сразу — карточка исчезает на нажатии;
+    /// 4. контейнер останавливается и удаляется в фоне; не вышло — сервис
+    ///    возвращается с подписью «не удалось удалить: <причина>» и кнопкой
+    ///    «Повторить» в диалоге.
+    func deleteService(_ service: CatalogService) {
+        cancelPendingWork(serviceID: service.id)
+        // Контейнер мог пережить перезапуск приложения: тогда записи в
+        // `running` нет, и искать надо по снимку гостя.
+        let containerID = runningService(for: service)?.containerID
+            ?? containerID(for: service)
+            ?? containers.first { $0.labels["stead.service"] == service.id }?.id
+        forgetService(service)
+        guard let containerID else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let removed = await self.removeContainer(
+                id: containerID,
+                title: service.title,
+                serviceID: service.id,
+                // Тома не трогаем: «удалить контейнер» не значит «стереть данные».
+                dropVolumes: false
+            )
+            if !removed {
+                // Вернуть запись сервиса: карточка с причиной честнее, чем
+                // исчезнувший сервис при живом контейнере.
+                self.restoreService(service)
+            } else {
+                self.servicePhases[service.id] = nil
+            }
         }
-        customServices.removeAll { $0.id == id }
-        servicePorts[id] = nil
-        bindings[id] = nil
+    }
+
+    /// Убирает запись сервиса из списков и с диска, не трогая контейнер.
+    private func forgetService(_ service: CatalogService) {
+        customServices.removeAll { $0.id == service.id }
+        servicePorts[service.id] = nil
+        bindings[service.id] = nil
+        running.removeAll { $0.id == service.id }
+        reachableServiceIDs.remove(service.id)
+        servicePhases[service.id] = nil
         saveBindings()
         _ = CustomServiceStore.save(customServices)
         pruneGroups()
         note("сервис \(service.title): удалён из списка")
+    }
+
+    /// Возвращает запись сервиса, если контейнер удалить не удалось.
+    private func restoreService(_ service: CatalogService) {
+        guard !allServices.contains(where: { $0.id == service.id }) else { return }
+        customServices.append(service)
+        _ = CustomServiceStore.save(customServices)
+        pruneGroups()
+        note("сервис \(service.title): возвращён в список — контейнер не удалился")
+    }
+
+    /// Отменяет всё незавершённое по сервису: запуск (в нём скачивание и
+    /// распаковка), «скачать и запустить» из предложения и место в очереди
+    /// пакетного запуска.
+    ///
+    /// Отмена, а не ожидание: задача жизненного цикла держала ссылку на
+    /// контейнер и переживала удаление (`t_f41db789`, дефект 2).
+    private func cancelPendingWork(serviceID: String) {
+        startTasks[serviceID]?.cancel()
+        startTasks[serviceID] = nil
+        offerTasks[serviceID]?.cancel()
+        offerTasks[serviceID] = nil
+        if let queued = batchQueue.firstIndex(of: serviceID) {
+            batchQueue.remove(at: queued)
+            batchServices[serviceID] = nil
+        }
+        busyServiceIDs.remove(serviceID)
+        servicePhases[serviceID] = nil
+        // Предложение скачать образ для этого сервиса больше не нужно.
+        downloadOffers.removeAll { $0.serviceID == serviceID }
+        // Загрузка, которая шла ради этого сервиса: останавливаем только если
+        // образ не нужен остальным — образы общие.
+        let remaining = allServices.filter { $0.id != serviceID }.map { $0.imageReference }
+        let ownDownloads = downloading.compactMap { reference, download in
+            download.serviceID == serviceID ? reference : nil
+        }
+        for reference in ownDownloads where ContainerRemovalRules.shouldCancelDownload(
+            reference: reference,
+            remaining: remaining,
+            wasManual: false
+        ) {
+            cancelDownload(reference, quiet: true)
+        }
     }
 
     /// Убирает контейнеры сервисов, которых больше нет в списке.

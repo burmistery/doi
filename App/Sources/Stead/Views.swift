@@ -298,6 +298,11 @@ struct ContainersView: View {
             Button("Удалить", role: .destructive) {
                 if let service = card.service {
                     model.deleteCustomService(id: service.id)
+                } else if let id = card.containerID {
+                    // Контейнер без сервиса («работает без сервиса») — осиротевшая
+                    // запись: удаление обязано работать и для неё, иначе карточка
+                    // остаётся с красной корзиной без объяснений.
+                    Task { await model.removeContainer(id: id, title: card.name) }
                 }
                 pendingDelete = nil
             }
@@ -1231,6 +1236,11 @@ struct ImagesView: View {
             }
         }
         .navigationTitle("Образы")
+        // Список предложений — производная от состояния, поэтому при каждом
+        // входе во вкладку он пересчитывается вместе с образами: «скачал и
+        // снова удалил образ» не должен оставлять список без предложения.
+        .task { await model.refreshEngineState() }
+        .refreshable { await model.refreshEngineState() }
         .searchable(text: $searchText, prompt: "Имя образа")
         .toolbar {
             if !selecting {
