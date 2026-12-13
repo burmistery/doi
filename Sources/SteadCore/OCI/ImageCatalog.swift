@@ -65,9 +65,12 @@ public enum ImageCatalog {
         }
 
         for image in stored where storedByReference[image.reference] != nil {
+            let hex = image.digest.replacingOccurrences(of: "sha256:", with: "")
             entries.append(
                 ImageEntry(
-                    id: "store-\(image.digest.replacingOccurrences(of: "sha256:", with: "").prefix(12))",
+                    // В id и digest, и ссылка: два тега одного digest — разные
+                    // строки списка, а `ForEach` требует уникальных id.
+                    id: "store-\(hex.prefix(12))-\(image.reference)",
                     reference: image.reference,
                     sizeBytes: image.sizeBytes,
                     origin: .iphoneStore,

@@ -1470,7 +1470,7 @@ struct ImagesView: View {
                     }
                 }
             }
-            if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
+            if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-"), !image.id.hasPrefix("store-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())
                     .foregroundStyle(.tertiary)
