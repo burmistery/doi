@@ -144,7 +144,7 @@ struct ServiceFormView: View {
                     // Занятое имя — ошибка под полем, а не молчаливое
                     // переименование: пользователь ввёл именно это имя.
                     if let nameOwner {
-                        Text("Имя уже занято сервисом «\(nameOwner.title)». Выбери другое.")
+                        Text("Имя уже занято контейнером «\(nameOwner.title)». Выбери другое.")
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
@@ -172,7 +172,7 @@ struct ServiceFormView: View {
                     Text("Папка")
                 } footer: {
                     if !missingVolumes.isEmpty {
-                        Text("Тома «\(missingVolumes.joined(separator: "», «"))» нет — создам его при сохранении.")
+                        Text("Папки с данными «\(missingVolumes.joined(separator: "», «"))» нет — создам при сохранении.")
                     }
                 }
 
@@ -324,7 +324,7 @@ struct ServiceFormView: View {
                             Image(systemName: "list.bullet")
                                 .foregroundStyle(.tint)
                         }
-                        .accessibilityLabel("Выбрать том")
+                        .accessibilityLabel("Выбрать папку с данными")
                     }
                     if values.wrappedValue.count > 1 {
                         Button {
@@ -706,7 +706,7 @@ struct ServiceFormView: View {
         for name in missingVolumes {
             await model.createVolume(name: name)
             if !model.volumes.contains(where: { $0.name == name }) {
-                error = "Не удалось создать том \(name). Проверь Docker и попробуй снова."
+                error = "Не удалось создать папку с данными \(name). Проверь Docker и попробуй снова."
                 return
             }
         }

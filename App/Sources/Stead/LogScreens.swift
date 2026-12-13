@@ -19,6 +19,7 @@ struct LogsScreen: View {
     @State private var filter = LogFilter()
     @State private var lines: [String] = []
     @State private var follow = true
+    @State private var showDetails = false
     @State private var showingClearConfirmation = false
     @State private var copied = false
 
@@ -32,6 +33,12 @@ struct LogsScreen: View {
     }
 
     private var visible: [String] { filter.apply(to: lines) }
+
+    /// Строки для первого плана и «Подробности» (код, улика, деталь записи).
+    ///
+    /// ADR 0006: в журнале человек читает, что произошло, без кодов — они
+    /// лежат под раскрытием, но из копии журнала не пропадают.
+    private var split: (summary: [String], details: [String]) { RunRecord.split(visible) }
 
     private var previousRuns: [RunLogEntry] {
         model.runLog.runs.filter { $0.id != model.runLog.currentRunID }
@@ -210,14 +217,18 @@ struct LogsScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(visible.enumerated()), id: \.offset) { index, line in
+                    ForEach(Array(split.summary.enumerated()), id: \.offset) { index, line in
                         Text(line)
-                            .font(.caption2.monospaced())
+                            .font(Self.isHeadline(line) ? .caption.monospaced() : .caption2.monospaced())
+                            .fontWeight(Self.isHeadline(line) ? .semibold : .regular)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(index)
                     }
-                    if visible.isEmpty {
+                    if !split.details.isEmpty {
+                        detailsGroup
+                    }
+                    if split.summary.isEmpty {
                         Text(visibleEmptyText)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -240,13 +251,46 @@ struct LogsScreen: View {
                 follow = LogTail.shouldFollow(distanceFromBottom: distance)
             }
             .onChange(of: visible.count) { _, count in
-                guard follow, count > 0 else { return }
-                proxy.scrollTo(count - 1, anchor: .bottom)
+                guard follow, count > 0, bottomID >= 0 else { return }
+                proxy.scrollTo(bottomID, anchor: .bottom)
             }
             .safeAreaInset(edge: .bottom) {
                 bottomBar(proxy)
             }
         }
+    }
+
+    /// «Подробности» записи: код, файл улики, сырая деталь.
+    ///
+    /// Свёрнуты по умолчанию: первый взгляд на журнал отвечает на вопрос «что
+    /// произошло», а не «под каким кодом». Коды не выброшены — по ним ищут и
+    /// их уносят с копией журнала (ADR 0006).
+    private var detailsGroup: some View {
+        DisclosureGroup(isExpanded: $showDetails) {
+            ForEach(Array(split.details.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } label: {
+            Text("Подробности · \(split.details.count)")
+                .font(.caption)
+        }
+        .tint(.secondary)
+        .padding(.top, 8)
+        .id(bottomID)
+    }
+
+    /// Строка-заголовок записи журнала («итог: …»): её человек ищет глазами.
+    static func isHeadline(_ line: String) -> Bool {
+        RunLogLine.text(of: line).hasPrefix("итог:")
+    }
+
+    /// Номер строки, к которой возвращает «В конец».
+    private var bottomID: Int {
+        split.summary.count + (split.details.isEmpty ? -1 : 0)
     }
 
     private func bottomBar(_ proxy: ScrollViewProxy) -> some View {
@@ -261,7 +305,7 @@ struct LogsScreen: View {
 
             Button {
                 follow = true
-                if !visible.isEmpty { proxy.scrollTo(visible.count - 1, anchor: .bottom) }
+                if bottomID >= 0 { proxy.scrollTo(bottomID, anchor: .bottom) }
             } label: {
                 Label("В конец", systemImage: "arrow.down.to.line")
             }
@@ -290,6 +334,9 @@ struct LogsScreen: View {
     }
 
     private var visibleEmptyText: String {
+        // Совпадение только в коде: поиск «BOOT-EXIT» не должен выглядеть как
+        // «ничего не найдено» — строки есть, они под раскрытием.
+        if !split.details.isEmpty { return "Совпадения — в «Подробностях» ниже." }
         if filter.onlyErrors && !filter.query.isEmpty {
             return "Ни ошибок, ни совпадений с «\(filter.query)» в этом запуске нет."
         }
@@ -395,9 +442,11 @@ struct StateFactsView: View {
     }
 
     private var guestText: String {
-        let cpu = cpuPercent.map { String(format: "CPU %.0f %%", $0) } ?? "CPU —"
+        // «Процессор» и «память» вместо «CPU»: словарь ADR 0006 — понятно
+        // всем, а техническое имя остаётся в Подробнее (журнал запросов).
+        let cpu = cpuPercent.map { String(format: "процессор %.0f %%", $0) } ?? "процессор —"
         let memory = "память \(model.budget.guestMemoryMB) МБ"
-        return "\(cpu) · \(memory) · \(ThermalText.label(thermal))"
+        return "\(cpu) · \(memory) · нагрев: \(ThermalText.label(thermal))"
     }
 
     private var spaceText: String {
@@ -409,20 +458,26 @@ struct StateFactsView: View {
 
     private var daemonText: String {
         guard let version = model.dockerVersion else { return "не отвечает" }
-        guard let at = model.dockerLastOKAt else { return "отвечает, API \(version)" }
-        return "отвечает, API \(version) · последний ответ \(LogsScreen.time(at))"
+        return "отвечает · версия \(version)"
+    }
+
+    /// Когда Docker последний раз ответил: для первого взгляда это лишнее,
+    /// но в «Подробнее» помогает отличить «работает» от «завис минуту назад».
+    private var lastAnswerText: String {
+        guard let at = model.dockerLastOKAt else { return "ответов ещё не было" }
+        return LogsScreen.time(at)
     }
 
     var body: some View {
         List {
-            Section("Docker") {
-                LabeledContent("Docker") {
+            Section {
+                LabeledContent("Состояние") {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
-                LabeledContent("Запуск") { runRow }
-                LabeledContent("Гость", value: guestText)
-                LabeledContent("Место", value: spaceText)
-                LabeledContent("Демон", value: daemonText)
+                LabeledContent("Текущий запуск") { runRow }
+                LabeledContent("Нагрузка", value: guestText)
+                LabeledContent("Место на телефоне", value: spaceText)
+                LabeledContent("Ответ Docker", value: daemonText)
                 if let error = model.lastErrorLine {
                     LabeledContent("Последняя ошибка") {
                         Text(error)
@@ -431,6 +486,12 @@ struct StateFactsView: View {
                             .multilineTextAlignment(.trailing)
                     }
                 }
+            } header: {
+                Text("Docker")
+            } footer: {
+                // Термин объясняется один раз и коротко (ADR 0006): сокращений
+                // «CPU», «демон», «гость» на первом плане экрана больше нет.
+                Text("Docker запускает контейнеры. Нагрузка — сколько процессора и памяти он занял на телефоне; место — сколько осталось под образы и данные.")
             }
 
             // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
@@ -450,6 +511,7 @@ struct StateFactsView: View {
             Section {
                 DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
                     LabeledContent("Распаковка Docker", value: model.guestStatus)
+                    LabeledContent("Последний ответ Docker", value: lastAnswerText)
                     Button("Собрать заново") { Task { await model.runDiagnostics() } }
                     // Кнопка говорит, что снимает, а что нет — до нажатия, а не
                     // после. Так её и «поймали» 13.12: сброс считался безобидным,
@@ -459,7 +521,7 @@ struct StateFactsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Удалить распакованное")
-                            Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и тома останутся.")
+                            Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и данные останутся.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }

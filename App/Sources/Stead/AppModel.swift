@@ -453,7 +453,9 @@ final class AppModel {
         // иначе следующая попытка упадёт так же.
         if case .stale(let reason) = primary {
             store.discard()
-            note(RunRecord.restoreDiscarded(reason: reason.description).line)
+            let record = RunRecord.restoreDiscarded(reason: reason.description)
+            note(record.line)
+            note(record.detailsLine)
             toast = SnapshotPolicy.incompatibleMessage
         }
         return nil
@@ -985,7 +987,9 @@ final class AppModel {
                 // контейнеры — контракт владельца после восстановления.
                 if let started = restoreStartedAt {
                     restoreStartedAt = nil
-                    note(RunRecord.restore(seconds: Int(Date().timeIntervalSince(started))).line)
+                    let record = RunRecord.restore(seconds: Int(Date().timeIntervalSince(started)))
+                    note(record.line)
+                    note(record.detailsLine)
                     Task { await stopContainersAfterRestore() }
                 }
                 return
@@ -2839,7 +2843,7 @@ final class AppModel {
             // невидимым; если и он не поднял среду — честный отказ с кнопкой,
             // а не вечное «среда загружается» (замер 13.12: 20 минут без
             // единого запроса к демону).
-            note("возврат: пауза не снялась после \(retry.attempts) попыток — QMP не отвечает")
+            note("возврат: пауза не снялась после \(retry.attempts) попыток — Docker не отвечает")
             if await restartAutomaticallyIfAllowed() { return }
             engineState = .failed
             loadError = "Docker не снялся с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
