@@ -84,10 +84,29 @@ cd ~/.hermes/worktrees/stead/<task-id>/Stead
 ./scripts/guard-main-repo.sh git switch develop    # в своём дереве → проходит
 ```
 
-Страж — скрипт, а не git-hook: хук в основном дереве заблокировал бы и самого
-владельца, который там работает законно. Поэтому правило держится на двух вещах:
-карточка создаётся с `workspace_path` = дерево карточки (не `Projects/Stead`),
-и перед меняющей git-командой бот зовёт `scripts/guard-main-repo.sh`.
+Страж держится на двух слоях, потому что добровольной проверки мало — бот
+пропустит её ровно тогда, когда спешит:
+
+1. **Git-hook `reference-transaction`** в основном дереве
+   (`scripts/git-hooks/reference-transaction`): отменяет `switch`/`checkout`
+   (запись `HEAD`) и `commit`/`reset`/`merge`/`stash` (обновление
+   `refs/heads/*`, `refs/stash`) в `Projects/Stead`, когда команду даёт бот.
+   Ставится один раз:
+
+   ```sh
+   install -m 755 scripts/git-hooks/reference-transaction \
+       /home/burmistery/Projects/Stead/.git/hooks/reference-transaction
+   ```
+
+   Бота отличает по маркерам kanban-воркера в окружении, владельца — нет:
+   у него этих переменных не бывает, поэтому его собственные `switch` и
+   `commit` в своём репозитории проходят. Разрешено боту из основного каталога
+   ровно одно — `worktree-new.sh`, который сам ставит
+   `HERMES_ALLOW_WORKTREE_ADD=1`. Ручной ремонт человеком —
+   `HERMES_MAIN_REPO_GUARD=off`.
+2. **`scripts/guard-main-repo.sh`** — предварительная проверка и понятное
+   сообщение до того, как git начнёт что-то делать (hook говорит короче и
+   срабатывает уже по факту).
 
 Если в `Projects/Stead` видно `M`/`??` — это чужой промах, а не твоя работа:
 не коммить и не выбрасывать, а сказать в карточке.

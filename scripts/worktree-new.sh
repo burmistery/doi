@@ -38,12 +38,14 @@ if [ -e "$WT/.git" ]; then
         printf '! развилка с %s — реши руками (не делай merge чужой работы)\n' "$BASE_REF"
 else
     mkdir -p "$(dirname "$WT")"
+    # HERMES_ALLOW_WORKTREE_ADD: единственное, что боту разрешено делать в
+    # основном дереве владельца (см. scripts/git-hooks/reference-transaction).
     if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$BRANCH"; then
         printf '==> ветка %s уже есть, только worktree\n' "$BRANCH"
-        git -C "$MAIN" worktree add "$WT" "$BRANCH"
+        HERMES_ALLOW_WORKTREE_ADD=1 git -C "$MAIN" worktree add "$WT" "$BRANCH"
     else
         printf '==> %s от %s → %s\n' "$BRANCH" "$BASE_REF" "$WT"
-        git -C "$MAIN" worktree add -b "$BRANCH" "$WT" "$BASE_REF"
+        HERMES_ALLOW_WORKTREE_ADD=1 git -C "$MAIN" worktree add -b "$BRANCH" "$WT" "$BASE_REF"
     fi
 fi
 
