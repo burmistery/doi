@@ -118,7 +118,7 @@ final class BrowserSession: NSObject, ObservableObject {
                  NSURLErrorTimedOut,
                  NSURLErrorNetworkConnectionLost,
                  NSURLErrorNotConnectedToInternet:
-                return "Сервис не отвечает: среда приостановлена или контейнер остановлен."
+                return "Сервис не отвечает: Docker приостановлен или контейнер остановлен."
             default:
                 break
             }

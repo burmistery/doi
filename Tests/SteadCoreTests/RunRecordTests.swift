@@ -31,10 +31,10 @@ final class RunRecordTests: XCTestCase {
 
     func testStartLineCarriesCode() {
         let log = store()
-        log.begin(at: t0, note: "перезапуск среды")
+        log.begin(at: t0, note: "перезапуск Docker")
 
         let first = log.lines(of: 1).first ?? ""
-        XCTAssertTrue(first.contains("перезапуск среды"), "причина запуска сохранена: \(first)")
+        XCTAssertTrue(first.contains("перезапуск Docker"), "причина запуска сохранена: \(first)")
         XCTAssertTrue(first.contains("код RUN-START"), "у старта есть код: \(first)")
     }
 
@@ -67,7 +67,7 @@ final class RunRecordTests: XCTestCase {
     func testCrashKeepsExitCodeFromVerdict() throws {
         let log = store()
         log.begin(at: t0)
-        log.append("отказ: процесс среды завершился: код 1", at: t0)
+        log.append("отказ: процесс Docker завершился: код 1", at: t0)
         log.append("qemu: segmentation fault at 0x0", at: t0)
         log.end(.crashed, at: t0.addingTimeInterval(10))
 
@@ -100,7 +100,7 @@ final class RunRecordTests: XCTestCase {
 
         let итог = try XCTUnwrap(log.lines(of: 1).last)
         XCTAssertTrue(итог.contains("код RUN-FAILED"), "честный код «не опознана»: \(итог)")
-        XCTAssertTrue(итог.contains("среда упала"), "и словами тоже: \(итог)")
+        XCTAssertTrue(итог.contains("Docker упал"), "и словами тоже: \(итог)")
     }
 
     /// Итог — обычная строка журнала: номер запуска и время на месте, потому

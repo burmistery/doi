@@ -60,7 +60,7 @@ enum PauseNotifier {
     static func notifyPaused(serviceCount: Int) {
         guard isEnabled, serviceCount > 0 else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Среда приостановлена"
+        content.title = "Docker приостановлен"
         if serviceCount == 1 {
             content.body = "Сервис остановился, пока Stead в фоне. Вернись в приложение, чтобы он заработал."
         } else {

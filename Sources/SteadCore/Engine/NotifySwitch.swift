@@ -38,7 +38,7 @@ public enum NotifySwitch {
     public static let deniedExplanation = """
         Уведомления запрещены в настройках iOS. Разреши их: Настройки → Stead → \
         Уведомления → «Разрешить уведомления». Пока запрет стоит, Stead не сможет \
-        сообщить о приостановке среды.
+        сообщить о приостановке Docker.
         """
 
     public static func apply(enabled: Bool, permission: Permission) -> Outcome {

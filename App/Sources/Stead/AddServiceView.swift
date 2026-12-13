@@ -143,7 +143,7 @@ struct ServiceFormView: View {
                     DisclosureGroup("Настройки", isExpanded: $advanced) {
                         rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
                         volumeRows(values: $volumes)
-                        rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
+                        rows(title: "Переменные окружения", placeholder: "KEY=VALUE", values: $environment)
 
                         Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
 
@@ -177,7 +177,7 @@ struct ServiceFormView: View {
                         Label("Расширенные — нужны не всем", systemImage: "slider.horizontal.3")
                     }
                 } footer: {
-                    Text("Параметры, которых нет в движке, здесь не показываются: вместо молчаливого «применилось» вы увидите отказ с названием параметра.")
+                    Text("Параметры, которых нет в Docker, здесь не показываются: вместо молчаливого «применилось» вы увидите отказ с названием параметра.")
                 }
 
                 if isLocked {
@@ -683,7 +683,7 @@ struct ServiceFormView: View {
         for name in missingVolumes {
             await model.createVolume(name: name)
             if !model.volumes.contains(where: { $0.name == name }) {
-                error = "Не удалось создать том \(name). Проверь движок и попробуй снова."
+                error = "Не удалось создать том \(name). Проверь Docker и попробуй снова."
                 return
             }
         }

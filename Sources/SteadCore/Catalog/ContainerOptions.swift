@@ -397,7 +397,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
         result.restart = try Self.check(.restart, restart) { value in
             if Self.parseRestart(value) != nil { return nil }
             if value == "always" || value == "unless-stopped" {
-                return "перезапуск always и unless-stopped не поддерживаем: среда поднимала бы контейнер сама, а приложение об этом не знало бы"
+                return "перезапуск always и unless-stopped не поддерживаем: Docker поднимал бы контейнер сам, а приложение об этом не знало бы"
             }
             return "нужно no или on-failure, можно с числом попыток: on-failure:3"
         }

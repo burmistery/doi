@@ -113,7 +113,7 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: "environment",
             group: .basic,
-            title: "Переменные среды",
+            title: "Переменные окружения",
             help: "Настройки сервиса в виде КЛЮЧ=значение. Передаются буквально, без подстановок.",
             example: "TZ=Europe/Moscow",
             isBasic: true
@@ -142,7 +142,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.dns.rawValue,
             group: .network,
             title: "DNS-серверы",
-            help: "Какие серверы имён использовать вместо выданных средой. Полезно, если локальные имена не находятся; можно указать несколько.",
+            help: "Какие серверы имён использовать вместо выданных Docker. Полезно, если локальные имена не находятся; можно указать несколько.",
             example: "1.1.1.1",
             key: .dns
         ),
@@ -166,7 +166,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.extraHosts.rawValue,
             group: .network,
             title: "Свои записи hosts",
-            help: "Дополнительные пары «имя:адрес» в /etc/hosts контейнера. Нужно, когда сервис должен обращаться к устройству по имени, а не по адресу; `host-gateway` указывает на саму среду.",
+            help: "Дополнительные пары «имя:адрес» в /etc/hosts контейнера. Нужно, когда сервис должен обращаться к устройству по имени, а не по адресу; `host-gateway` указывает на сам Docker.",
             example: "db:192.168.1.10",
             key: .extraHosts
         ),
@@ -193,7 +193,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.privileged.rawValue,
             group: .security,
             title: "Привилегированный режим",
-            help: "Контейнер получает почти неограниченный доступ к среде. Это нужно редким сервисам вроде VPN, и это же снимает почти всю защиту: включай, только если без этого сервис не работает.",
+            help: "Контейнер получает почти неограниченный доступ к Docker. Это нужно редким сервисам вроде VPN, и это же снимает почти всю защиту: включай, только если без этого сервис не работает.",
             risky: true,
             key: .privileged
         ),
@@ -226,7 +226,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.sysctls.rawValue,
             group: .security,
             title: "Параметры ядра",
-            help: "Настройки ядра только для этого контейнера: например, `net.ipv4.ip_forward=1`. Движок может отказать, если параметр не позволено менять внутри контейнера.",
+            help: "Настройки ядра только для этого контейнера: например, `net.ipv4.ip_forward=1`. Docker может отказать, если параметр не позволено менять внутри контейнера.",
             example: "net.ipv4.ip_forward=1",
             risky: true,
             key: .sysctls
@@ -278,7 +278,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.health.rawValue,
             group: .health,
             title: "Проверка здоровья",
-            help: "Движок сам проверяет, что сервис жив, и отмечает контейнер больным, когда проверка перестала проходить. Команда выполняется внутри контейнера; интервал и таймаут — со `s` и `m`.",
+            help: "Docker сам проверяет, что сервис жив, и отмечает контейнер больным, когда проверка перестала проходить. Команда выполняется внутри контейнера; интервал и таймаут — со `s` и `m`.",
             example: "curl -f http://localhost/",
             key: .health
         ),
@@ -296,7 +296,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.pidsLimit.rawValue,
             group: .resources,
             title: "Лимит процессов",
-            help: "Сколько процессов разрешено внутри контейнера. Защищает среду от сервиса, который плодит процессы и съедает память.",
+            help: "Сколько процессов разрешено внутри контейнера. Защищает Docker от сервиса, который плодит процессы и съедает память.",
             example: "200",
             key: .pidsLimit
         ),
@@ -320,7 +320,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.restart.rawValue,
             group: .resources,
             title: "Перезапуск при падении",
-            help: "`no` — не перезапускать. `on-failure` — поднимать после аварийного завершения, можно с числом попыток (`on-failure:3`). Перезапуск после выключения среды не поддерживаем: приложение не знало бы о таком контейнере.",
+            help: "`no` — не перезапускать. `on-failure` — поднимать после аварийного завершения, можно с числом попыток (`on-failure:3`). Перезапуск после выключения Docker не поддерживаем: приложение не знало бы о таком контейнере.",
             example: "on-failure:3",
             key: .restart
         ),

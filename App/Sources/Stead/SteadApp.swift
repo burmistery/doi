@@ -117,7 +117,7 @@ struct RootView: View {
             }
             Button("Закрыть", role: .cancel) { model.dismissDeleteFailure() }
         } message: { failure in
-            Text("\(failure.message). Как только среда ответит, удаление пройдёт с первого раза.")
+            Text("\(failure.message). Как только Docker ответит, удаление пройдёт с первого раза.")
         }
         .alert(
             "Не удалось выполнить действие",
@@ -181,7 +181,7 @@ struct EngineBadge: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .accessibilityLabel("Среда: \(title)")
+        .accessibilityLabel("Docker: \(title)")
     }
 
     private var title: String {

@@ -477,17 +477,17 @@ struct ContainersView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
-                    Text("Среда не запустилась")
+                    Text("Docker не запустился")
                         .font(.subheadline.weight(.semibold))
                 }
                 Text(model.bootFailure?.headline ?? "загрузка остановилась")
                     .font(.footnote.weight(.medium))
-                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить среду.")
+                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить Docker.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button("Перезапустить среду") {
+                    Button("Перезапустить Docker") {
                         Task { await model.restart() }
                     }
                     .font(.footnote.weight(.semibold))
@@ -936,7 +936,7 @@ struct ServiceCardView: View {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
-        if card.suspended { return "среда на паузе" }
+        if card.suspended { return "Docker на паузе" }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
@@ -1915,14 +1915,14 @@ struct SettingsView: View {
                 Button("Обновить") { address = LocalNetwork.address() }
             }
 
-            Section("Среда") {
+            Section("Docker") {
                 HStack {
-                    Text("Движок")
+                    Text("Docker")
                     Spacer()
                     EngineBadge(state: model.engineState, phase: model.enginePhase)
                 }
                 NavigationLink("Ресурсы") { ResourcesView() }
-                Button("Перезапустить движок") {
+                Button("Перезапустить Docker") {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
@@ -1931,7 +1931,7 @@ struct SettingsView: View {
             Section("Фон") {
                 // Прямо говорим, что среда не переживает сворачивание: обещать
                 // фоновую работу нельзя, iOS приостановит приложение.
-                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе со средой, поэтому открывай сервисы в самом Stead, а не в Safari.")
+                Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай сервисы в самом Stead, а не в Safari.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 // Чтение в теле — это подписка экрана на изменение значения.
@@ -1978,7 +1978,7 @@ struct ResourcesView: View {
 
     var body: some View {
         Form {
-            Section("Память среды") {
+            Section("Память Docker") {
                 Slider(value: $memoryMB, in: 1024...3072, step: 256) {
                     Text("Память")
                 } minimumValueLabel: {
@@ -1994,7 +1994,7 @@ struct ResourcesView: View {
             }
 
             Section {
-                Text("Изменение ресурсов пересоздаёт среду: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
+                Text("Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные сервисов сохранятся.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Применить") {
@@ -2003,13 +2003,13 @@ struct ResourcesView: View {
             }
         }
         .navigationTitle("Ресурсы")
-        .alert("Перезапустить среду?", isPresented: $showingWarning) {
+        .alert("Перезапустить Docker?", isPresented: $showingWarning) {
             Button("Отмена", role: .cancel) {}
             Button("Перезапустить", role: .destructive) {
                 model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
             }
         } message: {
-            Text("Среда загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
+            Text("Docker загрузится заново. Запущенные сервисы будут перезапущены, тома и образы останутся на месте.")
         }
     }
 }

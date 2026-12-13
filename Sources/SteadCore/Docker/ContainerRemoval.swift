@@ -57,16 +57,16 @@ public enum ContainerRemovalRules {
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut:
-                return "среда не отвечает"
+                return "Docker не отвечает"
             case NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
                  NSURLErrorNotConnectedToInternet:
-                return "связь со средой пропала"
+                return "связь с Docker пропала"
             default:
                 break
             }
         }
         if isInProgressText("\(error)") { return "контейнер ещё удаляется: повтори через пару секунд" }
-        return "среда не смогла удалить контейнер"
+        return "Docker не смог удалить контейнер"
     }
 
     /// Отменять ли загрузку образа, которая шла ради удаляемого сервиса.

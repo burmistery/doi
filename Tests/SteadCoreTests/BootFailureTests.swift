@@ -30,7 +30,7 @@ final class BootFailureTests: XCTestCase {
             XCTAssertFalse(failure.headline.isEmpty, "заголовок для \(kind)")
             XCTAssertFalse(failure.advice.isEmpty, "совет для \(kind)")
             XCTAssertTrue(
-                failure.message.hasPrefix("Среда не запустилась:"),
+                failure.message.hasPrefix("Docker не запустился:"),
                 "общая формулировка для \(kind): \(failure.message)"
             )
             XCTAssertTrue(failure.message.contains(failure.headline), "заголовок внутри сообщения")

@@ -41,6 +41,6 @@ public enum BootBanner: Sendable {
     /// Строка журнала: по ней потом видно, что баннер был скрыт намеренно, а не
     /// потерян где-то в состоянии.
     public static func quietLabel(milliseconds: Int = quietMilliseconds) -> String {
-        "возврат: среда не перезагружается — прогресс подъёма скрыт на \(milliseconds) мс"
+        "возврат: Docker не перезагружается — прогресс подъёма скрыт на \(milliseconds) мс"
     }
 }

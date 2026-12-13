@@ -44,7 +44,7 @@ final class ContainerRemovalTests: XCTestCase {
         guard case .failed(let reason) = outcome else {
             return XCTFail("таймаут — не успех, пришло: \(outcome)")
         }
-        XCTAssertEqual(reason, "среда не отвечает")
+        XCTAssertEqual(reason, "Docker не отвечает")
         XCTAssertFalse(outcome.isSuccess)
     }
 
