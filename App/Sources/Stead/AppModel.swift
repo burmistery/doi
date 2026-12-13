@@ -3596,7 +3596,11 @@ final class AppModel {
             guard let layout = ImageStore.layout() else {
                 throw DockerArchiveError.io("хранилище на iPhone недоступно")
             }
-            let file = try makeImportArchive(layout: layout, reference: reference)
+            // Сборка архива — сотни мегабайт чтения и записи; на главном потоке
+            // это заморозило бы экран на всё время импорта.
+            let file = try await Task.detached(priority: .utility) {
+                try Self.makeImportArchive(layout: layout, reference: reference)
+            }.value
             archive = file
             note("образ \(reference): импортирую в Docker")
             try await host.importImage(archive: file, reference: reference)
@@ -3637,7 +3641,10 @@ final class AppModel {
 
     /// docker-archive для одного образа в каталоге хранилища: файл удаляется
     /// сразу после загрузки, а `Store/tmp` чистится при старте приложения.
-    private func makeImportArchive(layout: ImageLayout, reference: String) throws -> URL {
+    ///
+    /// `nonisolated static`: вызывается из фоновой задачи — файловая работа не
+    /// должна идти на главном потоке.
+    nonisolated static func makeImportArchive(layout: ImageLayout, reference: String) throws -> URL {
         try layout.prepare()
         let url = layout.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString).tar")
         _ = try DockerArchive.write(layout: layout, reference: reference, to: url)
