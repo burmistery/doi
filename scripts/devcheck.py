@@ -18,6 +18,7 @@
     ./scripts/devcheck.py wait-log RE       ждать строку в журнале (таймаут 90 с)
     ./scripts/devcheck.py api /containers/json   правда от dockerd внутри гостя
     ./scripts/devcheck.py launch | pid | kill
+    ./scripts/devcheck.py backup [файл]     снимок диска данных (только занятые блоки)
 
 Переменные: STEAD_BUNDLE (bundle id на устройстве), PMD3 (путь к
 pymobiledevice3), STEAD_GUEST_PORT (порт Docker API в гостя, 23750).
@@ -44,6 +45,7 @@ GUEST_API_PORT = int(os.environ.get("STEAD_GUEST_PORT", "23750"))
 GUEST_DIR = "Library/Application Support/Guest"
 NOISE = re.compile(r"INFO Trying again")
 SHOTS = ROOT / "dist/shots"
+SNAPSHOTS = ROOT / "dist/backups"
 
 
 def die(msg: str) -> "NoReturn":
@@ -444,6 +446,25 @@ def cmd_kill(_args: list[str]) -> int:
     return 0
 
 
+def cmd_backup(args: list[str]) -> int:
+    """Снимок диска данных: снимает занятые блоки, не 64 ГиБ.
+
+    Сама работа — в guest-snapshot.py: ей нужен pymobiledevice3 как библиотека
+    (поблочное чтение по смещениям), а он стоит в venv рядом с PMD3. Поэтому
+    запускаем его тем интерпретатором, а не своим.
+    """
+    python = PMD3.parent / "python"
+    if not python.exists():
+        die(f"нет интерпретатора pymobiledevice3: {python} (жду рядом с {PMD3})")
+    script = ROOT / "scripts" / "guest-snapshot.py"
+    if not script.exists():
+        die(f"нет {script}")
+    dest = Path(args[0]).expanduser() if args else SNAPSHOTS / time.strftime("%Y-%m-%d-%H%M%S") / "docker-data.img"
+    print(f"==> снимок диска данных в {dest}", flush=True)
+    proc = subprocess.run([str(python), str(script), str(dest), *args[1:]])
+    return proc.returncode
+
+
 COMMANDS = {
     "doctor": cmd_doctor,
     "shot": cmd_shot,
@@ -461,6 +482,7 @@ COMMANDS = {
     "pid": cmd_pid,
     "kill": cmd_kill,
     "unlock": cmd_unlock,
+    "backup": cmd_backup,
 }
 
 

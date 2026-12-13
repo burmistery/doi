@@ -24,6 +24,28 @@ PMD3="${PMD3:-$HOME/.local/pymd3/bin/pymobiledevice3}"
 echo "==> сборка"
 "$ROOT/scripts/ios.sh" build
 
+# Снимок диска данных: 13.12 контейнеры и образы владельца погибли, и копии на
+# хосте не было ни одной. Обязательным бэкап не делаем (он занимает минуту и
+# требует разблокированного телефона), но если свежего снимка нет — говорим
+# вслух, а строку про снимок печатаем в отчёте прогона всегда.
+SNAPSHOT_DIR="${STEAD_SNAPSHOT_DIR:-$ROOT/dist/backups}"
+SNAPSHOT_MAX_AGE="${STEAD_SNAPSHOT_MAX_AGE:-86400}"
+SNAPSHOT="$(find "$SNAPSHOT_DIR" -name docker-data.img -type f -printf '%T@ %p\n' 2>/dev/null \
+    | sort -rn | head -1 | cut -d' ' -f2- || true)"
+if [ -n "$SNAPSHOT" ]; then
+    SNAPSHOT_AGE=$(( $(date +%s) - $(stat -c %Y "$SNAPSHOT") ))
+    SNAPSHOT_SIZE="$(du -h "$SNAPSHOT" 2>/dev/null | cut -f1)"
+    if [ "$SNAPSHOT_AGE" -gt "$SNAPSHOT_MAX_AGE" ]; then
+        echo "==> снимок данных: последний ${SNAPSHOT_AGE}s назад (${SNAPSHOT_SIZE:-?}), старше суток" >&2
+        echo "    ! контейнеры и образы с этого устройства сняты давно: ./scripts/devcheck.py backup" >&2
+    else
+        echo "==> снимок данных: ${SNAPSHOT_AGE}s назад, ${SNAPSHOT_SIZE:-?} — $SNAPSHOT"
+    fi
+else
+    echo "==> снимок данных: нет ни одного в $SNAPSHOT_DIR" >&2
+    echo "    ! сними перед установкой: ./scripts/devcheck.py backup (одна минута, только занятые блоки)" >&2
+fi
+
 BUNDLE_DIR="$(ls -d "$APP"/xtool/*.app 2>/dev/null | head -1)"
 [ -n "$BUNDLE_DIR" ] || { echo "нет собранного .app" >&2; exit 1; }
 cp "$PROFILE" "$BUNDLE_DIR/embedded.mobileprovision"
