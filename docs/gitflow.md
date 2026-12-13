@@ -15,8 +15,10 @@
 процесс.» Пока режим действует:
 
 - `dev` мержит свою feature-ветку в `develop` **сам**, без ожидания вердикта:
-  `git switch develop && git pull --ff-only && git merge --squash feature/<task-id>-<slug>
-  && git push origin develop` (squash или fast-forward — на его выбор).
+  `git fetch origin` → если `origin/develop` ушёл вперёд, `git rebase origin/develop` и
+  тесты заново → `git push origin HEAD:develop` (fast-forward, локально `develop` не
+  переключаем). Squash — тоже можно, если так чище: в отдельном дереве
+  `git merge --squash` и push из него.
 - `architect-review` не требуется, карточки `architect-*` не создаются: новые ревью и
   планы архитектора приостановлены, существующие стоят в `blocked`.
 - PR открывать можно, но как способ показать код (`gh pr create`), а не как
@@ -72,8 +74,8 @@ release/x.y.z ──────────────────────
    техплан пишет сам `dev` комментарием в карточку, если задача неочевидна.
 2. `dev` создаёт `feature/<task-id>-<slug>` **от `develop`**, работает в ней.
 3. `dev` мержит ветку в `develop` сам (см. «Временный режим»): локальные тесты, затем
-   `git switch develop && git pull --ff-only && git merge --squash … && git push origin
-   develop`. PR не обязателен — его можно открыть, чтобы показать код.
+   `git fetch origin` → `git rebase origin/develop` (если ушёл вперёд) → `git push origin
+   HEAD:develop`. PR не обязателен — его можно открыть, чтобы показать код.
 4. CI проверяет `develop` после push (`Ядро и тесты (Linux)` + `Приложение (iOS, без
    подписи)` + `OpenSpec (спеки)`); `architect-review` в этом режиме не проверяется.
    Красный прогон на `develop` — сигнал чинить сразу, следующая правка не ждёт вердикта.
