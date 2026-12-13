@@ -1118,12 +1118,20 @@ final class AppModel {
     /// гость под TCI один, и канал 21–22 Мбит/с у всех общий.
     func startImageLoad() {
         guard imageLoadTask == nil, engineState == .ready else { return }
-        let pending = imagesWaitingForEngine()
-        guard !pending.isEmpty else { return }
-        note("образы: отдаю движку \(pending.count) шт. — по одному, фоном")
         imageLoadTask = Task { [weak self] in
-            await self?.loadImagesIntoEngine(pending)
-            self?.imageLoadTask = nil
+            guard let self else { return }
+            // Сначала спрашиваем демон, что у него уже есть: второй старт
+            // среды не должен гнать тот же образ по каналу заново.
+            await self.refreshEngineState()
+            self.reloadStoredImages()
+            let pending = self.imagesWaitingForEngine()
+            guard !pending.isEmpty else {
+                self.imageLoadTask = nil
+                return
+            }
+            self.note("образы: отдаю движку \(pending.count) шт. — по одному, фоном")
+            await self.loadImagesIntoEngine(pending)
+            self.imageLoadTask = nil
         }
     }
 
