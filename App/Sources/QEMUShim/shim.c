@@ -106,8 +106,6 @@ void stead_qemu_set_library_dir(const char *directory)
     snprintf(g_library_dir, sizeof(g_library_dir), "%s", directory);
 }
 
-<<<<<<< HEAD
-
 /// Путь к запасному образу движка в бандле: `libqemu-aarch64-softmmu-2.dylib`.
 ///
 /// Запасной образ — та же библиотека, положенная рядом при сборке и подписанная
