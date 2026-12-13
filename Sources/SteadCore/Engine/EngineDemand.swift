@@ -79,6 +79,45 @@ public enum EngineDemand {
             return .waitForBoot
         }
     }
+
+    // MARK: - Окно простоя
+
+    /// Строка «Состояние», пока идёт пауза перед выключением.
+    ///
+    /// Владелец: «пока идёт окно, в окне «Состояние» показывать «остановлю
+    /// через N с» с кнопкой «Остановить сейчас»». Слова живут здесь, чтобы
+    /// экран не придумывал свою формулировку того же отсчёта.
+    public static func idleStopLabel(remaining: Int) -> String {
+        remaining > 0 ? "остановлю через \(remaining) с" : "остановлю сейчас"
+    }
+
+    // MARK: - Отказ Docker при запуске контейнера
+
+    /// Ошибка запуска контейнера, когда виноват не контейнер, а Docker.
+    ///
+    /// Владелец: «если Docker не может подняться — контейнер не «висит в
+    /// очереди» молча: понятная ошибка с причиной и кнопкой «Повторить»».
+    /// Поэтому отказ среды приезжает на карточку тем же путём, что и отказ
+    /// контейнера, но своим родом: `blamesEnvironment` говорит, что лечить
+    /// контейнер (пересоздавать, сбрасывать данные) бессмысленно.
+    public static func environmentFailure(reason: String, details: String) -> StartFailure {
+        // Причина — одна строка: карточка показывает её строкой состояния, а не
+        // простынёй. Полный текст остаётся в «Подробностях».
+        StartFailure(
+            kind: .environmentUnavailable,
+            reason: reason.split(separator: "\n").first.map(String.init) ?? reason,
+            advice: "Поднимите Docker и повторите запуск",
+            details: details
+        )
+    }
+
+    /// Показывать ли на карточке «Повторить» вместо лечения контейнера.
+    ///
+    /// Отказ среды лечится подъёмом Docker, а не пересозданием контейнера:
+    /// «Пересоздать» на лежащей среде — это второй отказ подряд.
+    public static func offersRetry(_ kind: StartFailure.Kind?) -> Bool {
+        kind == .environmentUnavailable
+    }
 }
 
 /// Отсчёт «последний контейнер остановлен → выключить Docker».
@@ -125,6 +164,17 @@ public struct IdleStop: Equatable, Sendable {
     public func shouldStop(at now: Date, engine: EngineState, runningContainers: Int) -> Bool {
         guard engine == .ready, runningContainers == 0, let deadline else { return false }
         return now >= deadline
+    }
+
+    /// Сколько секунд осталось до выключения. `nil` — отсчёт не идёт (Docker
+    /// выключен, работают контейнеры или пауза ещё не начиналась).
+    ///
+    /// Секунды считаются вверх, а не «сколько целых прошло»: в окне «Состояние»
+    /// «остановлю через 0 с» не должно появляться за долю секунды до настоящего
+    /// выключения — по этой строке человек решает, жать ли «Остановить сейчас».
+    public func remaining(at now: Date) -> Int? {
+        guard let deadline else { return nil }
+        return max(0, Int(deadline.timeIntervalSince(now).rounded(.up)))
     }
 }
 

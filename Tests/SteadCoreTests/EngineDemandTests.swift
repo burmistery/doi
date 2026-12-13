@@ -120,6 +120,63 @@ final class EngineDemandTests: XCTestCase {
         XCTAssertFalse(idle.shouldStop(at: now.addingTimeInterval(600), engine: .booting, runningContainers: 0))
     }
 
+    func testIdleStopCountsDownToShutdown() {
+        // В окне «Состояние» человек видит «остановлю через N с»: N считается от
+        // того же срока, по которому сработает таймер, а не от обновления списка.
+        var idle = IdleStop()
+        let now = Date()
+        idle.arm(at: now, engine: .ready)
+        XCTAssertEqual(idle.remaining(at: now), 60)
+        XCTAssertEqual(idle.remaining(at: now.addingTimeInterval(30)), 30)
+        // Доли секунды округляются вверх: «через 0 с» не показывается, пока
+        // выключение действительно не началось.
+        XCTAssertEqual(idle.remaining(at: now.addingTimeInterval(59.5)), 1)
+        XCTAssertEqual(idle.remaining(at: now.addingTimeInterval(60)), 0)
+        // Отсчёт снят — показывать нечего.
+        idle.cancel()
+        XCTAssertNil(idle.remaining(at: now))
+    }
+
+    func testIdleStopCountdownWithoutEngine() {
+        // Docker не работает: окна простоя нет, и «остановлю через N с» врало бы.
+        var idle = IdleStop()
+        idle.arm(at: Date(), engine: .stopped)
+        XCTAssertNil(idle.remaining(at: Date()))
+    }
+
+    func testIdleStopLabelMatchesOwnerWording() {
+        // Ровно те слова, что назвал владелец: «остановлю через N с».
+        XCTAssertEqual(EngineDemand.idleStopLabel(remaining: 60), "остановлю через 60 с")
+        XCTAssertEqual(EngineDemand.idleStopLabel(remaining: 1), "остановлю через 1 с")
+        // Отсчёт кончился — это уже действие, а не ожидание.
+        XCTAssertEqual(EngineDemand.idleStopLabel(remaining: 0), "остановлю сейчас")
+    }
+
+    // MARK: - Отказ Docker при запуске контейнера
+
+    func testEngineFailureIsNotContainerFailure() {
+        // Docker не поднялся — виноват не контейнер: чинить его (пересоздавать,
+        // сбрасывать данные) бессмысленно, пока среда лежит. Карточка говорит
+        // причину и предлагает «Повторить», а не «Пересоздать».
+        let failure = EngineDemand.environmentFailure(
+            reason: "Docker не ответил",
+            details: "ожидание демона 360 с"
+        )
+        XCTAssertEqual(failure.kind, .environmentUnavailable)
+        XCTAssertTrue(failure.blamesEnvironment)
+        XCTAssertEqual(failure.reason, "Docker не ответил")
+        XCTAssertFalse(failure.reason.contains("\n"), "причина — одна строка для карточки")
+        XCTAssertEqual(failure.details, "ожидание демона 360 с")
+    }
+
+    func testRetryIsOfferedOnlyForEngineFailures() {
+        XCTAssertTrue(EngineDemand.offersRetry(.environmentUnavailable))
+        for kind: StartFailure.Kind in [.portBusy, .imageCorrupted, .other] {
+            XCTAssertFalse(EngineDemand.offersRetry(kind), "\(kind.rawValue) лечится на карточке")
+        }
+        XCTAssertFalse(EngineDemand.offersRetry(nil))
+    }
+
     // MARK: - Строка состояния на всех вкладках
 
     func testStatusWordsMatchOwnerWording() {
