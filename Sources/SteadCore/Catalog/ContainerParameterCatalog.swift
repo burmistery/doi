@@ -105,16 +105,16 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: "volumes",
             group: .basic,
-            title: "Тома",
-            help: "Постоянные данные: имя тома и путь внутри контейнера.",
+            title: "Папки с данными",
+            help: "Постоянные данные: имя папки и путь внутри контейнера.",
             example: "data:/var/lib/data",
             isBasic: true
         ),
         ContainerParameter(
             id: "environment",
             group: .basic,
-            title: "Переменные среды",
-            help: "Настройки сервиса в виде КЛЮЧ=значение. Передаются буквально, без подстановок.",
+            title: "Переменные окружения",
+            help: "Настройки контейнера в виде КЛЮЧ=значение. Передаются буквально, без подстановок.",
             example: "TZ=Europe/Moscow",
             isBasic: true
         ),
@@ -134,7 +134,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.hostname.rawValue,
             group: .network,
             title: "Имя хоста внутри контейнера",
-            help: "Как контейнер видит сам себя: имя в `hostname` и в приглашении оболочки. Нужно, когда сервис подписывает письма или строит ссылки на себя.",
+            help: "Как контейнер видит сам себя: имя в `hostname` и в приглашении оболочки. Нужно, когда контейнер подписывает письма или строит ссылки на себя.",
             example: "mail.local",
             key: .hostname
         ),
@@ -142,7 +142,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.dns.rawValue,
             group: .network,
             title: "DNS-серверы",
-            help: "Какие серверы имён использовать вместо выданных средой. Полезно, если локальные имена не находятся; можно указать несколько.",
+            help: "Какие серверы имён использовать вместо выданных Docker. Полезно, если локальные имена не находятся; можно указать несколько.",
             example: "1.1.1.1",
             key: .dns
         ),
@@ -166,7 +166,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.extraHosts.rawValue,
             group: .network,
             title: "Свои записи hosts",
-            help: "Дополнительные пары «имя:адрес» в /etc/hosts контейнера. Нужно, когда сервис должен обращаться к устройству по имени, а не по адресу; `host-gateway` указывает на саму среду.",
+            help: "Дополнительные пары «имя:адрес» в /etc/hosts контейнера. Нужно, когда контейнер должен обращаться к устройству по имени, а не по адресу; `host-gateway` указывает на сам Docker.",
             example: "db:192.168.1.10",
             key: .extraHosts
         ),
@@ -185,7 +185,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.capDrop.rawValue,
             group: .security,
             title: "Убрать права",
-            help: "Запретить контейнеру часть прав из обычного набора. Так сервис становится менее опасным, если ему не нужен, например, NET_RAW.",
+            help: "Запретить контейнеру часть прав из обычного набора. Так контейнер становится менее опасным, если ему не нужен, например, NET_RAW.",
             example: "NET_RAW",
             key: .capDrop
         ),
@@ -193,7 +193,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.privileged.rawValue,
             group: .security,
             title: "Привилегированный режим",
-            help: "Контейнер получает почти неограниченный доступ к среде. Это нужно редким сервисам вроде VPN, и это же снимает почти всю защиту: включай, только если без этого сервис не работает.",
+            help: "Контейнер получает почти неограниченный доступ к Docker. Это нужно редким контейнерам вроде VPN, и это же снимает почти всю защиту: включай, только если без этого контейнер не работает.",
             risky: true,
             key: .privileged
         ),
@@ -210,7 +210,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.readOnlyRootfs.rawValue,
             group: .security,
             title: "Корень только для чтения",
-            help: "Файловая система контейнера не меняется: случайная запись в образ невозможна. Сервисам, которые пишут в свой каталог, нужны тома или tmpfs, иначе они упадут.",
+            help: "Файловая система контейнера не меняется: случайная запись в образ невозможна. Контейнерам, которые пишут в свой каталог, нужны папки с данными или tmpfs, иначе они упадут.",
             risky: true,
             key: .readOnlyRootfs
         ),
@@ -226,7 +226,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.sysctls.rawValue,
             group: .security,
             title: "Параметры ядра",
-            help: "Настройки ядра только для этого контейнера: например, `net.ipv4.ip_forward=1`. Движок может отказать, если параметр не позволено менять внутри контейнера.",
+            help: "Настройки ядра только для этого контейнера: например, `net.ipv4.ip_forward=1`. Docker может отказать, если параметр не позволено менять внутри контейнера.",
             example: "net.ipv4.ip_forward=1",
             risky: true,
             key: .sysctls
@@ -261,14 +261,14 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.initProcess.rawValue,
             group: .process,
             title: "Свой init",
-            help: "Маленький процесс первым в контейнере: подбирает завершённые дочерние процессы и передаёт сигналы. Помогает сервисам, которые не умеют быть первыми в контейнере, корректно останавливаться.",
+            help: "Маленький процесс первым в контейнере: подбирает завершённые дочерние процессы и передаёт сигналы. Помогает контейнерам, которые не умеют быть первыми в контейнере, корректно останавливаться.",
             key: .initProcess
         ),
         ContainerParameter(
             id: ContainerOptions.Key.stopSignal.rawValue,
             group: .process,
             title: "Сигнал остановки",
-            help: "Чем просить контейнер завершиться. По умолчанию SIGTERM; некоторым сервисам нужен, например, SIGINT.",
+            help: "Чем просить контейнер завершиться. По умолчанию SIGTERM; некоторым контейнерам нужен, например, SIGINT.",
             example: "SIGINT",
             key: .stopSignal
         ),
@@ -278,7 +278,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.health.rawValue,
             group: .health,
             title: "Проверка здоровья",
-            help: "Движок сам проверяет, что сервис жив, и отмечает контейнер больным, когда проверка перестала проходить. Команда выполняется внутри контейнера; интервал и таймаут — со `s` и `m`.",
+            help: "Docker сам проверяет, что контейнер жив, и отмечает контейнер больным, когда проверка перестала проходить. Команда выполняется внутри контейнера; интервал и таймаут — со `s` и `m`.",
             example: "curl -f http://localhost/",
             key: .health
         ),
@@ -296,7 +296,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.pidsLimit.rawValue,
             group: .resources,
             title: "Лимит процессов",
-            help: "Сколько процессов разрешено внутри контейнера. Защищает среду от сервиса, который плодит процессы и съедает память.",
+            help: "Сколько процессов разрешено внутри контейнера. Защищает Docker от контейнера, который плодит процессы и съедает память.",
             example: "200",
             key: .pidsLimit
         ),
@@ -320,7 +320,7 @@ public enum ContainerParameterCatalog {
             id: ContainerOptions.Key.restart.rawValue,
             group: .resources,
             title: "Перезапуск при падении",
-            help: "`no` — не перезапускать. `on-failure` — поднимать после аварийного завершения, можно с числом попыток (`on-failure:3`). Перезапуск после выключения среды не поддерживаем: приложение не знало бы о таком контейнере.",
+            help: "`no` — не перезапускать. `on-failure` — поднимать после аварийного завершения, можно с числом попыток (`on-failure:3`). Перезапуск после выключения Docker не поддерживаем: приложение не знало бы о таком контейнере.",
             example: "on-failure:3",
             key: .restart
         ),

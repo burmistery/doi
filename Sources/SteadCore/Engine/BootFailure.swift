@@ -57,30 +57,30 @@ public struct BootFailure: Equatable, Sendable {
         switch kind {
         case .engineExited(let code, let signal):
             if let signal {
-                return "процесс среды остановлен: сигнал \(signal)"
+                return "процесс Docker остановлен: сигнал \(signal)"
             }
             if let code {
-                return "процесс среды завершился: код \(code)"
+                return "процесс Docker завершился: код \(code)"
             }
-            return "процесс среды завершился"
+            return "процесс Docker завершился"
         case .imageMissing:
-            return "образ среды не найден"
+            return "системный образ не найден"
         case .imageEmpty:
-            return "файл образа среды пуст"
+            return "файл системного образа пуст"
         case .imageCorrupt:
-            return "образ среды повреждён"
+            return "системный образ повреждён"
         case .dataDiskUnreadable:
-            return "диск данных не читается"
+            return "папка с данными не читается"
         case .noSpace(let freeMB, let neededMB):
             return "на телефоне не хватает места: свободно \(freeMB) МБ, нужно \(neededMB) МБ"
         case .acceleratorUnavailable:
-            return "движок среды не отвечает"
+            return "Docker не отвечает"
         case .mountFailed:
-            return "гость не смог смонтировать образ"
+            return "Docker не смог подключить системный образ"
         case .progressTimeout(let seconds):
             return "загрузка встала: \(Self.duration(seconds)) без признаков прогресса"
         case .tookTooLong(let seconds):
-            return "среда не стала готова за \(Self.duration(seconds))"
+            return "Docker не запустился за \(Self.duration(seconds))"
         case .unknown:
             return "причина неизвестна"
         }
@@ -90,21 +90,21 @@ public struct BootFailure: Equatable, Sendable {
     public var advice: String {
         switch kind {
         case .engineExited, .acceleratorUnavailable, .mountFailed, .progressTimeout, .tookTooLong:
-            return "Попробуйте перезапустить среду."
+            return "Попробуйте перезапустить Docker."
         case .imageMissing, .imageEmpty, .imageCorrupt:
-            return "Перезапуск не поможет: сбросьте среду в «Настройках» — она распакуется из приложения заново. Данные на диске данных при этом сохранятся."
+            return "Перезапуск не поможет: в «Настройках» → «Состояние» нажмите «Удалить распакованное» — системный образ распакуется из приложения заново. Контейнеры, образы и папки с данными сохранятся."
         case .dataDiskUnreadable:
-            return "Диск с данными не читается. Перезапуск не поможет — откройте «Настройки» и посмотрите размер файла в диагностике; удалять его не нужно."
+            return "Файл с данными не читается. Перезапуск не поможет — откройте «Настройки» → «Состояние» и посмотрите размер в диагностике; удалять его не нужно."
         case .noSpace:
             return "Освободите место на телефоне и попробуйте перезапустить."
         case .unknown:
-            return "Попробуйте перезапустить среду. Если не поможет — откройте логи и пришлите хвост запуска."
+            return "Попробуйте перезапустить Docker. Если не поможет — откройте логи и пришлите хвост запуска."
         }
     }
 
     /// Готовая строка для экрана и журнала.
     public var message: String {
-        "Среда не запустилась: \(headline). \(advice)"
+        "Docker не запустился: \(headline). \(advice)"
     }
 
     private static func duration(_ seconds: Int) -> String {

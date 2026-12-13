@@ -189,7 +189,7 @@ struct GroupPickerView: View {
 
                 if skippedCount > 0 {
                     Section {
-                        Text("Контейнеры без сервиса в группу не добавляются: \(skippedCount). Сервис нужен, чтобы группа помнила, что запускать.")
+                        Text("Контейнеры вне списка в группу не добавляются: \(skippedCount). Нужна сохранённая запись, чтобы группа помнила, что запускать.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

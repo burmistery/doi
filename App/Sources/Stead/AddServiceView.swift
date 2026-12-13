@@ -125,7 +125,7 @@ struct ServiceFormView: View {
                     // Занятое имя — ошибка под полем, а не молчаливое
                     // переименование: пользователь ввёл именно это имя.
                     if let nameOwner {
-                        Text("Имя уже занято сервисом «\(nameOwner.title)». Выбери другое.")
+                        Text("Имя уже занято контейнером «\(nameOwner.title)». Выбери другое.")
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
@@ -143,7 +143,7 @@ struct ServiceFormView: View {
                     DisclosureGroup("Настройки", isExpanded: $advanced) {
                         rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
                         volumeRows(values: $volumes)
-                        rows(title: "Переменные среды", placeholder: "KEY=VALUE", values: $environment)
+                        rows(title: "Переменные окружения", placeholder: "KEY=VALUE", values: $environment)
 
                         Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
 
@@ -177,7 +177,7 @@ struct ServiceFormView: View {
                         Label("Расширенные — нужны не всем", systemImage: "slider.horizontal.3")
                     }
                 } footer: {
-                    Text("Параметры, которых нет в движке, здесь не показываются: вместо молчаливого «применилось» вы увидите отказ с названием параметра.")
+                    Text("Параметры, которых нет в Docker, здесь не показываются: вместо молчаливого «применилось» вы увидите отказ с названием параметра.")
                 }
 
                 if isLocked {
@@ -271,7 +271,7 @@ struct ServiceFormView: View {
     @ViewBuilder
     private func volumeRows(values: Binding<[String]>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Тома")
+            Text("Папки с данными")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ForEach(values.wrappedValue.indices, id: \.self) { index in
@@ -299,7 +299,7 @@ struct ServiceFormView: View {
                             Image(systemName: "list.bullet")
                                 .foregroundStyle(.tint)
                         }
-                        .accessibilityLabel("Выбрать том")
+                        .accessibilityLabel("Выбрать папку с данными")
                     }
                     if values.wrappedValue.count > 1 {
                         Button {
@@ -322,7 +322,7 @@ struct ServiceFormView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.tint)
             if !missingVolumes.isEmpty {
-                Text("Тома «\(missingVolumes.joined(separator: "», «"))» нет — создам его при сохранении.")
+                Text("Папки с данными «\(missingVolumes.joined(separator: "», «"))» нет — создам её при сохранении.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -683,7 +683,7 @@ struct ServiceFormView: View {
         for name in missingVolumes {
             await model.createVolume(name: name)
             if !model.volumes.contains(where: { $0.name == name }) {
-                error = "Не удалось создать том \(name). Проверь движок и попробуй снова."
+                error = "Не удалось создать папку с данными \(name). Проверь Docker и попробуй снова."
                 return
             }
         }

@@ -13,7 +13,7 @@ import WebKit
 /// постепенно разойдутся в словах.
 enum SafariExit {
     static let title = "Открыть в Safari?"
-    static let message = "Safari вытеснит приложение из памяти: сервис остановится, пока ты не вернёшься."
+    static let message = "Safari вытеснит приложение из памяти: контейнер остановится, пока ты не вернёшься."
     static let confirm = "Открыть в Safari"
     static let cancel = "Остаться"
 }
@@ -118,12 +118,12 @@ final class BrowserSession: NSObject, ObservableObject {
                  NSURLErrorTimedOut,
                  NSURLErrorNetworkConnectionLost,
                  NSURLErrorNotConnectedToInternet:
-                return "Сервис не отвечает: среда приостановлена или контейнер остановлен."
+                return "Контейнер не отвечает: Docker приостановлен или контейнер остановлен."
             default:
                 break
             }
         }
-        return "Страница не открылась. Проверь, что сервис работает, и повтори."
+        return "Страница не открылась. Проверь, что контейнер работает, и повтори."
     }
 }
 
@@ -315,7 +315,7 @@ private struct BrowserChrome: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
-                    .accessibilityLabel("Действия с сервисом")
+                    .accessibilityLabel("Действия с контейнером")
                 }
                 ToolbarItem(placement: .bottomBar) {
                     HStack(spacing: 28) {

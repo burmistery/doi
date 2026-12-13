@@ -100,7 +100,7 @@ final class RunRecordTests: XCTestCase {
 
         let итог = try XCTUnwrap(log.lines(of: 1).last)
         XCTAssertTrue(итог.contains("код RUN-FAILED"), "честный код «не опознана»: \(итог)")
-        XCTAssertTrue(итог.contains("среда упала"), "и словами тоже: \(итог)")
+        XCTAssertTrue(итог.contains("Docker не запустился"), "и словами тоже: \(итог)")
     }
 
     /// Итог — обычная строка журнала: номер запуска и время на месте, потому

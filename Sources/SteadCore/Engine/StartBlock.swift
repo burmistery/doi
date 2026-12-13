@@ -45,10 +45,10 @@ public enum StartBlock: Equatable, Sendable {
     public var hint: String? {
         switch self {
         case .allowed: return nil
-        case .starting: return "Среда загружается"
-        case .paused: return "Среда на паузе"
-        case .failed: return "Среда не запустилась"
-        case .idle: return "Пока среда не готова"
+        case .starting: return "Docker загружается"
+        case .paused: return "Docker на паузе"
+        case .failed: return "Docker не запустился"
+        case .idle: return "Пока Docker не готов"
         }
     }
 }

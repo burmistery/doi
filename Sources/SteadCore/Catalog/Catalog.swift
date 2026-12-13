@@ -236,11 +236,11 @@ public enum CatalogError: Error, Equatable, CustomStringConvertible {
         switch self {
         case .malformed: return "каталог повреждён"
         case .missingField: return "в записи каталога не хватает обязательного поля"
-        case .duplicateID(let id): return "повторяющийся идентификатор сервиса: \(id)"
-        case .noARM64(let id): return "у сервиса \(id) нет сборки linux/arm64"
-        case .badMemory(let id): return "у сервиса \(id) некорректный лимит памяти"
-        case .badPort(let id, let raw): return "у сервиса \(id) некорректный порт: \(raw)"
-        case .duplicateHostPort(let id, let port): return "сервис \(id) повторно занимает порт \(port)"
+        case .duplicateID(let id): return "повторяющийся идентификатор контейнера: \(id)"
+        case .noARM64(let id): return "у контейнера \(id) нет сборки linux/arm64"
+        case .badMemory(let id): return "у контейнера \(id) некорректный лимит памяти"
+        case .badPort(let id, let raw): return "у контейнера \(id) некорректный порт: \(raw)"
+        case .duplicateHostPort(let id, let port): return "контейнер \(id) повторно занимает порт \(port)"
         }
     }
 }

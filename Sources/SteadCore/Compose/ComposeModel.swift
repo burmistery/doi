@@ -200,11 +200,11 @@ public enum ComposeError: Error, Equatable, CustomStringConvertible {
         case .missingServices:
             return "в compose-файле нет секции services"
         case .serviceNotAMapping(let name):
-            return "сервис \(name) должен быть словарём"
+            return "запись \(name) должна быть словарём"
         case .invalidPort(let value, let service):
-            return "некорректная запись порта \(value) в сервисе \(service)"
+            return "некорректная запись порта \(value) в контейнере \(service)"
         case .invalidVolume(let value, let service):
-            return "некорректная запись тома \(value) в сервисе \(service)"
+            return "некорректная запись папки с данными \(value) в контейнере \(service)"
         case .interpolation(let message):
             return "ошибка подстановки переменных: \(message)"
         }

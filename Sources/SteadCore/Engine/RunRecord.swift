@@ -71,7 +71,7 @@ public struct RunRecord: Equatable, Sendable {
         self.detail = detail
     }
 
-    /// Строка журнала: `итог: среда упала · код BOOT-EXIT · источник qemu.log · деталь: …`.
+    /// Строка журнала: `итог: Docker не запустился · код BOOT-EXIT · источник qemu.log · деталь: …`.
     ///
     /// Разделители — не украшение: по ним строку разбирают глазами в чужом
     /// чате, куда её вставили.
@@ -103,7 +103,7 @@ extension RunRecord {
     public static func failure(_ failure: BootFailure, source: String? = nil) -> RunRecord {
         RunRecord(
             code: code(for: failure.kind),
-            text: "среда упала",
+            text: "Docker не запустился",
             source: source,
             detail: failure.detail ?? failure.headline
         )
@@ -121,7 +121,7 @@ extension RunRecord {
                 .trimmingCharacters(in: .whitespaces)
             return RunRecord(
                 code: code(forHeadline: headline),
-                text: "среда упала",
+                text: "Docker не запустился",
                 detail: headline
             )
         }
@@ -176,17 +176,17 @@ extension RunRecord {
 
     /// Отказы в порядке проверки: `процесс среды` — раньше `причина неизвестна`.
     static let headlineCodes: [(String, RunEventCode)] = [
-        ("процесс среды завершился", .bootExit),
-        ("процесс среды остановлен", .bootExit),
-        ("образ среды не найден", .bootImageMissing),
-        ("файл образа среды пуст", .bootImageEmpty),
-        ("образ среды повреждён", .bootImageCorrupt),
-        ("диск данных не читается", .bootDataDisk),
+        ("процесс Docker завершился", .bootExit),
+        ("процесс Docker остановлен", .bootExit),
+        ("системный образ не найден", .bootImageMissing),
+        ("файл системного образа пуст", .bootImageEmpty),
+        ("системный образ повреждён", .bootImageCorrupt),
+        ("папка с данными не читается", .bootDataDisk),
         ("не хватает места", .bootNoSpace),
-        ("движок среды не отвечает", .bootAccelerator),
-        ("гость не смог смонтировать образ", .bootMount),
+        ("Docker не отвечает", .bootAccelerator),
+        ("Docker не смог подключить системный образ", .bootMount),
         ("загрузка встала", .bootTimeout),
-        ("среда не стала готова", .bootTooLong)
+        ("Docker не запустился", .bootTooLong)
     ]
 
     /// Откуда строка: журнал QEMU или консоль гостя.
