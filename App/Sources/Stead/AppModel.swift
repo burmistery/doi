@@ -47,6 +47,11 @@ final class AppModel {
     /// «работает» — приложение этого не знает.
     private(set) var isSuspended = false
 
+    /// Приложение сейчас на экране. Нужен паузе: она уходит в QMP отдельной
+    /// задачей, и за это время пользователь может вернуться. Тогда паузу
+    /// снимаем сразу, иначе гость останется стоять при живом экране.
+    private var isOnScreen = true
+
     init(host: EngineHosting = QEMUEngineHost(), device: DeviceProfile = .current) {
         self.host = host
         self.device = device
@@ -582,9 +587,11 @@ final class AppModel {
     }
 
     private func saveCachedImages() {
+        // Запись на диск — не дело главного потока: при уходе в фон он в этот
+        // момент обслуживает снимок сцены, и любая задержка здесь стоит кадра.
         guard let url = Self.imagesCacheURL,
               let data = try? JSONEncoder().encode(images) else { return }
-        try? data.write(to: url, options: .atomic)
+        Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }
     }
 
     /// Последний известный список контейнеров: после перезапуска приложения
@@ -600,7 +607,7 @@ final class AppModel {
     private func saveCachedContainers() {
         guard let url = Self.containersCacheURL,
               let data = try? JSONEncoder().encode(containers) else { return }
-        try? data.write(to: url, options: .atomic)
+        Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }
     }
 
     private static var containersCacheURL: URL? {
@@ -1288,6 +1295,33 @@ final class AppModel {
         }
     }
 
+    /// Что уже сделали с гостем при уходе с экрана — в терминах правила
+    /// ``ScenePark``: оно решает, что делать на каждой фазе сцены.
+    private var scenePark: ScenePark.Park {
+        switch parkedInBackground {
+        case .none: return .none
+        case .paused: return .paused
+        case .unloaded: return .unloaded
+        }
+    }
+
+    /// Приложение теряет экран: это первый признак ухода в фон.
+    ///
+    /// Снимок сцены для списка задач iOS делает **до** `.background`, и
+    /// 13.12 в 00:40 именно он встал на 10 с (сторож: `0x8BADF00D`,
+    /// `WatchdogEvent: scene-update`) — гость всё это время жёг CPU, телефон
+    /// дошёл до `Thermal State: serious`. Поэтому гостя останавливаем здесь,
+    /// но без выгрузки: заглянуть в Пункт управления не значит потерять
+    /// запущенные контейнеры.
+    func didBecomeInactive() {
+        guard case .pause = ScenePark.action(phase: .inactive, guest: engineState, parked: scenePark) else {
+            return
+        }
+        isOnScreen = false
+        note("неактивен: останавливаю гостя до снимка сцены")
+        Task { await parkGuest(unloadIfPauseFails: false) }
+    }
+
     /// Приложение ушло в фон: гостя ставим на паузу.
     ///
     /// iOS вправе усыпить приложение, но пока процесс жив, эмулятор жжёт CPU —
@@ -1298,6 +1332,7 @@ final class AppModel {
     func didEnterBackground() {
         guard !isSuspended else { return }
         isSuspended = true
+        isOnScreen = false
         saveCachedContainers()
         saveCachedImages()
         browser.releaseAll()
@@ -1306,31 +1341,45 @@ final class AppModel {
         note("фон: среда приостановлена, работающих сервисов: \(working)")
         // У системы есть секунды на завершение работы, а не минуты: пауза —
         // это один запрос в QMP.
-        Task { await pauseForBackground() }
+        guard case .pause(let unload) = ScenePark.action(
+            phase: .background, guest: engineState, parked: scenePark
+        ) else { return }
+        Task { await parkGuest(unloadIfPauseFails: unload) }
     }
 
-    /// Останавливает VCPU гостя, пока приложение в фоне.
-    private func pauseForBackground() async {
+    /// Останавливает VCPU гостя, пока приложение не на экране.
+    ///
+    /// - Parameter unloadIfPauseFails: выгружать ли гостя, когда пауза не
+    ///   удалась. В фоне — да (жечь CPU хуже, чем потерять контейнеры), в
+    ///   `.inactive` — нет: пауза там обратима, а выгрузка нет.
+    private func parkGuest(unloadIfPauseFails: Bool) async {
         // Ожидание демона в фоне не двигается, и строка «среда загружается ·
         // N с» замирает на числе, на котором приложение ушло в фон.
         stopDockerWait()
-        switch engineState {
-        case .ready, .booting:
-            break
-        default:
-            return
-        }
+        guard engineState.canPark else { return }
         do {
             try await host.pause()
+            // Пока пауза шла в QMP, пользователь мог вернуться на экран:
+            // гость, стоящий при живом экране, — это «среда на паузе» без
+            // причины. Снимаем её сами.
+            guard !isOnScreen else {
+                try? await host.resume()
+                note("пауза отменена: экран вернулся")
+                return
+            }
             parkedInBackground = .paused
             // «Готова» в фоне — неправда: VCPU стоят, и демон не отвечает.
             engineState = .paused
             enginePhase = nil
             engineWaitingSeconds = nil
-            note("фон: гость на паузе")
+            note("гость на паузе")
         } catch {
-            // Пауза не удалась — гостя выгружаем: жечь CPU в фоне хуже, чем
-            // потерять запущенные контейнеры.
+            guard unloadIfPauseFails, !isOnScreen else {
+                // Экран потерян, но приложение вот-вот вернётся: врать про
+                // «паузу» нельзя, а убивать контейнеры ради этого — тем более.
+                note("пауза не удалась (\(error)) — гость продолжает работать")
+                return
+            }
             try? await host.stop()
             parkedInBackground = .unloaded
             engineState = .stopped
@@ -1341,14 +1390,15 @@ final class AppModel {
         }
     }
 
-    /// Вернулись из фона: сначала снимаем паузу, потом спрашиваем демон.
+    /// Вернулись на экран: сначала снимаем паузу, потом спрашиваем демон.
     /// Что показывать, решает ответ демона, а не догадка.
     func didReturnToForeground() async {
         PauseNotifier.clear()
-        guard isSuspended else { return }
         isSuspended = false
+        isOnScreen = true
 
-        if parkedInBackground == .paused {
+        switch ScenePark.action(phase: .active, guest: engineState, parked: scenePark) {
+        case .resume:
             parkedInBackground = .none
             do {
                 try await host.resume()
@@ -1366,15 +1416,15 @@ final class AppModel {
                 await restart()
                 return
             }
-        }
-
-        if parkedInBackground == .unloaded {
+        case .restart:
             parkedInBackground = .none
             // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
             // среда осталась бы остановленной без объяснения почему.
             note("возврат: среда была выгружена в фоне — поднимаю заново")
             await restart()
             return
+        case .none, .pause:
+            break
         }
 
         guard engineState == .ready else {

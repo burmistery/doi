@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import XCTest
+@testable import SteadCore
+
+/// Proof for the background-pause rule: the guest has to stop on `.inactive`,
+/// before iOS starts the background snapshot that the watchdog killed the app
+/// over, and pausing must never unload a guest the user only peeked away from.
+final class SceneParkTests: XCTestCase {
+    private func action(
+        _ phase: ScenePark.Phase,
+        _ guest: EngineState,
+        _ parked: ScenePark.Park = .none
+    ) -> ScenePark.Action {
+        ScenePark.action(phase: phase, guest: guest, parked: parked)
+    }
+
+    func testInactiveParksRunningGuestWithoutUnloading() {
+        XCTAssertEqual(action(.inactive, .ready), .pause(unloadIfItFails: false))
+    }
+
+    func testInactiveParksBootingGuest() {
+        // Демон ещё стартует, но VCPU уже жгут CPU: пауза безопасна.
+        XCTAssertEqual(action(.inactive, .booting), .pause(unloadIfItFails: false))
+    }
+
+    func testInactiveLeavesColdGuestAlone() {
+        XCTAssertEqual(action(.inactive, .stopped), .none)
+        XCTAssertEqual(action(.inactive, .failed), .none)
+        XCTAssertEqual(action(.inactive, .paused), .none)
+    }
+
+    func testInactiveDoesNotInterruptBootInProgress() {
+        // `host.start` ждёт готовности гостя: пауза здесь — ложная ошибка старта.
+        XCTAssertEqual(action(.inactive, .preparing), .none)
+    }
+
+    func testBackgroundParksAndMayUnloadWhenPauseFails() {
+        XCTAssertEqual(action(.background, .ready), .pause(unloadIfItFails: true))
+    }
+
+    func testBackgroundKeepsExistingPark() {
+        XCTAssertEqual(action(.background, .ready, .paused), .none)
+        XCTAssertEqual(action(.background, .stopped, .unloaded), .none)
+    }
+
+    func testReturnResumesPausedGuestAndRestartsUnloadedOne() {
+        XCTAssertEqual(action(.active, .paused, .paused), .resume)
+        XCTAssertEqual(action(.active, .stopped, .unloaded), .restart)
+    }
+
+    func testReturnWithoutParkAsksNothing() {
+        XCTAssertEqual(action(.active, .ready), .none)
+    }
+}

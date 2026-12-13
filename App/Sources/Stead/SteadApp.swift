@@ -130,6 +130,10 @@ struct RootView: View {
             // приложение, и гостя. Возврат — повод спросить демон, а не поверить
             // прошлому состоянию.
             switch phase {
+            case .inactive:
+                // Снимок сцены для списка задач iOS делает до `.background`;
+                // гость обязан стоять уже к этому моменту (0x8BADF00D 13.12).
+                model.didBecomeInactive()
             case .background:
                 model.didEnterBackground()
             case .active:
