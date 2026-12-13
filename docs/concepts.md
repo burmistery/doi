@@ -17,7 +17,7 @@
 `CatalogService` (`Sources/SteadCore/Catalog/Catalog.swift:11`), типа `Service` в
 коде нет (есть черновик формы `ServiceDraft`,
 `Sources/SteadCore/Catalog/ServiceDraft.swift:11`). В записи: id, имя, образ и
-реестр, порты, тома, env, лимит памяти, «запускать сразу», параметры
+реестр, порты, тома, env, лимит памяти, параметры
 `docker run` (`Catalog.swift:26-54`); имя контейнера выводится из неё
 (`Catalog.swift:72-82`).
 
