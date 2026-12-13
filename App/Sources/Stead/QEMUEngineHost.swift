@@ -242,6 +242,20 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return try await current.listContainers()
     }
 
+    /// Создаёт сеть группы, если её нет.
+    ///
+    /// Сеть группы — только для участников и только по включённой настройке: без
+    /// неё контейнеры видят друг друга лишь по IP, а он меняется при пересоздании.
+    func prepareNetwork(name: String) async throws {
+        let client = try await connectedClient()
+        try await client.ensureNetwork(name: name)
+    }
+
+    func removeNetwork(name: String) async throws {
+        let client = try await connectedClient()
+        try await client.removeNetwork(name: name)
+    }
+
     /// Пробрасывает порт контейнера в loopback приложения.
     func publish(rule: String) async throws {
         try await runBlocking { [self] in
@@ -299,9 +313,16 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         serviceID: String,
         imagePresent: Bool,
         replaceContainerID: String?,
+        groupNetwork: String?,
         options: ContainerOptions?
     ) async throws -> String {
         let client = try await connectedClient()
+
+        // Сеть группы до контейнера: если её нет, демон ответил бы отказом на
+        // `create`. Вызов идемпотентный; для контейнера вне группы — не нужен.
+        if let groupNetwork {
+            try await client.ensureNetwork(name: groupNetwork)
+        }
 
         // Хост не проверяет и не скачивает образ: `docker create` сам отвечает
         // `No such image`, если его нет. Решение «скачать» принимает приложение,
@@ -313,6 +334,10 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         do {
             config = try ContainerCreateSpec(
                 image: image,
+                // Имя — это же DNS-имя внутри сети группы: по нему контейнер
+                // находят соседи.
+                name: name,
+                groupNetwork: groupNetwork,
                 environment: environment,
                 ports: ports,
                 volumes: volumes,

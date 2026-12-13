@@ -40,6 +40,96 @@ final class CreateRequestTests: XCTestCase {
         XCTAssertNil(request.hostConfig.capAdd)
         XCTAssertNil(request.hostConfig.dns)
         XCTAssertNil(request.hostConfig.nanoCPUs)
+
+        // По умолчанию — обычная сеть docker: сеть не задаём, как раньше.
+        XCTAssertNil(request.hostConfig.networkMode)
+        XCTAssertNil(request.networkingConfig)
+    }
+
+    // MARK: - Сеть
+
+    func testGroupMembersJoinTheirGroupNetworkWithNameAsAlias() throws {
+        let spec = ContainerCreateSpec(
+            image: "memos:latest",
+            name: "memos-1a2b3c",
+            groupNetwork: "stead-g1a2b3c4d",
+            ports: [try PortMapping.parse("8082:80")]
+        )
+        let request = try spec.request()
+
+        XCTAssertEqual(request.hostConfig.networkMode, "stead-g1a2b3c4d")
+        let endpoint = try XCTUnwrap(request.networkingConfig?.endpoints["stead-g1a2b3c4d"])
+        XCTAssertEqual(endpoint.aliases, ["memos-1a2b3c"])
+        // Порты на телефон пробрасываются и в сети группы: внешний доступ цел.
+        XCTAssertEqual(request.hostConfig.portBindings["80/tcp"]?.first?.hostPort, "8082")
+    }
+
+    func testContainerOutsideAGroupStaysOnTheUsualNetwork() throws {
+        let request = try ContainerCreateSpec(
+            image: "busybox",
+            name: "busybox-1a2b"
+        ).request()
+        XCTAssertNil(request.hostConfig.networkMode)
+        XCTAssertNil(request.networkingConfig)
+    }
+
+    func testHostModeDoesNotPublishPorts() throws {
+        let options = ContainerOptions(network: "host")
+        let request = try ContainerCreateSpec(
+            image: "app:1",
+            name: "app-1",
+            groupNetwork: "stead-g1a2b3c4d",
+            ports: [try PortMapping.parse("8082:80")],
+            options: options
+        ).request()
+
+        XCTAssertEqual(request.hostConfig.networkMode, "host")
+        // Docker отверг бы порт-маппинг в сети среды: в тело он не попадает.
+        XCTAssertTrue(request.hostConfig.portBindings.isEmpty)
+        XCTAssertTrue(request.exposedPorts.isEmpty)
+        // Имени в сети нет: DNS-записи создавать негде.
+        XCTAssertNil(request.networkingConfig)
+    }
+
+    func testBridgeModeKeepsPortsAndHasNoAliases() throws {
+        let request = try ContainerCreateSpec(
+            image: "app:1",
+            name: "app-1",
+            groupNetwork: "stead-g1a2b3c4d",
+            ports: [try PortMapping.parse("8082:80")],
+            options: ContainerOptions(network: "bridge")
+        ).request()
+
+        XCTAssertEqual(request.hostConfig.networkMode, "bridge")
+        XCTAssertNil(request.networkingConfig)
+        XCTAssertEqual(request.hostConfig.portBindings["80/tcp"]?.first?.hostPort, "8082")
+    }
+
+    /// Ключи в теле — как их ждёт API: `NetworkMode` в `HostConfig`,
+    /// `NetworkingConfig.EndpointsConfig.<сеть>.Aliases` в корне.
+    func testNetworkJSONShape() throws {
+        let request = try ContainerCreateSpec(
+            image: "memos:latest",
+            name: "memos",
+            options: ContainerOptions(network: "host")
+        ).request()
+        let json = try JSONEncoder().encode(request)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        let host = try XCTUnwrap(object["HostConfig"] as? [String: Any])
+        XCTAssertEqual(host["NetworkMode"] as? String, "host")
+        XCTAssertNil(object["NetworkingConfig"])
+
+        let joined = try ContainerCreateSpec(
+            image: "memos:latest",
+            name: "memos",
+            groupNetwork: "stead-g1a2b3c4d"
+        ).request()
+        let joinedJSON = try JSONEncoder().encode(joined)
+        let joinedObject = try XCTUnwrap(JSONSerialization.jsonObject(with: joinedJSON) as? [String: Any])
+        let networking = try XCTUnwrap(joinedObject["NetworkingConfig"] as? [String: Any])
+        let endpoints = try XCTUnwrap(networking["EndpointsConfig"] as? [String: Any])
+        let group = try XCTUnwrap(endpoints["stead-g1a2b3c4d"] as? [String: Any])
+        XCTAssertEqual(group["Aliases"] as? [String], ["memos"])
     }
 
     func testNoPortsMeansNoExposedPorts() throws {

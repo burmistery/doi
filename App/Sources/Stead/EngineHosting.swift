@@ -56,8 +56,18 @@ protocol EngineHosting: Sendable {
         serviceID: String,
         imagePresent: Bool,
         replaceContainerID: String?,
+        groupNetwork: String?,
         options: ContainerOptions?
     ) async throws -> String
+
+    /// Создаёт сеть группы, если её ещё нет. Идемпотентно: вызывается при
+    /// готовности движка и перед созданием контейнера — так контейнер не может
+    /// попасть в несуществующую сеть.
+    func prepareNetwork(name: String) async throws
+
+    /// Удаляет сеть группы, когда в ней не осталось участников. Отказ не
+    /// ошибка: сеть доудалится при следующей уборке.
+    func removeNetwork(name: String) async throws
 
     /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
     func publish(localPort: Int, guestPort: Int) async throws
@@ -181,11 +191,14 @@ struct StubEngineHost: EngineHosting {
         serviceID: String,
         imagePresent: Bool,
         replaceContainerID: String?,
+        groupNetwork: String?,
         options: ContainerOptions?
     ) async throws -> String {
         "stub-\(name)"
     }
     func publish(localPort: Int, guestPort: Int) async throws {}
+    func prepareNetwork(name: String) async throws {}
+    func removeNetwork(name: String) async throws {}
     func unpublish(localPort: Int) async throws {}
     func removeService(containerID: String, dropVolumes: Bool) async throws {}
     func stopOnly(containerID: String, graceSeconds: Int) async throws {}

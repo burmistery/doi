@@ -16,10 +16,10 @@ final class ContainerParameterCatalogTests: XCTestCase {
         XCTAssertTrue(ContainerParameterCatalog.basic.allSatisfy(\.isBasic))
     }
 
-    func testAdvancedBlockHasTwentyFourParameters() {
-        XCTAssertEqual(ContainerParameterCatalog.advanced.count, 24)
+    func testAdvancedBlockHasTwentyFiveParameters() {
+        XCTAssertEqual(ContainerParameterCatalog.advanced.count, 25)
         XCTAssertTrue(ContainerParameterCatalog.advanced.allSatisfy { !$0.isBasic })
-        XCTAssertEqual(ContainerParameterCatalog.all.count, 28)
+        XCTAssertEqual(ContainerParameterCatalog.all.count, 29)
     }
 
     /// Описание расширенного параметра начинается словами «Обычно не нужно»:

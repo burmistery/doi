@@ -1229,6 +1229,7 @@ final class AppModel {
                 // уже загружено вчерашней сессией.
                 Task { [weak self] in
                     await self?.refreshEngineState()
+                    await self?.prepareGroupNetworks()
                     self?.importQueuedImagesAtEngineStart()
                 }
                 return
@@ -1758,6 +1759,9 @@ final class AppModel {
         /// Строка «задано: DNS 1.1.1.1 · ещё 2»: только заданные параметры,
         /// пустые не занимают место в карточке. nil — параметров нет.
         let optionsSummary: String?
+        /// Сеть группы и адреса — только когда общая сеть включена. nil — у
+        /// контейнера обычная сеть, и обещать имена соседей нечего.
+        let network: ServiceNetworkInfo?
 
         var isRunning: Bool { !stopping && (state?.isRunning ?? false) }
         /// Работает и уже отвечает на запросы.
@@ -1778,6 +1782,64 @@ final class AppModel {
         var isOrphan: Bool { service == nil }
         /// Карточка в состоянии «Не удалось запустить».
         var hasFailed: Bool { failure != nil }
+    }
+
+    /// Сеть группы в карточке: только когда человек включил общую сеть.
+    ///
+    /// Показываем три вещи, которые нельзя вывести из одной строки: где контейнер
+    /// в сети (`сеть`), как к нему обращаться из соседа по группе и какой у него
+    /// адрес снаружи. Если порты не публикуются (сеть среды), внешнего адреса нет —
+    /// и карточка не обещает открыть сервис в браузере.
+    struct ServiceNetworkInfo: Equatable {
+        /// Имя группы: «сеть: Заметки».
+        var groupTitle: String
+        /// Имя сети в docker: `stead-g1a2b3c4d`.
+        var networkName: String
+        /// `http://memos-1a2b:80` — из другого контейнера группы.
+        var internalAddress: String?
+        /// `http://192.168.1.5:8082` — с другого устройства. nil — порты не
+        /// публикуются или адреса телефона нет.
+        var externalAddress: String?
+
+        /// Одна строка для карточки: «сеть: Заметки · внутри http://…».
+        var note: String {
+            var parts = ["сеть: \(groupTitle)"]
+            if let internalAddress { parts.append("внутри \(internalAddress)") }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    /// Сеть контейнера по правилам группы: включена ли общая сеть и состоит ли
+    /// сервис в этой группе.
+    func networkName(for serviceID: String) -> String? {
+        guard let groupID = groupID(for: serviceID),
+              let group = groups.first(where: { $0.id == groupID }) else { return nil }
+        return group.networkName
+    }
+
+    /// Что писать в карточке про сеть. nil — общая сеть группы выключена.
+    func networkInfo(for service: CatalogService) -> ServiceNetworkInfo? {
+        let plan = ContainerNetworkPlan(
+            network: service.options?.network,
+            groupNetwork: networkName(for: service.id),
+            containerName: service.resolvedName
+        )
+        guard let network = plan.name, plan.resolvesNames else { return nil }
+        let groupTitle = groupID(for: service.id)
+            .flatMap { id in groups.first { $0.id == id }?.name } ?? "группа"
+        let containerPort = service.ports
+            .compactMap { try? PortMapping.parse($0) }
+            .first(where: { $0.proto == .tcp })?
+            .containerPort
+        let hostPort = runningService(for: service)?.hostPort ?? servicePorts[service.id]
+        return ServiceNetworkInfo(
+            groupTitle: groupTitle,
+            networkName: network,
+            internalAddress: containerPort.flatMap { plan.address(port: $0) },
+            externalAddress: hostPort.flatMap { port in
+                ServiceAddress.external(port: port, host: LocalNetwork.address())
+            }
+        )
     }
 
     /// Что показать в карточке из расширенных параметров: не больше двух
@@ -1823,7 +1885,8 @@ final class AppModel {
                     suspended: isSuspended,
                     groupID: groupID(for: service.id),
                     failure: startFailures[service.id]?.reason,
-                    optionsSummary: Self.optionsSummary(service.options)
+                    optionsSummary: Self.optionsSummary(service.options),
+                    network: networkInfo(for: service)
                 )
             )
         }
@@ -1851,7 +1914,8 @@ final class AppModel {
                     // У контейнера без сервиса нет и записи о запуске: причина
                     // живёт на сервисе, а его здесь нет.
                     failure: nil,
-                    optionsSummary: nil
+                    optionsSummary: nil,
+                    network: nil
                 )
             )
         }
@@ -2853,6 +2917,10 @@ final class AppModel {
                 ?? ContainerName.unique(service.resolvedName, taken: taken)
             // Пересоздаём только свой контейнер: чужой с этим именем не трогаем.
             let replaceContainerID = ownContainer?.id
+            // Сеть группы: только если человек включил её у группы и сервис в
+            // этой группе состоит. Контейнер вне группы — обычная сеть docker.
+            let groupNetwork = networkName(for: service.id)
+            let networkPlan = ContainerNetworkPlan(network: service.options?.network)
             // Одно согласованное написание для docker, журнала и подписей:
             // `codercom/code-server:latest`, а не `codercom/code-server`
             // (`t_322a4e89`). Сравнения при этом идут по `imageCanonical`.
@@ -2868,7 +2936,7 @@ final class AppModel {
                 record("контейнер \(String(binding.containerID.prefix(12))): запускаю существующий (данные сохранятся)", for: service.id)
                 try await host.startExisting(containerID: binding.containerID)
                 markGuestChanged(.containers)
-                if let mapping = ports.first {
+                if let mapping = ports.first, networkPlan.mode.publishesPorts {
                     // Порт берём из подобранных выше — там уже учтён порог 1024.
                     // Сохранённый за сервисом номер главнее: контейнер мог быть
                     // создан раньше, и его адрес уже известен человеку.
@@ -2934,6 +3002,7 @@ final class AppModel {
                     serviceID: service.id,
                     imagePresent: true,
                     replaceContainerID: replaceContainerID,
+                    groupNetwork: groupNetwork,
                     options: service.options
                 )
             } catch {
@@ -2990,7 +3059,7 @@ final class AppModel {
             }
             var hostPort: Int?
             var url: URL?
-            if let mapping = ports.first(where: { $0.proto == .tcp }) {
+            if let mapping = ports.first(where: { $0.proto == .tcp }), networkPlan.mode.publishesPorts {
                 // Порт публикуется дважды: docker слушает его в госте, QEMU
                 // пробрасывает в телефон на всех интерфейсах.
                 try await host.publish(localPort: mapping.hostPort, guestPort: mapping.hostPort)
@@ -3006,6 +3075,14 @@ final class AppModel {
                 } else {
                     record("сервис запущен, но не ответил на \(mapping.hostPort)", for: service.id)
                 }
+            }
+
+            if !networkPlan.mode.publishesPorts {
+                // Режим `host`: порт живёт внутри среды, пробрасывать нечего.
+                // Об этом говорим и в журнале, и в ленте — иначе «не открывается
+                // в браузере» выглядело бы поломкой.
+                record("сеть host: порты не пробрасываются, доступ только внутри Docker", for: service.id)
+                note("сервис \(service.resolvedDisplayName): сеть Docker — порт на телефон не проброшен")
             }
 
             bindings[service.id] = ContainerBinding(containerID: containerID, fingerprint: print)
@@ -3312,6 +3389,10 @@ final class AppModel {
     /// Он же нужен «Открыть на другом устройстве» и «Поделиться». Второго адреса
     /// «для окна внутри приложения» больше нет — см. ``browserTarget(for:)``.
     func url(for service: CatalogService) -> URL? {
+        // В сети среды портов на телефоне нет: адрес некуда пробрасывать, и
+        // обещать его в карточке нельзя.
+        guard ContainerNetworkPlan(network: service.options?.network).mode.publishesPorts
+        else { return nil }
         guard let port = servicePorts[service.id] else { return nil }
         return URL(string: LocalNetwork.serviceURL(port: port) ?? ServiceAddress.loopback(port: port))
     }
@@ -4842,6 +4923,65 @@ final class AppModel {
         groups.removeAll { $0.id == groupID }
         saveGroups()
         note("группа \(group.name): удалена")
+        // Сеть группы больше никому не нужна: убираем, если в ней никого нет.
+        // Если контейнеры ещё живы, docker откажет — сеть доудалится позже.
+        if group.sharesNetwork {
+            Task { await dropGroupNetwork(group.id) }
+        }
+    }
+
+    /// Включает или выключает общую сеть группы.
+    ///
+    /// Само переключение сети не создаёт контейнеров заново: контейнер получает
+    /// сеть при следующем пересоздании — молча перезапускать работающие сервисы
+    /// ради галочки нельзя. О чём и говорит строка в журнале.
+    func setGroupNetwork(_ groupID: String, enabled: Bool) {
+        guard let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        guard groups[index].sharesNetwork != enabled else { return }
+        groups[index].sharesNetwork = enabled
+        let group = groups[index]
+        saveGroups()
+        note("группа \(group.name): общая сеть \(enabled ? "включена" : "выключена")")
+        Task {
+            if enabled {
+                await ensureGroupNetwork(group.id)
+            } else {
+                await dropGroupNetwork(group.id)
+            }
+        }
+    }
+
+    /// Готовит сети всех групп, у которых включена общая сеть: при старте
+    /// движка и после переключения. Идемпотентно.
+    func prepareGroupNetworks() async {
+        for group in groups where group.sharesNetwork {
+            await ensureGroupNetwork(group.id)
+        }
+    }
+
+    /// Создаёт сеть группы, если её нет. Отказ не валит запуск среды: контейнер
+    /// получит обычную сеть, а карточка честно не обещает имён.
+    private func ensureGroupNetwork(_ groupID: String) async {
+        guard let group = groups.first(where: { $0.id == groupID }),
+              let network = group.networkName else { return }
+        do {
+            try await host.prepareNetwork(name: network)
+            note("сеть группы \(group.name): готова (\(network))")
+        } catch {
+            note("сеть группы \(group.name): не создалась — \(Self.reason(for: error))")
+        }
+    }
+
+    /// Убирает сеть группы, когда в ней не осталось участников.
+    private func dropGroupNetwork(_ groupID: String) async {
+        let network = GroupNetworkName.name(groupID: groupID)
+        do {
+            try await host.removeNetwork(name: network)
+            note("сеть \(network): удалена")
+        } catch {
+            // В сети ещё есть контейнеры: она уйдёт при следующей уборке.
+            note("сеть \(network): пока занята — \(Self.reason(for: error))")
+        }
     }
 
     /// Запускает всех остановленных участников группы.

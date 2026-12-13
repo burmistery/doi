@@ -56,21 +56,48 @@ public struct ServiceGroup: Codable, Equatable, Sendable, Identifiable {
     public var color: GroupColor
     /// Идентификаторы сервисов в порядке добавления.
     public var memberIDs: [String]
+    /// Общая сеть группы: участники видят друг друга по имени.
+    ///
+    /// По умолчанию выключено — контейнеры живут в обычных сетях, как раньше.
+    /// Включает человек: это осознанное решение, а не побочный эффект группы.
+    public var sharesNetwork: Bool
 
     public init(
         id: String,
         name: String,
         color: GroupColor,
-        memberIDs: [String] = []
+        memberIDs: [String] = [],
+        sharesNetwork: Bool = false
     ) {
         self.id = id
         self.name = name
         self.color = color
         self.memberIDs = memberIDs
+        self.sharesNetwork = sharesNetwork
+    }
+
+    /// Старые записи групп ключа не знают: читаем их как «выключено», иначе
+    /// список групп потерялся бы при первом запуске новой сборки.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        color = try container.decode(GroupColor.self, forKey: .color)
+        memberIDs = try container.decodeIfPresent([String].self, forKey: .memberIDs) ?? []
+        sharesNetwork = try container.decodeIfPresent(Bool.self, forKey: .sharesNetwork) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, color, memberIDs, sharesNetwork
     }
 
     public func contains(_ serviceID: String) -> Bool {
         memberIDs.contains(serviceID)
+    }
+
+    /// Сеть, к которой подключаются участники. `nil` — общая сеть выключена.
+    public var networkName: String? {
+        GroupNetworkName.name(for: self)
     }
 }
 
