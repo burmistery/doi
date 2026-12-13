@@ -62,6 +62,13 @@ protocol EngineHosting: Sendable {
     /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
     func publish(localPort: Int, guestPort: Int) async throws
 
+    /// Снимает проброс порта с телефона.
+    ///
+    /// Без этого удалённый контейнер продолжает держать номер: слушает его
+    /// QEMU, а не Docker, и новый сервис на тот же порт получает «порт занят»
+    /// (`t_b2002cb4`).
+    func unpublish(localPort: Int) async throws
+
     /// Останавливает и удаляет контейнер вместе с его томами.
     func removeService(containerID: String, dropVolumes: Bool) async throws
 
@@ -182,6 +189,7 @@ struct StubEngineHost: EngineHosting {
         "stub-\(name)"
     }
     func publish(localPort: Int, guestPort: Int) async throws {}
+    func unpublish(localPort: Int) async throws {}
     func removeService(containerID: String, dropVolumes: Bool) async throws {}
     func stopOnly(containerID: String, graceSeconds: Int) async throws {}
     func kill(containerID: String) async throws {}

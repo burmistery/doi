@@ -293,6 +293,42 @@ public enum StartFailureRules {
             || text.contains("порт занят")
     }
 
+    /// Номер порта из текста отказа, если отказ именно о занятом порте.
+    ///
+    /// Нужен, чтобы сообщение называло держателя: `порт 5230 занят контейнером
+    /// «web»`, а не «порт уже занят» без номера (`t_b2002cb4`).
+    public static func busyPort(in error: Error) -> Int? {
+        let text = "\(error)"
+        guard isPortBusyText(text.lowercased()) else { return nil }
+        return firstPort(in: text)
+    }
+
+    /// Первое `:число` в строке: в текстах демона порт стоит после двоеточия
+    /// (`0.0.0.0:5230`, `[::]:5230`, `0.0.0.0:5230: bind`).
+    static func firstPort(in message: String) -> Int? {
+        let characters = Array(message)
+        var index = 0
+        while index < characters.count {
+            guard characters[index] == ":" else {
+                index += 1
+                continue
+            }
+            var cursor = index + 1
+            var digits = ""
+            while cursor < characters.count, characters[cursor].isNumber, digits.count < 5 {
+                digits.append(characters[cursor])
+                cursor += 1
+            }
+            // За числом не должно идти ещё цифр или букв: иначе это не порт.
+            let terminated = cursor >= characters.count || !characters[cursor].isLetter
+            if digits.count >= 2, terminated, let port = Int(digits), (1...65_535).contains(port) {
+                return port
+            }
+            index = max(cursor, index + 1)
+        }
+        return nil
+    }
+
     /// Образ: нет в госте, не скачался, повреждён.
     static func isImageText(_ text: String) -> Bool {
         text.contains("no such image")

@@ -45,6 +45,10 @@ int stead_qemu_is_alive(stead_qemu *instance);
 /// `rule` uses QEMU's hostfwd syntax, e.g. `tcp:127.0.0.1:8082-:80`.
 int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule);
 
+/// Снимает TCP-проброс с телефона (`hostfwd_remove`).
+/// `rule` — адрес на телефоне без гостевой части: `tcp:0.0.0.0:5230`.
+int stead_qemu_remove_hostfwd(stead_qemu *instance, const char *rule);
+
 /// Saves the machine state (QEMU `savevm`) and pauses.
 int stead_qemu_savevm(stead_qemu *instance);
 

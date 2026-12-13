@@ -122,6 +122,9 @@ final class AppModel {
             catalog = try Catalog.bundled()
             loadError = nil
             pruneGroups()
+            // Каталог загружен — теперь видно, какие сервисы существуют:
+            // записи удалённых портов освобождаются сразу.
+            prunePorts()
         } catch {
             loadError = "\(error)"
         }
@@ -1559,7 +1562,24 @@ final class AppModel {
     /// Порт на телефоне по id сервиса. Хранится на диске: список контейнеров
     /// приходит асинхронно, и привязывать адрес к нему — терять ссылку при
     /// каждом обновлении.
-    private(set) var servicePorts: [String: Int] = [:]
+    ///
+    /// Память и файл `ports.json` — один источник (`PortBook`): удаление сервиса
+    /// освобождает номер и там, и там. Раньше сервис убирали из памяти, а файл
+    /// оставался, и после перезапуска приложения удалённый сервис продолжал
+    /// держать свой порт (`t_b2002cb4`).
+    private var portBook = PortBook()
+
+    /// Закреплённые порты в том виде, в каком их читают экраны.
+    var servicePorts: [String: Int] { portBook.ports }
+
+    /// Порты, которые QEMU слушает на телефоне (проброс в гостя): держатся,
+    /// пока мы их не снимем. Нужны, чтобы сообщение о занятости называло службу,
+    /// а не «что-то внешнее», и чтобы удаление снимало проброс.
+    private var forwardedPorts: Set<Int> = []
+
+    /// Отметки «контейнер удалён»: снимок, пришедший с опозданием, не
+    /// возвращает карточку и её порт (`ContainerRemovals`).
+    private var removals = ContainerRemovals()
 
     func phase(for serviceID: String) -> String? {
         servicePhases[serviceID]
@@ -1824,7 +1844,8 @@ final class AppModel {
         guard let url = Self.containersCacheURL,
               let data = try? Data(contentsOf: url),
               let cached = try? JSONDecoder().decode([ContainerSummary].self, from: data) else { return }
-        if containers.isEmpty { containers = cached }
+        let visible = removals.filter(cached: cached)
+        if containers.isEmpty { containers = visible }
     }
 
     private func saveCachedContainers() {
@@ -1876,9 +1897,13 @@ final class AppModel {
         for container in victims {
             try? await host.removeService(containerID: container.id, dropVolumes: false)
             markGuestChanged(.containers)
+            // Отметка и кэш — как при обычном удалении: контейнер без сервиса
+            // тоже не имеет права всплыть снимком или из кэша (t_b2002cb4).
+            removals.mark(container.id)
             note("убран контейнер без сервиса: \(container.displayName)")
         }
         containers.removeAll { container in victims.contains { $0.id == container.id } }
+        saveCachedContainers()
         await refreshEngineState()
     }
 
@@ -2176,6 +2201,13 @@ final class AppModel {
         let before = containers
         containers.removeAll { $0.id == id }
         running.removeAll { $0.containerID == id }
+        // Отметка «удалён» и запись кэша — сразу: иначе опрос, отправленный до
+        // удаления, вернёт карточку вместе с её портом, а после перезапуска
+        // приложения она всплывёт ещё и из `containers.cache.json`
+        // (`t_b2002cb4`). Порт на телефоне освобождается тем же движением.
+        removals.mark(id)
+        saveCachedContainers()
+        await releaseForward(serviceID: serviceID)
 
         // Удаление начинаем сразу, без предварительного опроса «среда
         // отвечает»: под TCI живая, но занятая среда отвечает на список
@@ -2227,6 +2259,10 @@ final class AppModel {
                 await refreshEngineState()
                 return true
             }
+            // Контейнер жив: снимаем отметку, иначе опрос его больше не покажет
+            // никогда — а удалять надо именно его.
+            removals.unmark(id)
+            saveCachedContainers()
             return false
         }
 
@@ -2241,6 +2277,8 @@ final class AppModel {
             // Демон ответил отказом — контейнер в госте остался: вернуть строку
             // списка, иначе исчезнувшая карточка врёт, что его нет.
             containers = before
+            removals.unmark(id)
+            saveCachedContainers()
             note("удаление контейнера \(String(id.prefix(12))): \(reason)")
             failDelete(id: id, title: title, reason: reason, serviceID: serviceID, dropVolumes: dropVolumes)
             return false
@@ -2374,10 +2412,16 @@ final class AppModel {
     func refreshEngineState() async {
         guard engineState == .ready else { return }
         guard let fetched = try? await host.containers() else { return }
-        containers = fetched
+        // Удалённый контейнер не возвращается снимком, отправленным до удаления:
+        // его карточка и порт остаются скрытыми, пока демон не подтвердит, что
+        // контейнера нет (`t_b2002cb4`).
+        containers = removals.filter(fetched)
         // Демон ответил — значит среда жива, и «на паузе» больше не правда.
         isSuspended = false
         saveCachedContainers()
+        // Записи удалённых сервисов выбрасываются: порт считается по
+        // актуальному состоянию, а не по памяти о прошлом.
+        prunePorts()
         if let fetchedVolumes = try? await host.volumes() {
             volumes = fetchedVolumes.sorted { $0.name < $1.name }
         }
@@ -2700,7 +2744,11 @@ final class AppModel {
                     // Сохранённый за сервисом номер главнее: контейнер мог быть
                     // создан раньше, и его адрес уже известен человеку.
                     let hostPort = servicePorts[service.id] ?? mapping.hostPort
-                    try? await host.publish(localPort: hostPort, guestPort: hostPort)
+                    // Проброс запоминаем: если он не снимется, порт держит
+                    // служба приложения, и сообщение обязано это назвать.
+                    if (try? await host.publish(localPort: hostPort, guestPort: hostPort)) != nil {
+                        forwardedPorts.insert(hostPort)
+                    }
                     storePort(hostPort, for: service.id)
                     running.removeAll { $0.id == service.id }
                     running.append(
@@ -2807,6 +2855,7 @@ final class AppModel {
                 // Порт публикуется дважды: docker слушает его в госте, QEMU
                 // пробрасывает в телефон на всех интерфейсах.
                 try await host.publish(localPort: mapping.hostPort, guestPort: mapping.hostPort)
+                forwardedPorts.insert(mapping.hostPort)
                 hostPort = mapping.hostPort
                 url = URL(string: LocalNetwork.serviceURL(port: mapping.hostPort)
                           ?? "http://127.0.0.1:\(mapping.hostPort)")
@@ -2846,7 +2895,15 @@ final class AppModel {
             // причина словами и журнал попытки остаются на месте, пока
             // человек не нажмёт «Пересоздать» или «Сбросить состояние».
             // Контейнер при этом не удаляется ни при какой ошибке.
-            let failure = StartFailureRules.classify(error, log: activity[service.id] ?? [])
+            var failure = StartFailureRules.classify(error, log: activity[service.id] ?? [])
+            // «Порт занят» называет держателя: демон говорит только номер, а
+            // человеку нужно знать, кто держит — контейнер, сервис или служба
+            // приложения (`t_b2002cb4`).
+            if failure.kind == .portBusy,
+               let port = StartFailureRules.busyPort(in: error),
+               let holder = occupancy(serviceID: service.id).holder(of: port) {
+                failure.reason = "порт \(port) занят \(holder.culprit)"
+            }
             startFailures[service.id] = failure
             serviceError = "\(service.resolvedDisplayName): \(failure.reason)"
             record("ошибка: \(error)", for: service.id)
@@ -2943,11 +3000,70 @@ final class AppModel {
     ) -> Int {
         PortPicker.choose(
             preferred: preferred,
-            containers: containers,
-            services: servicePorts,
-            ignoring: serviceID,
-            extra: taken.union(extra)
+            taken: occupancy(serviceID: serviceID, extra: taken.union(extra)).occupiedPorts
         )
+    }
+
+    /// Кто держит порты на телефоне — по актуальному состоянию.
+    ///
+    /// Источники: снимок контейнеров (удалённого там уже нет), определения
+    /// сервисов из `PortBook`, службы самого приложения и снятые с телефона
+    /// пробросы, которые ещё держат номер. Считается в памяти — на нажатие в
+    /// поле порта запроса к демону нет.
+    func occupancy(serviceID: String? = nil, extra: Set<Int> = []) -> PortOccupancy {
+        PortOccupancy(
+            containers: containers,
+            claims: allServices.compactMap { service in
+                servicePorts[service.id].map {
+                    PortOccupancy.Claim(serviceID: service.id, title: service.title, port: $0)
+                }
+            },
+            listeners: PortOccupancy.appListeners + forwardedPorts.sorted().map {
+                PortOccupancy.Listener(port: $0, name: AppModel.forwardServiceName)
+            },
+            ignoring: serviceID,
+            extra: extra
+        )
+    }
+
+    /// Кто держит порт: `nil` — свободен. Нужно сообщению о занятости.
+    func portHolder(_ port: Int, serviceID: String? = nil, avoiding taken: Set<Int> = []) -> PortHolder? {
+        occupancy(serviceID: serviceID, extra: taken).holder(of: port)
+    }
+
+    /// Сообщение о занятости с именем держателя: `порт 5230 занят контейнером
+    /// «web» — снаружи будет 5231:5230`. `nil` — порт свободен.
+    func portBusyMessage(
+        _ port: Int,
+        offered: Int,
+        serviceID: String? = nil,
+        avoiding taken: Set<Int> = []
+    ) -> String? {
+        occupancy(serviceID: serviceID, extra: taken).busyMessage(port: port, offered: offered)
+    }
+
+    /// Как в сообщении называется проброс порта в гостя: это служба приложения,
+    /// а не контейнер — контейнера за ней уже может не быть.
+    static let forwardServiceName = "проброс порта в гость"
+
+    /// Снимает проброс порта с телефона.
+    ///
+    /// Удалённый контейнер не имеет права держать номер на телефоне: QEMU
+    /// слушает его сам, и новый сервис на 5230 получал бы «порт занят», хотя в
+    /// Docker такого контейнера нет. Проброс снимается до следующего расчёта,
+    /// поэтому повторное использование порта работает сразу.
+    private func releaseForward(serviceID: String?) async {
+        guard let serviceID, let port = servicePorts[serviceID], forwardedPorts.contains(port) else { return }
+        forwardedPorts.remove(port)
+        try? await host.unpublish(localPort: port)
+        note("порт \(port): проброс снят с телефона")
+    }
+
+    /// Освобождает номер сервиса в памяти и в `ports.json`.
+    private func forgetPort(_ serviceID: String) {
+        guard servicePorts[serviceID] != nil else { return }
+        portBook.forget(serviceID: serviceID)
+        savePorts()
     }
 
     /// Отпечаток настроек: если он изменился, контейнер придётся пересоздать.
@@ -3280,19 +3396,38 @@ final class AppModel {
     }
 
     private func storePort(_ port: Int, for serviceID: String) {
-        servicePorts[serviceID] = port
+        portBook.set(port, for: serviceID)
+        savePorts()
+    }
+
+    /// Пишет `ports.json` из памяти. Один путь записи: забыть файл после
+    /// удаления сервиса больше нельзя.
+    private func savePorts() {
         guard let url = GuestImage.guestDirectory()?.appendingPathComponent("ports.json"),
-              let data = try? JSONEncoder().encode(servicePorts) else { return }
+              let data = try? portBook.jsonData() else { return }
         try? data.write(to: url, options: .atomic)
     }
 
     private func loadPorts() {
         guard let url = GuestImage.guestDirectory()?.appendingPathComponent("ports.json"),
               let data = try? Data(contentsOf: url),
-              let stored = try? JSONDecoder().decode([String: Int].self, from: data) else { return }
+              let stored = try? PortBook(jsonData: data) else { return }
         // Порты ниже 1024 телефон не публикует: запись могла остаться от прежней
-        // версии — выбрасываем, номер подберётся заново.
-        servicePorts = stored.filter { $0.value >= PortPicker.deviceFloor }
+        // версии — `PortBook` выбрасывает её сам.
+        portBook = stored
+    }
+
+    /// Выбрасывает из кэша портов записи сервисов, которых больше нет.
+    ///
+    /// Нужно для установок, где запись уже залипла: первый расчёт после
+    /// обновления освобождает номер сам, без «сбросить состояние». Пока каталог
+    /// не загружен, судить нельзя — иначе порты встроенных сервисов пропали бы.
+    @discardableResult
+    private func prunePorts() -> Bool {
+        guard !catalog.services.isEmpty else { return false }
+        let changed = portBook.prune(knownServices: Set(allServices.map(\.id)))
+        if changed { savePorts() }
+        return changed
     }
 
     /// Задания скачивания образов: по ним работает кнопка «отменить» и сторож
@@ -3916,6 +4051,12 @@ final class AppModel {
         stoppingContainers[service.id] = containerID
         running.removeAll { $0.id == service.id }
         containers.removeAll { $0.id == containerID }
+        // Карточка ушла из списка — кэш на диске тоже: иначе остановленный
+        // контейнер с опубликованным портом «выживает» перезапуск приложения
+        // (`t_b2002cb4`). Проброс снимаем: остановленный контейнер не держит
+        // порт, а номер за сервисом остаётся — при запуске публикуем снова.
+        saveCachedContainers()
+        await releaseForward(serviceID: service.id)
         reachableServiceIDs.remove(service.id)
         record("останавливаю контейнер \(String(containerID.prefix(12)))", for: service.id)
         note("сервис \(service.resolvedDisplayName): останавливаю в фоне")
@@ -4128,7 +4269,10 @@ final class AppModel {
         bindings[service.id] = nil
         saveBindings()
         running.removeAll { $0.id == service.id }
-        servicePorts[service.id] = nil
+        await releaseForward(serviceID: service.id)
+        forgetPort(service.id)
+        removals.mark(id)
+        saveCachedContainers()
         startFailures[service.id] = nil
         await refreshEngineState()
     }
@@ -4311,7 +4455,9 @@ final class AppModel {
     /// Убирает запись сервиса из списков и с диска, не трогая контейнер.
     private func forgetService(_ service: CatalogService) {
         customServices.removeAll { $0.id == service.id }
-        servicePorts[service.id] = nil
+        // Порт освобождается сразу и в файле: иначе после перезапуска приложения
+        // удалённый сервис продолжает держать свой номер (`t_b2002cb4`).
+        forgetPort(service.id)
         bindings[service.id] = nil
         running.removeAll { $0.id == service.id }
         reachableServiceIDs.remove(service.id)

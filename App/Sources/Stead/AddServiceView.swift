@@ -390,6 +390,15 @@ struct ServiceFormView: View {
         if entry.host < PortPicker.deviceFloor {
             return "\(pair) · порт \(entry.container) занят системой, выбран \(hostPort)"
         }
+        // Кто держит номер — словами: «занят контейнером «web»», «занят службой
+        // «Docker API приложения»» (`t_b2002cb4`).
+        if let holder = model.portHolder(
+            entry.host,
+            serviceID: editing?.id,
+            avoiding: otherHostPorts(in: values, except: index)
+        ) {
+            return "\(pair) · порт \(entry.host) занят \(holder.culprit), будет использован \(hostPort)"
+        }
         return "\(pair) · порт \(entry.host) занят, будет использован \(hostPort)"
     }
 

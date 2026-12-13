@@ -262,6 +262,23 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await publish(rule: "tcp:0.0.0.0:\(localPort)-:\(guestPort)")
     }
 
+    /// Снимает проброс порта с телефона.
+    ///
+    /// Удалённый контейнер не должен держать номер: слушает его QEMU, а не
+    /// Docker, и новый сервис на 5230 получал бы «порт занят» при пустом
+    /// `docker ps` (`t_b2002cb4`). Гостевая часть в правиле не нужна —
+    /// `hostfwd_remove` ищет проброс по адресу на телефоне.
+    func unpublish(localPort: Int) async throws {
+        try await runBlocking { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { throw HostError.engineMissing }
+            if stead_qemu_remove_hostfwd(instance, "tcp:0.0.0.0:\(localPort)") != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+            }
+        }
+    }
+
     /// Создаёт и запускает контейнер с опубликованными портами.
     ///
     /// Порты публикуются дважды и по-разному: `-p` внутри гостя (docker делает

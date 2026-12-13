@@ -944,6 +944,26 @@ static int save_state_body(stead_qemu *instance, const char *path)
     return 0;
 }
 
+/// Снимает проброс порта с телефона (`hostfwd_remove`).
+///
+/// Удалённый контейнер не должен держать номер на телефоне: QEMU слушает порт
+/// сам, и новый сервис на тот же номер получал бы «порт занят», хотя в Docker
+/// такого контейнера уже нет. `rule` — `tcp:0.0.0.0:5230`, без гостевой части:
+/// снимаем по адресу на телефоне.
+int stead_qemu_remove_hostfwd(stead_qemu *instance, const char *rule)
+{
+    if (instance == NULL || rule == NULL) {
+        set_error("некорректный вызов hostfwd");
+        return -1;
+    }
+    char command[512];
+    snprintf(command, sizeof(command),
+             "{\"execute\":\"human-monitor-command\",\"arguments\":"
+             "{\"command-line\":\"hostfwd_remove net0 %s\"}}\n",
+             rule);
+    return qmp_command(instance->monitor_port, command);
+}
+
 /// Снимает состояние машины в файл: одно состояние, один файл, одна съёмка.
 ///
 /// Проверки перед работой отвечают на вопрос «кто вообще пишет этот файл»:

@@ -54,6 +54,31 @@ final class StartFailureTests: XCTestCase {
         XCTAssertEqual(failure.reason, "порт уже занят")
     }
 
+    /// Номер занятого порта достаётся из текста отказа: в `Bind for …:5230` он
+    /// стоит после двоеточия. Без номера сообщение не может назвать держателя
+    /// (`t_b2002cb4`).
+    func testBusyPortNumberIsReadFromDockerText() {
+        XCTAssertEqual(
+            StartFailureRules.busyPort(
+                in: dockerError(500, "Bind for 0.0.0.0:5230 failed: port is already allocated")
+            ),
+            5230
+        )
+    }
+
+    /// Тот же номер — из текста QEMU про адрес на телефоне.
+    func testBusyPortNumberIsReadFromHostfwdText() {
+        XCTAssertEqual(
+            StartFailureRules.busyPort(in: QEMULikeError("hostfwd: address already in use on 0.0.0.0:5230")),
+            5230
+        )
+    }
+
+    /// Отказ не о порте — номера нет: выдумывать его нельзя.
+    func testBusyPortIsNilForOtherFailures() {
+        XCTAssertNil(StartFailureRules.busyPort(in: QEMULikeError("no such image: nginx:latest")))
+    }
+
     /// Битый образ: слои не распаковались.
     func testCorruptedImageIsNamed() {
         let failure = StartFailureRules.classify(dockerError(500, #"{"message":"failed to register layer: unexpected EOF"}"#))
