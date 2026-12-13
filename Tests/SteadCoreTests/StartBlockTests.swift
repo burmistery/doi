@@ -14,9 +14,12 @@ import XCTest
 /// карточке нет состояния среды, кнопки недоступны до готовности, тап по серой
 /// кнопке называет причину.
 final class StartBlockTests: XCTestCase {
-    func testOnlyReadyEnvironmentAllowsStart() {
+    func testOnlyReadyAndStoppedEnvironmentAllowStart() {
         XCTAssertTrue(StartBlock.of(.ready).isAllowed)
-        for state in [EngineState.stopped, .preparing, .booting, .paused, .failed] {
+        // Docker по требованию: выключенный движок — не запрет, а повод поднять
+        // его вместе с первым контейнером (`t_e9bce67f`).
+        XCTAssertTrue(StartBlock.of(.stopped).isAllowed)
+        for state in [EngineState.preparing, .booting, .paused, .failed] {
             let block = StartBlock.of(state)
             XCTAssertFalse(block.isAllowed, "\(state.rawValue): запуск до готовности Docker недопустим")
             XCTAssertNotNil(block.hint, "\(state.rawValue): серая кнопка обязана объяснить причину")
