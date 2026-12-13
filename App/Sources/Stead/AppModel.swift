@@ -225,7 +225,7 @@ final class AppModel {
         // следующий запуск начинается с чистых глобальных переменных движка.
         stopDockerWait()
         let liveness = await host.engineLiveness()
-        if liveness.alive == false, liveness.everStarted {
+        if liveness.everStarted, liveness.alive != true {
             // Движок уже запускался в этом процессе и умер. Поднять его снова
             // нельзя: второй `qemu_init` в той же загруженной библиотеке QEMU
             // завершается abort()'ом (крэш 13.12 «ran out of space in
@@ -240,6 +240,9 @@ final class AppModel {
             bootStalledSeconds = nil
             do {
                 try await host.reset()
+                // Гость мог стоять на паузе после отказа: снимаем её, иначе
+                // перезагрузка начнётся и сразу замрёт.
+                try? await host.resume()
                 note("перезапуск: гость перезагружен (system_reset)")
                 engineRestartNote = nil
                 dockerVersion = nil
@@ -651,9 +654,17 @@ final class AppModel {
         appendEngineLog(lines: 20)
         appendLastEngineLines(20)
         runLog.end(.crashed)
+        // Попытку останавливаем, но процесс движка НЕ убиваем: загрузку не
+        // продолжает никто (VCPU на паузе), а живой QEMU нужен кнопке
+        // «Перезапустить среду» — второй `qemu_init` в том же процессе QEMU
+        // зовёт abort(), поэтому после уничтожения движка среда в этом
+        // приложении не поднимется вовсе.
         Task { [host] in
-            // Экран уже сказал «не запустилась» — ждать остановку незачем.
-            try? await host.stop()
+            // Пауза, а не остановка: VCPU стоя́т (CPU не жжётся, сторож iOS
+            // доволен), но живой QEMU остаётся — иначе «Перезапустить среду»
+            // нечего сбрасывать.
+            guard await host.engineLiveness().alive == true else { return }
+            try? await host.pause()
         }
     }
 
