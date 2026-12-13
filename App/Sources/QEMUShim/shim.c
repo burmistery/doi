@@ -61,7 +61,7 @@ static void *load_engine(void)
         return g_handle;
     }
     if (g_library_dir[0] == '\0') {
-        set_error("не задан каталог с библиотеками движка");
+        set_error("не задан каталог с библиотеками Docker");
         return NULL;
     }
 
@@ -73,7 +73,7 @@ static void *load_engine(void)
     if (g_handle == NULL) {
         const char *reason = dlerror();
         char message[STEAD_ERROR_MAX];
-        snprintf(message, sizeof(message), "не удалось загрузить движок: %s",
+        snprintf(message, sizeof(message), "не удалось загрузить Docker: %s",
                  reason != NULL ? reason : "неизвестная ошибка dlopen");
         set_error(message);
         return NULL;
@@ -195,7 +195,7 @@ static void *run_qemu(void *opaque)
     qemu_init_fn qemu_init = (qemu_init_fn)dlsym(handle, "qemu_init");
     qemu_main_loop_fn qemu_main_loop = (qemu_main_loop_fn)dlsym(handle, "qemu_main_loop");
     if (qemu_init == NULL || qemu_main_loop == NULL) {
-        set_error("в движке нет qemu_init/qemu_main_loop");
+        set_error("в Docker нет qemu_init/qemu_main_loop");
         mark_engine_finished(instance);
         return NULL;
     }
@@ -311,7 +311,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     if (running != NULL) {
         char message[STEAD_ERROR_MAX];
         snprintf(message, sizeof(message),
-                 "движок не остановился (таймаут %d с) — закройте приложение и откройте заново",
+                 "Docker не остановился (таймаут %d с) — закройте приложение и откройте заново",
                  STEAD_STOP_TIMEOUT_MS / 1000);
         set_error(message);
         return NULL;
@@ -319,16 +319,16 @@ stead_qemu *stead_qemu_start(const char *kernel,
 
     stead_qemu *instance = calloc(1, sizeof(stead_qemu));
     if (instance == NULL) {
-        set_error("нет памяти под состояние движка");
+        set_error("нет памяти под состояние Docker");
         return NULL;
     }
     if (pthread_mutex_init(&instance->lock, NULL) != 0) {
-        set_error("не удалось создать замок состояния движка");
+        set_error("не удалось создать замок состояния Docker");
         free(instance);
         return NULL;
     }
     if (pthread_cond_init(&instance->finished_signal, NULL) != 0) {
-        set_error("не удалось создать сигнал завершения движка");
+        set_error("не удалось создать сигнал завершения Docker");
         pthread_mutex_destroy(&instance->lock);
         free(instance);
         return NULL;
@@ -469,7 +469,7 @@ static int tcp_reachable(int port)
 int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     const int step_ms = 200;
@@ -514,7 +514,7 @@ int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule)
 int stead_qemu_savevm(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     return qmp_command(instance->monitor_port,
@@ -531,11 +531,11 @@ int stead_qemu_savevm(stead_qemu *instance)
 int stead_qemu_reset(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     if (!stead_qemu_is_alive(instance)) {
-        set_error("движок уже завершился — перезагрузка невозможна");
+        set_error("Docker уже завершился — перезагрузка невозможна");
         return -1;
     }
     return qmp_command(instance->monitor_port, "{\"execute\":\"system_reset\"}\n");
@@ -544,7 +544,7 @@ int stead_qemu_reset(stead_qemu *instance)
 int stead_qemu_pause(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     return qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n");
@@ -553,7 +553,7 @@ int stead_qemu_pause(stead_qemu *instance)
 int stead_qemu_resume(stead_qemu *instance)
 {
     if (instance == NULL) {
-        set_error("движок не запущен");
+        set_error("Docker не запущен");
         return -1;
     }
     return qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
@@ -572,7 +572,7 @@ int stead_qemu_stop(stead_qemu *instance)
         qmp_command(instance->monitor_port, "{\"execute\":\"quit\"}\n");
         if (!wait_for_engine_exit(instance, STEAD_STOP_TIMEOUT_MS)) {
             char message[STEAD_ERROR_MAX];
-            snprintf(message, sizeof(message), "движок не остановился (таймаут %d с)",
+            snprintf(message, sizeof(message), "Docker не остановился (таймаут %d с)",
                      STEAD_STOP_TIMEOUT_MS / 1000);
             set_error(message);
             fprintf(stderr, "Stead: %s\n", message);

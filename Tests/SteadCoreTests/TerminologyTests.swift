@@ -33,8 +33,13 @@ final class TerminologyTests: XCTestCase {
     /// строке или строкой выше, поэтому в разбор литералов не попадает.
     static let exceptionMarker = "ui-ok:"
 
-    /// Где искать: только то, что видит человек.
+    /// Где искать: только то, что видит человек. C-шов (`QEMUShim`) входит в
+    /// проверку отдельно: его `set_error("…")` доезжает до экрана как текст
+    /// отказа, и словарь там такой же.
     static let scannedRoots = ["App/Sources", "Sources/SteadCore"]
+
+    /// Файлы, в которых бывают пользовательские строки.
+    static let scannedSuffixes = [".swift", ".c", ".h"]
 
     // MARK: - Страж исходников
 
@@ -50,7 +55,7 @@ final class TerminologyTests: XCTestCase {
                 XCTFail("нет каталога \(base.path): проверка не может пройти молча")
                 return
             }
-            for relative in files.sorted() where relative.hasSuffix(".swift") {
+            for relative in files.sorted() where Self.scannedSuffixes.contains(where: relative.hasSuffix) {
                 let url = base.appendingPathComponent(relative)
                 guard let source = try? String(contentsOf: url, encoding: .utf8) else {
                     XCTFail("не читается \(url.path)")
