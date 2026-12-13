@@ -59,5 +59,14 @@ cp "$WORK"/sysroot-iOS-TCI-arm64/share/qemu/*.rom \
 echo "==> правлю пути внутри dylib на @loader_path"
 python3 "$ROOT/scripts/patch-dylibs.py" "$ROOT/App/Frameworks" | tail -1
 
+# Запасной образ движка. iOS не выгружает загруженную библиотеку QEMU (в ней есть
+# ObjC-класс, dlclose возвращает 0, а образ остаётся в памяти), поэтому повторный
+# `qemu_init` в ней зовёт abort() на drive_config_groups. Второй файл в бандле —
+# для dyld другой образ, со своими статическими таблицами: «Перезапустить среду»
+# поднимает среду после отказа движка без перезапуска приложения. Цена — ещё
+# ~190 МБ в приложении (одна такая попытка за запуск приложения).
+cp "$ROOT/App/Frameworks/libqemu-aarch64-softmmu.dylib" \
+   "$ROOT/App/Frameworks/libqemu-aarch64-softmmu-2.dylib"
+
 echo "==> готово"
 du -sh "$ROOT/App/Frameworks" "$ROOT/App/Resources/bios"
