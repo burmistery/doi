@@ -1931,7 +1931,7 @@ final class AppModel {
             let text = try await host.logs(containerID: containerID, tail: tail)
             return text.isEmpty ? "контейнер пока ничего не печатал" : text
         } catch {
-            return "не удалось получить логи: \(error)"
+            return Self.logsFailure(error)
         }
     }
 
@@ -1955,8 +1955,18 @@ final class AppModel {
             let text = try await host.logs(containerID: containerID, tail: tail)
             return text.isEmpty ? "контейнер пока ничего не печатал" : text
         } catch {
-            return "не удалось получить логи: \(error)"
+            return Self.logsFailure(error)
         }
+    }
+
+    /// Текст неудачи на экране вывода контейнера: слова, без домена и `UserInfo`.
+    ///
+    /// Экран «ВЫВОД КОНТЕЙНЕРА» — тоже лицо приложения, а не «Подробности»: сырой
+    /// `NSURLErrorDomain Code=-1005 … UserInfo=…` ему не место (P-02/P-26). Разбор
+    /// тот же, что в алерте, поэтому текст совпадает с тем, что уже проверен на
+    /// устройстве; сырой текст остаётся в журнале транспорта.
+    static func logsFailure(_ error: Error) -> String {
+        "Не удалось получить логи. " + reason(for: error)
     }
 
     /// Хвост файла, начиная с отметки «очищено» (смещение в байтах).
