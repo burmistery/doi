@@ -35,6 +35,10 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
     case needsQcow2 = "need-qcow2"
     /// iOS не дала фонового времени на запись.
     case backgroundExpired = "bg-expired"
+    /// Снятие уже идёт: второй `migrate` в тот же файл испортил бы `.part`.
+    case busy
+    /// Движок прошлого запуска ещё не остановлен: писал бы не тот, кого пауза.
+    case engineStale = "engine-stale"
     /// Снятие отменено.
     case cancelled
     /// Причина не названа движком.
@@ -56,6 +60,8 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .writeFailed: return "запись файла состояния оборвалась"
         case .needsQcow2: return "сохранение требует qcow2, а диски в format=raw"
         case .backgroundExpired: return "система не дала фонового времени на запись"
+        case .busy: return "прошлая съёмка состояния ещё идёт"
+        case .engineStale: return "Docker прошлого запуска ещё не остановлен"
         case .cancelled: return "съёмка состояния отменена"
         case .unknown: return "Docker не назвал причину"
         }
@@ -71,6 +77,8 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .writeFailed: return "сохранение состояния оборвалось"
         case .needsQcow2: return "этот способ сохранения не поддерживается"
         case .backgroundExpired: return "система не дала времени дописать состояние"
+        case .busy: return "сохранение уже идёт — попробуем ещё раз"
+        case .engineStale: return "прошлая загрузка ещё останавливается — попробуем ещё раз"
         case .cancelled: return "сохранение отменено"
         case .unknown: return "причина не названа"
         }

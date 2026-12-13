@@ -34,7 +34,7 @@ public enum SnapshotRetry {
         case .writeFailed, .cancelled:
             return true
         case .timeout, .noSpace, .engineRefused, .engineGone,
-             .needsQcow2, .backgroundExpired, .unknown:
+             .needsQcow2, .backgroundExpired, .busy, .engineStale, .unknown:
             return false
         }
     }

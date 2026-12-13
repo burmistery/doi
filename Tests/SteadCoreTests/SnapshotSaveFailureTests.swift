@@ -12,7 +12,8 @@ final class SnapshotSaveFailureTests: XCTestCase {
     /// без этого он молча станет `unknown` и «причина не названа».
     private let everyFailure: [SnapshotSaveFailure] = [
         .timeout, .noSpace, .engineRefused, .engineGone,
-        .writeFailed, .needsQcow2, .backgroundExpired, .cancelled, .unknown,
+        .writeFailed, .needsQcow2, .backgroundExpired, .busy, .engineStale,
+        .cancelled, .unknown,
     ]
 
     func testEveryFailureHasCodeTechnicalAndHumanText() {
@@ -57,6 +58,8 @@ final class SnapshotSaveFailureTests: XCTestCase {
         XCTAssertEqual(SnapshotSaveFailure(token: "write-failed"), .writeFailed)
         XCTAssertEqual(SnapshotSaveFailure(token: "need-qcow2"), .needsQcow2)
         XCTAssertEqual(SnapshotSaveFailure(token: "cancelled"), .cancelled)
+        XCTAssertEqual(SnapshotSaveFailure(token: "busy"), .busy)
+        XCTAssertEqual(SnapshotSaveFailure(token: "engine-stale"), .engineStale)
         XCTAssertEqual(SnapshotSaveFailure(token: "что-то новое"), .unknown)
         XCTAssertEqual(SnapshotSaveFailure(token: ""), .unknown)
     }
