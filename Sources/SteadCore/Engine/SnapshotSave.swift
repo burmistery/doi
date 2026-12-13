@@ -3,6 +3,12 @@
 
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 /// Почему снятие состояния не удалось — одним машинным кодом.
 ///
 /// Владелец ищет причину в журнале запусков, и «сохранение не удалось» без
@@ -29,6 +35,10 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
     case needsQcow2 = "need-qcow2"
     /// iOS не дала фонового времени на запись.
     case backgroundExpired = "bg-expired"
+    /// Снятие уже идёт: второй `migrate` в тот же файл испортил бы `.part`.
+    case busy
+    /// Движок прошлого запуска ещё не остановлен: писал бы не тот, кого пауза.
+    case engineStale = "engine-stale"
     /// Снятие отменено.
     case cancelled
     /// Причина не названа движком.
@@ -50,6 +60,8 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .writeFailed: return "запись файла состояния оборвалась"
         case .needsQcow2: return "сохранение требует qcow2, а диски в format=raw"
         case .backgroundExpired: return "система не дала фонового времени на запись"
+        case .busy: return "прошлая съёмка состояния ещё идёт"
+        case .engineStale: return "Docker прошлого запуска ещё не остановлен"
         case .cancelled: return "съёмка состояния отменена"
         case .unknown: return "Docker не назвал причину"
         }
@@ -65,6 +77,8 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .writeFailed: return "сохранение состояния оборвалось"
         case .needsQcow2: return "этот способ сохранения не поддерживается"
         case .backgroundExpired: return "система не дала времени дописать состояние"
+        case .busy: return "сохранение уже идёт — попробуем ещё раз"
+        case .engineStale: return "прошлая загрузка ещё останавливается — попробуем ещё раз"
         case .cancelled: return "сохранение отменено"
         case .unknown: return "причина не названа"
         }
@@ -92,5 +106,34 @@ public struct SnapshotSaveError: Error, Equatable, Sendable, CustomStringConvert
     public var description: String {
         guard let detail, !detail.isEmpty else { return "\(code): \(failure.technical)" }
         return "\(code): \(failure.technical) (\(detail))"
+    }
+}
+
+/// Атомарная замена готового файла состояния не удалась.
+///
+/// После того как движок дописал `.part`, остаётся одна операция — `rename(2)`.
+/// Ей тоже можно отказать (кончилось место, каталог исчез), и тогда причина
+/// обязана попасть в журнал кодом, а не «unknown»: иначе непонятно, повторять
+/// попытку или разбираться с диском.
+public struct SnapshotCommitError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// `errno` от `rename(2)`.
+    public var errorNumber: Int32
+
+    public init(errorNumber: Int32) {
+        self.errorNumber = errorNumber
+    }
+
+    /// Причина в терминах сохранения: место кончилось — `no-space`, остальное
+    /// (каталога нет, права) — оборванная запись.
+    public var failure: SnapshotSaveFailure {
+        #if canImport(Darwin) || canImport(Glibc)
+        if errorNumber == ENOSPC { return .noSpace }
+        #endif
+        return .writeFailed
+    }
+
+    public var description: String {
+        let reason = String(cString: strerror(errorNumber))
+        return "не удалось заменить файл состояния: \(reason) (errno \(errorNumber))"
     }
 }

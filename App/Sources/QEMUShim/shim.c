@@ -126,6 +126,10 @@ struct stead_qemu {
     int docker_port;
     int monitor_port;
     int started;
+    /// Съёмка состояния идёт прямо сейчас. Второй `migrate` в тот же файл
+    /// писал бы поверх первого, и `.part` получался бы битым — а причина в
+    /// журнале выглядела бы как «кто-то держит файл открытым».
+    int saving;
 };
 
 /// Предел ожидания остановки движка. Продублирован в SteadCore
@@ -782,22 +786,18 @@ static int machine_running(int monitor_port)
     return -1;
 }
 
-int stead_qemu_save_state(stead_qemu *instance, const char *path)
+/// Съёмка состояния после всех проверок: пауза, `migrate` в файл, ожидание.
+///
+/// Вызывается только из `stead_qemu_save_state` — она держит отметку «съёмка
+/// идёт» и снимает её на любом выходе, включая отказы.
+static int save_state_body(stead_qemu *instance, const char *path)
 {
-    // Код прошлой ошибки не должен пережить эту попытку: иначе удачная съёмка
-    // оставит рядом с собой чужую причину.
-    g_last_error_code[0] = '\0';
-    if (instance == NULL || path == NULL) {
-        set_failure("engine-gone", "не передано состояние Docker или файл для него");
-        return -1;
-    }
-    if (!stead_qemu_is_alive(instance)) {
-        set_failure("engine-gone", "Docker завершился — состояние не снять");
-        return -1;
-    }
-
-    // Файл от прошлой попытки мог остаться: QEMU пишет с начала и обрезает в
-    // конце, но пусть лучше его не будет вовсе, чем он будет недописанным.
+    // Файл от прошлой попытки мог остаться, и его мог держать открытым кто
+    // угодно (прошлый QEMU, недописанный `migrate`, внешний инструмент).
+    // `unlink` здесь не просто «убрать мусор»: удалённый файл перестаёт быть
+    // общим — старый дескриптор продолжает писать в освобождённый inode, а наш
+    // новый файл с этим именем никто не тронет. Поэтому «кто-то держит файл
+    // открытым на запись» больше не может испортить новую попытку.
     unlink(path);
 
     // Запоминаем, стоял ли гость на паузе до съёмки: от этого зависит, надо ли
@@ -855,6 +855,56 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path)
         qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
     }
     return 0;
+}
+
+/// Снимает состояние машины в файл: одно состояние, один файл, одна съёмка.
+///
+/// Проверки перед работой отвечают на вопрос «кто вообще пишет этот файл»:
+/// движок прошлого запуска, ещё не остановленный (тогда правильный порядок —
+/// сначала `stead_qemu_stop`), или параллельная съёмка в тот же файл. Обе
+/// причины называют себя кодом, а не превращаются в «не удалось».
+int stead_qemu_save_state(stead_qemu *instance, const char *path)
+{
+    // Код прошлой ошибки не должен пережить эту попытку: иначе удачная съёмка
+    // оставит рядом с собой чужую причину.
+    g_last_error_code[0] = '\0';
+    if (instance == NULL || path == NULL) {
+        set_failure("engine-gone", "не передано состояние Docker или файл для него");
+        return -1;
+    }
+    // Второй QEMU в этом процессе жить не может (`stead_qemu_start` отказывает),
+    // но экземпляр прошлого запуска мог не выйти за предел остановки. Тогда
+    // писать файл будет не тот движок, которому мы послали паузу.
+    pthread_mutex_lock(&g_running_lock);
+    stead_qemu *running = g_running;
+    pthread_mutex_unlock(&g_running_lock);
+    if (running != NULL && running != instance) {
+        set_failure("engine-stale",
+                    "Docker прошлого запуска ещё не остановлен — состояние не снять");
+        return -1;
+    }
+    if (!stead_qemu_is_alive(instance)) {
+        set_failure("engine-gone", "Docker завершился — состояние не снять");
+        return -1;
+    }
+
+    pthread_mutex_lock(&instance->lock);
+    int busy = instance->saving;
+    if (!busy) {
+        instance->saving = 1;
+    }
+    pthread_mutex_unlock(&instance->lock);
+    if (busy) {
+        set_failure("busy", "прошлая съёмка состояния ещё идёт");
+        return -1;
+    }
+
+    int result = save_state_body(instance, path);
+
+    pthread_mutex_lock(&instance->lock);
+    instance->saving = 0;
+    pthread_mutex_unlock(&instance->lock);
+    return result;
 }
 
 void stead_qemu_set_restore_source(const char *path);

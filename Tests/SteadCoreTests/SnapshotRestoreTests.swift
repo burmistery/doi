@@ -140,6 +140,56 @@ final class SnapshotRestoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.partialURL.path))
     }
 
+    /// Прежний снимок заменяется целиком и только готовым файлом: окна «старого
+    /// уже нет, нового ещё нет» быть не должно. Прежний `removeItem` + `move`
+    /// оставлял ровно такое окно — приложение, убитое в нём, оставляло только
+    /// `.part`, и следующий запуск отвечал `код=interrupted` (13.12).
+    func testCommitReplacesPreviousSnapshotWithoutAGap() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SnapshotStore(directory: directory)
+
+        try Data("QEVM-old".utf8).write(to: store.stateURL)
+        try store.writeManifest(manifest())
+        try Data("QEVM-new".utf8).write(to: store.partialURL)
+
+        try store.commit()
+
+        XCTAssertEqual(try Data(contentsOf: store.stateURL), Data("QEVM-new".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.partialURL.path))
+        XCTAssertTrue(store.isComplete)
+    }
+
+    /// Переименование не удалось — прежний снимок обязан остаться на месте:
+    /// атомарная замена не имеет права сносить готовое до того, как появилось
+    /// новое.
+    func testFailedCommitKeepsPreviousSnapshot() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SnapshotStore(directory: directory)
+
+        try Data("QEVM-old".utf8).write(to: store.stateURL)
+        // `.part` нет — переименовывать нечего.
+
+        XCTAssertThrowsError(try store.commit())
+        XCTAssertEqual(try Data(contentsOf: store.stateURL), Data("QEVM-old".utf8))
+    }
+
+    /// Сирота прошлой попытки сообщает свой размер и исчезает: перед новой
+    /// записью частично записанный файл не переиспользуется.
+    func testRemovePartialReportsOrphanBytes() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SnapshotStore(directory: directory)
+
+        XCTAssertNil(store.removePartial(), "убирать нечего — `nil`")
+
+        try Data(repeating: 1, count: 2048).write(to: store.partialURL)
+        XCTAssertEqual(store.removePartial(), 2048)
+        XCTAssertNil(store.partialBytes)
+        XCTAssertNil(store.removePartial())
+    }
+
     func testDiscardRemovesEveryFileOfSnapshot() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
