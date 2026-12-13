@@ -38,6 +38,10 @@ public struct BootFailure: Equatable, Sendable {
         case progressTimeout(seconds: Int)
         /// Среда подавала признаки жизни, но так и не стала готова.
         case tookTooLong(seconds: Int)
+        /// Движок завершился, а поднять его заново в этом процессе нельзя:
+        /// библиотеку QEMU не удалось выгрузить из памяти, и второй `qemu_init`
+        /// в ней позвал бы `abort()` (деталь — что ответила выгрузка).
+        case restartBlocked(String)
         /// Причину установить не удалось: остаётся хвост лога.
         case unknown(String)
     }
@@ -81,6 +85,8 @@ public struct BootFailure: Equatable, Sendable {
             return "загрузка встала: \(Self.duration(seconds)) без признаков прогресса"
         case .tookTooLong(let seconds):
             return "среда не стала готова за \(Self.duration(seconds))"
+        case .restartBlocked:
+            return "движок среды нельзя запустить заново в этом приложении"
         case .unknown:
             return "причина неизвестна"
         }
@@ -91,6 +97,8 @@ public struct BootFailure: Equatable, Sendable {
         switch kind {
         case .engineExited, .acceleratorUnavailable, .mountFailed, .progressTimeout, .tookTooLong:
             return "Попробуйте перезапустить среду."
+        case .restartBlocked:
+            return "Закройте приложение и откройте заново — только так среда поднимется снова."
         case .imageMissing, .imageEmpty, .imageCorrupt:
             return "Перезапуск не поможет: сбросьте среду в «Настройках» — она распакуется из приложения заново. Данные на диске данных при этом сохранятся."
         case .dataDiskUnreadable:
@@ -173,6 +181,12 @@ public enum EngineLogScan {
         if text.contains("permission denied") || text.contains("lockfile")
             || text.contains("failed to lock") || text.contains("could not get write") {
             return BootFailure(kind: .mountFailed(path(from: line)), detail: line)
+        }
+        // Отказ шва: библиотеку движка не удалось выгрузить из памяти. Строку
+        // пишет `shim.c`, и по ней новый запуск сразу знает, что среда в этом
+        // процессе не поднимется, — без попытки и без abort().
+        if text.contains("не выгружен") || text.contains("не удалось выгрузить") {
+            return BootFailure(kind: .restartBlocked(line), detail: line)
         }
         return nil
     }

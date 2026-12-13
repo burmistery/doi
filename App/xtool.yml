@@ -29,6 +29,7 @@ resources:
 - Frameworks/libopus.0.dylib
 - Frameworks/libpixman-1.0.dylib
 - Frameworks/libqemu-aarch64-softmmu.dylib
+- Frameworks/libqemu-aarch64-softmmu-2.dylib
 - Frameworks/libslirp.0.dylib
 - Frameworks/libspice-server.1.dylib
 - Frameworks/libssl.1.1.dylib

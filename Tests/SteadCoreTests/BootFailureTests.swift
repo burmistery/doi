@@ -23,6 +23,7 @@ final class BootFailureTests: XCTestCase {
             .mountFailed("/Guest/guest.img"),
             .progressTimeout(seconds: 180),
             .tookTooLong(seconds: 600),
+            .restartBlocked("выгрузка не удалась: dlclose −1"),
             .unknown("—"),
         ]
         for kind in kinds {
@@ -52,6 +53,19 @@ final class BootFailureTests: XCTestCase {
         let failure = BootFailure(kind: .unknown("—"), detail: "qemu: unexpected exit")
         XCTAssertEqual(failure.detail, "qemu: unexpected exit")
         XCTAssertTrue(failure.advice.contains("логи"), "при неизвестной причине совет шлёт в логи")
+    }
+
+    /// Запуск заново невозможен не по вине человека: совет обязан сказать, что
+    /// перезапуск кнопкой не поможет, иначе экран будет предлагать кнопку,
+    /// которая гарантированно не работает (крэши 13.12 на drive_config_groups).
+    func testRestartBlockedSaysToReopenTheApp() {
+        let failure = BootFailure(
+            kind: .restartBlocked("выгрузка не удалась: qemu_init на месте"),
+            detail: "выгрузка не удалась: qemu_init на месте"
+        )
+        XCTAssertTrue(failure.advice.contains("Закройте приложение"), "совет: \(failure.advice)")
+        XCTAssertFalse(failure.advice.contains("перезапустить среду"), "кнопка тут не поможет")
+        XCTAssertTrue(failure.headline.contains("заново"), "заголовок: \(failure.headline)")
     }
 
     // MARK: - Разбор логов
@@ -95,6 +109,20 @@ final class BootFailureTests: XCTestCase {
     func testMountRefusalIsRecognised() {
         guard case .mountFailed? = EngineLogScan.failure(in: "Could not get \"write\" lockfile for 'guest.img'")?.kind else {
             return XCTFail("отказ монтирования/блокировки")
+        }
+    }
+
+    /// Строку об этом пишет сам шов (`shim.c`), когда выгрузка библиотеки не
+    /// подтвердилась. Следующий запуск обязан прочитать её и не пытаться
+    /// поднимать движок — иначе `qemu_init` позовёт abort() и вынесет процесс.
+    func testUnloadRefusalFromShimIsRecognised() {
+        for line in [
+            "Stead: движок не выгружен — выгрузка не удалась: dlclose -1, qemu_init на месте",
+            "движок не удалось выгрузить из памяти — запустить его снова нельзя",
+        ] {
+            guard case .restartBlocked? = EngineLogScan.failure(in: line)?.kind else {
+                return XCTFail("строка «\(line)» — отказ запуска заново")
+            }
         }
     }
 
