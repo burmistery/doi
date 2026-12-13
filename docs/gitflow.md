@@ -35,6 +35,63 @@ release/x.y.z ──────────────────────
                                      feature/<task-id>-<slug>
 ```
 
+## Где работают боты: `Projects/Stead` — только владелец
+
+`/home/burmistery/Projects/Stead` — рабочая копия владельца. В ней он сам
+переключает ветки, собирает, держит незакоммиченное. Боту туда ходить за работой
+нельзя: после бота владелец находит дерево на чужой ветке, с чужими правками и
+мусором, и не понимает, что произошло.
+
+| Что | Путь |
+|---|---|
+| Рабочее дерево владельца | `/home/burmistery/Projects/Stead` — read-only для ботов |
+| Рабочее дерево бота (одна карточка = одно дерево) | `~/.hermes/worktrees/stead/<task-id>/Stead` |
+
+Листовой каталог обязан называться `Stead` — `xtool` определяет SwiftPM-пакет
+по имени каталога, и дерево вида `Stead-wt-<id>` падает с `unknown package
+'Stead'`. Каталог с `task-id` уровнем выше, поэтому у каждой карточки свой путь
+и своё имя пакета.
+
+В основном дереве боту можно **только читать и регистрировать деревья**:
+
+```sh
+git -C /home/burmistery/Projects/Stead log --oneline -5      # читать — да
+git -C /home/burmistery/Projects/Stead diff origin/develop   # читать — да
+git -C /home/burmistery/Projects/Stead fetch origin          # да
+git -C /home/burmistery/Projects/Stead worktree add …        # да, так и создаётся своё
+```
+
+Нельзя: `switch`, `checkout`, `reset`, `pull`, `merge`, `rebase`, `cherry-pick`,
+`stash`, `clean`, `commit`, `add`, `restore`, `apply`, правку файлов. Это правило
+про **место**, а не про аккуратность: даже безобидный `git switch develop`
+оставляет владельца на чужой ветке.
+
+Любая работа с фичей идёт в своём дереве:
+
+```sh
+./scripts/worktree-new.sh <task-id> <slug>       # ветка feature/<task-id>-<slug> от origin/develop
+cd ~/.hermes/worktrees/stead/<task-id>/Stead
+```
+
+Сборка пишет артефакты только внутрь своего дерева — `<своё дерево>/App/xtool`,
+`<своё дерево>/dist`. `Projects/Stead/dist` не трогать: это сборка владельца.
+
+Проверка перед меняющей командой — страж:
+
+```sh
+./scripts/guard-main-repo.sh git switch develop    # в основном дереве → отказ, код 2
+cd ~/.hermes/worktrees/stead/<task-id>/Stead
+./scripts/guard-main-repo.sh git switch develop    # в своём дереве → проходит
+```
+
+Страж — скрипт, а не git-hook: хук в основном дереве заблокировал бы и самого
+владельца, который там работает законно. Поэтому правило держится на двух вещах:
+карточка создаётся с `workspace_path` = дерево карточки (не `Projects/Stead`),
+и перед меняющей git-командой бот зовёт `scripts/guard-main-repo.sh`.
+
+Если в `Projects/Stead` видно `M`/`??` — это чужой промах, а не твоя работа:
+не коммить и не выбрасывать, а сказать в карточке.
+
 ## Порядок одной доработки
 
 1. Карточка `architect-plan`: архитектор пишет техплан комментарием.
