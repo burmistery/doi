@@ -20,6 +20,9 @@ protocol EngineHosting: Sendable {
     func pause() async throws
     /// Снимает паузу: возврат из фона не требует холодной загрузки.
     func resume() async throws
+    /// Перезагружает гостя, не пересоздавая движок (QMP `system_reset`).
+    /// Путь «Перезапустить среду», пока процесс движка жив.
+    func reset() async throws
     func restart(budget: SectionBudget, cpus: Int) async throws
     func containers() async throws -> [ContainerSummary]
 
@@ -71,6 +74,24 @@ protocol EngineHosting: Sendable {
     /// Скачивает образ. `progress` получает долю скачанного (0…1), пока реестр
     /// отдаёт слои; `nil` — размеры ещё неизвестны.
     func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws
+
+    /// Жив ли процесс движка. Сторож подъёма спрашивает это перед каждым
+    /// вердиктом: мёртвый движок — отказ, а не «медленная загрузка».
+    ///
+    /// `nil` — движок ещё не запускали, судить не о чем.
+    func engineLiveness() async -> EngineLiveness
+}
+
+/// Что известно о процессе движка на момент пробы.
+struct EngineLiveness: Equatable, Sendable {
+    /// Жив ли поток QEMU.
+    var alive: Bool?
+    /// Размер `qemu.log`: его рост — признак прогресса, а его хвост — причина.
+    var logSize: UInt64?
+    /// Движок уже загружался в этом процессе приложения. QEMU не переживает
+    /// второй `qemu_init` (`abort` на drive_config_groups), поэтому после
+    /// смерти движка среду поднимает только новое приложение.
+    var everStarted: Bool = false
 }
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
@@ -79,6 +100,7 @@ struct StubEngineHost: EngineHosting {
     func stop() async throws {}
     func pause() async throws {}
     func resume() async throws {}
+    func reset() async throws {}
     func restart(budget: SectionBudget, cpus: Int) async throws {}
     func containers() async throws -> [ContainerSummary] { [] }
     func startService(
@@ -106,6 +128,7 @@ struct StubEngineHost: EngineHosting {
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
     func removeVolume(name: String) async throws {}
     func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {}
+    func engineLiveness() async -> EngineLiveness { EngineLiveness(alive: true, logSize: 0) }
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
         ("", 0)
     }

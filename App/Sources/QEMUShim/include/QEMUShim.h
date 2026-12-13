@@ -34,12 +34,26 @@ stead_qemu *stead_qemu_start(const char *kernel,
 /// Returns 0 when ready, negative on timeout or failure.
 int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms);
 
+/// Жив ли поток движка: 1 — работает, 0 — завершился (или экземпляра нет).
+///
+/// Нужен сторожу подъёма: смерть движка — это отказ, а не медленная загрузка.
+/// Без этой пробы приложение видело только «демон не отвечает» и продолжало
+/// крутить секунды (владелец: «больше 10 минут и никаких ошибок»).
+int stead_qemu_is_alive(stead_qemu *instance);
+
 /// Adds a TCP forward from the app's loopback to a port inside the guest.
 /// `rule` uses QEMU's hostfwd syntax, e.g. `tcp:127.0.0.1:8082-:80`.
 int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule);
 
 /// Saves the machine state (QEMU `savevm`) and pauses.
 int stead_qemu_savevm(stead_qemu *instance);
+
+/// Перезагружает гостя, не пересоздавая движок (QMP `system_reset`).
+///
+/// Это путь «Перезапустить среду», когда процесс движка жив: второй `qemu_init`
+/// в том же процессе QEMU не переживает (abort на drive_config_groups).
+/// Возвращает 0 при успехе, -1 если движок уже завершился или QMP молчит.
+int stead_qemu_reset(stead_qemu *instance);
 
 /// Останавливает VCPU гостя: память остаётся занятой, работа не идёт.
 ///

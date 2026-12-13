@@ -126,6 +126,15 @@ final class AppModel {
         if let log = engineLogURL, fileSize(log) > 0 {
             note("движок: прошлый запуск оставил qemu.log")
             appendEngineLog()
+            // Разбор хвоста прошлого запуска: знакомый фатальный отказ значит,
+            // что в тех же условиях новый запуск даст тот же `exit()` — и
+            // приложение исчезнет снова, не показав ни строки. Честнее сказать
+            // причину сразу после открытия и дать кнопку перезапуска.
+            if let failure = EngineLogScan.firstFailure(in: QEMUEngineHost.engineLogTail(lines: 60)) {
+                note("отказ прошлого запуска опознан по журналу движка")
+                bootFailed(failure)
+                return
+            }
             if engineRestartNote == nil {
                 // Даём время прочитать лог на экране, затем пробуем снова.
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -140,7 +149,19 @@ final class AppModel {
             }
         }
 
+        // Проверки до запуска. QEMU при плохом образе вызывает `exit()` и уносит
+        // с собой приложение: единственное место, где отказ ещё объясним
+        // словами, — здесь, до старта движка.
+        if let failure = preflightFailure() {
+            note("проверка перед запуском не пройдена")
+            bootFailed(failure)
+            return
+        }
+
         engineState = .preparing
+        bootFailure = nil
+        bootStalledSeconds = nil
+        bootStage = 0
         // Настоящий подъём: прогресс показывается сразу, паузы возврата здесь нет.
         showBootProgressNow()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
@@ -148,6 +169,7 @@ final class AppModel {
         note("движок: запуск…")
         do {
             try await host.start(budget: budget)
+            bootStage = 1
             // Пока среда распаковывалась, приложение могли свернуть. Тогда
             // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
             if isSuspended {
@@ -161,14 +183,13 @@ final class AppModel {
             // демона — ложь: в прогоне так набегало 112 секунд из 127, и
             // «Запустить» было доступно при неготовой среде.
             engineState = .booting
+            bootStage = 2
             note("движок: гость загружен, жду docker")
             waitForDocker()
         } catch {
-            engineState = .failed
-            loadError = "\(error)"
-            note("движок: \(error)")
-            appendEngineLog()
-            runLog.end(.crashed)
+            // Отказ движка — не текст исключения на экране, а причина с
+            // классификацией: у неё есть «что случилось» и «что делать».
+            bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
         }
     }
 
@@ -196,7 +217,41 @@ final class AppModel {
         // Прежний экземпляр мог остаться живым (пауза, зависшая загрузка), а
         // `host.start` при живом экземпляре возвращается сразу — без остановки
         // «Перезапустить» не запускал ничего, и среда оставалась мёртвой.
+        //
+        // Живой движок перезапускаем сбросом машины, а не новым `qemu_init`:
+        // второй `qemu_init` в том же процессе QEMU зовёт abort() (крэш 13.12,
+        // «ran out of space in drive_config_groups»). Мёртвый движок
+        // останавливаем полностью — `stead_qemu_stop` выгружает библиотеку, и
+        // следующий запуск начинается с чистых глобальных переменных движка.
         stopDockerWait()
+        let liveness = await host.engineLiveness()
+        if liveness.alive == false, liveness.everStarted {
+            // Движок уже запускался в этом процессе и умер. Поднять его снова
+            // нельзя: второй `qemu_init` в той же загруженной библиотеке QEMU
+            // завершается abort()'ом (крэш 13.12 «ran out of space in
+            // drive_config_groups»), а выгрузка библиотеки на iOS не
+            // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
+            note("перезапуск: движок уже запускался в этом процессе — нужен новый запуск приложения")
+            toast = "Движок среды завершился. Закройте приложение и откройте заново — только так среда поднимется снова."
+            return
+        }
+        if liveness.alive == true {
+            bootFailure = nil
+            bootStalledSeconds = nil
+            do {
+                try await host.reset()
+                note("перезапуск: гость перезагружен (system_reset)")
+                engineRestartNote = nil
+                dockerVersion = nil
+                engineState = .booting
+                bootStage = 2
+                beginRun("перезапуск среды")
+                waitForDocker()
+                return
+            } catch {
+                note("перезапуск: сброс гостя не удался — \(error)")
+            }
+        }
         do {
             try await host.stop()
         } catch {
@@ -208,6 +263,8 @@ final class AppModel {
         parkedInBackground = .none
         launchStarted = false
         engineState = .stopped
+        bootFailure = nil
+        bootStalledSeconds = nil
         dockerVersion = nil
         enginePhase = nil
         engineWaitingSeconds = nil
@@ -231,12 +288,20 @@ final class AppModel {
     private(set) var dockerVersion: String?
 
     /// Строка карточки, пока среда не готова к работе.
+    ///
+    /// Счётчик секунд не имеет права молчать до бесконечности: как только
+    /// прогресса нет дольше ``BootWatch/Limits/stallLimit``, строка меняется на
+    /// «нет ответа N с…» — по ней видно, что приложение не просто «работает».
     var engineLoadingLabel: String {
-        if engineState == .failed { return "среда не поднялась" }
+        if engineState == .failed {
+            if let failure = bootFailure { return "среда не запустилась: \(failure.headline)" }
+            return "среда не поднялась"
+        }
         if engineState == .paused { return "среда на паузе" }
         // Пока идёт автоматический перезапуск, секунды загрузки ничего не
         // объясняют: человек должен видеть, что происходит и сколько ждать.
         if let restart = engineRestartNote { return restart }
+        if let silent = bootStalledSeconds { return "нет ответа \(silent) с…" }
         guard let seconds = engineWaitingSeconds else { return "среда загружается" }
         return "среда загружается · \(seconds) с"
     }
@@ -246,7 +311,32 @@ final class AppModel {
     /// занимают около двух минут (замеры: 110 с и 127 с), на медленном
     /// устройстве — заметно больше. Предел ожидания и признак вставшей
     /// загрузки считает ``BootWatch``: экран не крутит секунды бесконечно.
-    private let bootWatchLimits = BootWatch.Limits()
+    ///
+    /// Пороги можно уменьшить аргументами запуска (`-steadBootStallSeconds`,
+    /// `-steadBootHardSeconds`): так проверяется срабатывание сторожа на
+    /// устройстве без честного трёхминутного зависания. Значения попадают в
+    /// журнал запуска — по логу видно, что дело было в проверке, а не в среде.
+    private var bootWatchLimits: BootWatch.Limits {
+        var limits = BootWatch.Limits()
+        let defaults = UserDefaults.standard
+        let stall = defaults.integer(forKey: "steadBootStallSeconds")
+        let hard = defaults.integer(forKey: "steadBootHardSeconds")
+        if stall > 0 { limits.stallLimit = TimeInterval(stall) }
+        if hard > 0 { limits.hardLimit = TimeInterval(hard) }
+        return limits
+    }
+
+    /// Почему среда не поднялась: причина словами для баннера и «Подробнее».
+    /// `nil` — отказа нет (ждём, готово или ещё не начинали).
+    private(set) var bootFailure: BootFailure?
+
+    /// Сколько секунд тишины на момент последней проверки: пока не предел, это
+    /// ещё не отказ, но баннер обязан это сказать («нет ответа 60 с…»).
+    private(set) var bootStalledSeconds: Int?
+
+    /// Этап подъёма для сторожа: смена этапа — признак прогресса.
+    /// 0 — готовим образ, 1 — движок запущен, 2 — ждём демон.
+    private var bootStage = 0
 
     /// Задача ожидания демона. Держим её, чтобы уход в фон её отменял:
     /// брошенный цикл застывает в запросе и оставляет на экране
@@ -357,9 +447,23 @@ final class AppModel {
 
     /// Спрашивает у гостя версию Docker API, пока она не ответит.
     /// Пока ждём, крутится индикатор: иначе экран выглядит зависшим.
+    ///
+    /// Кроме ответа демона на каждом шаге спрашиваются признаки жизни: жив ли
+    /// поток движка, растут ли `qemu.log` и консоль гостя, не сменился ли этап,
+    /// и нет ли в логах известного фатального отказа. Первое же «нет» — это
+    /// `failed` с причиной, а не ещё один круг молчаливого счётчика.
     func checkDocker() async {
-        var watch = BootWatch(started: Date(), limits: bootWatchLimits)
+        let limits = bootWatchLimits
+        var watch = BootWatch(started: Date(), limits: limits)
         var attempts = 0
+        if limits.stallLimit != BootWatch.Limits().stallLimit
+            || limits.hardLimit != BootWatch.Limits().hardLimit {
+            note("сторож подъёма: пороги уменьшены проверкой — «нет ответа» через \(Int(limits.stallLimit)) с, отказ через \(Int(limits.hardLimit)) с")
+        }
+        // Хвост прошлого запуска не считаем: `qemu.log` дописывается, и старая
+        // ошибка иначе «опознавалась» бы в каждом новом подъёме.
+        let logBaseline = QEMUEngineHost.engineLogSize() ?? 0
+        var lastLoggedSilence = -1
         while true {
             if Task.isCancelled {
                 // Приложение ушло в фон: секунды не должны замирать на экране.
@@ -369,35 +473,70 @@ final class AppModel {
             }
             attempts += 1
             let now = Date()
-            watch.observeConsole(size: consoleLogSize(), at: now)
-            let seconds = watch.elapsed(at: now)
-            // Одна строка на все экраны: бейдж, карточка, диагностика.
-            engineWaitingSeconds = seconds
-            enginePhase = "загрузка · \(seconds) с (попытка \(attempts))"
+            let liveness = await host.engineLiveness()
+            // `alive == nil` — движок ещё не заведён; это не смерть.
+            let alive = liveness.alive ?? true
+            let consoleSize = consoleLogSize()
+            watch.observe(
+                BootWatch.Sample(
+                    engineAlive: alive,
+                    progress: BootWatch.Progress(
+                        consoleSize: consoleSize,
+                        // Рост `qemu.log` НЕ считаем прогрессом: шов движка
+                        // перенаправляет в этот файл stdout/stderr всего
+                        // приложения, и сетевые жалобы iOS пишут туда строки
+                        // каждую секунду. На замерзании гостя (QMP `stop`)
+                        // счётчик тогда «видел прогресс» 192 с подряд, а
+                        // экран честно не падал. Лог остаётся уликой — его
+                        // разбирает `engineTrouble`.
+                        engineLogSize: nil,
+                        stage: bootStage,
+                        dockerAnswered: dockerVersion != nil
+                    )
+                ),
+                at: now
+            )
+
+            switch watch.verdict(at: now, engineAlive: alive) {
+            case .failed(let failure):
+                bootFailed(failure)
+                return
+            case .stalled(let seconds, let silent):
+                engineWaitingSeconds = seconds
+                bootStalledSeconds = silent
+                enginePhase = "нет ответа \(silent) с…"
+                if silent != lastLoggedSilence {
+                    lastLoggedSilence = silent
+                    note("сторож: нет признаков прогресса \(silent) с (ждали \(seconds) с)")
+                }
+            case .waiting(let seconds):
+                bootStalledSeconds = nil
+                lastLoggedSilence = -1
+                engineWaitingSeconds = seconds
+                enginePhase = "загрузка · \(seconds) с (попытка \(attempts))"
+            }
+
             // Пока ждём — показываем последнюю строку консоли гостя: видно,
             // что ядро дошло, OpenRC стартует и на чём всё стоит.
             if attempts % 3 == 0 { appendConsoleTail() }
 
+            // Известный отказ в логах движка и в консоли гостя разбираем сразу:
+            // ждать тайм-аута, когда причина уже написана, — та же тишина.
+            if let failure = engineTrouble(sinceLogOffset: logBaseline) {
+                bootFailed(failure)
+                return
+            }
+
             if let version = await probeDocker() {
                 enginePhase = nil
                 engineWaitingSeconds = nil
+                bootStalledSeconds = nil
                 engineRestartNote = nil
+                bootFailure = nil
                 dockerVersion = version
                 dockerLastOKAt = now
                 engineState = .ready
                 note("docker: \(version)")
-                return
-            }
-            if case .failed(let reason) = watch.verdict(at: Date()) {
-                enginePhase = nil
-                engineWaitingSeconds = nil
-                engineRestartNote = nil
-                dockerVersion = nil
-                engineState = .failed
-                loadError = reason
-                note("docker: \(reason)")
-                appendEngineLog()
-                runLog.end(.crashed)
                 return
             }
             do {
@@ -454,6 +593,155 @@ final class AppModel {
         GuestImage.guestDirectory()?.appendingPathComponent("qemu.log")
     }
 
+    /// Строки `qemu.log` с указанного смещения: только этот запуск, без хвоста
+    /// прошлого (файл дописывается).
+    private func engineLogLines(since offset: UInt64) -> [String] {
+        guard let url = engineLogURL, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        guard size > offset else { return [] }
+        try? handle.seek(toOffset: offset)
+        let data = (try? handle.readToEnd()) ?? Data()
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").suffix(400).map(String.init)
+    }
+
+    /// Хвост консоли гостя: последние ~2000 байт. Полная консоль на устройстве
+    /// читается дороже, а причина паники видна и в хвосте.
+    private func consoleLines() -> [String] {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("console.log"),
+              let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let window: UInt64 = 2000
+        try? handle.seek(toOffset: size > window ? size - window : 0)
+        let data = (try? handle.readToEnd()) ?? Data()
+        return String(decoding: data, as: UTF8.self).split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .suffix(200)
+            .map(String.init)
+    }
+
+    /// Известный фатальный отказ в логах текущего запуска: движок или гость уже
+    /// написали причину, и ждать тайм-аута незачем.
+    private func engineTrouble(sinceLogOffset offset: UInt64) -> BootFailure? {
+        if let failure = EngineLogScan.firstFailure(in: engineLogLines(since: offset)) {
+            return failure
+        }
+        return EngineLogScan.firstFailure(in: consoleLines())
+    }
+
+    /// Критичный отказ подъёма: остановить попытку и показать причину.
+    ///
+    /// «Остановить» — буквально: живой, но бесполезный движок держит порты и
+    /// очередь, и без остановки «Перезапустить» ничего не запустит (второй QEMU
+    /// в том же процессе поднять нельзя).
+    private func bootFailed(_ failure: BootFailure) {
+        stopDockerWait()
+        enginePhase = nil
+        engineWaitingSeconds = nil
+        bootStalledSeconds = nil
+        engineRestartNote = nil
+        dockerVersion = nil
+        bootFailure = failure
+        engineState = .failed
+        loadError = failure.message
+        note("отказ: \(failure.headline)")
+        if let detail = failure.detail { note("отказ, деталь: \(detail)") }
+        // Журнал запуска обязан сохранить техническую деталь и хвост: по нему
+        // отвечают «Показать логи», и его копируют в разбор.
+        appendEngineLog(lines: 20)
+        appendLastEngineLines(20)
+        runLog.end(.crashed)
+        Task { [host] in
+            // Экран уже сказал «не запустилась» — ждать остановку незачем.
+            try? await host.stop()
+        }
+    }
+
+    /// Последние строки `qemu.log` в журнал запуска: когда причину опознать не
+    /// удалось, остаётся честное «причина неизвестна» с хвостом, а не тишина.
+    private func appendLastEngineLines(_ count: Int) {
+        for line in QEMUEngineHost.engineLogTail(lines: count) where !line.isEmpty {
+            note("qemu: " + line)
+        }
+    }
+
+    /// Проверки до запуска: файлы среды на месте и это файловые системы, места
+    /// хватает. Возвращает причину отказа или `nil`, если можно запускать.
+    private func preflightFailure() -> BootFailure? {
+        guard let directory = GuestImage.guestDirectory() else {
+            return BootFailure(kind: .unknown("каталог среды недоступен"))
+        }
+        // Проверочный крючок: `-steadInjectFailure imageCorrupt` имитирует
+        // повреждённый образ, чтобы экран отказа проверялся на устройстве без
+        // порчи настоящего диска (данные среды после сегодняшней потери не
+        // трогаем). Дальше идёт ровно тот же путь, что и у настоящей проверки.
+        if let injected = UserDefaults.standard.string(forKey: "steadInjectFailure"), !injected.isEmpty {
+            note("проверка перед запуском: имитация отказа «\(injected)»")
+            switch injected {
+            case "imageCorrupt":
+                return BootFailure(
+                    kind: .imageCorrupt(directory.appendingPathComponent(GuestImage.diskFileName).path),
+                    detail: "проверка: имитация повреждённого образа (аргумент запуска)"
+                )
+            case "imageMissing":
+                return BootFailure(
+                    kind: .imageMissing(directory.appendingPathComponent(GuestImage.diskFileName).path),
+                    detail: "проверка: имитация отсутствующего образа (аргумент запуска)"
+                )
+            case "noSpace":
+                return BootFailure(
+                    kind: .noSpace(freeMB: 120, neededMB: 2_800),
+                    detail: "проверка: имитация нехватки места (аргумент запуска)"
+                )
+            default:
+                break
+            }
+        }
+        var imageBytes: UInt64 = 0
+        for name in [GuestImage.diskFileName, GuestImage.dataFileName] {
+            let url = directory.appendingPathComponent(name)
+            let snapshot = Self.snapshot(of: url)
+            if let failure = GuestImageCheck.failure(for: snapshot) {
+                return failure
+            }
+            if name == GuestImage.diskFileName { imageBytes = snapshot.logicalSize }
+        }
+        // Место: распаковка образа пишется целиком. Уже готовый образ места не
+        // требует, поэтому порог разный — иначе телефон с 300 МБ свободных
+        // объявлялся бы непригодным при полностью рабочей среде.
+        let needed: Int64 = GuestImage.isPrepared()
+            ? 256 << 20
+            : GuestImageCheck.spaceNeeded(imageBytes: imageBytes, dataDiskUsedBytes: 0)
+        let free = Self.freeBytes(at: directory)
+        if let failure = GuestImageCheck.spaceFailure(freeBytes: free, neededBytes: needed) {
+            return failure
+        }
+        note("проверка перед запуском: образы на месте, свободно \(free / 1_000_000) МБ")
+        return nil
+    }
+
+    private static func snapshot(of url: URL) -> GuestImageCheck.Snapshot {
+        let exists = FileManager.default.fileExists(atPath: url.path)
+        let logical = UInt64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        var header: Data?
+        if exists, let handle = try? FileHandle(forReadingFrom: url) {
+            header = try? handle.read(upToCount: 1088)
+            try? handle.close()
+        }
+        return GuestImageCheck.Snapshot(
+            path: url.path, exists: exists, logicalSize: logical, header: header
+        )
+    }
+
+    private static func freeBytes(at url: URL) -> Int64 {
+        if let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let capacity = values.volumeAvailableCapacityForImportantUsage {
+            return capacity
+        }
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return Int64(values?.volumeAvailableCapacity ?? 0)
+    }
+
     private func fileSize(_ url: URL) -> Int {
         (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
     }
@@ -478,10 +766,10 @@ final class AppModel {
 
     /// Хвост `qemu.log`: QEMU пишет туда свои причины отказа, а сам при этом
     /// вызывает exit() без крэш-лога.
-    func appendEngineLog() {
+    func appendEngineLog(lines: Int = 10) {
         guard let url = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-        for line in text.split(separator: "\n").suffix(10) where !line.isEmpty {
+        for line in text.split(separator: "\n").suffix(lines) where !line.isEmpty {
             note("qemu: " + line)
         }
     }

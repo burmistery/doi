@@ -40,6 +40,8 @@ struct ContainersView: View {
     @State private var searchText = ""
     @State private var filter: CardFilter = .all
     @State private var showingGroupPicker = false
+    @State private var showingFailureLogs = false
+    @State private var failureDetail: String?
     @State private var renamingGroup: ServiceGroup?
     @State private var renameText = ""
     @State private var deletingGroup: ServiceGroup?
@@ -452,25 +454,46 @@ struct ContainersView: View {
         }
     }
 
-    /// Среда не поднялась: причина словами и выход — «Перезапустить».
-    /// Баннер, а не алерт: экран остаётся доступным, карточки видны.
+    /// Среда не поднялась: причина словами и два выхода — «Перезапустить» и
+    /// «Показать логи». Баннер, а не алерт: экран остаётся доступным, карточки видны.
+    ///
+    /// Текст разделён на три уровня, как просил владелец: заголовок одной строкой
+    /// (что случилось), совет (что сделать) и техническая деталь за
+    /// «Подробнее» — она же всегда лежит в журнале запуска, поэтому её можно
+    /// показать и скопировать.
     @ViewBuilder
     private var engineFailedBanner: some View {
         if model.engineState == .failed {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                     Text("Среда не запустилась")
                         .font(.subheadline.weight(.semibold))
                 }
-                Text(model.loadError ?? "Загрузка остановилась. Попробуй перезапустить движок.")
+                Text(model.bootFailure?.headline ?? "загрузка остановилась")
+                    .font(.footnote.weight(.medium))
+                Text(model.bootFailure?.advice ?? "Попробуйте перезапустить среду.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Button("Перезапустить движок") {
-                    Task { await model.restart() }
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button("Перезапустить среду") {
+                        Task { await model.restart() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("restartEnvironment")
+                    Button("Показать логи") {
+                        showingFailureLogs = true
+                    }
+                    .font(.footnote)
+                    .accessibilityIdentifier("showBootLogs")
+                    if let detail = model.bootFailure?.detail {
+                        Button("Подробнее") { failureDetail = detail }
+                            .font(.footnote)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .font(.footnote)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
@@ -478,6 +501,17 @@ struct ContainersView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.red, lineWidth: 2))
             .padding(.horizontal, 12)
             .padding(.top, 8)
+            .sheet(isPresented: $showingFailureLogs) {
+                BootFailureLogView()
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { failureDetail != nil },
+                    set: { if !$0 { failureDetail = nil } }
+                )
+            ) {
+                ErrorDetailsView(text: failureDetail ?? "")
+            }
         }
     }
 
@@ -1982,6 +2016,59 @@ struct DiagnosticsHubView: View {
 ///
 /// Отдельный экран, а не текст в алерте: в алерте важен ответ «что делать», а
 /// код нужен редко и мешает. Здесь его можно выделить и скопировать.
+/// Хвост журнала того запуска, который не поднялся: кнопка «Показать логи» из
+/// баннера отказа. Показываем именно последний запуск целиком с его номером —
+/// не «все логи», иначе причина снова теряется среди старых строк.
+struct BootFailureLogView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    /// Упавший запуск: последний в журнале (закрытые запуски идут по убыванию).
+    private var runID: Int? {
+        model.runLog.currentRunID ?? model.runLog.runs.first?.id
+    }
+
+    private var lines: [String] {
+        guard let runID else { return [] }
+        return model.runLog.tail(of: runID, limit: 200)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if lines.isEmpty {
+                    Text("Журнал запуска пуст")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                } else {
+                    Text(lines.joined(separator: "\n"))
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+            }
+            .navigationTitle(runID.map { "Логи запуска №\($0)" } ?? "Логи запуска")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Закрыть") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(copied ? "Скопировано" : "Копировать") {
+                        UIPasteboard.general.string = lines.joined(separator: "\n")
+                        copied = true
+                    }
+                    .disabled(lines.isEmpty)
+                }
+            }
+        }
+    }
+}
+
 struct ErrorDetailsView: View {
     let text: String
     @Environment(\.dismiss) private var dismiss

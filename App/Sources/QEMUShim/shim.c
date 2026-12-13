@@ -486,6 +486,17 @@ int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms)
     return -1;
 }
 
+int stead_qemu_is_alive(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        return 0;
+    }
+    pthread_mutex_lock(&instance->lock);
+    int alive = !instance->finished;
+    pthread_mutex_unlock(&instance->lock);
+    return alive;
+}
+
 int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule)
 {
     if (instance == NULL || rule == NULL) {
@@ -509,6 +520,25 @@ int stead_qemu_savevm(stead_qemu *instance)
     return qmp_command(instance->monitor_port,
                        "{\"execute\":\"human-monitor-command\",\"arguments\":"
                        "{\"command-line\":\"savevm stead\"}}\n");
+}
+
+/// Перезагрузка гостя без пересоздания движка: `system_reset` в QMP.
+///
+/// Нужна «Перезапустить среду» из состояния `failed`, когда движок жив:
+/// второй `qemu_init` в том же процессе невозможен — QEMU вызывает `abort()`
+/// («ran out of space in drive_config_groups», крэш 13.12 12:26), а сброс
+/// машины начинает загрузку с того же процесса и того же образа.
+int stead_qemu_reset(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        set_error("движок не запущен");
+        return -1;
+    }
+    if (!stead_qemu_is_alive(instance)) {
+        set_error("движок уже завершился — перезагрузка невозможна");
+        return -1;
+    }
+    return qmp_command(instance->monitor_port, "{\"execute\":\"system_reset\"}\n");
 }
 
 int stead_qemu_pause(stead_qemu *instance)
@@ -555,5 +585,15 @@ int stead_qemu_stop(stead_qemu *instance)
     pthread_cond_destroy(&instance->finished_signal);
     pthread_mutex_destroy(&instance->lock);
     free(instance);
+    // Движок выгружается: его статические таблицы (например
+    // drive_config_groups в vl.c) рассчитаны на один `qemu_init` за жизнь
+    // процесса, и второй запуск в той же загруженной библиотеке зовёт
+    // abort() — крэш 13.12 12:26 при нажатии «Перезапустить среду».
+    // dlclose даёт следующему dlopen чистые глобальные переменные, поэтому
+    // запуск после отказа честно работает.
+    if (g_handle != NULL) {
+        dlclose(g_handle);
+        g_handle = NULL;
+    }
     return 0;
 }
