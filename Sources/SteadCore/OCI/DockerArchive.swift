@@ -64,6 +64,17 @@ public struct DockerArchive: Sendable {
         Stream(entries: try entries(for: reference), chunkSize: Self.chunkSize)
     }
 
+    /// Тело запроса для `POST /images/load`: тот же поток кусков, с известной
+    /// длиной — по ней считается прогресс и видно, сколько осталось.
+    public func body(for reference: String) throws -> DockerBody {
+        let stream = try stream(for: reference)
+        return DockerBody(
+            contentLength: stream.totalBytes,
+            next: { try stream.next() },
+            close: { stream.close() }
+        )
+    }
+
     /// Записи архива в порядке следования. Внутри — только ссылки на файлы:
     /// блобы отсюда в память не читаются, размеры берутся из индекса.
     func entries(for reference: String) throws -> [Entry] {

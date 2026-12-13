@@ -65,6 +65,9 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
     case unexpectedStatus(code: Int, message: String)
     case decoding(String)
     case emptyResponse
+    /// Транспорт не умеет отправлять тело кусками. Так бывает у подделок в
+    /// тестах: собрать образ в память ради них нельзя, поэтому лучше отказ.
+    case transportCannotStream
 
     public var description: String {
         switch self {
@@ -74,9 +77,86 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
             return "не удалось разобрать ответ движка: \(message)"
         case .emptyResponse:
             return "движок вернул пустой ответ"
+        case .transportCannotStream:
+            return "транспорт не умеет отправлять тело потоком"
         }
     }
 }
+
+/// Тело запроса, которое нельзя держать в памяти: куски отдаются по одному.
+///
+/// Образ в сотни мегабайт не должен целиком попасть ни в `Data`, ни в память
+/// телефона: `next()` читает следующий кусок с диска, транспорт сразу его
+/// отправляет и забывает.
+public final class DockerBody: @unchecked Sendable {
+    /// Сколько всего байт в теле. `nil` — неизвестно, тогда прогресс без доли.
+    public let contentLength: Int64?
+    private let produce: () throws -> Data?
+    private let finish: () -> Void
+
+    public init(
+        contentLength: Int64?,
+        next: @escaping () throws -> Data?,
+        close: @escaping () -> Void = {}
+    ) {
+        self.contentLength = contentLength
+        self.produce = next
+        self.finish = close
+    }
+
+    /// Следующий кусок тела. `nil` — тело кончилось.
+    public func next() throws -> Data? {
+        try produce()
+    }
+
+    /// Освободить то, что держит тело (открытые файлы). Вызывается и при
+    /// отмене: иначе дескрипторы слоёв живут до конца объекта.
+    public func close() {
+        finish()
+    }
+}
+
+/// Транспорт, умеющий отправить тело кусками, не собирая его в памяти.
+///
+/// Отдельный протокол, а не метод `DockerTransport`: подделки в тестах и
+/// старые транспорты собирать образ в `Data` не должны, и молчаливого
+/// «соберём в память» здесь нет — есть отказ.
+public protocol DockerUploading: DockerTransport {
+    /// Отправляет запрос, забирая тело по кускам. `onSent` получает, сколько
+    /// байт уже ушло в сокет.
+    func upload(
+        _ request: DockerRequest,
+        body: DockerBody,
+        onSent: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DockerResponse
+}
+
+/// Прогресс передачи образа движку.
+public struct ImageLoadProgress: Sendable, Equatable {
+    public enum Phase: Sendable, Equatable {
+        /// Архив уходит в демон.
+        case sending
+        /// Архив передан, демон раскладывает слои.
+        case unpacking
+    }
+
+    public var sentBytes: Int64
+    public var totalBytes: Int64?
+    public var phase: Phase
+
+    public init(sentBytes: Int64, totalBytes: Int64?, phase: Phase) {
+        self.sentBytes = sentBytes
+        self.totalBytes = totalBytes
+        self.phase = phase
+    }
+
+    /// Доля отправленного. `nil` — размер тела неизвестен.
+    public var fraction: Double? {
+        guard let totalBytes, totalBytes > 0 else { return nil }
+        return min(1, Double(sentBytes) / Double(totalBytes))
+    }
+}
+
 
 public struct DockerClient: Sendable {
     private let transport: DockerTransport
@@ -201,6 +281,86 @@ public struct DockerClient: Sendable {
            text.contains("\"error\"") {
             throw DockerClientError.unexpectedStatus(code: response.status, message: text)
         }
+    }
+
+    /// Отдаёт движку образ из хранилища iPhone: `POST /images/load`.
+    ///
+    /// Тело — docker-archive `tar` (его собирает `DockerArchive` из OCI-layout).
+    /// Тело уходит потоком: образ в сотни мегабайт нельзя собрать в `Data`.
+    /// Ответ — NDJSON по строке на действие; ошибка демона бывает и при `200`,
+    /// поэтому строки разбираются, а не смотрится только код ответа.
+    ///
+    /// Возвращает имена образов, которые демон подтвердил. Отмена задачи
+    /// обрывает передачу и считается отменой, а не успехом: демон мог получить
+    /// половину архива.
+    public func loadImage(
+        body: DockerBody,
+        progress: (@Sendable (ImageLoadProgress) -> Void)? = nil
+    ) async throws -> [String] {
+        guard let uploader = transport as? DockerUploading else {
+            throw DockerClientError.transportCannotStream
+        }
+        try Task.checkCancellation()
+        let request = DockerRequest(
+            method: "POST",
+            path: "/images/load",
+            query: ["quiet": "1"],
+            headers: ["Content-Type": "application/x-tar"]
+        )
+        let total = body.contentLength
+        let response = try await uploader.upload(request, body: body) { sent in
+            progress?(
+                ImageLoadProgress(
+                    sentBytes: sent,
+                    totalBytes: total,
+                    phase: .sending
+                )
+            )
+        }
+        // Отмена после передачи, но до ответа: демон мог успеть начать, а
+        // «загружено» всё равно было бы неправдой.
+        try Task.checkCancellation()
+        progress?(ImageLoadProgress(sentBytes: total ?? 0, totalBytes: total, phase: .unpacking))
+        return try Self.parseLoadResponse(response)
+    }
+
+    /// Разбор NDJSON ответа `/images/load`.
+    ///
+    /// Строки бывают трёх видов: `{"stream":"Loaded image: nginx:alpine\n"}`,
+    /// `{"error":"…"}` и `{"errorDetail":{"message":"…"}}`. Ошибка демона
+    /// важнее кода ответа: `docker load` отвечает `200` и пишет отказ строкой.
+    static func parseLoadResponse(_ response: DockerResponse) throws -> [String] {
+        let text = String(decoding: response.body, as: UTF8.self)
+        var loaded: [String] = []
+        var failure: String?
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8)))
+                as? [String: Any] else {
+                // Не JSON — это уже текст ошибки от демона или прокси.
+                if failure == nil { failure = trimmed }
+                continue
+            }
+            if let detail = object["errorDetail"] as? [String: Any],
+               let message = detail["message"] as? String, !message.isEmpty {
+                failure = message
+            } else if let error = object["error"] as? String, !error.isEmpty {
+                failure = error
+            } else if let stream = object["stream"] as? String {
+                let name = stream.trimmingCharacters(in: .whitespacesAndNewlines)
+                if name.hasPrefix("Loaded image: ") {
+                    loaded.append(String(name.dropFirst("Loaded image: ".count)))
+                }
+            }
+        }
+        guard (200..<300).contains(response.status) else {
+            throw DockerClientError.unexpectedStatus(code: response.status, message: failure ?? text)
+        }
+        if let failure {
+            throw DockerClientError.unexpectedStatus(code: response.status, message: failure)
+        }
+        return loaded
     }
 
     /// Разбирает `nginx:alpine` на репозиторий и тег.
@@ -440,7 +600,7 @@ public struct DockerClient: Sendable {
 /// transport, and linking FoundationNetworking there drags in a libcurl build
 /// that does not match Fedora's.
 #if canImport(Darwin)
-public struct LoopbackDockerTransport: DockerTransport {
+public struct LoopbackDockerTransport: DockerTransport, DockerUploading {
     private let baseURL: URL
     private let session: URLSession
 
@@ -494,6 +654,58 @@ public struct LoopbackDockerTransport: DockerTransport {
         return DockerResponse(status: status, body: body)
     }
 
+    /// Отправка с телом-потоком: `POST /images/load`.
+    ///
+    /// URLSession не отдаёт тело из async-последовательности, поэтому между
+    /// tar-потоком и `uploadTask(fromStream:)` стоит пара связанных стримов —
+    /// труба на 128 КиБ. Писатель идёт отдельным потоком, а не задачей: запись
+    /// в полную трубу блокирует, и держать на этом поток кооперативного пула
+    /// нельзя (пул на телефоне узкий, остальные задачи встанут).
+    public func upload(
+        _ request: DockerRequest,
+        body: DockerBody,
+        onSent: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DockerResponse {
+        let urlRequest = try makeRequest(request)
+        var inputStream: InputStream?
+        var outputStream: OutputStream?
+        Stream.getBoundStreams(
+            withBufferSize: 128 * 1024,
+            inputStream: &inputStream,
+            outputStream: &outputStream
+        )
+        guard let inputStream, let outputStream else { throw DockerClientError.emptyResponse }
+
+        let writer = BodyWriter(stream: outputStream, body: body, onSent: onSent)
+        let holder = TaskHolder()
+        Thread.detachNewThread { writer.run() }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.uploadTask(with: urlRequest, fromStream: inputStream) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                        return
+                    }
+                    continuation.resume(
+                        returning: DockerResponse(
+                            status: (response as? HTTPURLResponse)?.statusCode ?? 0,
+                            body: data ?? Data()
+                        )
+                    )
+                }
+                holder.set(task)
+                task.resume()
+                // Отмена могла прийти до `resume()`: обработчик отмены тогда
+                // задачу не нашёл, и без этой строки передача пошла бы целиком.
+                if Task.isCancelled { task.cancel() }
+            }
+        } onCancel: {
+            holder.cancel()
+            writer.stop()
+        }
+    }
+
     private func makeRequest(_ request: DockerRequest) throws -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(request.path), resolvingAgainstBaseURL: false)
         if !request.query.isEmpty {
@@ -507,6 +719,99 @@ public struct LoopbackDockerTransport: DockerTransport {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
         return urlRequest
+    }
+}
+
+/// Писатель тела в трубу `Stream.getBoundStreams`.
+///
+/// Отдельный класс, а не замыкания: писателю нужно состояние («остановлен») из
+/// двух потоков — из своего и из обработчика отмены задачи.
+private final class BodyWriter: @unchecked Sendable {
+    private let stream: OutputStream
+    private let body: DockerBody
+    private let onSent: @Sendable (Int64) -> Void
+    private let lock = NSLock()
+    private var stopped = false
+
+    init(stream: OutputStream, body: DockerBody, onSent: @escaping @Sendable (Int64) -> Void) {
+        self.stream = stream
+        self.body = body
+        self.onSent = onSent
+    }
+
+    /// Просьба остановиться. Саму передачу обрывает `task.cancel()`: он
+    /// закрывает читающий конец трубы, и следующая запись вернёт ошибку.
+    func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    private var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    func run() {
+        stream.open()
+        defer {
+            stream.close()
+            body.close()
+        }
+        var sent: Int64 = 0
+        do {
+            while !isStopped, let chunk = try body.next(), !chunk.isEmpty {
+                try write(chunk)
+                sent += Int64(chunk.count)
+                onSent(sent)
+            }
+        } catch {
+            // Обрыв трубы — это отмена или уход демона. Ошибку не глотаем
+            // молча в никуда: ответ всё равно придёт через URLSession, а
+            // причина уже не станет точнее от второго сообщения.
+        }
+    }
+
+    private func write(_ data: Data) throws {
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                if isStopped { throw CancellationError() }
+                let written = stream.write(base.advanced(by: offset), maxLength: raw.count - offset)
+                if written < 0 {
+                    throw stream.streamError ?? DockerClientError.emptyResponse
+                }
+                if written == 0 {
+                    // Труба полна: ждём читателя. Блокировка здесь штатная —
+                    // пишем на своём потоке, а не на потоке пула задач.
+                    Thread.sleep(forTimeInterval: 0.005)
+                    continue
+                }
+                offset += written
+            }
+        }
+    }
+}
+
+/// Держит задачу загрузки для обработчика отмены: обработчик приходит раньше,
+/// чем задача создана, и без общей ячейки отменить было бы нечего.
+private final class TaskHolder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionUploadTask?
+
+    func set(_ task: URLSessionUploadTask) {
+        lock.lock()
+        self.task = task
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
     }
 }
 #endif
