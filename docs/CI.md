@@ -1,0 +1,120 @@
+# CI: что собирается, как скачать артефакт, как поставить на телефон
+
+Два файла: `.github/workflows/ci.yml` (каждый push в `main`, pull request и
+ручной запуск) и `.github/workflows/release.yml` (только вручную, нужен
+Mac-подписи и секреты — см. ниже).
+
+## Что делает CI
+
+| Job | Runner | Что проверяет |
+|---|---|---|
+| `core` — «Ядро и тесты (Linux)» | `ubuntu-24.04`, контейнер `swift:6.4.2` | `swift test` пакета `SteadCore`: 104 теста. Отдельный шаг разбирает лог и валит прогон, если итоговой строки XCTest нет или не прошёл ни один тест |
+| `app` — «Приложение (iOS, без подписи)» | `macos-15`, Xcode 16.4 | `xcodegen generate` → `xcodebuild` под `generic/platform=iOS` → проверка бандла (arm64, бандл-id, версия) → `.ipa` → `swift test` на macOS → артефакт |
+
+Сборка идёт **на чистом runner'е**: ни `App/Frameworks/`, ни гостевых образов
+там нет и быть не может — они не в git (см. `.gitignore`). Поэтому CI
+собирает приложение, но не «полный» бандл с движком QEMU и образом гостя.
+
+## Версии закреплены
+
+| Инструмент | Как закреплён |
+|---|---|
+| Swift | тег образа `SWIFT_IMAGE: swift:6.4.2` |
+| Xcode | `XCODE_VERSION: "16.4"` → `sudo xcode-select -s /Applications/Xcode_16.4.app` |
+| XcodeGen | `XCODEGEN_VERSION: 2.44.1` + sha256 архива (`shasum -a 256 -c`) |
+| Ubuntu | `runs-on: ubuntu-24.04`, `macos-15` |
+
+Действия GitHub (`actions/checkout@v4`, `actions/cache@v4`,
+`actions/upload-artifact@v4`) взяты по мажорному тегу — это официальные
+действия, их мажорный тег обратно совместим.
+
+## Секретов для CI не нужно
+
+`ci.yml` собирает **без подписи** (`CODE_SIGNING_ALLOWED=NO`): у чужого
+runner'а нет ни сертификата, ни provisioning profile. Подпись накладывается
+локально — см. «Подпись и установка».
+
+`release.yml` (TestFlight) без секретов бесполезен. Если понадобится —
+завести в GitHub → Settings → Secrets and variables → Actions:
+
+| Секрет | Где взять |
+|---|---|
+| `APPSTORE_API_KEY_ID` | App Store Connect → Users and Access → Integrations → App Store Connect API → Key ID |
+| `APPSTORE_ISSUER_ID` | там же, Issuer ID |
+| `APPSTORE_API_PRIVATE_KEY` | `.p8`-файл ключа, скачивается один раз при создании |
+| `SIGNING_CERT_P12` | base64 от `.p12` сертификата распространения (Keychain Access → Export) |
+| `SIGNING_CERT_PASSWORD` | пароль, заданный при экспорте `.p12` |
+| `PROVISIONING_PROFILE` | base64 от `.mobileprovision` из developer.apple.com |
+
+Секреты в репозиторий не кладутся никогда: только в Settings → Secrets.
+
+## Как скачать артефакт
+
+```sh
+gh run list --workflow=ci.yml --limit 5
+gh run watch <run-id> --exit-status      # ждать конца; код 1, если прогон упал
+gh run download <run-id> -n stead-ios-unsigned -D /tmp/ci-art
+```
+
+В `/tmp/ci-art` окажется:
+
+| Файл | Что это |
+|---|---|
+| `Stead-unsigned.ipa` | приложение под устройство, без подписи (zip: `Payload/Stead.app`) |
+| `Stead-unsigned.ipa.sha256` | контрольная сумма — сверять после скачивания |
+| `ci-info.txt` | коммит, ссылка на прогон, версии Xcode/XcodeGen, размер, `signed: нет` |
+
+Сверить сумму:
+
+```sh
+shasum -a 256 -c /tmp/ci-art/Stead-unsigned.ipa.sha256
+```
+
+## Подпись и установка на iPhone (Linux-хост)
+
+Скачанный `.ipa` не подписан — iOS его не поставит. Подпись тем же ключом,
+которым подписывается локальная сборка (`xtool auth login` +
+`scripts/deploy-signed.sh`):
+
+```sh
+set -e
+ART=/tmp/ci-art
+WORK=/tmp/ci-sign
+rm -rf "$WORK" && mkdir -p "$WORK"
+cd "$WORK"
+unzip -q "$ART/Stead-unsigned.ipa"          # Payload/Stead.app
+
+cp ~/xtool-identity/embedded.mobileprovision Payload/Stead.app/
+~/.local/bin/rcodesign sign \
+    --pem-file ~/xtool-identity/identity.pem \
+    -e ~/xtool-identity/entitlements.plist \
+    Payload/Stead.app
+
+rm -f Stead-signed.ipa
+zip -qry -y Stead-signed.ipa Payload
+~/.local/bin/xtool install --usb Stead-signed.ipa
+```
+
+Дальше — как обычно: `./scripts/ios.sh launch`, `./scripts/ios.sh shot`,
+`./scripts/ios.sh pid`. Установленное приложение называется
+`XTL-GNWR3RGYB2.dev.stead.app` (xtool приписывает префикс команды).
+
+Установка требует: телефон подключён по USB, экран разблокирован, режим
+разработчика включён, `usbmuxd` запущен.
+
+## Что этот артефакт НЕ содержит
+
+| Чего нет | Почему | Как проверить, что это оно |
+|---|---|---|
+| образа гостя (`guest.img.zlib`, `data.img.zlib`) и ядра | 122 МБ, не в git | экран «Среда» напишет «не подготовлена», запуск гостя не пройдёт |
+| dylib'ов QEMU (`App/Frameworks/`) | собираются `scripts/fetch-engine.sh` из UTM-системы, не в git | в бандле нет `Frameworks/` |
+| подписи | у runner'а нет сертификата | `rcodesign print-signature-info` до подписи скажет, что подписи нет |
+
+Значит: артефакт из CI доказывает, что **код собирается с нуля** и что
+интерфейс запускается, но полноценно поднять контейнеры на нём нельзя.
+Полный бандл (с движком и образом) собирается локально:
+`./scripts/prepare-guest.sh && ./scripts/fetch-engine.sh && ./scripts/ios.sh deploy`.
+
+Версия в CI-сборке берётся из `project.yml` (`MARKETING_VERSION`), у локальной
+xtool-сборки — своя. Расхождение версий — быстрый способ отличить, что на
+телефоне стоит именно артефакт из CI.

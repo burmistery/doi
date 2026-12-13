@@ -1,36 +1,183 @@
 name: CI
 
+# Что здесь есть и зачем — в docs/CI.md.
+# Коротко: два прогона на чистом runner'е.
+#   core — тесты ядра (Linux, Swift в контейнере: версия закреплена образом);
+#   app  — сборка iOS-приложения под устройство (macOS), без подписи,
+#          с артефактом .ipa/.app для установки на телефон.
+# Секретов не нужно: подпись накладывается вне CI (docs/CI.md, «Подпись и установка»).
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# Читать репозиторий — всё, что нужно. Артефакты кладутся через
+# upload-artifact, ему отдельных прав не требуется.
+permissions:
+  contents: read
+
+# Новый push в ту же ветку отменяет предыдущий прогон: очередь не копится.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Версии тулчейна закреплены. Swift — тегом контейнера, XcodeGen — версией
+  # и контрольной суммой архива, Xcode — выбранным app-бандлом на образе.
+  SWIFT_IMAGE: swift:6.4.2
+  XCODEGEN_VERSION: "2.44.1"
+  XCODEGEN_SHA256: a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73
+  XCODE_VERSION: "16.4"
 
 jobs:
   core:
     name: Ядро и тесты (Linux)
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     container: swift:6.4.2
     steps:
       - uses: actions/checkout@v4
-      - name: swift test
-        run: swift test --parallel
+
+      - name: Кэш SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            /root/.cache/org.swift.swiftpm
+          key: core-${{ env.SWIFT_IMAGE }}-${{ hashFiles('Package.swift', 'Sources/**', 'Tests/**') }}
+          restore-keys: |
+            core-${{ env.SWIFT_IMAGE }}-
+
+      - name: Тесты ядра
+        # Без --parallel: в логе нужны имена тестов и итоговая строка
+        # «Executed N tests, with 0 failures» — по ней следующий шаг
+        # проверяет, что тесты действительно выполнились.
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/tests.log"
+
+      - name: Тесты действительно выполнились
+        # Падение тестов роняет шаг выше (ненулевой код swift test). Здесь
+        # ловим второй случай: прогон «зелёный», но тестов не было вовсе.
+        run: |
+          log="$RUNNER_TEMP/tests.log"
+          cases=$(grep -c "^Test Case '.*' passed" "$log" || true)
+          suites=$(grep -c "^Test Suite '.*' passed" "$log" || true)
+          echo "test cases: $cases, suites: $suites"
+          if ! grep -Eq "Executed [0-9]+ tests?, with 0 failures" "$log"; then
+            echo "::error::в логе нет итоговой строки XCTest — тесты не выполнялись"
+            exit 1
+          fi
+          if [ "${cases:-0}" -lt 1 ]; then
+            echo "::error::ни один тест не прошёл — пустой набор не считается проверкой"
+            exit 1
+          fi
 
   app:
-    name: Приложение (macOS)
+    name: Приложение (iOS, без подписи)
     runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: XcodeGen
-        run: brew install xcodegen
-      - name: Сгенерировать проект
-        run: xcodegen generate
-      - name: Собрать приложение
+
+      - name: Выбрать Xcode
+        # macos-15 приносит несколько Xcode; берём закреплённый, а не «какой
+        # окажется первым в PATH».
         run: |
-          xcodebuild -project Stead.xcodeproj \
+          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: XcodeGen (версия закреплена)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp "$RUNNER_TEMP/xcodegen/xcodegen/usr/local/bin/xcodegen" "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/xcodegen" --version
+
+      - name: Кэш SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: |
+            App/.build
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: app-${{ env.XCODE_VERSION }}-${{ hashFiles('Package.swift', 'App/Package.swift') }}
+          restore-keys: |
+            app-${{ env.XCODE_VERSION }}-
+
+      - name: Сгенерировать проект
+        run: xcodegen generate --spec project.yml
+
+      - name: Собрать приложение под устройство
+        # CODE_SIGNING_ALLOWED=NO — сборка без сертификатов: у macOS-runner нет
+        # доступа к ключам. Подпись накладывается локально, см. docs/CI.md.
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Stead.xcodeproj \
             -scheme Stead \
-            -destination 'generic/platform=iOS Simulator' \
             -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             build
+
+      - name: Проверить, что собралось то, что нужно
+        run: |
+          app="build/ios/Build/Products/Debug-iphoneos/Stead.app"
+          test -d "$app" || { echo "::error::нет $app"; exit 1; }
+          test -x "$app/Stead" || { echo "::error::нет исполняемого файла"; exit 1; }
+          archs="$(lipo -archs "$app/Stead")"
+          echo "arch: $archs"
+          case "$archs" in *arm64*) ;; *) echo "::error::в бинаре нет arm64"; exit 1 ;; esac
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist"
+
+      - name: Упаковать .ipa (без подписи)
+        # zip -y сохраняет симлинки: во фреймворках они есть, без них бандл
+        # развалится после распаковки на другой машине.
+        run: |
+          mkdir -p build/dist/Payload
+          cp -R build/ios/Build/Products/Debug-iphoneos/Stead.app build/dist/Payload/
+          (cd build/dist && zip -qry -y Stead-unsigned.ipa Payload)
+          ls -l build/dist/Stead-unsigned.ipa
+          shasum -a 256 build/dist/Stead-unsigned.ipa | tee build/dist/Stead-unsigned.ipa.sha256
+
       - name: Тесты ядра на macOS
-        run: swift test
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/tests-macos.log"
+          grep -Eq "Executed [0-9]+ tests?, with 0 failures" "$RUNNER_TEMP/tests-macos.log" || {
+            echo "::error::в логе нет итоговой строки XCTest"; exit 1; }
+
+      - name: Сведения о сборке
+        run: |
+          {
+            echo "commit:      $GITHUB_SHA"
+            echo "run:         $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "xcode:       $(xcodebuild -version | tr '\n' ' ')"
+            echo "xcodegen:    ${XCODEGEN_VERSION}"
+            echo "ipa sha256:  $(cut -d' ' -f1 build/dist/Stead-unsigned.ipa.sha256)"
+            echo "ipa bytes:   $(stat -f%z build/dist/Stead-unsigned.ipa)"
+            echo "signed:      нет (CODE_SIGNING_ALLOWED=NO)"
+          } | tee build/dist/ci-info.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stead-ios-unsigned
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            build/dist/Stead-unsigned.ipa
+            build/dist/Stead-unsigned.ipa.sha256
+            build/dist/ci-info.txt
