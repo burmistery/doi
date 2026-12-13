@@ -159,87 +159,9 @@ struct ContainersView: View {
     }
 
     var body: some View {
-        ScrollView {
-            if model.cards.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "shippingbox")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Пока пусто. Нажми «+» и введи имя образа — например nginx:alpine.")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-                .padding(.horizontal, 32)
-            } else if visibleCards.isEmpty {
-                SearchEmptyView(query: searchText, filter: filter.rawValue) {
-                    searchText = ""
-                    filter = .all
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Группы — облачка над общим списком: у набора своя рамка,
-                    // поэтому состояние участников видно и без заголовков зон.
-                    ForEach(visibleGroups) { group in
-                        GroupBlockView(
-                            group: group,
-                            cards: groupCards(group),
-                            engineReady: model.engineState == .ready,
-                            onStart: { model.startGroup(group) },
-                            onRename: {
-                                renameText = group.name
-                                renamingGroup = group
-                            },
-                            onColor: { model.setColor($0, forGroup: group.id) },
-                            onDelete: { deletingGroup = group },
-                            card: { cardView($0) }
-                        )
-                    }
-
-                    // Общий список: работающие карточки стоят первыми и
-                    // переезжают сами — заголовков «Работают»/«Остановленные»
-                    // больше нет.
-                    if !ungroupedCards.isEmpty {
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(ungroupedCards) { card in
-                                cardView(card)
-                            }
-                        }
-                    }
-                }
-                .padding(12)
-            }
-        }
+        content
         .navigationTitle("Контейнеры")
-        .safeAreaInset(edge: .top) {
-            // Среда не поднялась: причина словами и выход — «Перезапустить».
-            // Баннер, а не алерт: экран остаётся доступным, карточки видны.
-            if model.engineState == .failed {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text("Среда не запустилась")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    Text(model.loadError ?? "Загрузка остановилась. Попробуй перезапустить движок.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button("Перезапустить движок") {
-                        Task { await model.restart() }
-                    }
-                    .font(.footnote)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.red, lineWidth: 2))
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-            }
-        }
+        .safeAreaInset(edge: .top) { engineFailedBanner }
         .searchable(text: $searchText, prompt: "Имя или образ")
         .task {
             // Опрос, пока вкладка открыта: контейнер может упасть сам, и без
@@ -530,6 +452,94 @@ struct ContainersView: View {
             Button("Понятно", role: .cancel) { cloneError = nil }
         } message: {
             Text(cloneError ?? "")
+        }
+    }
+
+    /// Содержимое вкладки отдельной функцией: одно выражение body на 370
+    /// строк не проходит тайпчек компилятора (type-check timeout в CI).
+    @ViewBuilder
+    private var content: some View {
+        ScrollView {
+            if model.cards.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "shippingbox")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("Пока пусто. Нажми «+» и введи имя образа — например nginx:alpine.")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 60)
+                .padding(.horizontal, 32)
+            } else if visibleCards.isEmpty {
+                SearchEmptyView(query: searchText, filter: filter.rawValue) {
+                    searchText = ""
+                    filter = .all
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Группы — облачка над общим списком: у набора своя рамка,
+                    // поэтому состояние участников видно и без заголовков зон.
+                    ForEach(visibleGroups) { group in
+                        GroupBlockView(
+                            group: group,
+                            cards: groupCards(group),
+                            engineReady: model.engineState == .ready,
+                            onStart: { model.startGroup(group) },
+                            onRename: {
+                                renameText = group.name
+                                renamingGroup = group
+                            },
+                            onColor: { model.setColor($0, forGroup: group.id) },
+                            onDelete: { deletingGroup = group },
+                            card: { cardView($0) }
+                        )
+                    }
+
+                    // Общий список: работающие карточки стоят первыми и
+                    // переезжают сами — заголовков «Работают»/«Остановленные»
+                    // больше нет.
+                    if !ungroupedCards.isEmpty {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(ungroupedCards) { card in
+                                cardView(card)
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+            }
+        }
+    }
+
+    /// Среда не поднялась: причина словами и выход — «Перезапустить».
+    /// Баннер, а не алерт: экран остаётся доступным, карточки видны.
+    @ViewBuilder
+    private var engineFailedBanner: some View {
+        if model.engineState == .failed {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text("Среда не запустилась")
+                        .font(.subheadline.weight(.semibold))
+                }
+                Text(model.loadError ?? "Загрузка остановилась. Попробуй перезапустить движок.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Перезапустить движок") {
+                    Task { await model.restart() }
+                }
+                .font(.footnote)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.red, lineWidth: 2))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
         }
     }
 }
