@@ -1752,8 +1752,8 @@ final class AppModel {
     }
 
     /// Перечитывает `Store/oci` и подмешивает скачанное на iPhone к строкам
-    /// движка. Источник правды для этих строк — индекс хранилища, движок о них
-    /// пока не знает (`docker load` — этап 4).
+    /// движка. Источник правды для этих строк — индекс хранилища; в Docker такой
+    /// образ попадает через импорт (`ImageImport`, `DockerArchive`).
     func reloadStoredImages() {
         guard let catalog = ImageStore.catalog() else { return }
         let loaded: [StoredImage]
