@@ -317,6 +317,31 @@ Ruleset `gitflow` (Settings → Rules → Rulesets), ветки `main` и `devel
 (Settings → Rules) и вернуть после: это осознанное действие человека, а не «тихий
 force-push».
 
+## Где работают боты
+
+Ветка — не место работы, место работы — отдельное дерево. `~/Projects/Stead` —
+рабочая копия владельца: боты в ней не работают и не сбрасывают её.
+
+| Что | Где | Кто |
+|---|---|---|
+| дерево владельца | `~/Projects/Stead` (ветка `main`) | владелец |
+| дерево карточки | `~/.hermes/worktrees/stead/<task-id>/Stead` | `dev`, `dev2`, `dev3`, `qa`, `architect`, `scrum` |
+| ветка карточки | `feature/<task-id>-<slug>` от `origin/develop` | автор работы |
+
+Хук `reference-transaction` в дереве владельца отменяет переключение ветки и
+`git worktree add` без маркера: бот, оказавшийся в основном дереве, не должен менять
+его состояние. Выход — одна команда, она печатается в самом отказе:
+
+```sh
+cd ~/Projects/Stead && HERMES_ALLOW_WORKTREE_ADD=1 \
+  git worktree add -b feature/<task-id>-<slug> ~/.hermes/worktrees/stead/<task-id>/Stead origin/develop
+```
+
+Карточка, созданная с воркспейсом в дереве владельца, переводится в своё дерево
+стражем `create_task` (`kanban.owner_trees` + `kanban.worktree_root`); хвост старых
+карточек добивает крон `guard-owner-tree` каждые 15 минут. Решение и его границы —
+`docs/decisions/0005-bot-workspaces-outside-projects.md`.
+
 ## Мелкие правила, которые экономят время
 
 - Никогда не работаем в `develop` и `main` локально: рабочее дерево — feature-ветка.
