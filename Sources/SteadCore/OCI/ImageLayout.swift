@@ -271,12 +271,17 @@ public struct ImageLayout: Sendable {
 
     /// Все блобы, без которых образ не собрать: манифест, его конфиг и слои.
     /// Манифест-лист раскрывается до дочерних манифестов.
+    ///
+    /// В JSON пробуем разбирать только небольшие блобы: манифест и конфиг
+    /// измеряются сотнями килобайт, а слой — сотнями мегабайт, и читать его
+    /// целиком ради попытки разбора нельзя.
     public func reachableDigests(from descriptor: OCIDescriptor) -> Set<String> {
         var seen: Set<String> = []
         var queue = [descriptor.digest]
         while let digest = queue.popLast() {
             guard seen.insert(digest).inserted else { continue }
-            guard let data = try? blob(digest),
+            guard let size = blobSize(digest), size <= 2 << 20,
+                  let data = try? blob(digest),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 continue
             }

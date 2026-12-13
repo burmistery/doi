@@ -203,7 +203,7 @@ public struct RegistryClient: Sendable {
         let layers = manifest.layers
         let totalBytes = Int64(configData.count)
             + layers.reduce(Int64(0)) { $0 + $1.size }
-        try checkSpace(needed: totalBytes, layers: layers, configBytes: Int64(configData.count), layout: layout)
+        try checkSpace(layers: layers, configBytes: Int64(configData.count), layout: layout)
 
         var downloaded = layers
             .filter { layout.hasBlob($0.digest) }
@@ -449,7 +449,6 @@ public struct RegistryClient: Sendable {
     // MARK: - Слои
 
     private func checkSpace(
-        needed: Int64,
         layers: [OCIDescriptor],
         configBytes: Int64,
         layout: ImageLayout
@@ -572,6 +571,9 @@ final class BlobSink: @unchecked Sendable {
     private var handle: FileHandle?
     private var hasher = SHA256()
     private var bytes: Int64 = 0
+    /// Ошибка записи на диск (например, кончилось место): отдаём её в конце,
+    /// чтобы человек прочитал «нет места», а не «сумма не сошлась».
+    private var failure: Error?
     private let onBytes: @Sendable (Int64) -> Void
 
     init(url: URL, onBytes: @escaping @Sendable (Int64) -> Void) throws {
@@ -588,6 +590,7 @@ final class BlobSink: @unchecked Sendable {
         do {
             try handle.write(contentsOf: chunk)
         } catch {
+            failure = failure ?? error
             lock.unlock()
             return
         }
@@ -602,6 +605,7 @@ final class BlobSink: @unchecked Sendable {
         defer { lock.unlock() }
         try handle?.close()
         handle = nil
+        if let failure { throw failure }
         return (hasher.ociDigest(), bytes)
     }
 
