@@ -35,6 +35,13 @@ enum ImageStore {
         root()?.appendingPathComponent("volumes", isDirectory: true)
     }
 
+    /// Тома приложения: каталоги `Store/volumes/<имя>/` и запись в
+    /// `Store/volumes.json`. Хозяин тома — приложение, а не docker: гость
+    /// видит эти каталоги одним пробросом (`-virtfs`).
+    static func volumeStore() -> VolumeStore? {
+        root().map { VolumeStore(storeRoot: $0) }
+    }
+
     /// Готовит каталоги и убирает недокачанные хвосты прошлого запуска.
     ///
     /// Чистка `tmp/` при старте обязательна: приложение на телефоне убивают

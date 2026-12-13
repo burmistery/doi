@@ -1,0 +1,51 @@
+#!/sbin/openrc-run
+# Монтирует тома приложения, которые QEMU пробрасывает одним `-virtfs`.
+#
+# Том — каталог `Store/volumes/<имя>/` в песочнице приложения; в госте он
+# виден как `/mnt/stead-volumes/<имя>` и подставляется контейнерам bind'ом
+# (см. `VolumeBind` в SteadCore). Один общий проброс, а не по устройству на
+# том: иначе каждый том занимал бы отдельное virtio-устройство.
+#
+# Монтирование — не условие работы гостя (как и `stead-lockdown`): если 9p не
+# поднялся, среда должна стартовать и работать без томов, а не встать на
+# середине runlevel. Поэтому отказ — предупреждение в консоли гостя, а сервис
+# стартовал успешно.
+description="Stead volumes (9p from the iPhone sandbox)"
+
+depend() {
+    need localmount
+    before docker stead-docker
+}
+
+start() {
+    local tag="steadvol"
+    local root="/mnt/stead-volumes"
+    local msize="262144"
+
+    # Модули 9p в linux-virt лежат в /lib/modules, в initramfs их нет: без
+    # modprobe mount отвечает «unknown filesystem type '9p'».
+    modprobe 9p 2>/dev/null
+    modprobe 9pnet 2>/dev/null
+    modprobe 9pnet_virtio 2>/dev/null
+
+    mkdir -p "$root" || return 1
+
+    if mountpoint -q "$root"; then
+        einfo "тома уже смонтированы в $root"
+        return 0
+    fi
+
+    ebegin "монтирую тома приложения в $root"
+    if mount -t 9p -o "trans=virtio,version=9p2000.L,msize=$msize" "$tag" "$root"; then
+        eend 0
+        return 0
+    fi
+    eend 1
+    ewarn "тома приложения не смонтированы: гость поднялся без них, данные томов недоступны"
+    return 0
+}
+
+stop() {
+    mountpoint -q /mnt/stead-volumes && umount /mnt/stead-volumes 2>/dev/null
+    return 0
+}
