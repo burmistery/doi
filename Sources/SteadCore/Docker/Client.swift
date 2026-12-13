@@ -130,7 +130,7 @@ public struct DockerClient: Sendable {
     /// поток по кадрам ради индикатора пока не нужно.
     public func pullImage(
         reference: String,
-        progress: (@Sendable (Double?) -> Void)? = nil
+        progress: (@Sendable (PullProgress) -> Void)? = nil
     ) async throws {
         // Образ в десятки мегабайт под эмуляцией идёт минутами, и hostfwd
         // обрывает поток раньше, чем демон закончит. Повтор дешевле, чем
@@ -139,12 +139,14 @@ public struct DockerClient: Sendable {
         var lastError: Error?
         for attempt in 1...3 {
             do {
-                try await pullOnce(reference: reference, progress: progress)
+                try await pullOnce(reference: reference, attempt: attempt, progress: progress)
                 return
             } catch {
                 guard Self.isInterruptedTransfer(error), attempt < 3 else { throw error }
                 lastError = error
-                progress?(nil)
+                // Повтор — новое состояние, а не откат: вторая попытка
+                // начинается честно с нуля и называет себя словами.
+                progress?(PullProgress(attempt: attempt + 1))
                 try? await Task.sleep(for: .seconds(attempt * 2))
             }
         }
@@ -163,10 +165,11 @@ public struct DockerClient: Sendable {
 
     private func pullOnce(
         reference: String,
-        progress: (@Sendable (Double?) -> Void)?
+        attempt: Int,
+        progress: (@Sendable (PullProgress) -> Void)?
     ) async throws {
         let parts = ImageReference.split(reference)
-        let tracker = PullProgressTracker()
+        let tracker = PullProgressTracker(attempt: attempt)
         let response: DockerResponse
         if let progress {
             response = try await transport.stream(
@@ -177,7 +180,7 @@ public struct DockerClient: Sendable {
                 )
             ) { chunk in
                 tracker.consume(chunk)
-                progress(tracker.fraction)
+                if let snapshot = tracker.snapshot { progress(snapshot) }
             }
         } else {
             response = try await transport.send(

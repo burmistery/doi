@@ -71,9 +71,9 @@ protocol EngineHosting: Sendable {
     /// Выполняет команду в контейнере.
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
 
-    /// Скачивает образ. `progress` получает долю скачанного (0…1), пока реестр
-    /// отдаёт слои; `nil` — размеры ещё неизвестны.
-    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws
+    /// Скачивает образ. `progress` получает снимок прогресса: байты, слои,
+    /// фазу. Доля в нём в рамках одной попытки не убывает.
+    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws
 
     /// Архитектура образа по данным реестра — до скачивания. `nil` — спросить
     /// не удалось (старый API движка, закрытый реестр): проверять нечем.
@@ -131,7 +131,7 @@ struct StubEngineHost: EngineHosting {
     func volumes() async throws -> [VolumeSummary] { [] }
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
     func removeVolume(name: String) async throws {}
-    func pullImage(reference: String, progress: (@Sendable (Double?) -> Void)?) async throws {}
+    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {}
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo? { nil }
     func engineLiveness() async -> EngineLiveness { EngineLiveness(alive: true, logSize: 0) }
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
