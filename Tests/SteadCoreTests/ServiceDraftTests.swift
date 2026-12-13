@@ -91,10 +91,10 @@ final class ServiceDraftTests: XCTestCase {
         XCTAssertEqual(ru.resolvedName, "nginx-7d2a")
         XCTAssertTrue(ServiceDraft.isValidName(ru.resolvedName))
 
-        // Отказ остаётся один — имя, которое не влезет: длиннее лимита docker.
-        let long = String(repeating: "я", count: ContainerName.maxLength + 1)
+        // Отказ остаётся один — имя, которое не влезет: длиннее 64 символов.
+        let long = String(repeating: "я", count: CatalogService.maxDisplayNameLength + 1)
         XCTAssertThrowsError(try ServiceDraft(image: "nginx", displayName: long).makeService(id: "x")) { error in
-            XCTAssertEqual(error as? ServiceDraftError, .badName(long))
+            XCTAssertEqual(error as? ServiceDraftError, .displayNameTooLong(long.count))
         }
     }
 

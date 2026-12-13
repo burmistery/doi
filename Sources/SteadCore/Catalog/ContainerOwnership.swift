@@ -199,14 +199,20 @@ public enum ContainerName {
     /// Основа имени по правилам docker: строчные латинские буквы, цифры, `-`,
     /// `_`, `.`; пустая основа превращается в `container`.
     ///
+    /// Начинаться имя контейнера обязано с буквы или цифры, поэтому ведущие
+    /// `-`, `_`, `.` отбрасываются: свободное имя вида `.скрытая` или
+    /// `-копия` иначе дало бы недопустимое docker-имя (`._1-a3f1`).
+    ///
     /// Общая с генератором имён клонов (`CloneName`): допустимые символы
     /// обязаны совпадать в обоих местах.
     static func sanitized(_ base: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_.-")
+        let leading = Set("abcdefghijklmnopqrstuvwxyz0123456789")
         let filtered = base
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .filter { allowed.contains($0) }
+            .drop(while: { !leading.contains($0) })
         guard !filtered.isEmpty else { return "container" }
         return String(filtered.prefix(maxLength))
     }

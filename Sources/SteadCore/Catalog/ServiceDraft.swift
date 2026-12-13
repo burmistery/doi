@@ -62,11 +62,17 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     case badPort(String, String)
     case badVolume(String)
     case badEnvironment(String)
-    case badName(String)
+    /// Имя на экране длиннее предела: сколько символов ввёл человек.
+    case displayNameTooLong(Int)
+    /// В имени перенос строки или другой невидимый символ.
+    case displayNameNotPrintable
     /// Образ собран для другой архитектуры: ссылка на образ, архитектура.
     case unsupportedArchitecture(String, String)
     /// Расширенный параметр не прошёл проверку: название параметра, причина.
     case badOption(String, String)
+    /// Сохранение не удалось по причине, которая не относится к полю формы:
+    /// имя поля здесь было бы враньём (диск, состояние контейнера).
+    case couldNotSave(String)
 
     public var description: String {
         switch self {
@@ -78,11 +84,17 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "папка с данными «\(value)»: нужен вид имя:/путь внутри контейнера"
         case .badEnvironment(let value):
             return "переменная «\(value)»: нужен вид КЛЮЧ=значение"
-        case .badName(let value):
-            return "имя «\(value)»: только строчные латинские буквы, цифры и - _ . ; начинаться должно с буквы или цифры"
+        case .displayNameTooLong(let length):
+            // Текст у поля, не внизу: что не так и что сделать.
+            return "имя длиннее \(CatalogService.maxDisplayNameLength) символов (сейчас \(length)). "
+                + "Сократи его — остальное не влезет в карточку"
+        case .displayNameNotPrintable:
+            return "в имени есть перенос строки или невидимый символ. Убери его: имя в карточке идёт одной строкой"
         case .badOption(let option, let reason):
             // Имя параметра обязательно: без него «неверное значение» не найти.
             return "параметр «\(option)»: \(reason)"
+        case .couldNotSave(let reason):
+            return reason
         case .unsupportedArchitecture(let image, let architecture):
             // Коротко и без терминов Docker: что за образ, какая архитектура,
             // что делать. Эмуляции в продукте нет — это наше решение, и оно

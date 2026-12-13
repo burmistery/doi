@@ -164,15 +164,17 @@ final class ContainerNamingTests: XCTestCase {
         XCTAssertEqual(renamed.resolvedName, "memos-a3f1")
 
         // Отказ только там, где строка не влезет.
-        XCTAssertThrowsError(try service.renamed(to: String(repeating: "я", count: 64)))
+        XCTAssertThrowsError(try service.renamed(to: String(repeating: "я", count: 65)))
     }
 
-    func testEmptyDisplayNameFallsBackToTitle() throws {
+    func testEmptyDisplayNameFallsBackToDockerName() throws {
+        // Пустое имя — не ошибка: на экране показывается фактическое имя
+        // контейнера в docker, а не название образа.
         let service = try ServiceDraft(image: "nginx:alpine", displayName: "memos")
             .makeService(id: "custom-a3f1abcd")
         let cleared = try service.renamed(to: "   ")
         XCTAssertNil(cleared.displayName)
-        XCTAssertEqual(cleared.resolvedDisplayName, "nginx")
+        XCTAssertEqual(cleared.resolvedDisplayName, "memos-a3f1")
         XCTAssertEqual(cleared.resolvedName, "memos-a3f1")
     }
 

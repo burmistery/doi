@@ -279,6 +279,12 @@ struct ContainersView: View {
             TextField("Имя", text: $cardRenameText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                // Лишнее не набирается: предел виден в подписи, а отказ после
+                // нажатия «Сохранить» здесь показать негде — это диалог.
+                .onChange(of: cardRenameText) { _, value in
+                    let limited = DisplayNameRule.limited(value)
+                    if limited.truncated { cardRenameText = limited.value }
+                }
             Button("Сохранить") {
                 // Меняется только имя на экране: движок не нужен, поэтому
                 // переименование работает и при выключенном Docker.
@@ -292,7 +298,7 @@ struct ContainersView: View {
             }
             Button("Отмена", role: .cancel) { renamingCardID = nil }
         } message: { _ in
-            Text("Имя на экране. Имя контейнера в docker не меняется — контейнер, папки с данными и ссылки остаются на месте.")
+            Text("Имя на экране: кириллица, пробелы и эмодзи разрешены, до \(DisplayNameRule.maxLength) символов. Имя контейнера в docker не меняется — контейнер, папки с данными и ссылки остаются на месте.")
         }
         .alert(
             "Не удалось переименовать",

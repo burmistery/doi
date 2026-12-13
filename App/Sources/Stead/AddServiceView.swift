@@ -50,7 +50,11 @@ struct ServiceFormView: View {
     /// Параметры, у которых раскрыт «?».
     @State private var shownHelp: Set<String> = []
     @FocusState private var focusedPort: Int?
-    @State private var error: String?
+    /// Ошибка одного места формы. Показывается под этим полем, а не общим
+    /// текстом внизу: иначе непонятно, что именно править.
+    @State private var problem: FieldProblem?
+    /// Часть имени пришлось отбросить: длиннее предела поле не принимает.
+    @State private var nameWasCut = false
     /// Сохранение идёт: кнопка ждёт, второе нажатие не создаёт второй сервис.
     @State private var saving = false
 
@@ -111,6 +115,50 @@ struct ServiceFormView: View {
         model.displayNameWarning(displayName, ignoringID: editing?.id)
     }
 
+    /// Место ошибки в форме: сообщение становится рядом с предметом ошибки.
+    private enum FormField: Hashable {
+        case image
+        case name
+        case ports
+        case volumes
+        case environment
+        case options
+        /// Ошибка не про поле: сохранить не удалось (диск, состояние).
+        case general
+    }
+
+    private struct FieldProblem: Equatable {
+        var field: FormField
+        var message: String
+    }
+
+    /// Текст ошибки для конкретного места формы, если ошибка именно там.
+    private func problemMessage(for field: FormField) -> String? {
+        guard let problem, problem.field == field else { return nil }
+        return problem.message
+    }
+
+    /// Предел имени на экране: он же у счётчика у поля.
+    private var nameLimit: Int { DisplayNameRule.maxLength }
+
+    /// Что не так с именем прямо сейчас. Пустое имя ошибкой не считается: тогда
+    /// на экране показывается docker-имя контейнера.
+    private var nameProblem: String? {
+        let text = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return DisplayNameRule.problem(text)
+    }
+
+    /// Что покажется вместо пустого имени: `memos-e6de` — то самое имя, которое
+    /// человек увидит в списке и карточке.
+    private var emptyNameHint: String {
+        DisplayNameRule.emptyHint(
+            displayName: displayName,
+            image: image,
+            dockerName: editing?.resolvedName
+        )
+    }
+
     /// Образ не введён: без него сохранять нечего — и «Сохранить» недоступна.
     private var imageIsEmpty: Bool {
         image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -119,6 +167,16 @@ struct ServiceFormView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // Ошибка не про поле (диск, состояние контейнера) — сверху, а не
+                // под полями: её не к чему привязать.
+                if let general = problemMessage(for: .general) {
+                    Section {
+                        Text(general)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+
                 Section {
                     HStack(spacing: 8) {
                         TextField("например, nginx:alpine", text: $image)
@@ -136,22 +194,72 @@ struct ServiceFormView: View {
                             .accessibilityLabel("Выбрать скачанный образ")
                         }
                     }
-                    TextField("Имя (необязательно)", text: $displayName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    // Совпадение — предупреждение: сохранять оно не мешает.
-                    if let nameWarning {
-                        Text("Такое имя уже есть: \(nameWarning).")
+                    // Причина, по которой «Сохранить» недоступна, — под полем, а
+                    // не общим текстом в низу формы.
+                    if imageIsEmpty {
+                        Text("Введи образ, например nginx:alpine, или выбери из скачанных кнопкой со списком. Пока образа нет, сохранить нельзя.")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.red)
+                    } else if let imageProblem = problemMessage(for: .image) {
+                        Text(imageProblem)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            TextField("Имя (необязательно)", text: $displayName)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            // Счётчик у поля: видно, сколько знаков уже занято.
+                            Text("\(displayName.count)/\(nameLimit)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(
+                                    displayName.count >= nameLimit ? Color.orange : Color.secondary
+                                )
+                                .accessibilityLabel(
+                                    "Символов в имени: \(displayName.count) из \(nameLimit)"
+                                )
+                        }
+                        if let nameProblem {
+                            Text(nameProblem)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        } else if let fieldProblem = problemMessage(for: .name) {
+                            Text(fieldProblem)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        } else if let nameWarning {
+                            // Совпадение — предупреждение: сохранять оно не мешает.
+                            Text("Такое имя уже есть: \(nameWarning).")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if nameWasCut {
+                            Text("До \(nameLimit) символов: остальное поле не принимает.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(emptyNameHint)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
                     Text("Образ и имя")
                 } footer: {
-                    // Пока образа нет, «Сохранить» недоступна — причина написана
-                    // здесь словами, а не угадывается по серой кнопке.
-                    if imageIsEmpty {
-                        Text("Образ не выбран. Введи имя или выбери из скачанных — кнопкой со списком. Пока образа нет, сохранить нельзя.")
+                    Text("Имя видно только в приложении: список, карточка, журнал. Имя контейнера в docker выдаётся само и не меняется.")
+                }
+
+                if editing != nil {
+                    // Причина запрета стоит сразу после кнопки «Сохранить» на
+                    // глаза: серая кнопка без объяснения выглядит поломкой.
+                    Section {
+                        LabeledContent("Состояние", value: state.title)
+                        Text(stateNote)
+                            .font(.footnote)
+                            .foregroundStyle(isLocked ? Color.red : Color.secondary)
                     }
                 }
 
@@ -160,7 +268,12 @@ struct ServiceFormView: View {
                 } header: {
                     Text("Порты")
                 } footer: {
-                    Text("«80» — тот же номер снаружи, если свободен; занят — приложение сразу предложит ближайший свободный (81 или 79).")
+                    if let portsProblem = problemMessage(for: .ports) {
+                        Text(portsProblem)
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("«80» — тот же номер снаружи, если свободен; занят — приложение сразу предложит ближайший свободный (81 или 79).")
+                    }
                 }
 
                 Section {
@@ -168,7 +281,10 @@ struct ServiceFormView: View {
                 } header: {
                     Text("Папки с данными")
                 } footer: {
-                    if !missingVolumes.isEmpty {
+                    if let volumesProblem = problemMessage(for: .volumes) {
+                        Text(volumesProblem)
+                            .foregroundStyle(.red)
+                    } else if !missingVolumes.isEmpty {
                         Text("Папки с данными «\(missingVolumes.joined(separator: "», «"))» нет — создам при сохранении.")
                     }
                 }
@@ -201,29 +317,36 @@ struct ServiceFormView: View {
                 } header: {
                     Text("Расширенные")
                 } footer: {
-                    Text("Обычно не нужно. Здесь переменные окружения, память и параметры docker run; добавляй только то, что понимаешь.")
-                }
-
-                if editing != nil {
-                    Section {
-                        LabeledContent("Состояние", value: state.title)
-                        Text(stateNote)
-                            .font(.footnote)
-                            .foregroundStyle(isLocked ? Color.red : Color.secondary)
-                    }
-                }
-
-                if let error {
-                    Section {
-                        Text(error)
-                            .font(.footnote)
+                    // Ошибки параметров и переменных — здесь же: это их поля.
+                    if let environmentProblem = problemMessage(for: .environment) {
+                        Text(environmentProblem)
                             .foregroundStyle(.red)
+                    } else if let optionsProblem = problemMessage(for: .options) {
+                        Text(optionsProblem)
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("Обычно не нужно. Здесь переменные окружения, память и параметры docker run; добавляй только то, что понимаешь.")
                     }
                 }
             }
             .navigationTitle(editing == nil ? "Новый контейнер" : "Настройки контейнера")
             .onChange(of: focusedPort) { previous, _ in
                 if let previous { normalizePort(at: previous) }
+            }
+            .onChange(of: displayName) { _, value in
+                // Лишнее не принимается: поле обрезает ввод и говорит об этом
+                // подсказкой, а не отказом после нажатия «Сохранить».
+                let limited = DisplayNameRule.limited(value)
+                if limited.truncated {
+                    nameWasCut = true
+                    displayName = limited.value
+                } else if value.count < DisplayNameRule.maxLength {
+                    nameWasCut = false
+                }
+                if problem?.field == .name { problem = nil }
+            }
+            .onChange(of: image) { _, _ in
+                if problem?.field == .image { problem = nil }
             }
             .sheet(isPresented: $showingParameters) {
                 ParameterPickerView(assigned: Set(selectedKeys)) { parameter in
@@ -235,10 +358,13 @@ struct ServiceFormView: View {
                     Button("Отмена") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") {
+                    // Неактивна только при блокирующем: нет образа, контейнер
+                    // запущен (нечего править) или имя не проходит проверку.
+                    // Предупреждения — совпадение имени — сохранять не мешают.
+                    Button(saving ? "Сохранение…" : "Сохранить") {
                         Task { await save() }
                     }
-                    .disabled(imageIsEmpty || isLocked || saving)
+                    .disabled(imageIsEmpty || isLocked || saving || nameProblem != nil)
                 }
             }
         }
@@ -779,7 +905,7 @@ struct ServiceFormView: View {
         guard !saving else { return }
         saving = true
         defer { saving = false }
-        error = nil
+        problem = nil
         // Голый номер порта превращаем в пару «снаружи:внутри» до проверки.
         for index in ports.indices { normalizePort(at: index) }
 
@@ -788,7 +914,10 @@ struct ServiceFormView: View {
         for name in missingVolumes {
             await model.createVolume(name: name)
             if !model.volumes.contains(where: { $0.name == name }) {
-                error = "Не удалось создать папку с данными \(name). Проверь Docker и попробуй снова."
+                problem = FieldProblem(
+                    field: .volumes,
+                    message: "Не удалось создать папку с данными «\(name)». Проверь Docker и попробуй снова — введённое осталось в форме."
+                )
                 return
             }
         }
@@ -803,8 +932,8 @@ struct ServiceFormView: View {
             volumes: cleaned(volumes),
             environment: cleaned(environment),
             memoryMB: memoryMB,
-            // Здесь — имя для человека. Docker-имя выдаёт ядро один раз
-            // (`<имя>-<4 знака id>`) и больше не меняет.
+            // Здесь — имя для человека; пустое допустимо: тогда в списках видно
+            // docker-имя. Само docker-имя выдаёт ядро один раз (`<имя>-<4 знака id>`).
             displayName: name,
             interactive: interactive,
             hardStop: hardStop,
@@ -812,16 +941,52 @@ struct ServiceFormView: View {
             options: trimmedOptions
         )
         do {
+            let saved: CatalogService
             if let editing {
-                try model.updateCustomService(id: editing.id, draft: draft)
+                saved = try model.updateCustomService(id: editing.id, draft: draft)
             } else {
                 // Контейнер создаётся остановленным: запуск — отдельным действием,
                 // «запускать сразу» из формы убрано.
-                try model.addCustomService(draft)
+                saved = try model.addCustomService(draft)
             }
+            // Подтверждение без модалок: тост приложения, он виден и после
+            // закрытия формы — «применено», а не «нажал и надеюсь».
+            model.flash("Сохранено — «\(saved.resolvedDisplayName)»")
             dismiss()
         } catch {
-            self.error = "\(error)"
+            problem = fieldProblem(for: error)
+        }
+    }
+
+    /// К какому полю относится ошибка сохранения и что сказать человеку.
+    ///
+    /// Текст ядра уже человеческий (что не так и что сделать); здесь только
+    /// выбирается место — под тем полем, которое надо править.
+    private func fieldProblem(for error: Error) -> FieldProblem {
+        guard let draftError = error as? ServiceDraftError else {
+            return FieldProblem(
+                field: .general,
+                message: "Не удалось сохранить: \(error). Введённое осталось в форме."
+            )
+        }
+        switch draftError {
+        case .emptyImage, .unsupportedArchitecture:
+            return FieldProblem(field: .image, message: "\(draftError)")
+        case .badPort:
+            return FieldProblem(field: .ports, message: "\(draftError)")
+        case .badVolume:
+            return FieldProblem(field: .volumes, message: "\(draftError)")
+        case .badEnvironment:
+            return FieldProblem(field: .environment, message: "\(draftError)")
+        case .badOption:
+            return FieldProblem(field: .options, message: "\(draftError)")
+        case .displayNameTooLong, .displayNameNotPrintable:
+            return FieldProblem(field: .name, message: "\(draftError)")
+        case .couldNotSave:
+            return FieldProblem(
+                field: .general,
+                message: "Не удалось сохранить: \(draftError). Введённое осталось в форме."
+            )
         }
     }
 

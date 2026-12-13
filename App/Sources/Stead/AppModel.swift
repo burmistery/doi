@@ -4439,7 +4439,7 @@ final class AppModel {
         customServices.append(service)
         if !CustomServiceStore.save(customServices) {
             customServices.removeLast()
-            throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
+            throw ServiceDraftError.couldNotSave("не удалось записать список сервисов на диск")
         }
         note("сервис \(service.resolvedDisplayName): добавлен пользователем")
         return service
@@ -4468,14 +4468,14 @@ final class AppModel {
     func renameService(id: String, to name: String) throws -> String? {
         guard let index = customServices.firstIndex(where: { $0.id == id }) else {
             // Поставляемый каталог — не наше дело: его записи не сохраняются.
-            throw ServiceDraftError.badEnvironment("этот сервис переименовать нельзя")
+            throw ServiceDraftError.couldNotSave("этот сервис переименовать нельзя: он из поставляемого каталога")
         }
         let previous = customServices[index]
         let updated = try previous.renamed(to: name)
         customServices[index] = updated
         guard CustomServiceStore.save(customServices) else {
             customServices[index] = previous
-            throw ServiceDraftError.badEnvironment("не удалось сохранить имя на диск")
+            throw ServiceDraftError.couldNotSave("не удалось записать имя на диск")
         }
         note("сервис \(updated.logLabel): переименован")
         return ContainerName.duplicateWarning(
@@ -4723,19 +4723,23 @@ final class AppModel {
         await startService(service)
     }
 
-    /// Обновляет пользовательский сервис.
+    /// Обновляет пользовательский сервис и возвращает сохранённую запись.
     ///
     /// Править можно только остановленный: конфигурация контейнера в docker
     /// неизменяема, для новых значений его пришлось бы пересоздавать — это уже
     /// не «правка», а другой запуск, и решать его должен пользователь. Поэтому
     /// запрет называет причину словами, а не просто гасит кнопку.
-    func updateCustomService(id: String, draft: ServiceDraft) throws {
+    ///
+    /// Возврат записи нужен форме: подтверждение «Сохранено» называет имя,
+    /// которое увидит человек (`displayName`, а у пустого — docker-имя).
+    @discardableResult
+    func updateCustomService(id: String, draft: ServiceDraft) throws -> CatalogService {
         guard let index = customServices.firstIndex(where: { $0.id == id }) else {
-            throw ServiceDraftError.badEnvironment("сервис не найден")
+            throw ServiceDraftError.couldNotSave("сервис не найден — обнови список")
         }
         let state = runtimeState(serviceID: id)
         guard state.allowsSettingsEdit else {
-            throw ServiceDraftError.badEnvironment(
+            throw ServiceDraftError.couldNotSave(
                 "контейнер \(state.title) — сначала останови его: docker не меняет настройки живого контейнера"
             )
         }
@@ -4750,10 +4754,11 @@ final class AppModel {
         customServices[index] = updated
         guard CustomServiceStore.save(customServices) else {
             customServices[index] = previous
-            throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
+            throw ServiceDraftError.couldNotSave("не удалось записать список сервисов на диск")
         }
         markGuestChanged(.settings)
         note("сервис \(updated.logLabel): изменён")
+        return updated
     }
 
     /// Удаляет пользовательский сервис. Тома в госте остаются: удаляется только

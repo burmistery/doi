@@ -74,18 +74,18 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         return trimmed.isEmpty ? "/bin/sh" : trimmed
     }
 
-    /// Имя, которое видно на экранах: пользовательское, иначе название.
+    /// Имя на экране: `displayName`, а если он пуст — имя контейнера в docker.
+    ///
+    /// Пустое имя — не ошибка: подпись тогда совпадает с фактическим именем
+    /// контейнера (`memos-e6de`), и человек видит, о каком контейнере речь.
+    /// Своё имя человек правит свободно, docker-имя приложение выдаёт само.
     public var resolvedDisplayName: String {
         if let displayName {
             let trimmed = displayName.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty { return trimmed }
         }
-        // Старая запись: имя было общим — показываем его же.
-        if let containerName {
-            let trimmed = containerName.trimmingCharacters(in: .whitespaces)
-            if !trimmed.isEmpty { return trimmed }
-        }
-        return title
+        // Пусто (или стёрли введённое) — показываем фактическое имя контейнера.
+        return resolvedName
     }
 
     /// Имя контейнера в docker.
@@ -118,15 +118,16 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     /// docker-имя.
     ///
     /// Одно поле раньше было обоими сразу, поэтому старое значение становится
-    /// **обоими**: контейнер в docker уже носит это имя, и менять его нельзя —
-    /// иначе приложение потеряет свой контейнер.
+    /// docker-именем: контейнер в docker уже носит это имя, и менять его
+    /// нельзя — иначе приложение потеряет свой контейнер. `displayName`
+    /// остаётся пустым — пустое имя показывает docker-имя, а не дублирует его
+    /// в файле.
     public func migrated() -> CatalogService {
         guard displayName == nil || dockerName == nil else { return self }
         var copy = self
         let legacy = containerName?.trimmingCharacters(in: .whitespaces)
         let shared = (legacy?.isEmpty == false) ? legacy : nil
         if copy.dockerName == nil { copy.dockerName = shared ?? resolvedName }
-        if copy.displayName == nil { copy.displayName = shared ?? resolvedName }
         copy.containerName = nil
         return copy
     }
@@ -135,8 +136,9 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     /// остаётся прежним — иначе контейнер, тома и ссылки «потерялись» бы.
     ///
     /// Формат свободный: это подпись на экране, а не имя в docker, поэтому
-    /// кириллица и пробелы допустимы. Пустая строка возвращает название по
-    /// образу; слишком длинная — отказ, иначе строка не влезет в карточку.
+    /// кириллица, пробелы и эмодзи допустимы. Пустая строка — не ошибка: тогда
+    /// на экране показывается имя контейнера в docker. Слишком длинное имя —
+    /// отказ, иначе строка не влезет в карточку.
     public func renamed(to name: String) throws -> CatalogService {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { try Self.validateDisplayName(trimmed) }
@@ -145,16 +147,26 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         return copy
     }
 
-    /// Пользовательское имя: любое печатное, до лимита docker (63).
+    /// Предел имени на экране: подпись карточки, а не имя docker.
     ///
-    /// Ограничение на символы осталось одно — управляющие: имя попадает в
-    /// журнал и в подписи, и перевод строки там ломал бы строку.
+    /// 64 символа — продуктовый предел (счётчик у поля): в карточке и списке
+    /// имя всё равно идёт одной строкой. Имя контейнера в docker ограничено
+    /// своими правилами (`ContainerName.maxLength`), но его выдаёт приложение.
+    public static let maxDisplayNameLength = 64
+
+    /// Пользовательское имя: любое печатное, до `maxDisplayNameLength`.
+    ///
+    /// Правил docker здесь нет: «только латиница, без пробелов» относится к
+    /// `dockerName`, который человек не правит. Кириллица, пробелы, эмодзи,
+    /// скобки и точки разрешены — это подпись на экране.
+    /// Ограничение на символы осталось одно — невидимые: имя попадает в журнал
+    /// и в подписи, и перевод строки там ломал бы строку.
     public static func validateDisplayName(_ raw: String) throws {
-        guard !raw.isEmpty, raw.count <= ContainerName.maxLength else {
-            throw ServiceDraftError.badName(raw)
+        guard raw.count <= maxDisplayNameLength else {
+            throw ServiceDraftError.displayNameTooLong(raw.count)
         }
         guard !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-            throw ServiceDraftError.badName(raw)
+            throw ServiceDraftError.displayNameNotPrintable
         }
     }
 
