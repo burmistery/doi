@@ -1022,8 +1022,10 @@ struct ContainerDetailView: View {
             }
             // Лог не читается один раз: пока экран открыт, строки идут, и
             // человек ждёт их в реальном времени, а не по кнопке «обновить».
-            .task {
+            // Следим только на вкладке «Логи»: терминалу опрос лога не нужен.
+            .task(id: tab) {
                 reload()
+                guard tab == .logs else { return }
                 await followLogs()
             }
         }
@@ -1158,8 +1160,12 @@ struct ContainerDetailView: View {
             return
         }
         guard let lines = await model.containerLog(containerID: id) else { return }
-        guard follower.apply(lines) else { return }
-        output = follower.shown.isEmpty ? "контейнер пока ничего не печатал" : follower.shown.joined(separator: "\n")
+        if follower.apply(lines) {
+            output = follower.shown.joined(separator: "\n")
+        } else if follower.shown.isEmpty {
+            // Контейнер молчит: «загружаю…» навсегда — не ответ.
+            output = "контейнер пока ничего не печатал"
+        }
     }
 
     /// Свежий контейнер из модели: в шторке лежит снимок карточки, а состояние
