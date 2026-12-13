@@ -1303,6 +1303,33 @@ final class AppModel {
         case failed(String)
     }
 
+    /// Чем закончилось ожидание удаления: ответ или молчание дольше предела.
+    private enum RemovalWait: Sendable {
+        case step(RemovalStep)
+        case silent
+    }
+
+    /// Ждёт удаление не дольше `silence`, но саму задачу не отменяет.
+    ///
+    /// Нужно, чтобы «среда молчит» и «среда думает долго» были разными
+    /// ответами: человек получает причину и «Повторить», а запрос продолжает
+    /// идти и может ещё успеть убрать контейнер.
+    private static func waitForRemoval(
+        _ removal: Task<RemovalStep, Never>,
+        silence: Duration
+    ) async -> RemovalWait {
+        await withTaskGroup(of: RemovalWait.self) { group in
+            group.addTask { .step(await removal.value) }
+            group.addTask {
+                try? await Task.sleep(for: silence)
+                return .silent
+            }
+            let first = await group.next() ?? .silent
+            group.cancelAll()
+            return first
+        }
+    }
+
     /// Останавливает и удаляет контейнер.
     ///
     /// Три правила, без которых карточка «залипала» (`t_f41db789`, дефект 2):
@@ -1326,13 +1353,39 @@ final class AppModel {
         containers.removeAll { $0.id == id }
         running.removeAll { $0.containerID == id }
 
-        // Сначала — быстрая проверка, что среда вообще отвечает. Молчащий
-        // движок не должен держать человека у экрана: причина и «Повторить»
-        // появляются за `removalSilenceLimit`, а не через полминуты. Само
-        // удаление дедлайна не имеет: под TCI stop+remove честно идут
-        // десятки секунд, и это не провал.
-        guard await environmentAnswers() else {
-            containers = before
+        // Удаление начинаем сразу, без предварительного опроса «среда
+        // отвечает»: под TCI живая, но занятая среда отвечает на список
+        // контейнеров за 5–18 с, и короткий опрос объявлял её мёртвой —
+        // удаление не начиналось, контейнер оставался жить, сервис
+        // возвращался в список с «среда не отвечает». Замер 13.12 14:50:
+        // опрос дал отказ, а через секунду демон ответил 200. Поэтому
+        // опрашиваем не «до», а само удаление: молчание дольше
+        // `removalSilenceLimit` показываем человеку, но запрос не отменяем —
+        // среда может просто долго думать, и запоздавший успех снимает ошибку.
+        let removal = Task { [host] () -> RemovalStep in
+            do {
+                try await host.removeService(containerID: id, dropVolumes: dropVolumes)
+                return .removed
+            } catch {
+                note("контейнер \(String(id.prefix(12))) не удалился — \(error)")
+                switch ContainerRemovalRules.outcome(for: error) {
+                case .removed, .alreadyGone:
+                    // Повторный вызов на уже удалённом контейнере — успех.
+                    return .removed
+                case .failed(let reason):
+                    return .failed(reason)
+                }
+            }
+        }
+
+        let step: RemovalStep
+        switch await Self.waitForRemoval(removal, silence: Self.removalSilenceLimit) {
+        case .step(let value):
+            step = value
+        case .silent:
+            // Человеку — причина и «Повторить» за `removalSilenceLimit`, а сам
+            // запрос продолжает идти: «зомби»-карточки не будет ни в одну
+            // сторону. Успех с опозданием снимет ошибку и не вернёт сервис.
             note("удаление контейнера \(String(id.prefix(12))): среда не отвечает")
             failDelete(
                 id: id,
@@ -1341,27 +1394,17 @@ final class AppModel {
                 serviceID: serviceID,
                 dropVolumes: dropVolumes
             )
+            let late = await removal.value
+            if case .removed = late {
+                deleteFailure = nil
+                note("контейнер \(String(id.prefix(12))): удалён (ответ пришёл с опозданием)")
+                if let serviceID { servicePhases[serviceID] = nil }
+                await refreshEngineState()
+                return true
+            }
             return false
         }
 
-        // `host.removeService` сам останавливает контейнер и только потом
-        // удаляет: иначе docker ответит 409 «container is running», и это
-        // выглядело как «удаление не удалось» — та самая карточка, которая
-        // «удалилась со второго раза».
-        let step: RemovalStep
-        do {
-            try await host.removeService(containerID: id, dropVolumes: dropVolumes)
-            step = .removed
-        } catch {
-            note("контейнер \(String(id.prefix(12))) не удалился — \(error)")
-            switch ContainerRemovalRules.outcome(for: error) {
-            case .removed, .alreadyGone:
-                // Повторный вызов на уже удалённом контейнере — успех.
-                step = .removed
-            case .failed(let reason):
-                step = .failed(reason)
-            }
-        }
         switch step {
         case .removed:
             note("контейнер \(String(id.prefix(12))): удалён")
@@ -1376,34 +1419,6 @@ final class AppModel {
             note("удаление контейнера \(String(id.prefix(12))): \(reason)")
             failDelete(id: id, title: title, reason: reason, serviceID: serviceID, dropVolumes: dropVolumes)
             return false
-        }
-    }
-
-    /// Отвечает ли среда: не дольше `removalSilenceLimit` на всё.
-    ///
-    /// Две попытки: первый запрос после запуска приложения часто рвётся на
-    /// пробросе порта (`-1005`), и это не «среда не отвечает» — иначе первое же
-    /// удаление после старта объявляло бы ложную причину.
-    private func environmentAnswers() async -> Bool {
-        let perAttempt = Duration.milliseconds(2000)
-        if await probeEnvironment(within: perAttempt) { return true }
-        return await probeEnvironment(within: perAttempt)
-    }
-
-    /// Один запрос к демону с дедлайном.
-    private func probeEnvironment(within limit: Duration) async -> Bool {
-        let probe = Task { [host] () -> Bool in
-            (try? await host.containers()) != nil
-        }
-        return await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await probe.value }
-            group.addTask {
-                try? await Task.sleep(for: limit)
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
         }
     }
 
