@@ -369,15 +369,9 @@ final class AppModel {
     private(set) var bootProgressQuiet = false
     private var bootProgressQuietTask: Task<Void, Never>?
 
-    /// Показывать ли на экране, что среда поднимается (баннер и строки карточек).
+    /// Показывать ли на экране, что среда поднимается (баннер над списком).
     var engineProgressVisible: Bool {
         BootBanner.isVisible(state: engineState, quiet: bootProgressQuiet)
-    }
-
-    /// Строка «среда загружается · N с» для карточки: `nil`, пока прогресс
-    /// скрыт. Иначе карточки мигают тем же словом, что и баннер.
-    var engineCardLoadingLabel: String? {
-        engineProgressVisible ? engineLoadingLabel : nil
     }
 
     /// Прогресс скрыт на время возврата из фона: гость снимается с паузы, а
@@ -969,8 +963,11 @@ final class AppModel {
         let hostPort: Int?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
         let name: String
-        /// Среда ещё поднимается: состояние контейнера пока неизвестно.
-        let engineReady: Bool
+        /// Можно ли запускать контейнер: среда одна на приложение, и до её
+        /// готовности кнопке «Запустить» нечего делать. Вместе с ответом
+        /// приходит причина (`StartBlock.hint`) — карточка не выдумывает текст
+        /// и не пересказывает состояние среды.
+        let startBlock: StartBlock
         /// Порт уже отвечает — только тогда показываем ссылку и статус «работает».
         let reachable: Bool
         /// Контейнер останавливается прямо сейчас.
@@ -1009,7 +1006,7 @@ final class AppModel {
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
                     name: container?.displayName ?? service.resolvedName,
-                    engineReady: engineState == .ready,
+                    startBlock: StartBlock.of(engineState),
                     reachable: reachableServiceIDs.contains(service.id)
                         || servicePorts[service.id] == nil,
                     stopping: stoppingServiceIDs.contains(service.id),
@@ -1032,7 +1029,7 @@ final class AppModel {
                     url: nil,
                     hostPort: nil,
                     name: container.displayName,
-                    engineReady: engineState == .ready,
+                    startBlock: StartBlock.of(engineState),
                     reachable: true,
                     stopping: false,
                     suspended: isSuspended,

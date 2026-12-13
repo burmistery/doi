@@ -130,7 +130,6 @@ struct ContainersView: View {
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
-            engineLoading: model.engineCardLoadingLabel,
             onStart: {
                 if let service = card.service { model.start(service) }
             },
@@ -430,10 +429,13 @@ struct ContainersView: View {
     ///
     /// Замер 13.12 (`scripts/measure/boot-ui.py`, `docs/ui-during-boot.md`):
     /// вкладки и настройки отвечают на `t+10 с`, пока гость грузится, — мёртв
-    /// не интерфейс, а только содержимое, которое спрашивает демона. Из этого
-    /// экрана этого не видно: три карточки пишут «среда загружается · N с», и
-    /// кажется, что приложение зависло. Баннер говорит две вещи, которых не
-    /// хватало: сколько уже ждём и что остальным пользоваться можно.
+    /// не интерфейс, а только содержимое, которое спрашивает демона. Баннер
+    /// говорит две вещи, которых не хватало: сколько уже ждём и что остальным
+    /// пользоваться можно.
+    ///
+    /// Это единственное место на экране, где видно время подъёма среды: в
+    /// карточках контейнеров секунд загрузки нет — среда одна на приложение, и
+    /// к карточке сервиса её время отношения не имеет (`t_c2846e49`).
     @ViewBuilder
     private var engineBootingBanner: some View {
         // Условие — не голое `.booting`: при возврате из фона состояние проходит
@@ -646,11 +648,6 @@ struct ServiceCardView: View {
     let card: AppModel.ServiceCard
     let busy: Bool
     let phase: String?
-    /// Строка «среда загружается · 42 с»: секунды берутся из модели, чтобы
-    /// карточка и бейдж не расходились. `nil` — прогресс сейчас скрыт
-    /// (мгновенный возврат из фона, ``BootBanner``): карточка показывает своё
-    /// прежнее состояние, а не мигает словом «загружается».
-    let engineLoading: String?
     let onStart: () -> Void
     let onStop: () -> Void
     let onLogs: () -> Void
@@ -671,6 +668,12 @@ struct ServiceCardView: View {
     /// показано предупреждение. `Link` открывал браузер сразу — одно касание в
     /// меню сворачивало Stead и останавливало сервис без единого слова.
     @State private var safariOffer: URL?
+
+    /// Почему «Запустить» сейчас не запускает: тап по серой кнопке обязан
+    /// ответить словом, а не промолчать. Живёт пару секунд — это подсказка, а не
+    /// новое состояние карточки; причина приходит из ``StartBlock``.
+    @State private var blockedHint: String?
+    @State private var blockedHintTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -707,14 +710,17 @@ struct ServiceCardView: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Удалить контейнер")
                 } else if card.isRunning || busy {
-                    Button(action: onStop) {
+                    // Остановить можно только у готовой среды: пока гость
+                    // поднимается, демон не ответит и кнопке нечего делать.
+                    // Серая, но не мёртвая — тап называет причину.
+                    Button(action: stopTap) {
                         Image(systemName: busy ? "xmark.circle.fill" : "stop.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(stopBlockedHint == nil ? Color.red : Color.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .disabled(!card.engineReady && !busy)
                     .accessibilityLabel(busy ? "Отменить запуск" : "Остановить")
+                    .accessibilityHint(stopBlockedHint ?? "")
 
                     // Пока идёт остановка, кнопка меняется на «добить»: второе
                     // нажатие убивает контейнер, не дожидаясь SIGTERM.
@@ -728,14 +734,17 @@ struct ServiceCardView: View {
                         .accessibilityLabel("Добить контейнер")
                     }
                 } else {
-                    Button(action: onStart) {
+                    // «Запустить»: активна только у готовой среды. До неё —
+                    // серая и с подсказкой по тапу: неактивность видно, а
+                    // причина сказана словами (``StartBlock``).
+                    Button(action: startTap) {
                         Image(systemName: "play.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(card.startBlock.isAllowed ? Color.green : Color.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .disabled(!card.engineReady || card.service == nil)
                     .accessibilityLabel("Запустить")
+                    .accessibilityHint(startBlockHint ?? "")
                 }
 
                 // Статус — словами и в две строки: «останавливаю…» и подсказка
@@ -851,7 +860,7 @@ struct ServiceCardView: View {
 
     private var statusColor: Color {
         if phase != nil { return .orange }
-        if !card.engineReady { return .orange }
+        if !card.startBlock.isAllowed { return .orange }
         return card.isRunning ? .green : Color.secondary.opacity(0.35)
     }
 
@@ -862,17 +871,61 @@ struct ServiceCardView: View {
         return card.isRunning ? .green : .clear
     }
 
-    /// Вторая строка под статусом: что сделает второе нажатие.
+    /// Вторая строка под статусом: тап по серой кнопке сказал причину — она
+    /// стоит пару секунд и гаснет. Иначе — что сделает второе нажатие.
     private var statusHint: String? {
-        card.stopping ? "ещё раз — добить" : nil
+        if let blockedHint { return blockedHint }
+        return card.stopping ? "ещё раз — добить" : nil
     }
 
+    /// Почему «Запустить» не запускает. `nil` — среда готова, кнопка активна и
+    /// объяснять нечего.
+    private var startBlockHint: String? {
+        card.startBlock.hint
+    }
+
+    /// Почему «Остановить» не останавливает. Отмена запуска (`busy`) доступна
+    /// всегда: это уже начатая работа, её надо уметь прервать.
+    private var stopBlockedHint: String? {
+        busy ? nil : card.startBlock.hint
+    }
+
+    private func startTap() {
+        guard let hint = startBlockHint else {
+            onStart()
+            return
+        }
+        showBlocked(hint)
+    }
+
+    private func stopTap() {
+        guard let hint = stopBlockedHint else {
+            onStop()
+            return
+        }
+        showBlocked(hint)
+    }
+
+    /// Короткая подсказка вместо молчания: тап по серой кнопке называет причину
+    /// на пару секунд. Модальных окон не открываем — экран остаётся экраном.
+    private func showBlocked(_ hint: String) {
+        blockedHintTask?.cancel()
+        blockedHint = hint
+        blockedHintTask = Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            blockedHint = nil
+        }
+    }
+
+    /// Текст карточки — только про сам контейнер. Состояния среды здесь нет:
+    /// среда одна на приложение, её время и фазу показывает баннер над списком
+    /// (дефект: «среда загружается · 42 с» в каждой карточке).
     private var statusText: String {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if card.suspended { return "среда на паузе" }
-        if !card.engineReady, let engineLoading { return engineLoading }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
         switch state {
