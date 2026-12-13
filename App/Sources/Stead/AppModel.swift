@@ -4039,6 +4039,12 @@ final class AppModel {
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     /// Сторож тишины: пока есть идущие загрузки, смотрит на время последних байт.
     private var downloadWatchdog: Task<Void, Never>?
+    /// Когда начался текущий этап загрузки: по нему в журнал пишется, сколько
+    /// заняли скачивание, проверка целостности и сохранение.
+    private var downloadStageSince: [String: Date] = [:]
+    /// Сколько слоёв качалось одновременно: видно по журналу, что параллельность
+    /// действительно работает.
+    private var downloadPeakLayers: [String: Int] = [:]
 
     private static var downloadsFileURL: URL? {
         GuestImage.guestDirectory()?.appendingPathComponent("downloads.json")
@@ -4164,6 +4170,7 @@ final class AppModel {
             reloadStoredImages()
             saveCachedImages()
             note("образ \(reference): скачан на iPhone")
+            noteDownloadFinish(reference)
             finishDownload(reference)
             // `скачано` → сразу `импортируется в Docker`. Если движок выключен,
             // импорт встанет в очередь и сработает при его старте — статус
@@ -4341,7 +4348,47 @@ final class AppModel {
     /// Снимок кладём через модель загрузок: проценты в ней не убывают, даже если
     /// события пришли не по порядку (каждое идёт своей задачей).
     private func applyProgress(_ snapshot: PullProgress, to reference: String) {
-        downloads.apply(snapshot, to: reference, at: Date())
+        // Этапы и параллельность — в журнал: по нему видно, сколько занял
+        // каждый этап и качалось ли несколько слоёв сразу (`t_ba54b60d`).
+        let now = Date()
+        let previous = downloads.record(reference)?.progress?.phase
+        if previous != snapshot.phase {
+            if let previous, let since = downloadStageSince[reference] {
+                note(String(
+                    format: "образ %@: этап «%@» — %.1f с",
+                    reference,
+                    DownloadStatus.stageName(previous),
+                    now.timeIntervalSince(since)
+                ))
+            }
+            downloadStageSince[reference] = now
+            if snapshot.phase == .verifying {
+                note("образ \(reference): байты получены (100 %), проверяю целостность слоёв")
+            }
+        }
+        if snapshot.activeLayers > (downloadPeakLayers[reference] ?? 0) {
+            downloadPeakLayers[reference] = snapshot.activeLayers
+            if snapshot.activeLayers > 1 {
+                note("образ \(reference): качается \(snapshot.activeLayers) слоя одновременно")
+            }
+        }
+        downloads.apply(snapshot, to: reference, at: now)
+    }
+
+    /// Сколько времени заняла загрузка: время по этапам и средняя скорость — в
+    /// журнал, чтобы «15 минут на 372 МБ» было видно сразу, а не по опросу.
+    private func noteDownloadFinish(_ reference: String, at date: Date = Date()) {
+        guard let record = downloads.record(reference) else { return }
+        var parts: [String] = []
+        if let summary = DownloadStatus.summary(record) {
+            parts.append(summary)
+        }
+        if let snapshot = record.snapshot {
+            parts.append("скачано \(DownloadStatus.megabytes(snapshot.downloadedBytes))")
+        }
+        note("образ \(reference): скачан — " + parts.joined(separator: ", "))
+        downloadStageSince[reference] = nil
+        downloadPeakLayers[reference] = nil
     }
 
     /// Нужен ли вход в реестр и как назвать кнопку: лимит Docker Hub и закрытый
@@ -4563,7 +4610,25 @@ final class AppModel {
                 try Self.makeImportArchive(layout: layout, reference: reference)
             }.value
             archive = file
+            note(String(
+                format: "образ %@: архив для Docker собран за %.1f с",
+                reference,
+                Date().timeIntervalSince(started)
+            ))
             note("образ \(reference): импортирую в Docker")
+            // `docker load` сотен мегабайт молчит десятки секунд: говорим, что
+            // он идёт, а не оставляем экран без новостей (`t_ba54b60d`).
+            let ticker = Task { [weak self] in
+                var elapsed = 0
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(15))
+                    guard !Task.isCancelled else { return }
+                    elapsed += 15
+                    self?.note("образ \(reference): docker load идёт, прошло \(elapsed) с")
+                }
+            }
+            defer { ticker.cancel() }
+            let loadStarted = Date()
             try await host.importImage(archive: file, reference: reference)
             importStates[reference] = .loaded
             knownImages.insert(ImageName.key(reference))
@@ -4572,8 +4637,9 @@ final class AppModel {
             // содержит.
             markGuestChanged(.images)
             note(String(
-                format: "образ %@: docker load — загружен за %.1f с",
+                format: "образ %@: docker load — загружен за %.1f с (всего с архивом %.1f с)",
                 reference,
+                Date().timeIntervalSince(loadStarted),
                 Date().timeIntervalSince(started)
             ))
             if let file = archive {

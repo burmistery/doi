@@ -148,6 +148,23 @@ struct DownloadBlock: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("download-fact-\(reference)")
+            // Медленная сеть называется словами через 30 с: «висит 15 минут» —
+            // это наша неисправность или честная мобильная сеть, и человек
+            // должен видеть, что именно (`t_ba54b60d`).
+            TimelineView(.periodic(from: download.started, by: 1)) { context in
+                if let hint = DownloadStatus.hint(download, at: context.date) {
+                    Text(verbatim: hint)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("download-slow-\(reference)")
+                }
+                if let summary = DownloadStatus.summary(download) {
+                    Text(verbatim: summary)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("download-summary-\(reference)")
+                }
+            }
             // Объём известен, а байты ещё не пошли: говорим, сколько ждать —
             // для двухгигабайтного образа это важнее процентов. Дальше скорость
             // и остаток приходят из `facts` по факту.
@@ -166,13 +183,18 @@ struct DownloadBlock: View {
         }
     }
 
-    /// Доля для полосы. `nil` — честного процента нет: байты ещё не пришли
-    /// либо скачивание уже кончилось и идёт распаковка/запись. У прерванной
-    /// загрузки процент показывается: это место, с которого продолжим.
+    /// Доля для полосы. `nil` — честного процента нет: байты ещё не пришли.
+    /// Когда байты получены, полоса стоит на 100 %, а этап проверки назван
+    /// словами (`detail`): застывших 99 % не бывает. У прерванной загрузки
+    /// процент показывается: это место, с которого продолжим.
     private var shownFraction: Double? {
         guard let snapshot = download.snapshot, snapshot.hasBytes else { return nil }
-        guard snapshot.phase == .downloading else { return nil }
-        return snapshot.fraction
+        switch snapshot.phase {
+        case .downloading, .verifying, .registering:
+            return min(1, snapshot.fraction)
+        case .starting, .extracting:
+            return nil
+        }
     }
 
     private func failureDetails(_ failure: String) -> some View {
