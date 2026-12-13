@@ -1,6 +1,6 @@
 # GitFlow: ветки, PR, ревью, релизы
 
-Правила ниже действуют для репозитория `burmistery/doi`. Они не «рекомендация»:
+Правила ниже действуют для репозитория `burmistery/stead`. Они не «рекомендация»:
 `main` и `develop` закрыты ruleset'ом GitHub (`gitflow`, id 29410435) — прямой push
 в них отклоняется сервером, а merge проходит только через PR с зелёными проверками.
 
@@ -57,9 +57,9 @@ release/x.y.z ──────────────────────
 
 ```sh
 # вердикт (комментарий к ревью) — единственная форма, доступная при одном аккаунте
-gh pr review <n> --repo burmistery/doi --comment --body-file /tmp/verdict.md
+gh pr review <n> --repo burmistery/stead --comment --body-file /tmp/verdict.md
 # проверка, что вердикт видно в GitHub (это же — доказательство в отчёте карточки)
-gh pr view <n> --repo burmistery/doi --json reviews
+gh pr view <n> --repo burmistery/stead --json reviews
 ```
 
 ### Тело вердикта — обязательная структура
@@ -95,7 +95,7 @@ ARCHITECT-VERDICT: REQUEST-CHANGES        (или APPROVE — первая ст�
 
 - `PR: <ссылка>` — pull request, по которому вынесен вердикт;
 - `Review: <ссылка на вердикт>` — постоянная ссылка на комментарий ревью
-  (`gh api repos/burmistery/doi/pulls/<n>/reviews --jq '.[-1].html_url'`);
+  (`gh api repos/burmistery/stead/pulls/<n>/reviews --jq '.[-1].html_url'`);
 - `Verdict: APPROVE | REQUEST CHANGES` — маркер и дата.
 
 Вердикт без ссылок недействителен: карточка не считается закрытой, merge не делается.

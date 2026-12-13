@@ -12,7 +12,7 @@
 не является — см. docs/gitflow.md, раздел «три варианта».
 
 Запуск:
-    python3 .github/scripts/architect_verdict.py --repo burmistery/doi --pr 3
+    python3 .github/scripts/architect_verdict.py --repo burmistery/stead --pr 3
 
 Код возврата: 0 — свежий APPROVE; 1 — мержить нельзя; 2 — ошибка gh.
 """
