@@ -44,6 +44,9 @@ if [ -n "${SWIFT_BIN:-}" ]; then
     export PATH="$SWIFT_BIN:$PATH"
 fi
 
+# Режимы устройства (off/allow/auto) — без телефона и без Swift.
+"$ROOT/scripts/test-device-mode.sh"
+
 case "$(uname -s)" in
     Linux) SWIFT_FLAGS=(-Xlinker --allow-shlib-undefined) ;;
     *)     SWIFT_FLAGS=() ;;

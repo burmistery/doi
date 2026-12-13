@@ -33,10 +33,14 @@ import asyncio
 import json
 import re
 import sys
+from pathlib import Path
 
 from pymobiledevice3.cli.developer.accessibility import _is_device_locked
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.accessibilityaudit import AccessibilityAudit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
 
 KEYPAD = re.compile(r"Keyboard Key|Passcode field|Клавиша|Поле кода", re.I)
 ENTERED = re.compile(r"(\d+)\s+of\s+(\d+)\s+values entered|введено\s+(\d+)\s+из\s+(\d+)", re.I)
@@ -148,6 +152,8 @@ def classify(blob: dict) -> dict:
 
 
 def main() -> int:
+    # Режим устройства: при off отказ до подключения к usbmuxd.
+    require_device_ok("scripts/a11y-state.py", sys.argv[1:])
     try:
         blob = asyncio.run(dump())
     except Exception as exc:  # noqa: BLE001

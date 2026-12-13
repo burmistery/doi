@@ -67,6 +67,9 @@ from pathlib import Path
 from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 QA_DIR = ROOT / "dist/qa"
 SHOT_SCALE = 0.5    # снимки на диске: 660×1434 вместо 1320×2868
 SHEET_SCALE = 0.25  # кадры на контактном листе
@@ -592,6 +595,8 @@ def main() -> int:
     if args.cmd == "demo":
         print(DEMO)
         return 0
+    # Проход трогает телефон на каждом шаге: снимки, тапы, дерево доступности.
+    require_device_ok("scripts/qa-walk.py", sys.argv[1:])
     rc = claim_guard()
     if rc:
         return rc

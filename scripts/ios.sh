@@ -477,6 +477,13 @@ usage() {
 main() {
     local cmd="${1:-}"
     [ $# -gt 0 ] && shift || true
+    # Сборка и .ipa устройство не трогают — разрешены всегда. Всё остальное
+    # (install, launch, doctor с «xtool devices», logs, crashes, shot, pid,
+    # uninstall, watch, deploy) требует телефона и проходит через режим.
+    case "$cmd" in
+        ''|-h|--help|help|build|ipa) : ;;
+        *) python3 "$ROOT/scripts/device_gate.py" require scripts/ios.sh "$cmd" "$@" || exit $? ;;
+    esac
     case "$cmd" in
         doctor)    cmd_doctor "$@" ;;
         build)     cmd_build "$@" ;;

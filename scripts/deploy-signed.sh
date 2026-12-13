@@ -17,6 +17,9 @@ RC="${STEAD_RCODESIGN:-$HOME/.local/bin/rcodesign}"
 XTOOL="${XTOOL:-$HOME/.local/bin/xtool}"
 PMD3="${PMD3:-$HOME/.local/pymd3/bin/pymobiledevice3}"
 
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 "$ROOT/scripts/device_gate.py" require scripts/deploy-signed.sh "$@" || exit $?
+
 [ -f "$IDENTITY" ] || { echo "нет identity: $IDENTITY" >&2; exit 1; }
 [ -f "$PROFILE" ] || { echo "нет профиля: $PROFILE" >&2; exit 1; }
 [ -f "$ENTITLEMENTS" ] || { echo "нет entitlements: $ENTITLEMENTS" >&2; exit 1; }
