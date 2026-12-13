@@ -4,6 +4,13 @@
 из кода этого дерева; под утверждением — `файл:строка`. Docker-документацию не
 пересказываем: только наши решения.
 
+> Разбор фактов. Поведение продукта зафиксировано в спеке
+> [`openspec/specs/product-model/spec.md`](../openspec/specs/product-model/spec.md),
+> словарь интерфейса — в [`ui-terminology`](../openspec/specs/ui-terminology/spec.md),
+> «почему два уровня» — в
+> [`docs/decisions/ADR-0002-service-and-container.md`](decisions/ADR-0002-service-and-container.md).
+> Меняется поведение — сначала спека (`openspec/changes/<id>/`), потом код.
+
 ## 1. Что такое сервис
 
 Сервис — **сохранённая запись с настройками**, а не запущенный объект. Тип —

@@ -7,6 +7,11 @@
 Всё, что ниже, — факты из кода `origin/develop` (коммит `3cb18b5`), с путями и
 строками. Намерения помечены словом «план» и номером карточки.
 
+> Аудит фактов. Поведение зафиксировано в спеке
+> [`openspec/specs/data-storage/spec.md`](../openspec/specs/data-storage/spec.md),
+> «почему так» — в [`docs/decisions/ADR-0003-data-on-iphone.md`](decisions/ADR-0003-data-on-iphone.md),
+> первый этап — в [`openspec/changes/download-images-without-engine/`](../openspec/changes/download-images-without-engine/proposal.md).
+
 ## Ответ владельцу
 
 **Данные о контейнерах и образах вынесены из виртуалки? — НЕТ.**
