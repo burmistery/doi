@@ -51,7 +51,20 @@ if ! flock -n 9; then
   exit 2
 fi
 
-# 2. Бюджет попыток в окне.
+# 2. Сначала состояние: dry-run ничего не нажимает и бюджетом не ограничен.
+# 2. Сначала состояние: если уже разблокирован — не нажимаем ничего.
+state_line=$("$DEVCHECK" unlock --dry-run 2>&1 | head -1)
+echo "unlock-phone: $state_line" >&2
+case "$state_line" in
+  *"state=unlocked"*)
+    echo "уже разблокирован — код не вводился"
+    exit 0 ;;
+esac
+if [ "$dry" -eq 1 ]; then
+  exit 0
+fi
+
+# 3. Бюджет попыток в окне.
 now=$(date +%s)
 touch "$LOG_FILE"
 if [ "$force" -eq 0 ]; then
@@ -62,18 +75,6 @@ if [ "$force" -eq 0 ]; then
     echo "  или подождите, или ./scripts/unlock-phone.sh --force <код> после его решения." >&2
     exit 2
   fi
-fi
-
-# 3. Сначала состояние: если уже разблокирован — не нажимаем ничего.
-state_line=$("$DEVCHECK" unlock --dry-run 2>&1 | head -1)
-echo "unlock-phone: $state_line" >&2
-case "$state_line" in
-  *"state=unlocked"*)
-    echo "уже разблокирован — код не вводился"
-    exit 0 ;;
-esac
-if [ "$dry" -eq 1 ]; then
-  exit 0
 fi
 
 # 4. Одна настоящая попытка.
