@@ -5,6 +5,15 @@ import SwiftUI
 import SteadCore
 import UIKit
 
+/// Булево «показано ли» для диалогов и шторок.
+///
+/// Inline `Binding(get:set:)` внутри цепочки модификаторов стоит компилятору
+/// слишком дорого: на большом экране он уходит в type-check timeout. Одна
+/// функция на весь файл убирает эти замыкания из выражений.
+private func isPresent<Value>(_ value: Value?, clearing clear: @escaping () -> Void) -> Binding<Bool> {
+    Binding(get: { value != nil }, set: { if !$0 { clear() } })
+}
+
 /// Главный экран: карточки контейнеров, по две в ряд.
 ///
 /// Одна карточка = один сервис и его контейнер. Отдельного списка «мои сервисы»
@@ -171,102 +180,8 @@ struct ContainersView: View {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
-        .toolbar {
-            if !selecting {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingAdd = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("Добавить сервис")
-                }
-            }
-            if selecting {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(selected.count == model.cards.count ? "Снять все" : "Выбрать все") {
-                        if selected.count == model.cards.count {
-                            selected.removeAll()
-                        } else {
-                            selected = Set(model.cards.map { $0.id })
-                        }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingOrphanCleanup = true
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                    }
-                    .accessibilityLabel("Убрать контейнеры без сервиса")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") {
-                        selecting = false
-                        selected.removeAll()
-                    }
-                }
-            } else {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            Task { await model.refreshEngineState() }
-                        } label: {
-                            Label("Обновить", systemImage: "arrow.clockwise")
-                        }
-                        Button {
-                            selecting = true
-                        } label: {
-                            Label("Выбрать несколько", systemImage: "checkmark.circle")
-                        }
-                        Divider()
-                        Picker("Показывать", selection: $filter) {
-                            ForEach(CardFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel("Настройки контейнеров")
-                }
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if selecting {
-                HStack(spacing: 8) {
-                    Button {
-                        model.startBatch(selectedServices)
-                    } label: {
-                        Label("Запустить выбранное", systemImage: "play.fill")
-                    }
-                    .disabled(selected.isEmpty)
-                    .accessibilityLabel("Запустить выбранное")
-
-                    Button {
-                        showingGroupPicker = true
-                    } label: {
-                        Label("В группу", systemImage: "rectangle.3.group")
-                    }
-                    .disabled(selected.isEmpty)
-                    .accessibilityLabel("Добавить выбранные в группу")
-
-                    Button(role: .destructive) {
-                        // Массовое удаление — только через подтверждение с
-                        // числом и списком: отмена ничего не удаляет.
-                        pendingBatchDelete = selectedCards
-                    } label: {
-                        Label("Удалить", systemImage: "trash")
-                    }
-                    .disabled(selected.isEmpty)
-                    .accessibilityLabel("Удалить выбранные")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
-                .background(.bar)
-            }
-        }
+        .toolbar { containerToolbar }
+        .safeAreaInset(edge: .bottom) { selectionBar }
         .sheet(isPresented: $showingGroupPicker) {
             GroupPickerView(
                 serviceIDs: selectedServices.map { $0.id },
@@ -278,10 +193,7 @@ struct ContainersView: View {
         }
         .alert(
             "Переименовать группу",
-            isPresented: Binding(
-                get: { renamingGroup != nil },
-                set: { if !$0 { renamingGroup = nil } }
-            ),
+            isPresented: isPresent(renamingGroup, clearing: { renamingGroup = nil }),
             presenting: renamingGroup
         ) { group in
             TextField("Название", text: $renameText)
@@ -299,10 +211,7 @@ struct ContainersView: View {
         }
         .alert(
             "Не удалось изменить группу",
-            isPresented: Binding(
-                get: { groupError != nil },
-                set: { if !$0 { groupError = nil } }
-            )
+            isPresented: isPresent(groupError, clearing: { groupError = nil }),
         ) {
             Button("Понятно", role: .cancel) { groupError = nil }
         } message: {
@@ -310,10 +219,7 @@ struct ContainersView: View {
         }
         .confirmationDialog(
             "Удалить группу?",
-            isPresented: Binding(
-                get: { deletingGroup != nil },
-                set: { if !$0 { deletingGroup = nil } }
-            ),
+            isPresented: isPresent(deletingGroup, clearing: { deletingGroup = nil }),
             titleVisibility: .visible,
             presenting: deletingGroup
         ) { group in
@@ -327,10 +233,7 @@ struct ContainersView: View {
         }
         .confirmationDialog(
             "Удалить контейнер?",
-            isPresented: Binding(
-                get: { pendingRemove != nil },
-                set: { if !$0 { pendingRemove = nil } }
-            ),
+            isPresented: isPresent(pendingRemove, clearing: { pendingRemove = nil }),
             titleVisibility: .visible,
             presenting: pendingRemove
         ) { card in
@@ -369,10 +272,7 @@ struct ContainersView: View {
         }
         .confirmationDialog(
             "Удалить?",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
+            isPresented: isPresent(pendingDelete, clearing: { pendingDelete = nil }),
             titleVisibility: .visible,
             presenting: pendingDelete
         ) { card in
@@ -387,11 +287,8 @@ struct ContainersView: View {
             Text("\(card.title) исчезнет из списка, контейнер будет удалён. Данные в томах останутся в госте.")
         }
         .confirmationDialog(
-            "Удалить \(pendingBatchDelete.count) \(RussianPlural.form(pendingBatchDelete.count, one: "контейнер", few: "контейнера", many: "контейнеров"))?",
-            isPresented: Binding(
-                get: { !pendingBatchDelete.isEmpty },
-                set: { if !$0 { pendingBatchDelete = [] } }
-            ),
+            batchDeleteTitle,
+            isPresented: showingBatchDelete,
             titleVisibility: .visible
         ) {
             Button("Удалить", role: .destructive) {
@@ -407,10 +304,7 @@ struct ContainersView: View {
         }
         .confirmationDialog(
             "Отменить запуск?",
-            isPresented: Binding(
-                get: { pendingCancelStart != nil },
-                set: { if !$0 { pendingCancelStart = nil } }
-            ),
+            isPresented: isPresent(pendingCancelStart, clearing: { pendingCancelStart = nil }),
             titleVisibility: .visible,
             presenting: pendingCancelStart
         ) { card in
@@ -425,10 +319,7 @@ struct ContainersView: View {
         }
         .confirmationDialog(
             "Сбросить данные?",
-            isPresented: Binding(
-                get: { pendingReset != nil },
-                set: { if !$0 { pendingReset = nil } }
-            ),
+            isPresented: isPresent(pendingReset, clearing: { pendingReset = nil }),
             titleVisibility: .visible,
             presenting: pendingReset
         ) { card in
@@ -444,10 +335,7 @@ struct ContainersView: View {
         }
         .alert(
             "Не удалось клонировать",
-            isPresented: Binding(
-                get: { cloneError != nil },
-                set: { if !$0 { cloneError = nil } }
-            )
+            isPresented: isPresent(cloneError, clearing: { cloneError = nil }),
         ) {
             Button("Понятно", role: .cancel) { cloneError = nil }
         } message: {
@@ -541,6 +429,122 @@ struct ContainersView: View {
             .padding(.horizontal, 12)
             .padding(.top, 8)
         }
+    }
+
+    /// Кнопки в панели навигации — отдельным `ToolbarContent`: длинная цепочка
+    /// модификаторов в одном выражении не проходит тайпчек компилятора.
+    @ToolbarContentBuilder
+    private var containerToolbar: some ToolbarContent {
+        if !selecting {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingAdd = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Добавить сервис")
+            }
+        }
+        if selecting {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(selected.count == model.cards.count ? "Снять все" : "Выбрать все") {
+                    if selected.count == model.cards.count {
+                        selected.removeAll()
+                    } else {
+                        selected = Set(model.cards.map { $0.id })
+                    }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingOrphanCleanup = true
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                }
+                .accessibilityLabel("Убрать контейнеры без сервиса")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Готово") {
+                    selecting = false
+                    selected.removeAll()
+                }
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        Task { await model.refreshEngineState() }
+                    } label: {
+                        Label("Обновить", systemImage: "arrow.clockwise")
+                    }
+                    Button {
+                        selecting = true
+                    } label: {
+                        Label("Выбрать несколько", systemImage: "checkmark.circle")
+                    }
+                    Divider()
+                    Picker("Показывать", selection: $filter) {
+                        ForEach(CardFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Настройки контейнеров")
+            }
+        }
+    }
+
+    /// Нижняя панель выбранных карточек — отдельным `@ViewBuilder` по той же
+    /// причине.
+    @ViewBuilder
+    private var selectionBar: some View {
+        if selecting {
+            HStack(spacing: 8) {
+                Button {
+                    model.startBatch(selectedServices)
+                } label: {
+                    Label("Запустить выбранное", systemImage: "play.fill")
+                }
+                .disabled(selected.isEmpty)
+                .accessibilityLabel("Запустить выбранное")
+
+                Button {
+                    showingGroupPicker = true
+                } label: {
+                    Label("В группу", systemImage: "rectangle.3.group")
+                }
+                .disabled(selected.isEmpty)
+                .accessibilityLabel("Добавить выбранные в группу")
+
+                Button(role: .destructive) {
+                    // Массовое удаление — только через подтверждение с
+                    // числом и списком: отмена ничего не удаляет.
+                    pendingBatchDelete = selectedCards
+                } label: {
+                    Label("Удалить", systemImage: "trash")
+                }
+                .disabled(selected.isEmpty)
+                .accessibilityLabel("Удалить выбранные")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+        }
+    }
+
+    /// Заголовок диалога отдельным свойством: интерполяция с вызовом
+    /// `RussianPlural.form` внутри view-builder'а — отдельный type-check timeout.
+    private var showingBatchDelete: Binding<Bool> {
+        Binding(get: { !pendingBatchDelete.isEmpty }, set: { if !$0 { pendingBatchDelete = [] } })
+    }
+
+    private var batchDeleteTitle: String {
+        let count = pendingBatchDelete.count
+        let plural = RussianPlural.form(count, one: "контейнер", few: "контейнера", many: "контейнеров")
+        return "Удалить \(count) \(plural)?"
     }
 }
 
@@ -741,10 +745,7 @@ struct ServiceCardView: View {
         // Тот же диалог, что в окне просмотра: одно поведение, один текст.
         .confirmationDialog(
             SafariExit.title,
-            isPresented: Binding(
-                get: { safariOffer != nil },
-                set: { if !$0 { safariOffer = nil } }
-            ),
+            isPresented: isPresent(safariOffer, clearing: { safariOffer = nil }),
             titleVisibility: .visible
         ) {
             Button(SafariExit.confirm) {
@@ -1037,6 +1038,17 @@ struct ImagesView: View {
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 12)]
 
+    /// Заголовок диалога отдельным свойством: см. комментарий в ContainersView.
+    private var showingBatchImagesDelete: Binding<Bool> {
+        Binding(get: { !pendingBatchImages.isEmpty }, set: { if !$0 { pendingBatchImages = [] } })
+    }
+
+    private var batchImagesDeleteTitle: String {
+        let count = pendingBatchImages.count
+        let plural = RussianPlural.form(count, one: "образ", few: "образа", many: "образов")
+        return "Удалить \(count) \(plural)?"
+    }
+
     var body: some View {
         ScrollView {
             if !model.downloading.isEmpty {
@@ -1222,11 +1234,8 @@ struct ImagesView: View {
             Text("Будут удалены образы, которые не нужны ни одному сервису и не используются контейнерами.")
         }
         .confirmationDialog(
-            "Удалить \(pendingBatchImages.count) \(RussianPlural.form(pendingBatchImages.count, one: "образ", few: "образа", many: "образов"))?",
-            isPresented: Binding(
-                get: { !pendingBatchImages.isEmpty },
-                set: { if !$0 { pendingBatchImages = [] } }
-            ),
+            batchImagesDeleteTitle,
+            isPresented: showingBatchImagesDelete,
             titleVisibility: .visible
         ) {
             Button("Удалить", role: .destructive) {
@@ -1253,10 +1262,7 @@ struct ImagesView: View {
         }
         .confirmationDialog(
             deleteTitle,
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
+            isPresented: isPresent(pendingDelete, clearing: { pendingDelete = nil }),
             titleVisibility: .visible,
             presenting: pendingDelete
         ) { image in
@@ -1509,6 +1515,17 @@ struct VolumesView: View {
         return items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    /// Заголовок диалога отдельным свойством: см. комментарий в ContainersView.
+    private var showingBatchVolumesDelete: Binding<Bool> {
+        Binding(get: { !pendingBatchVolumes.isEmpty }, set: { if !$0 { pendingBatchVolumes = [] } })
+    }
+
+    private var batchVolumesDeleteTitle: String {
+        let count = pendingBatchVolumes.count
+        let plural = RussianPlural.form(count, one: "том", few: "тома", many: "томов")
+        return "Удалить \(count) \(plural)?"
+    }
+
     var body: some View {
         ScrollView {
             if model.volumes.isEmpty {
@@ -1633,11 +1650,8 @@ struct VolumesView: View {
             Text("Будут удалены тома, которые не указаны ни в одном сервисе. Данные в них пропадут.")
         }
         .confirmationDialog(
-            "Удалить \(pendingBatchVolumes.count) \(RussianPlural.form(pendingBatchVolumes.count, one: "том", few: "тома", many: "томов"))?",
-            isPresented: Binding(
-                get: { !pendingBatchVolumes.isEmpty },
-                set: { if !$0 { pendingBatchVolumes = [] } }
-            ),
+            batchVolumesDeleteTitle,
+            isPresented: showingBatchVolumesDelete,
             titleVisibility: .visible
         ) {
             Button("Удалить", role: .destructive) {
@@ -1680,10 +1694,7 @@ struct VolumesView: View {
         }
         .confirmationDialog(
             "Удалить том?",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
+            isPresented: isPresent(pendingDelete, clearing: { pendingDelete = nil }),
             titleVisibility: .visible,
             presenting: pendingDelete
         ) { volume in
@@ -1698,10 +1709,7 @@ struct VolumesView: View {
         }
         .confirmationDialog(
             "Сбросить данные?",
-            isPresented: Binding(
-                get: { pendingReset != nil },
-                set: { if !$0 { pendingReset = nil } }
-            ),
+            isPresented: isPresent(pendingReset, clearing: { pendingReset = nil }),
             titleVisibility: .visible,
             presenting: pendingReset
         ) { volume in
