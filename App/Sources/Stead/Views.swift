@@ -1124,8 +1124,11 @@ struct ImagesView: View {
     @State private var pendingDelete: ImageSummary?
     @State private var showingDownload = false
     @State private var referenceToDownload = ""
-    @State private var showingCreateContainer = false
-    @State private var createContainerImage = ""
+    /// Образ, с которым открывается форма нового контейнера. Значение едет
+    /// вместе с показом шторки (`sheet(item:)`), а не отдельным флагом рядом:
+    /// иначе шторка открывается из контекстного меню со снимком прошлого
+    /// состояния, и поле «Образ» приходит пустым (`t_692c789a`).
+    @State private var creatingFrom: CreateContainerTarget?
     @State private var showingUnusedCleanup = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
@@ -1161,6 +1164,18 @@ struct ImagesView: View {
 
         static func == (lhs: ImageSort, rhs: ImageSort) -> Bool { lhs.id == rhs.id }
         func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
+    /// Задание для шторки нового контейнера: имя образа, известное на телефоне.
+    ///
+    /// Отдельный тип, а не два `@State` (`флаг` + `имя`), потому что с двумя
+    /// состояниями показ шторки и подстановка рассинхронизируются: контекстное
+    /// меню выполняет действие со снимком прошлого состояния, и форма открывается
+    /// с пустым полем. `sheet(item:)` передаёт ровно то значение, по которому
+    /// шторка открылась (`t_692c789a`).
+    struct CreateContainerTarget: Identifiable, Equatable {
+        let image: String
+        var id: String { image }
     }
 
     private var visibleImages: [ImageSummary] {
@@ -1204,6 +1219,36 @@ struct ImagesView: View {
         return "Удалить \(count) \(plural)?"
     }
 
+    /// Что показать, когда списка образов нет.
+    ///
+    /// Пустой список бывает по двум причинам, и путать их нельзя: среда ещё не
+    /// отвечала (ни одного подтверждения от демона, кэша тоже нет) или в госте
+    /// правда нет ни одного образа. Форма нового контейнера доступна в обоих
+    /// случаях: поля в ней заполняются на телефоне, движок нужен только для
+    /// запуска (`t_692c789a`).
+    @ViewBuilder
+    private var emptyImagesState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text(model.engineState == .ready
+                 ? "Образов нет. Они появятся после первого запуска сервиса."
+                 : "Среда не запущена, поэтому список образов пуст. Сохранённого списка нет; он появится, когда среда ответит. Создать контейнер можно уже сейчас — имя образа впиши сам.")
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Button("Создать контейнер") {
+                creatingFrom = CreateContainerTarget(image: "")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+        .padding(.horizontal, 32)
+    }
+
     var body: some View {
         ScrollView {
             if !model.missingImages.isEmpty {
@@ -1220,18 +1265,7 @@ struct ImagesView: View {
             }
 
             if model.images.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "square.stack.3d.up")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Образов нет. Они появятся после первого запуска сервиса.")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-                .padding(.horizontal, 32)
+                emptyImagesState
             } else if visibleImages.isEmpty {
                 SearchEmptyView(query: searchText, filter: filter.rawValue) {
                     searchText = ""
@@ -1357,8 +1391,10 @@ struct ImagesView: View {
         .sheet(isPresented: $showingDownload) {
             DownloadImageView()
         }
-        .sheet(isPresented: $showingCreateContainer) {
-            ServiceFormView(initialImage: createContainerImage)
+        .sheet(item: $creatingFrom) { target in
+            // Подстановка приходит из самого элемента списка (`ContainerPrefill`):
+            // движок для полей формы не нужен и не спрашивается.
+            ServiceFormView(initialImage: target.image)
         }
         .task {
             // Размеры приходят из демона с задержкой: опрос обновляет их сам.
@@ -1464,11 +1500,13 @@ struct ImagesView: View {
         }
         .contextMenu {
             if !selecting {
-                // «Создать контейнер» из образа: имя уже известно, набирать его
-                // руками незачем.
+                // «Создать контейнер» из образа: имя и тег уже известны из
+                // элемента списка, поэтому подставляются сразу — движок для
+                // этого не нужен (`t_692c789a`).
                 Button {
-                    createContainerImage = image.repoTags.first.map(shortReference) ?? image.id
-                    showingCreateContainer = true
+                    creatingFrom = CreateContainerTarget(
+                        image: ContainerPrefill.image(from: image)
+                    )
                 } label: {
                     Label("Создать контейнер", systemImage: "shippingbox")
                 }
