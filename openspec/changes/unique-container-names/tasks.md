@@ -22,10 +22,23 @@
 - [x] 4.1 Добавить проверку занятости имени в `addCustomService` и `updateCustomService` (`AppModel.swift:1202`, `:1322`): занятое имя другого сервиса → `ServiceDraftError.nameTaken` с названием занявшего сервиса; при правке собственное имя не считается занятым. Проверка: тест в `ServiceIdentityTests` на занятое/своё имя, `./scripts/test.sh` зелёный.
 - [ ] 4.2 Показать текст ошибки под полем «Имя контейнера» в `AddServiceView` (`AddServiceView.swift:92`) и проверить, что при правке без смены имени сохранение проходит. Проверка: вручную на iPhone — второе имя того же контейнера даёт ошибку с именем занявшего сервиса, сохранение не происходит; правка с прежним именем сохраняется.
 
+> Пункты 4.1 и 4.2 заменены поправкой t_701d088c: занятость пользовательского
+> имени больше не ошибка, а предупреждение под полем. Закрыто в разделе 6.
+
 ## 5. Интеграционная проверка
 
 - [x] 5.1 Прогнать `./scripts/test.sh` и `./scripts/build-ios.sh`, убедиться, что тесты и сборка зелёные. Проверка: вывод команд без падений.
 - [ ] 5.2 Проверить на устройстве исходный сценарий: клонировать сервис, запустить обе копии, остановить одну, удалить одну — вторая продолжает работать и показывает своё имя. Проверка: `docker ps` в госте и карточки в приложении совпадают по именам и состояниям.
+
+## 6. Поправка t_701d088c: два имени, четыре знака, меню по id
+
+- [x] 6.1 Одно правило короткого id — `Sources/SteadCore/Catalog/ShortID.swift`: четыре hex-знака, при коллизии 5, 6 … 8; на него переведены создание (`CatalogService.resolvedName`, `ContainerName.dockerName`), клон (`CloneName`) и копия из группы. Проверка: `ContainerNamingTests` — `testShortIDIsFourCharacters`, `testDockerNameStartsWithFourCharacters`, `testFiftyCreationsGetUniqueNamesWithoutDuplicates`, `testCollisionExtendsTokenInsteadOfNumbering`.
+- [x] 6.2 Два поля в `CatalogService`: `displayName` (правится) и `dockerName` (выдаётся один раз); `migrated()` переводит старые записи `custom-services.json`, `CustomServiceStore.load` его вызывает. Проверка: `testOldRecordMigratesToTwoNames`, `testOldRecordWithoutNameGetsFourCharacterDockerName`, `testMigratedRecordSurvivesWriteAndRead`.
+- [x] 6.3 Переименование меняет только `displayName`: `AppModel.renameService` без движка, сохраняет через `CustomServiceStore`; совпадение — `ContainerName.duplicateWarning`, не отказ. Проверка: `testRenameChangesOnlyDisplayName`, `testRenameKeepsDockerNameForAnyReadableName`, `testTwoContainersMayShareDisplayName`.
+- [x] 6.4 Экраны переведены на `resolvedDisplayName`: карточки (`ServiceCard.title/name`), «Данные» (`volumeInventory`), журнал (`logLabel` — `memos [memos-a3f1]`); docker-имя — в «Подробностях» строкой «в docker: …». Проверка: `testLogLabelShowsBothNamesWhenTheyDiffer`, `./scripts/ios.sh build`.
+- [x] 6.5 Действия карточки берут id в момент нажатия (`Views.swift`, `cardID`), список — `CardOrdering.sorted` с полным сравнением и `unique` по id. Проверка: `testEqualNamesAreOrderedByIdNotByChance`, `testDuplicateIDsAreDropped`.
+- [ ] 6.6 Проверка на устройстве: создать контейнер — в имени 4 знака; переименовать `memos` при выключенном Docker и после перезапуска приложения; зажать `excalidraw` → «Настройки» открывают `excalidraw`. Проверка: делает владелец.
+
 
 ## Workflow follow-up
 

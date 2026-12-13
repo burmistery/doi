@@ -1598,7 +1598,9 @@ final class AppModel {
             volumes: volumes,
             containers: containers,
             sizes: volumeSizes,
-            services: allServices.map { VolumeServiceOwner(id: $0.id, title: $0.resolvedName) }
+            // Хозяин папки назван так, как его видит человек: пользовательским
+            // именем. Docker-имя здесь не нужно — экран «Данные» не про `docker ps`.
+            services: allServices.map { VolumeServiceOwner(id: $0.id, title: $0.resolvedDisplayName) }
         )
     }
 
@@ -4255,7 +4257,7 @@ final class AppModel {
             throw ServiceDraftError.badEnvironment("не удалось сохранить список сервисов на диск")
         }
         markGuestChanged(.settings)
-        note("сервис \(updated.title): изменён")
+        note("сервис \(updated.logLabel): изменён")
     }
 
     /// Удаляет пользовательский сервис. Тома в госте остаются: удаляется только
