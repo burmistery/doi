@@ -350,7 +350,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// «движок ответил 400» не говорит, какой из двадцати параметров не принят.
     private static func friendly(_ error: Error, image: String, options: ContainerOptions?) -> Error {
         if isConnectionLost(error) {
-            return HostError.startFailed("связь с Docker пропала. Проверьте, что Docker загрузился, и повторите")
+            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что Docker загрузился, и повторите")
         }
         let text = "\(error)"
         if text.contains("No such image") {

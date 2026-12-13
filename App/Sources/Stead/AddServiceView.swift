@@ -706,7 +706,7 @@ struct ServiceFormView: View {
         for name in missingVolumes {
             await model.createVolume(name: name)
             if !model.volumes.contains(where: { $0.name == name }) {
-                error = "Не удалось создать том \(name). Проверь движок и попробуй снова."
+                error = "Не удалось создать том \(name). Проверь Docker и попробуй снова."
                 return
             }
         }

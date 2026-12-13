@@ -114,7 +114,7 @@ final class AppModel {
         note("каталог: \(catalog.services.count) контейнер(ов)")
 
         if GuestImage.isPrepared() {
-            note("Docker: уже распакован")
+            note("Docker: образ уже распакован")
         } else {
             note("Docker: распаковка…")
             await prepareGuest()
@@ -123,7 +123,7 @@ final class AppModel {
 
         guard device.isSupported else {
             engineState = .failed
-            note("движок: устройство не поддерживается")
+            note("Docker: устройство не поддерживается")
             return
         }
 
@@ -151,7 +151,7 @@ final class AppModel {
                 // журнал застрявшего — файл открыт им на запись, и в нём
                 // единственный след того, почему QMP перестал отвечать.
                 // Удаление стёрло бы ровно то, ради чего он нужен.
-                note("Docker: журнал сохраняю — в нём причина отказа")
+                note("Docker: журнал сохраняю — в нём причина отказа QMP")
             }
         }
 
@@ -184,7 +184,7 @@ final class AppModel {
                 try? await host.pause()
                 parkedInBackground = .paused
                 engineState = .paused
-                note("Docker: гость на паузе — приложение в фоне")
+                note("Docker: приостановлен — приложение в фоне")
                 return
             }
             // Гость загружен, но `dockerd` ещё стартует. «Готова» до ответа
@@ -192,7 +192,7 @@ final class AppModel {
             // «Запустить» было доступно при неготовой среде.
             engineState = .booting
             bootStage = 2
-            note("Docker: гость загружен, жду ответа")
+            note("Docker: загружен, жду демон")
             waitForDocker()
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
@@ -468,7 +468,7 @@ final class AppModel {
         guard policy.mayRestart(used: automaticRestarts) else { return false }
         automaticRestarts += 1
         engineRestartNote = policy.label(attempt: automaticRestarts)
-        note("возврат: Docker не отвечает — перезапускаю (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
+        note("возврат: QMP не отвечает — перезапускаю Docker (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
         engineState = .preparing
         loadError = nil
         bootTicker = nil

@@ -31,10 +31,10 @@ final class RunRecordTests: XCTestCase {
 
     func testStartLineCarriesCode() {
         let log = store()
-        log.begin(at: t0, note: "перезапуск среды")
+        log.begin(at: t0, note: "перезапуск Docker")
 
         let first = log.lines(of: 1).first ?? ""
-        XCTAssertTrue(first.contains("перезапуск среды"), "причина запуска сохранена: \(first)")
+        XCTAssertTrue(first.contains("перезапуск Docker"), "причина запуска сохранена: \(first)")
         XCTAssertTrue(first.contains("код RUN-START"), "у старта есть код: \(first)")
     }
 

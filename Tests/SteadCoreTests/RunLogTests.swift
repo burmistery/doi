@@ -30,7 +30,7 @@ final class RunLogTests: XCTestCase {
     func testEachStartGetsNextNumber() {
         let log = store()
         XCTAssertEqual(log.begin(at: t0).id, 1)
-        log.append("движок: запуск…", at: t0)
+        log.append("Docker: запуск…", at: t0)
         log.end(.manual, at: t0.addingTimeInterval(60))
 
         XCTAssertEqual(log.begin(at: t0.addingTimeInterval(120)).id, 2)
