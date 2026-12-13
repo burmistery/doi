@@ -1868,7 +1868,7 @@ final class AppModel {
             serviceError = "\(service.title): \(failure.reason)"
             record("ошибка: \(error)", for: service.id)
             note("сервис \(service.title): не удалось запустить — \(failure.reason)")
-            fail("\(service.title): \(failure.reason). \(failure.advice)", error: error)
+            fail("\(service.title): \(failure.reason)", error: error)
         }
         servicePhases[service.id] = nil
     }
