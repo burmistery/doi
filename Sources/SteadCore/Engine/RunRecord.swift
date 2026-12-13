@@ -24,6 +24,14 @@ public enum RunEventCode: String, Sendable, Equatable, CaseIterable {
     case stopAbandoned = "RUN-STOP-ABANDONED"
     /// Логи стёрли кнопкой «Очистить все логи».
     case stopCleared = "RUN-STOP-CLEARED"
+    /// Среда восстановлена из файла состояния — загрузки с нуля не было.
+    ///
+    /// Отдельный код, а не `RUN-START`: по журналу нужно отличать быстрый
+    /// перезаход от подъёма с нуля — иначе «среда грузилась 100 с» и «среда
+    /// грузилась 3 с» выглядят одним и тем же событием.
+    case restore = "RUN-RESTORE"
+    /// Снимок был, но не подошёл: среда загружена с нуля, и это сказано вслух.
+    case restoreDiscarded = "RUN-RESTORE-DISCARDED"
     /// Причина отказа не опознана: остаётся хвост журнала.
     case failureUnknown = "RUN-FAILED"
     /// Поток движка завершился: код выхода или сигнал.
@@ -97,6 +105,26 @@ extension RunRecord {
     /// Конец запуска без отказа: причина уже названа в `RunEndReason`.
     public static func stop(_ reason: RunEndReason) -> RunRecord {
         RunRecord(code: code(for: reason), text: reason.label)
+    }
+
+    /// Среда восстановлена из файла состояния: сколько заняло до готовности.
+    public static func restore(seconds: Int) -> RunRecord {
+        RunRecord(
+            code: .restore,
+            text: "среда восстановлена из снимка",
+            source: SnapshotFiles.stateName,
+            detail: "до ответа демона \(seconds) с"
+        )
+    }
+
+    /// Снимок был и не подошёл: среда загружена с нуля, и это сказано вслух.
+    public static func restoreDiscarded(reason: String) -> RunRecord {
+        RunRecord(
+            code: .restoreDiscarded,
+            text: SnapshotPolicy.incompatibleMessage,
+            source: SnapshotFiles.stateName,
+            detail: reason
+        )
     }
 
     /// Отказ с известной причиной.

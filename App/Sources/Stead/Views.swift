@@ -186,6 +186,7 @@ struct ContainersView: View {
                 engineBootingBanner
                 engineFailedBanner
                 engineIdleBanner
+                snapshotUnavailableBanner
             }
         }
         .searchable(text: $searchText, prompt: "Имя или образ")
@@ -553,6 +554,38 @@ struct ContainersView: View {
             ) {
                 ErrorDetailsView(text: failureDetail ?? "")
             }
+        }
+    }
+
+    /// Восстановление после закрытия не состоится — причина словами на экране.
+    ///
+    /// Владелец: «система молча уходит в холодный старт». Здесь причина названа
+    /// до ожидания, а не после: слова человеческие, машинные детали (формат
+    /// дисков, файл, байты) остаются в журнале и «Диагностике»
+    /// (`openspec/specs/ui-terminology/spec.md`).
+    @ViewBuilder
+    private var snapshotUnavailableBanner: some View {
+        if model.showsSnapshotNotice, let notice = model.snapshotNotice {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(notice)
+                        .font(.footnote.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("После закрытия приложения Docker запустится заново — это около двух минут.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .accessibilityIdentifier("snapshotUnavailable")
         }
     }
 

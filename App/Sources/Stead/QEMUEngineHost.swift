@@ -57,7 +57,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         GuestImage.guestDirectory()?.appendingPathComponent("console.log")
     }
 
-    func start(budget: SectionBudget) async throws {
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {
         stead_qemu_set_library_dir(Self.libraryDirectory)
         // Тома приложения: каталог песочницы уходит в гостя одним `-virtfs`.
         // Путь nil (песочница недоступна) — движок поднимется без проброса,
@@ -77,6 +77,15 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         // «движок не вкомпилирован» бессмысленно.
         guard stead_qemu_is_available() == 1 else {
             throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+        }
+
+        // Файл состояния проверяем до запуска: `-incoming` с посторонним
+        // файлом QEMU не отвергает словами, а вызывает `exit()` — приложение
+        // исчезло бы без строки на экране.
+        if let stateURL, stead_qemu_state_file_valid(stateURL.path) == 0 {
+            throw HostError.startFailed(
+                "состояние несовместимо: \(String(cString: stead_qemu_last_error()))"
+            )
         }
 
         // Готовим среду: ядро и initramfs из бандла, диск распакуется при
@@ -100,6 +109,15 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             guard stead_qemu_can_start_again() == 1 else {
                 throw HostError.restartBlocked(String(cString: stead_qemu_last_unload_report()))
             }
+
+            // Путь к состоянию ставится до запуска: `-incoming` читается
+            // `qemu_init` один раз и только в момент старта.
+            if let stateURL {
+                stead_qemu_set_restore_source(stateURL.path)
+            } else {
+                stead_qemu_clear_restore_source()
+            }
+            defer { stead_qemu_clear_restore_source() }
 
             let console = Self.consoleLogURL?.path ?? "/dev/null"
             guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, 2, port) else {
@@ -540,6 +558,50 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     func logs(containerID: String, tail: Int) async throws -> String {
         let client = try await connectedClient()
         return try await client.logs(id: containerID, tail: tail)
+    }
+
+    /// Снимает состояние машины в файл: следующий запуск приложения продолжит
+    /// с этого места — без загрузки ядра и `dockerd` с нуля.
+    ///
+    /// Файл пишет сама QEMU (`migrate` в `file:`), приложение только решает,
+    /// когда и куда: снимать состояние по ходу работы было бы дорого, а при
+    /// убийстве из переключателя приложение сначала уходит в фон — там и
+    /// снимаем.
+    func saveState(to url: URL) async throws {
+        try await runBlocking { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { throw HostError.engineMissing }
+            if stead_qemu_save_state(instance, url.path) != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+            }
+        }
+    }
+
+    /// Что движок умеет с состоянием машины — по факту, а не по замыслу.
+    ///
+    /// Диски QEMU получает в `App/Sources/QEMUShim/shim.c` (`format=raw` у обоих),
+    /// состояние снимает миграцией в файл (`stead_qemu_save_state`), а поднимает
+    /// `-incoming file:`. Поэтому формат дисков восстановлению не мешает, и в
+    /// причинах он появляться не должен: «raw — значит нельзя» было бы неправдой
+    /// для этого пути.
+    var snapshotCapability: SnapshotCapability {
+        SnapshotCapability(
+            disks: [
+                SnapshotDisk(fileName: GuestImage.diskFileName, format: "raw"),
+                SnapshotDisk(fileName: GuestImage.dataFileName, format: "raw"),
+            ],
+            saveMethod: .fileMigration,
+            canRestore: true
+        )
+    }
+
+    /// Отпечаток движка: размер его dylib'а. Подменили QEMU — размер другой,
+    /// а снимок от прежнего движка всё равно не загрузится.
+    static var engineVersion: String {
+        let url = Bundle.main.bundleURL.appendingPathComponent("libqemu-aarch64-softmmu.dylib")
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return "qemu-\(size)"
     }
 
     /// Просит QEMU сохранить состояние машины для быстрого следующего старта.
