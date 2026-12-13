@@ -165,7 +165,7 @@ extension RunRecord {
     /// Код по вердикту приложения: подпись ``BootFailure/headline`` без типа.
     ///
     /// Сверяем по вхождению, а не по равенству: подписи начинаются по-разному
-    /// («на телефоне не хватает места», «процесс среды завершился: код 1»), и
+    /// («на телефоне не хватает места», «процесс Docker завершился: код 1»), и
     /// числа в них не должны менять код события.
     static func code(forHeadline headline: String) -> RunEventCode {
         for (marker, code) in headlineCodes where headline.contains(marker) {
@@ -174,7 +174,7 @@ extension RunRecord {
         return .failureUnknown
     }
 
-    /// Отказы в порядке проверки: `процесс среды` — раньше `причина неизвестна`.
+    /// Отказы в порядке проверки: `процесс Docker` — раньше `причина неизвестна`.
     static let headlineCodes: [(String, RunEventCode)] = [
         ("процесс Docker завершился", .bootExit),
         ("процесс Docker остановлен", .bootExit),

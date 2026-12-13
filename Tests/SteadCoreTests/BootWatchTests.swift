@@ -59,7 +59,7 @@ final class BootWatchTests: XCTestCase {
             return XCTFail("ожидался тайм-аут прогресса, получено \(failure.kind)")
         }
         XCTAssertEqual(seconds, 180)
-        XCTAssertTrue(failure.message.contains("не запустилась"))
+        XCTAssertTrue(failure.message.contains("не запустился"))
         XCTAssertTrue(failure.advice.contains("перезапустить"), "совет говорит, что делать")
     }
 
@@ -90,7 +90,7 @@ final class BootWatchTests: XCTestCase {
         guard case .failed(let failure) = watch.verdict(
             at: start.addingTimeInterval(5), engineAlive: false, exit: .code(1)
         ) else { return XCTFail("ожидался отказ") }
-        XCTAssertEqual(failure.detail, "движок завершился: код 1")
+        XCTAssertEqual(failure.detail, "Docker завершился: код 1")
         XCTAssertTrue(failure.headline.contains("код 1"), "код виден в заголовке: \(failure.headline)")
     }
 

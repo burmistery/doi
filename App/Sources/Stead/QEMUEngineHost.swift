@@ -319,6 +319,11 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         if text.contains("No such image") {
             return HostError.startFailed("образ \(image) не скачался. Проверьте сеть и скачайте его во вкладке «Образы»")
         }
+        // Порт на телефоне уже держит другое приложение или контейнер: без
+        // номера и действия отказ демона ничего не объясняет.
+        if let busy = PortBusyMessage.message(for: error) {
+            return HostError.startFailed(busy)
+        }
         // Значение параметра проверено до демона — сюда доходит только отказ
         // движка. Параметр не выкидываем молча: контейнер не создаётся, а
         // человек видит имена заданных параметров и текст движка.

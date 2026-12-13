@@ -864,6 +864,10 @@ final class AppModel {
     /// экран «Подробности». Здесь только слова.
     static func reason(for error: Error) -> String {
         if isCancellation(error) { return "Действие отменено." }
+        // Занятый порт — самая частая причина отказа запуска. Демон отвечает
+        // сырым «Bind for 0.0.0.0:8080 failed: port is already allocated»:
+        // отсюда уходит номер порта и действие, сырой текст — в «Подробности».
+        if let busy = PortBusyMessage.message(for: error) { return busy }
         // Отказ проверки уже сформулирован словами для человека (например,
         // образ собран для другой архитектуры) — переписывать его незачем.
         if let draft = error as? ServiceDraftError { return draft.description }

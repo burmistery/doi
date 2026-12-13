@@ -67,7 +67,7 @@ final class RunRecordTests: XCTestCase {
     func testCrashKeepsExitCodeFromVerdict() throws {
         let log = store()
         log.begin(at: t0)
-        log.append("отказ: процесс среды завершился: код 1", at: t0)
+        log.append("отказ: процесс Docker завершился: код 1", at: t0)
         log.append("qemu: segmentation fault at 0x0", at: t0)
         log.end(.crashed, at: t0.addingTimeInterval(10))
 
