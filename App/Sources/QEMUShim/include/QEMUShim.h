@@ -53,7 +53,13 @@ int stead_qemu_pause(stead_qemu *instance);
 int stead_qemu_resume(stead_qemu *instance);
 
 /// Stops the guest and releases resources.
-void stead_qemu_stop(stead_qemu *instance);
+///
+/// The engine thread is waited for at most `STEAD_STOP_TIMEOUT_MS` (5 s): a
+/// QEMU that no longer answers QMP never exits by itself, and an endless
+/// `pthread_join` would block the engine queue forever — no stop, no restart.
+/// Returns 0 when the engine is gone, -1 when the wait timed out (the instance
+/// stays allocated and a second engine is refused for this process).
+int stead_qemu_stop(stead_qemu *instance);
 
 /// Last error message for the calling thread.
 const char *stead_qemu_last_error(void);

@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Copyright (C) 2026 Stead contributors
+
+import Foundation
+
+/// Ограниченная остановка движка: `quit` → ожидание потока с пределом.
+///
+/// Поток QEMU, который не вышел сам, нельзя ни убить, ни дождаться без предела:
+/// `pthread_join` на нём навсегда занимал очередь движка, и после отказа QMP
+/// приложение больше ничего не могло — ни остановиться, ни загрузиться заново
+/// (замер 13.12: `restart()` встал на `host.stop()`, «среда загружается»
+/// осталась на экране, а `docker-api.log` не пополнялся).
+///
+/// Предел продублирован в `shim.c` (`STEAD_STOP_TIMEOUT_MS`): там он
+/// исполняется, здесь — объясняется человеку и проверяется тестом.
+public enum EngineStop {
+    /// Сколько ждём выхода потока движка после `quit`.
+    public static let timeout: TimeInterval = 5
+
+    /// Честная строка для экрана и журнала: движок не вышел за предел.
+    public static func timeoutMessage(timeout: TimeInterval = timeout) -> String {
+        "движок не остановился (таймаут \(Int(timeout)) с)"
+    }
+
+    /// Второй QEMU в том же процессе поднять нельзя: он занял бы те же порты
+    /// (QMP-монитор и hostfwd Docker API), а на занятом порту QEMU вызывает
+    /// `exit()` — это смерть приложения, а не ошибка запуска.
+    public static func mayStartAnother(previousEngineRunning: Bool) -> Bool {
+        !previousEngineRunning
+    }
+
+    /// Что сказать человеку, если запуск нового движка невозможен.
+    /// `nil` — запускать можно, отказ не нужен.
+    public static func refusal(previousEngineRunning: Bool) -> String? {
+        guard !mayStartAnother(previousEngineRunning: previousEngineRunning) else { return nil }
+        return timeoutMessage() + " — закройте приложение и откройте заново"
+    }
+}

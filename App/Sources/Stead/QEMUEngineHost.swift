@@ -81,7 +81,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             }
             if stead_qemu_wait_ready(started, 90_000) != 0 {
                 let message = String(cString: stead_qemu_last_error())
-                stead_qemu_stop(started)
+                _ = stead_qemu_stop(started)
                 throw HostError.notReady(message)
             }
             instance = started
@@ -99,7 +99,18 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             if let instance {
-                stead_qemu_stop(instance)
+                // Остановка ограничена по времени: движок, который не ответил
+                // `quit` и не вышел, бросаем (переиспользовать его нельзя —
+                // второй QEMU в том же процессе занял бы те же порты), а не
+                // ждём вечно, заклинив очередь движка.
+                if stead_qemu_stop(instance) != 0 {
+                    let message = String(cString: stead_qemu_last_error())
+                    self.instance = nil
+                    client = nil
+                    throw HostError.startFailed(
+                        message.isEmpty ? EngineStop.timeoutMessage() : message
+                    )
+                }
             }
             instance = nil
             client = nil

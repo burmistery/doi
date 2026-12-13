@@ -110,10 +110,18 @@ final class AppModel {
         if let log = engineLogURL, fileSize(log) > 0 {
             note("движок: прошлый запуск оставил qemu.log")
             appendEngineLog()
-            // Даём время прочитать лог на экране, затем пробуем снова.
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            try? FileManager.default.removeItem(at: log)
-            note("движок: повторная попытка")
+            if engineRestartNote == nil {
+                // Даём время прочитать лог на экране, затем пробуем снова.
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                try? FileManager.default.removeItem(at: log)
+                note("движок: повторная попытка")
+            } else {
+                // Автоматический перезапуск: это не лог упавшего движка, а
+                // журнал застрявшего — файл открыт им на запись, и в нём
+                // единственный след того, почему QMP перестал отвечать.
+                // Удаление стёрло бы ровно то, ради чего он нужен.
+                note("движок: журнал сохраняю — в нём причина отказа QMP")
+            }
         }
 
         engineState = .preparing
@@ -144,20 +152,42 @@ final class AppModel {
     }
 
     /// Повторный прогон запуска после ошибки.
-    func restart() async {
-        if let log = engineLogURL { try? FileManager.default.removeItem(at: log) }
+    ///
+    /// - Parameter resetAutomaticBudget: ручной запуск («Перезапустить движок»)
+    ///   снова даёт одну автоматическую попытку; автоматический перезапуск
+    ///   бюджета не возвращает — иначе получился бы цикл.
+    func restart(resetAutomaticBudget: Bool = true) async {
+        if resetAutomaticBudget {
+            automaticRestarts = 0
+            engineRestartNote = nil
+            // Ручной перезапуск начинает с чистого журнала: прежний мог
+            // остаться от упавшего движка. Автоматический, наоборот, журнал
+            // сохраняет — в нём единственный след того, почему QMP умер и
+            // почему остановка не удалась (файл уже открыт движком, и после
+            // удаления строки уходят в никуда).
+            if let log = engineLogURL { try? FileManager.default.removeItem(at: log) }
+        }
         // Прежний экземпляр мог остаться живым (пауза, зависшая загрузка), а
         // `host.start` при живом экземпляре возвращается сразу — без остановки
         // «Перезапустить» не запускал ничего, и среда оставалась мёртвой.
         stopDockerWait()
-        try? await host.stop()
+        do {
+            try await host.stop()
+        } catch {
+            // Движок не вышел за предел остановки: запустить новый в этом же
+            // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
+            // честно откажет словами из `EngineStop.refusal`.
+            note("движок: не остановился — \(error)")
+        }
         parkedInBackground = .none
         launchStarted = false
         engineState = .stopped
         dockerVersion = nil
         enginePhase = nil
         engineWaitingSeconds = nil
-        launchLog.removeAll()
+        // Автоматический перезапуск не стирает экранный журнал: строки «почему
+        // QMP не ответил» — то, ради чего человек смотрит «Диагностику».
+        if resetAutomaticBudget { launchLog.removeAll() }
         await startIfNeeded()
     }
 
@@ -178,6 +208,9 @@ final class AppModel {
     var engineLoadingLabel: String {
         if engineState == .failed { return "среда не поднялась" }
         if engineState == .paused { return "среда на паузе" }
+        // Пока идёт автоматический перезапуск, секунды загрузки ничего не
+        // объясняют: человек должен видеть, что происходит и сколько ждать.
+        if let restart = engineRestartNote { return restart }
         guard let seconds = engineWaitingSeconds else { return "среда загружается" }
         return "среда загружается · \(seconds) с"
     }
@@ -204,6 +237,13 @@ final class AppModel {
 
     private var parkedInBackground: BackgroundPark = .none
 
+    /// Сколько автоматических перезапусков движка уже сделано. Предел —
+    /// ``BootResume/AutoRestart``: второй дал бы карусель «отказ → перезапуск».
+    private var automaticRestarts = 0
+
+    /// Строка на экране, пока идёт автоматический перезапуск.
+    private var engineRestartNote: String?
+
     /// Запускает ожидание демона одной задачей, не задерживая вызывающего:
     /// `startIfNeeded` больше не висит десятки минут в ожидании ответа.
     private func waitForDocker() {
@@ -226,6 +266,28 @@ final class AppModel {
         ) else { return }
         note("возврат: гость ещё грузится — снова спрашиваю демона")
         waitForDocker()
+    }
+
+    /// Ровно один автоматический холодный перезапуск, когда после возврата на
+    /// экран QMP не ожил: пауза `.booting` встала, а снять её нечем (`connect()`
+    /// к монитору отбивается мгновенно, три попытки подряд — замер 13.12).
+    ///
+    /// Второго не будет: карусель «перезапуск → отказ → перезапуск» хуже
+    /// честного отказа с кнопкой. Ручной «Перезапустить движок» снова даёт одну
+    /// автоматическую попытку (`restart()` сбрасывает бюджет).
+    private func restartAutomaticallyIfAllowed() async -> Bool {
+        let policy = BootResume.AutoRestart()
+        guard policy.mayRestart(used: automaticRestarts) else { return false }
+        automaticRestarts += 1
+        engineRestartNote = policy.label(attempt: automaticRestarts)
+        note("возврат: QMP не отвечает — перезапускаю движок (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
+        engineState = .preparing
+        loadError = nil
+        enginePhase = nil
+        engineWaitingSeconds = nil
+        dockerVersion = nil
+        await restart(resetAutomaticBudget: false)
+        return true
     }
 
     /// Спрашивает у гостя версию Docker API, пока она не ответит.
@@ -254,6 +316,7 @@ final class AppModel {
             if let version = await probeDocker() {
                 enginePhase = nil
                 engineWaitingSeconds = nil
+                engineRestartNote = nil
                 dockerVersion = version
                 engineState = .ready
                 note("docker: \(version)")
@@ -262,6 +325,7 @@ final class AppModel {
             if case .failed(let reason) = watch.verdict(at: Date()) {
                 enginePhase = nil
                 engineWaitingSeconds = nil
+                engineRestartNote = nil
                 dockerVersion = nil
                 engineState = .failed
                 loadError = reason
@@ -1467,9 +1531,13 @@ final class AppModel {
                     try? await Task.sleep(nanoseconds: UInt64(retry.delay * 1_000_000_000))
                 }
             }
-            // Пауза не снимается: честно говорим об этом, а не показываем вечное
-            // «среда загружается». Перезапуск здесь не годится — он останавливает
-            // того же гостя и на застрявшем движке встаёт навсегда.
+            // Пауза не снимается: QMP не принимает подключение, снять её нечем.
+            // Один автоматический холодный перезапуск делает симптом
+            // невидимым; если и он не поднял среду — честный отказ с кнопкой,
+            // а не вечное «среда загружается» (замер 13.12: 20 минут без
+            // единого запроса к демону).
+            note("возврат: пауза не снялась после \(retry.attempts) попыток — QMP не отвечает")
+            if await restartAutomaticallyIfAllowed() { return }
             engineState = .failed
             loadError = "Среда не снялась с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
             enginePhase = nil

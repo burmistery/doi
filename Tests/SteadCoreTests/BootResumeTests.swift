@@ -35,4 +35,19 @@ final class BootResumeTests: XCTestCase {
         XCTAssertFalse(retry.shouldRetry(afterFailedAttempt: 2))
         XCTAssertGreaterThan(retry.delay, 0, "повтор без паузы — это тот же один запрос")
     }
+
+    func testResumeRestartsEngineExactlyOnce() {
+        // QMP мёртв: снимать паузу нечем, спасает один холодный перезапуск.
+        let policy = BootResume.AutoRestart()
+        XCTAssertTrue(policy.mayRestart(used: 0), "первый возврат обязан попробовать перезапуск")
+        XCTAssertFalse(policy.mayRestart(used: 1), "второй перезапуск дал бы карусель")
+        XCTAssertFalse(policy.mayRestart(used: 2))
+    }
+
+    func testRestartLabelSaysWhatHappensAndHowLong() {
+        let label = BootResume.AutoRestart().label(attempt: 1)
+        XCTAssertTrue(label.contains("перезапускаю"), label)
+        XCTAssertTrue(label.contains("1 из 1"), "человек должен видеть, что попытка одна: \(label)")
+        XCTAssertTrue(label.contains("2 минуты"), "без оценки времени экран выглядит зависшим: \(label)")
+    }
 }
