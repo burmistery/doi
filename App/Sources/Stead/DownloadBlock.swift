@@ -33,7 +33,9 @@ struct DownloadBlock: View {
         .padding(.horizontal, 12)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpenImages)
-        .accessibilityElement(children: .combine)
+        // `.contain`, а не `.combine`: кнопки «Отмена» и «Повторить» обязаны
+        // остаться отдельными достижимыми элементами для VoiceOver.
+        .accessibilityElement(children: .contain)
     }
 
     private var header: some View {
@@ -70,29 +72,48 @@ struct DownloadBlock: View {
     }
 
     /// Пока загрузка идёт: полоса, проценты и опора на реальность.
+    ///
+    /// Перерисовка по часам, а не только по событиям: Docker присылает байты
+    /// пачками, и пауза в 2 секунды не должна выглядеть зависшим процентом.
+    /// Тикает только этот блок — список образов остаётся на месте.
     private var progressDetails: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let fraction = download.progress {
-                ProgressView(value: fraction)
-                Text(verbatim: "\(Int((fraction * 100).rounded(.down))) %")
-                    .font(.caption2.monospaced())
+        TimelineView(.periodic(from: download.started, by: 0.25)) { context in
+            let stalled = download.isStalled(at: context.date)
+            let downloading = download.snapshot?.phase == .downloading
+            VStack(alignment: .leading, spacing: 4) {
+                if let fraction = download.progress, downloading, !stalled {
+                    ProgressView(value: fraction)
+                        // Плавно догоняем измеренное значение между рывками
+                        // событий; вперёд быстрее реальности не уходим.
+                        .animation(.linear(duration: 0.25), value: fraction)
+                    Text(verbatim: "\(Int((fraction * 100).rounded(.down))) %")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("download-percent-\(reference)")
+                } else {
+                    ProgressView()
+                    Text(verbatim: stalled ? "нет данных о байтах" : phaseWord)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Text(verbatim: factLine(stalled: stalled))
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("download-percent-\(reference)")
-            } else {
-                ProgressView()
-                Text(download.snapshot?.phase == .extracting ? "распаковка" : "размер уточняется")
+                    .accessibilityIdentifier("download-facts-\(reference)")
+                Text(verbatim: "\(Self.clock(Int(context.date.timeIntervalSince(download.started)))) · \(download.sourceLabel)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Text(verbatim: factLine)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            TimelineView(.periodic(from: download.started, by: 1)) { context in
-                let seconds = Int(context.date.timeIntervalSince(download.started))
-                Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+        }
+    }
+
+    /// Слово вместо процента, когда чисел честных нет.
+    private var phaseWord: String {
+        switch download.snapshot?.phase {
+        case .extracting: return "распаковка"
+        case .registering: return "образ записывается"
+        case .downloading: return "ждём байты"
+        default: return "размер уточняется"
         }
     }
 
@@ -105,19 +126,25 @@ struct DownloadBlock: View {
     }
 
     /// Опора на реальность: байты и слои, а не только проценты.
-    private var factLine: String {
+    ///
+    /// Пока байты не растут, вместо них честно называется фаза и слой: число
+    /// байт застыло бы и выглядело обманом.
+    private func factLine(stalled: Bool) -> String {
         guard let snapshot = download.snapshot else { return "готовим скачивание" }
         var parts: [String] = []
-        if snapshot.hasBytes {
+        if snapshot.hasBytes, !stalled {
             parts.append("скачано \(Self.megabytes(snapshot.downloadedBytes)) из \(Self.megabytes(snapshot.totalBytes))")
-        } else if snapshot.phase == .extracting {
-            parts.append("нет данных о байтах")
         }
         if snapshot.layersKnown > 0 {
-            parts.append("слоёв \(min(snapshot.layersDone, snapshot.layersKnown)) из \(snapshot.layersKnown)")
+            if stalled || snapshot.phase == .extracting {
+                let layer = min(snapshot.layersDone + 1, snapshot.layersKnown)
+                parts.append("распаковка слоя \(layer) из \(snapshot.layersKnown)")
+            } else {
+                parts.append("слоёв \(min(snapshot.layersDone, snapshot.layersKnown)) из \(snapshot.layersKnown)")
+            }
         }
-        if snapshot.phase == .extracting {
-            parts.append("распаковка")
+        if snapshot.retryingLayers > 0 {
+            parts.append(snapshot.retryingLayers == 1 ? "повтор слоя" : "повтор слоёв: \(snapshot.retryingLayers)")
         }
         if snapshot.sizeRefined {
             parts.append("размер уточняется")
