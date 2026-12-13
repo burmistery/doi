@@ -29,24 +29,53 @@ final class RunRecordTests: XCTestCase {
 
     // MARK: - Начало и конец запуска
 
-    func testStartLineCarriesCode() {
+    /// Заголовок записи — словами; код живёт отдельной строкой «Подробности»
+    /// (ADR 0006: в журнале человек читает, что произошло, без кодов).
+    func testStartLineIsWordsAndDetailsKeepCode() {
         let log = store()
         log.begin(at: t0, note: "перезапуск Docker")
 
-        let first = log.lines(of: 1).first ?? ""
+        let lines = log.lines(of: 1)
+        let first = lines.first ?? ""
         XCTAssertTrue(first.contains("перезапуск Docker"), "причина запуска сохранена: \(first)")
-        XCTAssertTrue(first.contains("код RUN-START"), "у старта есть код: \(first)")
+        XCTAssertFalse(first.contains("RUN-START"), "кода в заголовке нет: \(first)")
+        let text = lines.joined(separator: "\n")
+        XCTAssertTrue(text.contains("код RUN-START"), "код не выброшен, он в «Подробностях»: \(text)")
     }
 
-    func testManualStopWritesCodeLine() throws {
+    func testManualStopWritesWordsThenDetails() throws {
         let log = store()
         log.begin(at: t0)
         log.end(.manual, at: t0.addingTimeInterval(42))
 
         let lines = log.lines(of: 1)
-        let итог = try XCTUnwrap(lines.last)
-        XCTAssertTrue(итог.contains("код RUN-STOP-MANUAL"), "остановка названа кодом: \(итог)")
-        XCTAssertTrue(итог.contains("остановлен вручную"), "и словами тоже: \(итог)")
+        let headline = try XCTUnwrap(lines.last(where: { RunLogLine.text(of: $0).hasPrefix("итог:") }))
+        XCTAssertTrue(headline.contains("остановлен вручную"), "словами в заголовке: \(headline)")
+        XCTAssertFalse(headline.contains("код "), "кода в заголовке нет: \(headline)")
+
+        let details = try XCTUnwrap(lines.last(where: RunRecord.isDetailsLine))
+        XCTAssertTrue(details.contains("код RUN-STOP-MANUAL"), "остановка названа кодом в «Подробностях»: \(details)")
+    }
+
+    /// Заголовок и «Подробности» разделимы: экран показывает первое, второе
+    /// прячет под раскрытие, а копирование из журнала уносит оба.
+    func testRecordSplitsIntoHeadlineAndDetails() {
+        let record = RunRecord(
+            code: .bootImageMissing,
+            text: "Docker не запустился",
+            source: "qemu.log",
+            detail: "нет файла guest.img"
+        )
+        XCTAssertEqual(record.line, "итог: Docker не запустился")
+        XCTAssertEqual(
+            record.detailsLine,
+            "подробности: код BOOT-IMG-MISSING · источник qemu.log · деталь: нет файла guest.img"
+        )
+        let lines = ["#1 10:00:00 шаг", "#1 10:00:01 \(record.line)", "#1 10:00:01 \(record.detailsLine ?? "")"]
+        let split = RunRecord.split(lines)
+        XCTAssertEqual(split.summary.count, 2, "в списке — шаг и заголовок: \(split.summary)")
+        XCTAssertEqual(split.details.count, 1, "«Подробности» отдельно: \(split.details)")
+        XCTAssertEqual(split.summary + split.details, lines, "ни одна строка не потеряна")
     }
 
     func testReplacedRunIsClosedWithItsOwnCode() {
@@ -72,9 +101,12 @@ final class RunRecordTests: XCTestCase {
         log.end(.crashed, at: t0.addingTimeInterval(10))
 
         let lines = log.lines(of: 1)
-        let итог = try XCTUnwrap(lines.last)
-        XCTAssertTrue(итог.contains("код BOOT-EXIT"), "код отказа — выход движка: \(итог)")
-        XCTAssertTrue(итог.contains("код 1"), "сам код выхода сохранён: \(итог)")
+        let headline = try XCTUnwrap(lines.last(where: { RunLogLine.text(of: $0).hasPrefix("итог:") }))
+        XCTAssertEqual(RunLogLine.text(of: headline), "итог: Docker не запустился", "заголовок — словами: \(headline)")
+
+        let details = try XCTUnwrap(lines.last(where: RunRecord.isDetailsLine))
+        XCTAssertTrue(details.contains("код BOOT-EXIT"), "код отказа — выход движка: \(details)")
+        XCTAssertTrue(details.contains("код 1"), "сам код выхода сохранён: \(details)")
         XCTAssertEqual(log.run(id: 1)?.end, .crashed)
     }
 
@@ -85,10 +117,14 @@ final class RunRecordTests: XCTestCase {
         log.append("qemu: Could not open '/Guest/guest.img': No such file or directory", at: t0)
         log.end(.crashed, at: t0.addingTimeInterval(10))
 
-        let итог = try XCTUnwrap(log.lines(of: 1).last)
-        XCTAssertTrue(итог.contains("код BOOT-IMG-MISSING"), "опознан отсутствующий образ: \(итог)")
-        XCTAssertTrue(итог.contains("источник qemu.log"), "видно, где улика: \(итог)")
-        XCTAssertTrue(итог.contains("guest.img"), "видно, на каком файле споткнулись: \(итог)")
+        let lines = log.lines(of: 1)
+        let headline = try XCTUnwrap(lines.last(where: { RunLogLine.text(of: $0).hasPrefix("итог:") }))
+        XCTAssertFalse(headline.contains("qemu"), "улики в заголовке нет: \(headline)")
+
+        let details = try XCTUnwrap(lines.last(where: RunRecord.isDetailsLine))
+        XCTAssertTrue(details.contains("код BOOT-IMG-MISSING"), "опознан отсутствующий образ: \(details)")
+        XCTAssertTrue(details.contains("источник qemu.log"), "видно, где улика: \(details)")
+        XCTAssertTrue(details.contains("guest.img"), "видно, на каком файле споткнулись: \(details)")
     }
 
     /// Отказ без улик не молчит: запись всё равно есть, с честным «причина
@@ -98,9 +134,12 @@ final class RunRecordTests: XCTestCase {
         log.begin(at: t0)
         log.end(.crashed, at: t0.addingTimeInterval(10))
 
-        let итог = try XCTUnwrap(log.lines(of: 1).last)
-        XCTAssertTrue(итог.contains("код RUN-FAILED"), "честный код «не опознана»: \(итог)")
-        XCTAssertTrue(итог.contains("Docker не запустился"), "и словами тоже: \(итог)")
+        let lines = log.lines(of: 1)
+        let headline = try XCTUnwrap(lines.last(where: { RunLogLine.text(of: $0).hasPrefix("итог:") }))
+        XCTAssertEqual(RunLogLine.text(of: headline), "итог: Docker не запустился", "и словами тоже: \(headline)")
+
+        let details = try XCTUnwrap(lines.last(where: RunRecord.isDetailsLine))
+        XCTAssertTrue(details.contains("код RUN-FAILED"), "честный код «не опознана»: \(details)")
     }
 
     /// Итог — обычная строка журнала: номер запуска и время на месте, потому
@@ -110,7 +149,7 @@ final class RunRecordTests: XCTestCase {
         log.begin(at: t0)
         log.end(.manual, at: t0.addingTimeInterval(5))
 
-        let итог = try XCTUnwrap(log.lines(of: 1).last)
+        let итог = try XCTUnwrap(log.lines(of: 1).last(where: { RunLogLine.text(of: $0).hasPrefix("итог:") }))
         XCTAssertTrue(итог.hasPrefix("#1 "), "метка запуска на месте: \(итог)")
         XCTAssertNotNil(RunLogLine.parse(итог), "строку можно разобрать обратно: \(итог)")
         XCTAssertEqual(RunLogLine.parse(итог)?.text, RunLogLine.text(of: итог))
