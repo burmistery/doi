@@ -9,7 +9,7 @@
 
 > Аудит фактов. Поведение зафиксировано в спеке
 > [`openspec/specs/data-storage/spec.md`](../openspec/specs/data-storage/spec.md),
-> «почему так» — в [`docs/decisions/ADR-0003-data-on-iphone.md`](decisions/ADR-0003-data-on-iphone.md),
+> «почему так» — в [`docs/decisions/0003-three-data-layers.md`](decisions/0003-three-data-layers.md),
 > первый этап — в [`openspec/changes/download-images-without-engine/`](../openspec/changes/download-images-without-engine/proposal.md).
 
 ## Ответ владельцу

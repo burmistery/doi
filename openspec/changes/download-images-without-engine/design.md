@@ -11,7 +11,7 @@
 (`AppModel.swift:1509-1510`).
 
 Решение о трёх уровнях хранения и его границы — `docs/iphone-side-data.md` §3 и
-`docs/decisions/ADR-0003-data-on-iphone.md`.
+`docs/decisions/0003-three-data-layers.md`.
 
 ## Решения
 

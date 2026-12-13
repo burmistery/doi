@@ -141,6 +141,5 @@
 
 ## Ссылки
 
-- Словарь слов: `ui-terminology`.
+- Словарь слов: `ui-terminology` и `docs/decisions/0006-user-facing-vocabulary.md`.
 - Журналы и их устройство: `docs/logs-spec.md`.
-- Решение: `docs/decisions/ADR-0004-errors-as-text.md`.

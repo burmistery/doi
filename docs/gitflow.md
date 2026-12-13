@@ -60,7 +60,7 @@ release/x.y.z ──────────────────────
 
 Спеки — обычные, инструментом OpenSpec. Кастомного формата в репозитории нет, и
 создавать его заново нельзя (решение —
-[`docs/decisions/ADR-0001-openspec-for-specs.md`](decisions/ADR-0001-openspec-for-specs.md)).
+[`docs/decisions/0008-specs-via-openspec.md`](decisions/0008-specs-via-openspec.md)).
 
 | Что | Где | Команда |
 |---|---|---|

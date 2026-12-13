@@ -8,7 +8,7 @@
 > [`openspec/specs/product-model/spec.md`](../openspec/specs/product-model/spec.md),
 > словарь интерфейса — в [`ui-terminology`](../openspec/specs/ui-terminology/spec.md),
 > «почему два уровня» — в
-> [`docs/decisions/ADR-0002-service-and-container.md`](decisions/ADR-0002-service-and-container.md).
+> [`docs/decisions/0007-service-vs-container.md`](decisions/0007-service-vs-container.md).
 > Меняется поведение — сначала спека (`openspec/changes/<id>/`), потом код.
 
 ## 1. Что такое сервис

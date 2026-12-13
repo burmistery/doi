@@ -13,7 +13,7 @@
 непустое имя), поэтому человек вводит имя, ждёт и получает отказ.
 
 Разбор и решение — `docs/iphone-side-data.md` (этап 1) и
-`docs/decisions/ADR-0003-data-on-iphone.md`.
+`docs/decisions/0003-three-data-layers.md`.
 
 ## What Changes
 
