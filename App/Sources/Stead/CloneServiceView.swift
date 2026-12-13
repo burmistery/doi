@@ -50,7 +50,7 @@ struct CloneServiceView: View {
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
                     if let nameOwner {
-                        Text("Имя уже занято сервисом «\(nameOwner.title)». Выбери другое.")
+                        Text("Имя уже занято контейнером «\(nameOwner.title)». Выбери другое.")
                             .font(.footnote)
                             .foregroundStyle(.red)
                     }

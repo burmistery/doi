@@ -69,11 +69,11 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .unexpectedStatus(let code, let message):
-            return "движок ответил \(code): \(message)"
+            return "Docker ответил \(code): \(message)"
         case .decoding(let message):
-            return "не удалось разобрать ответ движка: \(message)"
+            return "не удалось разобрать ответ Docker: \(message)"
         case .emptyResponse:
-            return "движок вернул пустой ответ"
+            return "Docker вернул пустой ответ"
         }
     }
 }

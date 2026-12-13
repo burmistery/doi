@@ -47,7 +47,7 @@ struct RootView: View {
             NavigationStack {
                 VolumesView()
             }
-            .tabItem { Label("Тома", systemImage: "externaldrive") }
+            .tabItem { Label("Данные", systemImage: "externaldrive") }
             .tag(Tab.volumes)
 
             NavigationStack {
@@ -117,7 +117,7 @@ struct RootView: View {
             }
             Button("Закрыть", role: .cancel) { model.dismissDeleteFailure() }
         } message: { failure in
-            Text("\(failure.message). Как только среда ответит, удаление пройдёт с первого раза.")
+            Text("\(failure.message). Как только Docker ответит, удаление пройдёт с первого раза.")
         }
         .alert(
             "Не удалось выполнить действие",
@@ -181,17 +181,17 @@ struct EngineBadge: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .accessibilityLabel("Среда: \(title)")
+        .accessibilityLabel("Docker: \(title)")
     }
 
     private var title: String {
         // Пока грузится, секунды важнее слова: по ним видно, что работа идёт.
         if state == .booting || state == .preparing, let phase { return phase }
         switch state {
-        case .stopped: return "остановлена"
+        case .stopped: return "остановлен"
         case .preparing: return "подготовка"
         case .booting: return "загрузка"
-        case .ready: return "готова"
+        case .ready: return "работает"
         case .paused: return "на паузе"
         case .failed: return "ошибка"
         }

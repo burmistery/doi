@@ -26,14 +26,14 @@ final class StartBlockTests: XCTestCase {
     func testLoadingEnvironmentSaysItIsLoading() {
         // Пока идёт подъём среды, подсказка — та же фраза, что и в баннере:
         // две разные формулировки одного состояния в одном приложении — шум.
-        XCTAssertEqual(StartBlock.of(.preparing).hint, "Среда загружается")
-        XCTAssertEqual(StartBlock.of(.booting).hint, "Среда загружается")
+        XCTAssertEqual(StartBlock.of(.preparing).hint, "Docker загружается")
+        XCTAssertEqual(StartBlock.of(.booting).hint, "Docker загружается")
     }
 
     func testFailedEnvironmentPointsAtTheBanner() {
         // Причина отказа живёт в баннере над списком; подсказка кнопки ведёт
         // туда словами, а не молчит.
-        XCTAssertEqual(StartBlock.of(.failed).hint, "Среда не запустилась")
+        XCTAssertEqual(StartBlock.of(.failed).hint, "Docker не запустился")
     }
 
     func testAllowedHasNoHintToRepeat() {

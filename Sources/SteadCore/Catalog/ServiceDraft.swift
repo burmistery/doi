@@ -80,13 +80,13 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
         case .badPort(let value, let reason):
             return "порт «\(value)»: \(reason)"
         case .badVolume(let value):
-            return "том «\(value)»: нужен вид имя:/путь внутри контейнера"
+            return "папка с данными «\(value)»: нужен вид имя:/путь внутри контейнера"
         case .badEnvironment(let value):
             return "переменная «\(value)»: нужен вид КЛЮЧ=значение"
         case .badName(let value):
             return "имя «\(value)»: только строчные латинские буквы, цифры и - _ . ; начинаться должно с буквы или цифры"
         case .nameTaken(let value, let owner):
-            return "имя «\(value)» уже занято сервисом «\(owner)» — выбери другое"
+            return "имя «\(value)» уже занято контейнером «\(owner)» — выбери другое"
         case .badOption(let option, let reason):
             // Имя параметра обязательно: без него «неверное значение» не найти.
             return "параметр «\(option)»: \(reason)"

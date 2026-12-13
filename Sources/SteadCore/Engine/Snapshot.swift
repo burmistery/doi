@@ -64,9 +64,9 @@ public enum ColdBootReason: String, Equatable, Sendable, CustomStringConvertible
         switch self {
         case .noSnapshot: return "сохранённого состояния ещё нет"
         case .appUpdated: return "приложение обновилось"
-        case .qemuChanged: return "изменился движок"
+        case .qemuChanged: return "изменился Docker"
         case .guestImageChanged: return "изменился гостевой образ"
-        case .resourcesChanged: return "изменились ресурсы среды"
+        case .resourcesChanged: return "изменились ресурсы Docker"
         }
     }
 }

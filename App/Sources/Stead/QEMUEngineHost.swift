@@ -24,7 +24,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         var description: String {
             switch self {
             case .engineMissing:
-                return "движок не вкомпилирован: нужен QEMU.xcframework"
+                return "Docker не собран в этом приложении — это ошибка сборки"
             case .guestImageMissing(let name):
                 return "в бандле нет \(name)"
             case .startFailed(let message):
@@ -34,7 +34,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             case .restartBlocked(let report):
                 return "движок нельзя запустить заново в этом приложении: \(report)"
             case .notReady(let message):
-                return "среда не готова: \(message)"
+                return "Docker не готов: \(message)"
             }
         }
     }
@@ -350,11 +350,16 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// «движок ответил 400» не говорит, какой из двадцати параметров не принят.
     private static func friendly(_ error: Error, image: String, options: ContainerOptions?) -> Error {
         if isConnectionLost(error) {
-            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите")
+            return HostError.startFailed("связь с Docker пропала. Проверьте, что Docker загрузился, и повторите")
         }
         let text = "\(error)"
         if text.contains("No such image") {
             return HostError.startFailed("образ \(image) не скачался. Проверьте сеть и скачайте его во вкладке «Образы»")
+        }
+        // Порт на телефоне уже держит другое приложение или контейнер: без
+        // номера и действия отказ демона ничего не объясняет.
+        if let busy = PortBusyMessage.message(for: error) {
+            return HostError.startFailed(busy)
         }
         // Значение параметра проверено до демона — сюда доходит только отказ
         // движка. Параметр не выкидываем молча: контейнер не создаётся, а
@@ -362,7 +367,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         if let options, !options.isEmpty, isRejection(error) {
             let names = options.assignedKeys.map(\.rawValue).joined(separator: ", ")
             return HostError.startFailed(
-                "движок не принял параметры (\(names)): \(text). Убери или исправь их в настройках контейнера"
+                "Docker не принял параметры (\(names)): \(text). Убери или исправь их в настройках контейнера"
             )
         }
         return error

@@ -13,7 +13,7 @@ final class EngineStopTests: XCTestCase {
     }
 
     func testTimeoutIsNamedHonestly() {
-        XCTAssertEqual(EngineStop.timeoutMessage(), "движок не остановился (таймаут 5 с)")
+        XCTAssertEqual(EngineStop.timeoutMessage(), "Docker не остановился (таймаут 5 с)")
     }
 
     func testSecondEngineIsRefusedWhileFirstIsAlive() {
