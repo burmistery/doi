@@ -84,19 +84,21 @@ final class SnapshotRestoreTests: XCTestCase {
     }
 
     /// Журнал запусков отличает восстановление от загрузки машинным кодом.
+    /// Код живёт в строке «Подробности»: заголовок записи — слова (ADR 0006).
     func testRunJournalMarksRestoreWithItsOwnCode() {
         let row = RunRecord.restore(seconds: 4)
         XCTAssertEqual(row.code, .restore)
-        XCTAssertTrue(row.matches(row.line))
-        XCTAssertTrue(row.line.contains("RUN-RESTORE"))
-        XCTAssertTrue(row.line.contains("vmstate.bin"))
+        XCTAssertFalse(row.line.contains("RUN-RESTORE"), "кода в заголовке нет: \(row.line)")
+        XCTAssertTrue(row.matches(row.detailsLine))
+        XCTAssertTrue(row.detailsLine.contains("RUN-RESTORE"))
+        XCTAssertTrue(row.detailsLine.contains("vmstate.bin"))
     }
 
     func testDiscardedSnapshotIsSaidOutLoudInJournal() {
         let row = RunRecord.restoreDiscarded(reason: ColdBootReason.qemuChanged.description)
         XCTAssertEqual(row.code, .restoreDiscarded)
-        XCTAssertTrue(row.line.contains("RUN-RESTORE-DISCARDED"))
         XCTAssertTrue(row.line.contains("состояние несовместимо, Docker загружена заново"))
+        XCTAssertTrue(row.detailsLine.contains("RUN-RESTORE-DISCARDED"))
     }
 
     // MARK: - Файлы снимка

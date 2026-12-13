@@ -521,7 +521,7 @@ struct StateFactsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Удалить распакованное")
-                            Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и тома останутся.")
+                            Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и данные останутся.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }

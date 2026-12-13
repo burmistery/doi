@@ -85,6 +85,45 @@ final class TerminologyTests: XCTestCase {
         )
     }
 
+    // MARK: - Коды только в «Подробностях»
+
+    /// ADR 0006, п. 3: код не выбрасывается, но и не стоит в заголовке записи.
+    ///
+    /// Проверка идёт по готовым строкам: заголовок собирает `RunRecord.line`,
+    /// техническую строку — `detailsLine`, а экран журнала прячет её под
+    /// раскрытие «Подробности». Перебираются все коды: новый код без своего
+    /// места в «Подробностях» — это код, который снова поедет в заголовок.
+    func testJournalHeadlineHasNoMachineCode() {
+        var violations: [String] = []
+        for code in RunEventCode.allCases {
+            let record = RunRecord(
+                code: code,
+                text: "причина словами",
+                source: "qemu.log",
+                detail: "сырая деталь"
+            )
+            let headline = record.line
+            if headline.contains(code.rawValue) {
+                violations.append("код \(code.rawValue) в заголовке: \(headline)")
+            }
+            if headline.contains("источник ") || headline.contains("деталь:") {
+                violations.append("улика в заголовке: \(headline)")
+            }
+            let details = record.detailsLine
+            if !details.contains("код \(code.rawValue)") {
+                violations.append("кода \(code.rawValue) нет в «Подробностях»: \(details)")
+            }
+            if !details.contains("источник qemu.log") {
+                violations.append("улики нет в «Подробностях»: \(details)")
+            }
+        }
+        XCTAssertTrue(
+            violations.isEmpty,
+            "коды и улики живут в «Подробностях», а не в заголовке записи (ADR 0006):\n"
+                + violations.joined(separator: "\n")
+        )
+    }
+
     // MARK: - Строки, собираемые в рантайме
 
     /// Готовые строки ядра: их не видно в исходнике целиком, их собирает код.
