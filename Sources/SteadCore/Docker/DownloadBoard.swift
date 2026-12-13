@@ -113,6 +113,10 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
         merged.layersDone = max(current.layersDone, next.layersDone)
         merged.layersKnown = max(current.layersKnown, next.layersKnown)
         merged.sizeRefined = current.sizeRefined || next.sizeRefined
+        // Скорость и остаток — не «накопленное», а «текущее»: оценка живёт
+        // последним отсчётом. Проценты по-прежнему только вверх.
+        merged.bytesPerSecond = next.bytesPerSecond
+        merged.secondsRemaining = next.secondsRemaining
         progress = merged
     }
 }
@@ -183,6 +187,10 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
         existing.startedAt = date
         existing.lastDataAt = date
         existing.progress?.attempt = existing.attempt
+        // Прошлая скорость к новой попытке не относится: до первых байтов
+        // остаток неизвестен, и придумывать его нельзя.
+        existing.progress?.bytesPerSecond = 0
+        existing.progress?.secondsRemaining = nil
         replace(existing)
         return existing
     }

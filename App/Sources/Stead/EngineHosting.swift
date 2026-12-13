@@ -109,10 +109,6 @@ protocol EngineHosting: Sendable {
     /// Выполняет команду в контейнере.
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
 
-    /// Скачивает образ. `progress` получает снимок прогресса: байты, слои,
-    /// фазу. Доля в нём в рамках одной попытки не убывает.
-    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws
-
     /// Импортирует образ из `docker-archive` в демон (`docker load`) и
     /// подтверждает его `docker image inspect`.
     ///
@@ -206,7 +202,6 @@ struct StubEngineHost: EngineHosting {
     func volumeUsage() async throws -> [String: Int64] { [:] }
     /// Образа в заглушке нет — объявленных путей тоже.
     func imageVolumes(reference: String) async throws -> [String] { [] }
-    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {}
     /// Заглушка ничего не импортирует: среды нет, а обещать загрузку нельзя.
     func importImage(archive: URL, reference: String) async throws {}
     /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:
@@ -220,11 +215,6 @@ struct StubEngineHost: EngineHosting {
 }
 
 extension EngineHosting {
-    /// Скачивание без отчёта о прогрессе.
-    func pullImage(reference: String) async throws {
-        try await pullImage(reference: reference, progress: nil)
-    }
-
     /// Обычный старт: без файла состояния.
     func start(budget: SectionBudget) async throws {
         try await start(budget: budget, restoreFrom: nil)

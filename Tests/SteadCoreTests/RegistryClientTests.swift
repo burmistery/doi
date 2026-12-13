@@ -42,6 +42,24 @@ final class RegistryClientTests: XCTestCase {
         RegistryClient(transport: transport)
     }
 
+    /// Клиент с движущимся временем: каждый вызов `now` — следующая секунда.
+    /// Так проверяется, что скорость и остаток доезжают до снимков прогресса,
+    /// не дожидаясь настоящих секунд.
+    private final class TickingClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: Date
+
+        init(_ start: Date) { current = start }
+
+        func tick() -> Date {
+            lock.lock()
+            defer { lock.unlock() }
+            let value = current
+            current = current.addingTimeInterval(1)
+            return value
+        }
+    }
+
     /// Одиночный манифест под `linux/arm64` (или другую архитектуру).
     @discardableResult
     private func serveImage(architecture: String = "arm64", layer: Data = Data(repeating: 0xAB, count: 64)) -> String {
@@ -112,6 +130,41 @@ final class RegistryClientTests: XCTestCase {
         for (earlier, later) in zip(snapshots, snapshots.dropFirst()) {
             XCTAssertGreaterThanOrEqual(later.downloadedBytes, earlier.downloadedBytes, "байты не убывают")
             XCTAssertGreaterThanOrEqual(later.fraction, earlier.fraction, "проценты не убывают")
+        }
+    }
+
+    /// Этапы названы, а не спрятаны за процентом (`t_6d0e7bb4`): после слоёв
+    /// приходит «проверка digest», и только потом «скачано».
+    func testVerifyingStageComesBeforeDone() async throws {
+        serveImage(layer: Data(repeating: 0x5A, count: 4096))
+        let box = SnapshotBox()
+        _ = try await makeClient().pull(reference: reference, into: layout) { box.append($0) }
+
+        let phases = box.snapshots.map(\.phase)
+        XCTAssertTrue(phases.contains(.verifying), "этап проверки digest должен быть назван")
+        XCTAssertEqual(phases.last, .registering)
+        let verifying = phases.firstIndex(of: .verifying) ?? Int.max
+        let done = phases.firstIndex(of: .registering) ?? Int.min
+        XCTAssertLessThan(verifying, done, "проверка — до «скачано», а не после")
+    }
+
+    /// Скорость и остаток доезжают до снимков прогресса. Время подменено:
+    /// каждый тик — секунда, поэтому оценка детерминирована.
+    func testProgressCarriesSpeedAndRemainingTime() async throws {
+        let layer = Data(repeating: 0x33, count: 8192)
+        serveImage(layer: layer)
+        let clock = TickingClock(Date(timeIntervalSince1970: 1_700_000_000))
+        let client = RegistryClient(transport: transport, now: clock.tick)
+        let box = SnapshotBox()
+        _ = try await client.pull(reference: reference, into: layout) { box.append($0) }
+
+        let estimated = box.snapshots.filter(\.hasEstimate)
+        XCTAssertFalse(estimated.isEmpty, "у прогресса должна быть скорость и остаток")
+        XCTAssertGreaterThan(estimated.last?.bytesPerSecond ?? 0, 0)
+        XCTAssertNotNil(estimated.last?.secondsRemaining)
+        // Проценты по-прежнему только вверх, даже с оценками внутри.
+        for (earlier, later) in zip(box.snapshots, box.snapshots.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(later.fraction, earlier.fraction)
         }
     }
 

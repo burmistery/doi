@@ -3530,12 +3530,6 @@ final class AppModel {
     /// Задания скачивания образов: по ним работает кнопка «отменить» и сторож
     /// тишины в байтах.
     private var downloadTasks: [String: Task<Void, Never>] = [:]
-    /// Каким путём идёт загрузка: напрямую из реестра в хранилище iPhone или
-    /// через демон в гостя. «Продолжить» повторяет тем же путём; после
-    /// перезапуска путь неизвестен — продолжаем из реестра, он работает и без
-    /// Docker.
-    private enum DownloadChannel { case registry, engine }
-    private var downloadChannels: [String: DownloadChannel] = [:]
     /// Сторож тишины: пока есть идущие загрузки, смотрит на время последних байт.
     private var downloadWatchdog: Task<Void, Never>?
 
@@ -3607,19 +3601,22 @@ final class AppModel {
         let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !image.isEmpty else { return }
         let reference = server.isEmpty ? image : "\(server)/\(image)"
-        beginDownload(reference: reference, serviceTitle: "", serviceID: nil, channel: .registry)
+        beginDownload(reference: reference, serviceTitle: "", serviceID: nil)
     }
 
     /// Начинает загрузку и заводит на неё ровно одну запись.
     ///
     /// Повторное нажатие ту же загрузку не дублирует: `DownloadBoard.start`
     /// отвечает `nil`, вторая запись и вторая строка не появляются.
+    ///
+    /// Путь скачивания один — наш, из реестра в хранилище iPhone. `docker pull`
+    /// не используется: прогресс там непрозрачный и зависит от демона, а образ
+    /// нужен и при выключенной среде (правило владельца, `t_6d0e7bb4`).
     @discardableResult
     private func beginDownload(
         reference: String,
         serviceTitle: String,
-        serviceID: String?,
-        channel: DownloadChannel
+        serviceID: String?
     ) -> Bool {
         guard downloads.start(
             reference: reference,
@@ -3628,17 +3625,11 @@ final class AppModel {
             at: Date()
         ) != nil else { return false }
 
-        downloadChannels[reference] = channel
         saveDownloads()
         startDownloadWatchdog()
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
-            switch channel {
-            case .registry:
-                await self.runRegistryDownload(reference: reference)
-            case .engine:
-                await self.runEngineDownload(reference: reference)
-            }
+            await self.runRegistryDownload(reference: reference)
         }
         return true
     }
@@ -3648,6 +3639,9 @@ final class AppModel {
     /// Демон здесь не участвует: при выключенной среде `docker pull` невозможен
     /// (`connectedClient()` бросает `engineMissing`), а образ нужен.
     private func runRegistryDownload(reference: String) async {
+        // Кто ждал этот образ: запись загрузки помнит сервис, а после
+        // `finishDownload` записи уже нет.
+        let waitingService = downloads.record(reference)?.serviceID
         do {
             let stored = try await pullFromRegistry(reference: reference)
             knownImages.insert(reference)
@@ -3656,7 +3650,13 @@ final class AppModel {
             reloadStoredImages()
             saveCachedImages()
             note("образ \(reference): скачан на iPhone")
-            importAfterDownload(reference)
+            finishDownload(reference)
+            // `скачано` → сразу `импортируется в Docker`. Если движок выключен,
+            // импорт встанет в очередь и сработает при его старте — статус
+            // «скачано, ждёт Docker» это и говорит.
+            importStoredImage(reference, thenStart: waitingService)
+            await refreshEngineState()
+            return
         } catch {
             guard !Self.isCancellation(error) else {
                 note("образ \(reference): скачивание отменено")
@@ -3668,58 +3668,7 @@ final class AppModel {
             // загрузки показывает её на любой вкладке с «Повторить».
             failDownload(reference, message: Self.downloadFailure(reference: reference, error: error))
             await refreshEngineState()
-            return
         }
-        finishDownload(reference)
-        await refreshEngineState()
-    }
-
-    /// Загрузка через демон в гостя — путь «скачать и запустить» из предложения.
-    private func runEngineDownload(reference: String) async {
-        let serviceID = downloads.record(reference)?.serviceID
-        do {
-            // Архитектура — до скачивания: так же, как в загрузке из реестра.
-            // Иначе amd64-образ тянулся целиком ради сырого текста на старте.
-            try await ensureImageRunsOnPhone(reference: reference)
-            try await host.pullImage(reference: reference) { [weak self] snapshot in
-                Task { @MainActor [weak self] in
-                    self?.applyProgress(snapshot, to: reference)
-                }
-            }
-            knownImages.insert(reference)
-            // Образ лёг в гостя — это изменение состояния машины, даже если
-            // контейнер ещё не создан.
-            markGuestChanged(.images)
-            engineImageTags.insert(reference)
-        } catch {
-            if let serviceID { servicePhases[serviceID] = nil }
-            // Отмена — не ошибка: либо человек нажал «отменить», либо сервис
-            // удалили, пока шла загрузка. Молчим, объяснять нечего.
-            guard !Self.isCancellation(error) else {
-                note("образ \(reference): скачивание отменено")
-                cancellationOutcome(reference)
-                return
-            }
-            // Отказ остаётся в блоке загрузки с причиной: человек увидит, что
-            // не так, и повторит, не разыскивая сообщение в журнале.
-            failDownload(reference, message: Self.downloadFailure(reference: reference, error: error))
-            return
-        }
-        finishDownload(reference)
-        if let serviceID { servicePhases[serviceID] = nil }
-        await refreshEngineState()
-
-        // Пока шёл образ, сервис могли удалить: тогда запускать нечего, а
-        // контейнер, созданный «вдогонку», стал бы сиротой с красной корзиной —
-        // тем самым «удалился со второго раза». Загрузку в этом случае не
-        // бросаем: образы общие, и остальным сервисам он нужен.
-        guard let serviceID else { return }
-        guard !Task.isCancelled,
-              let service = allServices.first(where: { $0.id == serviceID }) else {
-            note("образ \(reference): скачан, но запускать нечего — сервис удалён")
-            return
-        }
-        start(service)
     }
 
     /// Скачивает образ в хранилище iPhone по OCI Distribution API.
@@ -3810,8 +3759,7 @@ final class AppModel {
         let started = beginDownload(
             reference: offer.reference,
             serviceTitle: offer.serviceTitle,
-            serviceID: service.id,
-            channel: .engine
+            serviceID: service.id
         )
         if !started {
             // Такая загрузка уже идёт (второй записи не будет): своей задачи у
@@ -3833,7 +3781,6 @@ final class AppModel {
     private func failDownload(_ reference: String, message: String) {
         downloads.fail(reference, message: message, at: Date())
         downloadTasks[reference] = nil
-        downloadChannels[reference] = nil
         saveDownloads()
     }
 
@@ -3846,7 +3793,6 @@ final class AppModel {
     private func finishDownload(_ reference: String) {
         downloads.complete(reference, at: Date())
         downloadTasks[reference] = nil
-        downloadChannels[reference] = nil
         saveDownloads()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
@@ -3861,7 +3807,6 @@ final class AppModel {
     /// больше нет.
     private func cancellationOutcome(_ reference: String) {
         downloadTasks[reference] = nil
-        downloadChannels[reference] = nil
         if downloads.record(reference)?.state == .interrupted {
             saveDownloads()
             return
@@ -3879,18 +3824,12 @@ final class AppModel {
         guard let record = downloads.record(reference), !record.isRunning else { return }
         downloadTasks[reference]?.cancel()
         downloadTasks[reference] = nil
-        let channel = downloadChannels[reference] ?? .registry
         guard downloads.resume(reference, at: Date()) != nil else { return }
         saveDownloads()
         startDownloadWatchdog()
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
-            switch channel {
-            case .registry:
-                await self.runRegistryDownload(reference: reference)
-            case .engine:
-                await self.runEngineDownload(reference: reference)
-            }
+            await self.runRegistryDownload(reference: reference)
         }
     }
 
@@ -3898,7 +3837,6 @@ final class AppModel {
     func dismissDownloadFailure(_ reference: String) {
         guard let record = downloads.record(reference), !record.isRunning else { return }
         downloads.dismiss(reference)
-        downloadChannels[reference] = nil
         saveDownloads()
     }
 
@@ -3910,7 +3848,6 @@ final class AppModel {
     func cancelDownload(_ reference: String, quiet: Bool = false) {
         downloadTasks[reference]?.cancel()
         downloadTasks[reference] = nil
-        downloadChannels[reference] = nil
         downloads.cancel(reference)
         saveDownloads()
         note("образ \(reference): скачивание отменено")
@@ -4019,15 +3956,17 @@ final class AppModel {
     /// увидел. Отказ остаётся статусом с причиной — «загружен» вслепую не
     /// ставится, иначе следующий запуск снова упрётся в «нет образа».
     private func runImport(_ reference: String) async {
-        let serviceID = importThenStart.removeValue(forKey: reference)
+        let serviceID = importThenStart[reference]
         guard engineState == .ready else {
             // Грузить некому: образ остаётся в хранилище и уедет в Docker при
-            // старте среды — очередь там и сработает.
+            // старте среды — очередь там и сработает. Чей запуск ждал образ, не
+            // забываем: иначе контейнер не поднимется сам после старта Docker.
             importStates[reference] = .idle
             if let serviceID { servicePhases[serviceID] = nil }
             note("образ \(reference): импорт отложен — Docker не запущен")
             return
         }
+        importThenStart[reference] = nil
         let started = Date()
         var archive: URL?
         do {
@@ -4109,16 +4048,6 @@ final class AppModel {
         for reference in queue {
             importStoredImage(reference)
         }
-    }
-
-    /// Скачали в хранилище — сразу в Docker, если движок запущен. Иначе образ
-    /// остаётся «в хранилище» и уедет в среду при её старте.
-    private func importAfterDownload(_ reference: String) {
-        guard engineState == .ready else {
-            note("образ \(reference): заберу в Docker при следующем запуске")
-            return
-        }
-        importStoredImage(reference)
     }
 
     /// Останавливает сервис: интерфейс меняется сразу, работа идёт в фоне.

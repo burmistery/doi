@@ -16,6 +16,8 @@ public struct PullProgress: Equatable, Sendable, Codable {
         case downloading
         /// Байты скачаны, идёт распаковка слоёв: процентов честных нет.
         case extracting
+        /// Все слои скачаны, проверяем, что каждый блоб на месте и по digest.
+        case verifying
         /// Всё скачано, демон дописывает образ и считает контрольную сумму.
         case registering
     }
@@ -38,6 +40,12 @@ public struct PullProgress: Equatable, Sendable, Codable {
     /// Номер попытки скачивания, с единицы. Вторая попытка — это новое
     /// состояние (обрыв связи, перезапуск движка), и показывать её надо словами.
     public var attempt: Int
+    /// Скорость по последнему окну, байт в секунду. 0 — оценить нечем.
+    /// Нужна, чтобы «осталось ~N с» считалось от реальности, а не от начала.
+    public var bytesPerSecond: Double
+    /// Сколько ещё секунд при текущей скорости. nil — данных для оценки нет
+    /// (первый миг, пауза в сети): тогда интерфейс молчит, а не выдумывает.
+    public var secondsRemaining: Int?
 
     public init(
         downloadedBytes: Int64 = 0,
@@ -47,7 +55,9 @@ public struct PullProgress: Equatable, Sendable, Codable {
         layersKnown: Int = 0,
         phase: Phase = .starting,
         sizeRefined: Bool = false,
-        attempt: Int = 1
+        attempt: Int = 1,
+        bytesPerSecond: Double = 0,
+        secondsRemaining: Int? = nil
     ) {
         self.downloadedBytes = downloadedBytes
         self.totalBytes = totalBytes
@@ -57,10 +67,31 @@ public struct PullProgress: Equatable, Sendable, Codable {
         self.phase = phase
         self.sizeRefined = sizeRefined
         self.attempt = attempt
+        self.bytesPerSecond = bytesPerSecond
+        self.secondsRemaining = secondsRemaining
+    }
+
+    /// Старые `downloads.json` писались без скорости и остатка: читаем их как
+    /// «оценки нет», а не теряем прогресс целиком из-за двух новых полей.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        downloadedBytes = try container.decode(Int64.self, forKey: .downloadedBytes)
+        totalBytes = try container.decode(Int64.self, forKey: .totalBytes)
+        fraction = try container.decode(Double.self, forKey: .fraction)
+        layersDone = try container.decode(Int.self, forKey: .layersDone)
+        layersKnown = try container.decode(Int.self, forKey: .layersKnown)
+        phase = try container.decode(Phase.self, forKey: .phase)
+        sizeRefined = try container.decode(Bool.self, forKey: .sizeRefined)
+        attempt = try container.decode(Int.self, forKey: .attempt)
+        bytesPerSecond = try container.decodeIfPresent(Double.self, forKey: .bytesPerSecond) ?? 0
+        secondsRemaining = try container.decodeIfPresent(Int.self, forKey: .secondsRemaining)
     }
 
     /// Есть ли за что зацепиться глазами: размеры слоёв уже пришли.
     public var hasBytes: Bool { totalBytes > 0 }
+
+    /// Есть ли честная оценка скорости и остатка.
+    public var hasEstimate: Bool { bytesPerSecond > 0 && secondsRemaining != nil }
 }
 
 /// Считает прогресс скачивания образа из потока Docker.

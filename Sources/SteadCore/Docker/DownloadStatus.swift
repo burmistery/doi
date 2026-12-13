@@ -44,6 +44,8 @@ public enum DownloadStatus {
             return "\(layer) — \(megabytes(snapshot.downloadedBytes)) из \(megabytes(snapshot.totalBytes))"
         case .extracting:
             return "распаковка"
+        case .verifying:
+            return "проверка digest"
         case .registering:
             return "сохранение"
         }
@@ -74,12 +76,16 @@ public enum DownloadStatus {
         case .extracting:
             guard snapshot.layersKnown > 0 else { return "распаковка" }
             return "распаковка слоя \(currentLayer(snapshot)) из \(snapshot.layersKnown)"
+        case .verifying:
+            return "проверка digest"
         case .registering:
             return "сохранение образа"
         }
     }
 
-    /// Опора на реальность: байты и слои, а не только проценты.
+    /// Опора на реальность: байты, слои, скорость и остаток — а не только
+    /// проценты. Остаток показывается только пока данные идут: на паузе честнее
+    /// «нет данных, ждём», чем вчерашняя скорость (`t_6d0e7bb4`).
     public static func facts(_ download: ImageDownload) -> String {
         guard let snapshot = download.snapshot else { return "ждём ответ реестра" }
         var parts: [String] = []
@@ -91,6 +97,12 @@ public enum DownloadStatus {
         if snapshot.layersKnown > 0 {
             parts.append("слоёв \(min(snapshot.layersDone, snapshot.layersKnown)) из \(snapshot.layersKnown)")
         }
+        if download.state == .running, snapshot.hasEstimate {
+            parts.append(speed(snapshot.bytesPerSecond))
+            if let seconds = snapshot.secondsRemaining {
+                parts.append("осталось \(remaining(seconds))")
+            }
+        }
         if snapshot.sizeRefined {
             parts.append("размер уточняется")
         }
@@ -98,6 +110,20 @@ public enum DownloadStatus {
             parts.append("попытка \(download.attempt)")
         }
         return parts.isEmpty ? "ждём ответ реестра" : parts.joined(separator: " · ")
+    }
+
+    /// «3.4 МБ/с», «870 КБ/с».
+    public static func speed(_ bytesPerSecond: Double) -> String {
+        "\(megabytes(Int64(max(0, bytesPerSecond))))/с"
+    }
+
+    /// «~12 с», «~2 мин», «~1 ч 5 мин».
+    public static func remaining(_ seconds: Int) -> String {
+        let value = max(0, seconds)
+        if value < 60 { return "~\(value) с" }
+        if value < 3600 { return "~\(value / 60) мин" }
+        let minutes = (value % 3600) / 60
+        return minutes > 0 ? "~\(value / 3600) ч \(minutes) мин" : "~\(value / 3600) ч"
     }
 
     /// Проценты по записи: только когда есть за что зацепиться и это честно

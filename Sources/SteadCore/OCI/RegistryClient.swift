@@ -210,16 +210,31 @@ public struct RegistryClient: Sendable {
             .reduce(Int64(0)) { $0 + $1.size }
         var done = layers.filter { layout.hasBlob($0.digest) }.count
         let known = max(layers.count, 1)
-        progress?(
-            PullProgress(
-                downloadedBytes: downloaded,
-                totalBytes: totalBytes,
-                fraction: totalBytes > 0 ? min(0.99, Double(downloaded) / Double(totalBytes)) : 0,
-                layersDone: done,
-                layersKnown: known,
-                phase: .downloading
+
+        // Скорость и остаток считаются по отсчётам байтов: знаем точный общий
+        // объём из манифеста, поэтому ETA — арифметика, а не догадка.
+        let meter = TransferMeter()
+        // Поток отдаёт куски по 64 КБ: на крупном образе это тысячи событий.
+        // Экран обновляем до пяти раз в секунду, смену фазы — всегда.
+        let throttle = ProgressThrottle()
+        let emit: @Sendable (Int64, PullProgress.Phase, Int, Int) -> Void = {
+            [totalBytes, meter, throttle, now, progress] bytes, phase, done, known in
+            guard throttle.shouldEmit(phase, at: now()) else { return }
+            let estimate = meter.sample(bytes: bytes, total: totalBytes, at: now())
+            progress?(
+                PullProgress(
+                    downloadedBytes: bytes,
+                    totalBytes: totalBytes,
+                    fraction: totalBytes > 0 ? min(0.99, Double(bytes) / Double(totalBytes)) : 0,
+                    layersDone: done,
+                    layersKnown: known,
+                    phase: phase,
+                    bytesPerSecond: estimate.bytesPerSecond,
+                    secondsRemaining: estimate.secondsRemaining
+                )
             )
-        )
+        }
+        emit(downloaded, .downloading, done, known)
 
         for layer in layers {
             try Task.checkCancellation()
@@ -229,30 +244,19 @@ public struct RegistryClient: Sendable {
                 reference: reference,
                 token: token,
                 into: layout
-            ) { [downloaded, totalBytes, done, known] chunkBytes in
-                let bytes = downloaded + chunkBytes
-                progress?(
-                    PullProgress(
-                        downloadedBytes: bytes,
-                        totalBytes: totalBytes,
-                        fraction: totalBytes > 0 ? min(0.99, Double(bytes) / Double(totalBytes)) : 0,
-                        layersDone: done,
-                        layersKnown: known,
-                        phase: .downloading
-                    )
-                )
+            ) { [downloaded, done, known, emit] chunkBytes in
+                emit(downloaded + chunkBytes, .downloading, done, known)
             }
             done += 1
-            progress?(
-                PullProgress(
-                    downloadedBytes: downloaded,
-                    totalBytes: totalBytes,
-                    fraction: totalBytes > 0 ? min(0.99, Double(downloaded) / Double(totalBytes)) : 0,
-                    layersDone: done,
-                    layersKnown: known,
-                    phase: .downloading
-                )
-            )
+            emit(downloaded, .downloading, done, known)
+        }
+
+        // Слои на месте — проверяем, что каждый блоб действительно лёг по своему
+        // digest. Только после этого образ считается скачанным: застывших
+        // процентов на «почти готово» не бывает, есть названный этап.
+        emit(totalBytes, .verifying, layers.count, known)
+        for layer in layers where !layout.hasBlob(layer.digest) {
+            throw RegistryError.digestMismatch(expected: layer.digest, actual: "блоба нет в хранилище")
         }
 
         let platform = OCIPlatform(architecture: "arm64", os: "linux", variant: nil)
@@ -558,6 +562,32 @@ public struct RegistryClient: Sendable {
 
     static func date(fromISO8601 text: String) -> Date? {
         ISO8601DateFormatter().date(from: text)
+    }
+}
+
+/// Не чаще `interval` раз в секунду — но смену фазы пропускает всегда.
+///
+/// Поток реестра отдаёт куски по 64 КБ: на 400-мегабайтном образе это шесть
+/// тысяч событий, и каждое превращалось бы в обновление экрана. Экран должен
+/// обновляться не реже раза в секунду и не чаще пяти: так прогресс живой, а
+/// телефон не занят перерисовкой.
+final class ProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private let interval: TimeInterval
+    private var last = Date.distantPast
+    private var lastPhase: PullProgress.Phase?
+
+    init(interval: TimeInterval = 0.2) {
+        self.interval = interval
+    }
+
+    func shouldEmit(_ phase: PullProgress.Phase, at date: Date) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard phase != lastPhase || date.timeIntervalSince(last) >= interval else { return false }
+        last = date
+        lastPhase = phase
+        return true
     }
 }
 

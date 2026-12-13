@@ -133,6 +133,31 @@ final class DownloadStatusTests: XCTestCase {
         )
     }
 
+    /// Проверка digest — отдельный этап, а скорость и остаток видны, пока идут
+    /// байты. На паузе оценка снимается, а не висит вчерашним числом
+    /// (`t_6d0e7bb4`).
+    func testDigestStageAndTransferEstimate() {
+        let verifying = layers(phase: .verifying, downloaded: 4096, total: 4096, done: 1, known: 1)
+        XCTAssertEqual(DownloadStatus.short(record(progress: verifying)), "проверка digest")
+        XCTAssertEqual(DownloadStatus.detail(record(progress: verifying)), "проверка digest")
+
+        var moving = layers(phase: .downloading, downloaded: 3_000_000, total: 10_000_000, done: 1, known: 4)
+        moving.bytesPerSecond = 1_500_000
+        moving.secondsRemaining = 5
+        let facts = DownloadStatus.facts(record(progress: moving))
+        XCTAssertTrue(facts.contains("скачано 2.9 МБ из 9.5 МБ"), facts)
+        XCTAssertTrue(facts.contains("1.4 МБ/с"), facts)
+        XCTAssertTrue(facts.contains("осталось ~5 с"), facts)
+
+        // Пауза в сети: скорости нет, остатка тоже — «нет данных, ждём» в строке.
+        moving.bytesPerSecond = 0
+        moving.secondsRemaining = nil
+        XCTAssertFalse(DownloadStatus.facts(record(progress: moving)).contains("осталось"))
+
+        XCTAssertEqual(DownloadStatus.remaining(95), "~1 мин")
+        XCTAssertEqual(DownloadStatus.remaining(3700), "~1 ч 1 мин")
+    }
+
     /// Конец загрузки виден: «готов», и только потом сообщение уходит.
     func testDoneIsVisible() {
         var board = DownloadBoard()

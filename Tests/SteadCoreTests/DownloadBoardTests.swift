@@ -208,4 +208,39 @@ final class DownloadBoardTests: XCTestCase {
         XCTAssertNil(DownloadBoard.reference(fromRow: "sha256:abc"))
         XCTAssertNil(DownloadBoard.reference(fromRow: "downloading-"))
     }
+
+    /// Скорость и остаток — текущие, а не накопленные: «осталось 5 с» после
+    /// «осталось 30 с» это не откат процентов, а новая оценка.
+    /// Продолжение после обрыва вчерашнюю скорость не тащит: до первых байт
+    /// остатка не существует.
+    func testEstimateIsCurrentAndResumeClearsIt() {
+        var board = DownloadBoard()
+        board.start(reference: "nginx:alpine", at: base)
+
+        var first = progress(0.2, bytes: 20)
+        first.bytesPerSecond = 1_000_000
+        first.secondsRemaining = 30
+        board.apply(first, to: "nginx:alpine", at: base.addingTimeInterval(1))
+        XCTAssertEqual(board.record("nginx:alpine")?.progress?.secondsRemaining, 30)
+
+        var later = progress(0.4, bytes: 40)
+        later.bytesPerSecond = 2_000_000
+        later.secondsRemaining = 5
+        board.apply(later, to: "nginx:alpine", at: base.addingTimeInterval(2))
+        XCTAssertEqual(board.record("nginx:alpine")?.progress?.fraction, 0.4, "проценты — только вверх")
+        XCTAssertEqual(board.record("nginx:alpine")?.progress?.secondsRemaining, 5, "остаток — оценка последнего снимка")
+        XCTAssertEqual(board.record("nginx:alpine")?.progress?.bytesPerSecond, 2_000_000)
+
+        // Данные встали: оценки нет, а показанные проценты и байты остаются.
+        board.apply(progress(0.4, bytes: 40), to: "nginx:alpine", at: base.addingTimeInterval(12))
+        XCTAssertNil(board.record("nginx:alpine")?.progress?.secondsRemaining)
+        XCTAssertEqual(board.record("nginx:alpine")?.progress?.fraction, 0.4)
+
+        // Обрыв и продолжение: старая скорость к новой попытке не относится.
+        board.interrupt("nginx:alpine", message: "нет данных 60 с", at: base.addingTimeInterval(13))
+        XCTAssertNotNil(board.resume("nginx:alpine", at: base.addingTimeInterval(14)))
+        XCTAssertEqual(board.record("nginx:alpine")?.progress?.bytesPerSecond, 0)
+        XCTAssertNil(board.record("nginx:alpine")?.progress?.secondsRemaining)
+        XCTAssertEqual(board.record("nginx:alpine")?.attempt, 2)
+    }
 }
