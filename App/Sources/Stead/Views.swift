@@ -1992,12 +1992,24 @@ struct VolumesView: View {
     var body: some View {
         ScrollView {
             if model.volumes.isEmpty {
-                ContentUnavailableView {
-                    Label("Папок с данными нет", systemImage: "externaldrive")
-                } description: {
-                    Text("Нажми «+» и создай папку — данные в ней останутся, даже если контейнер пересоздать.")
+                // Docker не запускается сам (`EngineDemand`): пустой список без
+                // объяснения читался бы как «папок нет».
+                if model.engineState != .ready {
+                    ContentUnavailableView {
+                        Label("Docker не запущен", systemImage: "externaldrive")
+                    } description: {
+                        Text("Папки с данными лежат в Docker — список появится, когда он поднимется: при запуске первого контейнера или кнопкой «Запустить» сверху.")
+                    }
+                    .accessibilityIdentifier("volumesEngineOff")
+                    .padding(.top, 40)
+                } else {
+                    ContentUnavailableView {
+                        Label("Папок с данными нет", systemImage: "externaldrive")
+                    } description: {
+                        Text("Нажми «+» и создай папку — данные в ней останутся, даже если контейнер пересоздать.")
+                    }
+                    .padding(.top, 40)
                 }
-                .padding(.top, 40)
             } else if namedRows.isEmpty && unnamedRows.isEmpty {
                 SearchEmptyView(query: searchText, filter: filter.rawValue) {
                     searchText = ""

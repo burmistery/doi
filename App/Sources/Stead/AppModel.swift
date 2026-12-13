@@ -274,6 +274,17 @@ final class AppModel {
     /// - Returns: `true` — демон ответил, контейнеры можно запускать.
     @discardableResult
     func ensureEngineReady() async -> Bool {
+        // Docker выключается после простоя: сначала ждём выхода движка, иначе
+        // запуск и снятие состояния пойдут по одной машине одновременно.
+        var waited = 0.0
+        while isStoppingEngine, waited < 60 {
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+            } catch {
+                return false
+            }
+            waited += 0.2
+        }
         switch EngineDemand.beforeStart(engineState) {
         case .reuse:
             return true
@@ -3787,6 +3798,14 @@ final class AppModel {
             if case .pause(let unloadIfPauseFails) = action {
                 await parkGuest(unloadIfPauseFails: unloadIfPauseFails)
             }
+            // Docker уже выключается по простою: пауза и снимок — его работа.
+            // Вторая съёмка в тот же файл испортила бы `.part` (`busy`), а
+            // после выхода движка снимать нечего.
+            guard !isStoppingEngine else {
+                note("фон: Docker выключается по простою — снимок снимает он")
+                endSnapshotBackgroundTask()
+                return
+            }
             // Снимок состояния — здесь же: убийство из переключателя приложений
             // идёт через фон, и следующий процесс продолжит с этого места, а не
             // будет грузить систему с нуля. Пишем только если состояние
@@ -4731,7 +4750,17 @@ final class AppModel {
         defer { isStoppingEngine = false }
         note("простой: работающих контейнеров нет — выключаю Docker и снимаю состояние")
         let backgroundTime = beginSnapshotBackgroundTask()
-        await parkGuest(unloadIfPauseFails: true)
+        // Пауза напрямую, а не `parkGuest`: тот снимает паузу, если экран «на
+        // месте» (он писался для ухода в фон), а здесь приложение как раз
+        // открыто. Снимок состояния снимается только со стоящей машины —
+        // поэтому пауза идёт до съёмки, а не после.
+        do {
+            try await host.pause()
+            engineState = .paused
+            note("простой: гость на паузе перед снимком")
+        } catch {
+            note("простой: пауза не удалась (\(error)) — выключаю без снимка")
+        }
         let decision = SnapshotSavePolicy.decide(
             origin: .leavingScreen,
             freshness: snapshotFreshness,
