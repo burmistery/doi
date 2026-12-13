@@ -40,6 +40,14 @@
 - [ ] 6.6 Проверка на устройстве: создать контейнер — в имени 4 знака; переименовать `memos` при выключенном Docker и после перезапуска приложения; зажать `excalidraw` → «Настройки» открывают `excalidraw`. Проверка: делает владелец.
 
 
+## 7. Поправка t_689beded: меню, свайпы и мультивыбор — по id, а не по позиции
+
+- [x] 7.1 Действие берёт карточку по id **в момент нажатия**: правило в ядре — `Sources/SteadCore/Catalog/CardSelection.swift` (`resolve`), на экране — `Views.cardView` → `liveCard(cardID)`; удаление, «Сбросить данные» и удаление контейнера без сервиса не открываются вовсе, если карточки уже нет (к соседу действие не переезжает). Проверка: `CardSelectionTests` — `testActionHitsPressedCardAfterMiddleRemoval`, `testActionHitsPressedCardAfterResort`, `testActionIsSkippedWhenPressedCardDisappeared`, `testActionDoesNotFallBackToPosition`, `testResolvePrefersIDOverEqualName`.
+- [x] 7.2 Мультивыбор хранит id: `CardSelection.selected` (`selectedCards`), после удаления соседа отметки остаются на своих контейнерах. Проверка: `testSelectionFollowsIDsWhenListChanges`, `testSelectionAfterRemovingSelectedCardIsEmpty`, `testSelectionKeepsListOrder`.
+- [x] 7.3 Списки карточек — `ForEach` по `Identifiable` (`ServiceCard.id` = id сервиса или id контейнера), без `indices`/`enumerated` в действиях; свайпов у карточки нет (удаление — пункт меню), поэтому переводить нечего. Проверка: `grep -n 'indices\|enumerated' App/Sources/Stead/Views.swift` — остались только строки журналов.
+- [ ] 7.4 Проверка на устройстве: зажать `excalidraw` → «Настройки» открывают `excalidraw` (на 10 разных блоках); пересортировать список и сразу зажать элемент — меню соответствует нажатому. Проверка: делает владелец.
+
+
 ## Workflow follow-up
 
 - Архивировать изменение после проверки и слить дельты в `openspec/specs/`.

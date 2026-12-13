@@ -113,8 +113,10 @@ struct ContainersView: View {
     }
 
     /// Отмеченные карточки: и сервисы, и контейнеры без сервиса.
+    /// Отметки — id, поэтому после удаления соседа они остаются на тех же
+    /// контейнерах, а не съезжают на освободившееся место.
     private var selectedCards: [AppModel.ServiceCard] {
-        model.cards.filter { selected.contains($0.id) }
+        CardSelection.selected(selected, from: model.cards, id: { $0.id })
     }
 
     /// Отмеченные сервисы: в группу попадают только они — у контейнера без
@@ -136,13 +138,14 @@ struct ContainersView: View {
 
     /// Карточка по её id **в момент действия**.
     ///
-    /// Меню и свайпы держат не снимок карточки, а её id: строку могли
-    /// пересортировать или список обновился за те секунды, что меню открыто.
-    /// Действие берёт сервис заново по id — и попадает в тот контейнер, на
-    /// который нажали, даже если карточка успела переехать. Карточки нет —
-    /// делать нечего, меню просто закрывается.
+    /// Меню и свайпы держат не снимок карточки и не её позицию, а id: строку
+    /// могли пересортировать или список обновился за те секунды, что меню
+    /// открыто. Действие берёт сервис заново по id — и попадает в тот
+    /// контейнер, на который нажали, даже если карточка успела переехать.
+    /// Карточки нет — делать нечего, меню просто закрывается: к соседу,
+    /// занявшему её место, действие не применяется (`CardSelectionTests`).
     private func liveCard(_ id: String) -> AppModel.ServiceCard? {
-        model.cards.first { $0.id == id }
+        CardSelection.resolve(id, in: model.cards, id: { $0.id })
     }
 
     /// Возвращает конкретный тип, а не `some View`: в `GroupBlockView` эта
@@ -197,7 +200,7 @@ struct ContainersView: View {
                     cloneError = "\(error)"
                 }
             },
-            onResetData: { pendingReset = liveCard(cardID) ?? card },
+            onResetData: { if let live = liveCard(cardID) { pendingReset = live } },
             onRecreate: {
                 guard let service = liveCard(cardID)?.service else { return }
                 Task { await model.recreateService(service) }
@@ -207,8 +210,8 @@ struct ContainersView: View {
                 Task { await model.resetServiceState(service) }
             },
             onShowFailure: { startFailureText = model.startFailureDetails(for: cardID) },
-            onRemove: { pendingRemove = liveCard(cardID) ?? card },
-            onDelete: { pendingDelete = liveCard(cardID) ?? card },
+            onRemove: { if let live = liveCard(cardID) { pendingRemove = live } },
+            onDelete: { if let live = liveCard(cardID) { pendingDelete = live } },
             selectionTick: selecting ? selected.contains(cardID) : nil,
             onToggleSelect: {
                 if selected.contains(cardID) { selected.remove(cardID) } else { selected.insert(cardID) }
