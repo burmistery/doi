@@ -46,6 +46,10 @@ targets:
         # QEMU ships as an xcframework produced by scripts/fetch-frameworks.sh.
         # The framework is optional until that step has been run on a Mac.
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+        # CZlib — системная библиотека zlib через module.modulemap: SwiftPM
+        # (сборка xtool) подхватывает её сам, а xcodebuild — только если
+        # каталог с modulemap есть в путях поиска модулей.
+        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/App/Sources/CZlib"
     info:
       path: Support/Info.plist
       properties:
