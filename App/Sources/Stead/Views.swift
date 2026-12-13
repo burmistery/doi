@@ -33,7 +33,6 @@ struct ContainersView: View {
     @State private var pendingCancelStart: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
-    @State private var pendingRemove: AppModel.ServiceCard?
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var cloneError: String?
@@ -126,7 +125,8 @@ struct ContainersView: View {
     private func cardView(_ card: AppModel.ServiceCard) -> ServiceCardView {
         ServiceCardView(
             card: card,
-            busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
+            busy: model.isBusy(serviceID: card.id),
+            stoppingNow: model.isStopping(serviceID: card.id) || card.stopping,
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
@@ -159,7 +159,6 @@ struct ContainersView: View {
                 }
             },
             onResetData: { pendingReset = card },
-            onRemove: { pendingRemove = card },
             onDelete: { pendingDelete = card },
             selectionTick: selecting ? selected.contains(card.id) : nil,
             onToggleSelect: {
@@ -248,21 +247,6 @@ struct ContainersView: View {
             Button("Отмена", role: .cancel) { deletingGroup = nil }
         } message: { group in
             Text("Контейнеры группы «\(group.name)» продолжат работать и вернутся в общий список.")
-        }
-        .confirmationDialog(
-            "Удалить контейнер?",
-            isPresented: isPresent(pendingRemove, clearing: { pendingRemove = nil }),
-            titleVisibility: .visible,
-            presenting: pendingRemove
-        ) { card in
-            Button("Удалить", role: .destructive) {
-                let id = card.containerID
-                pendingRemove = nil
-                if let id { Task { await model.removeContainer(id: id) } }
-            }
-            Button("Отмена", role: .cancel) { pendingRemove = nil }
-        } message: { card in
-            Text("Контейнер \(card.name) будет остановлен и удалён. Данные внутри него пропадут.")
         }
         .confirmationDialog(
             "Убрать контейнеры без сервиса?",
@@ -646,7 +630,10 @@ struct ServiceCardView: View {
     static let cardHeight: CGFloat = 120
 
     let card: AppModel.ServiceCard
+    /// Идёт запуск: кнопка отменяет его.
     let busy: Bool
+    /// Идёт остановка: кнопка «добивает», а не показывает что-то другое.
+    let stoppingNow: Bool
     let phase: String?
     let onStart: () -> Void
     let onStop: () -> Void
@@ -658,7 +645,6 @@ struct ServiceCardView: View {
     let onEdit: () -> Void
     let onClone: () -> Void
     let onResetData: () -> Void
-    let onRemove: () -> Void
     let onDelete: () -> Void
     /// nil — обычный режим; true/false — режим выбора и признак выбранности.
     let selectionTick: Bool?
@@ -705,56 +691,9 @@ struct ServiceCardView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 8) {
-                // Пока идёт запуск, кнопка тоже «остановить»: пользователь
-                // может передумать, пока качается образ или создаётся контейнер.
-                if card.service == nil, card.containerID != nil {
-                    // Контейнер без сервиса: остаётся только убрать его.
-                    Button {
-                        onRemove()
-                    } label: {
-                        Image(systemName: "trash.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(.red)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Удалить контейнер")
-                } else if card.isRunning || busy {
-                    // Остановить можно только у готовой среды: пока гость
-                    // поднимается, демон не ответит и кнопке нечего делать.
-                    // Серая, но не мёртвая — тап называет причину.
-                    Button(action: stopTap) {
-                        Image(systemName: busy ? "xmark.circle.fill" : "stop.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(stopBlockedHint == nil ? Color.red : Color.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(busy ? "Отменить запуск" : "Остановить")
-                    .accessibilityHint(stopBlockedHint ?? "")
-
-                    // Пока идёт остановка, кнопка меняется на «добить»: второе
-                    // нажатие убивает контейнер, не дожидаясь SIGTERM.
-                    if card.stopping {
-                        Button(action: onStop) {
-                            Image(systemName: "bolt.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(.orange)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Добить контейнер")
-                    }
-                } else {
-                    // «Запустить»: активна только у готовой среды. До неё —
-                    // серая и с подсказкой по тапу: неактивность видно, а
-                    // причина сказана словами (``StartBlock``).
-                    Button(action: startTap) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(card.startBlock.isAllowed ? Color.green : Color.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Запустить")
-                    .accessibilityHint(startBlockHint ?? "")
-                }
+                // #card-primary-action
+                primaryActionButton
+                // #end-card-primary-action
 
                 // Статус — словами и в две строки: «останавливаю…» и подсказка
                 // «ещё раз — добить» больше не сжимаются в одну строку с
@@ -845,11 +784,16 @@ struct ServiceCardView: View {
                     }
                 }
             }
+            // Удаление — только здесь: меню по долгому нажатию (и режим
+            // «Выбрать несколько» на панели списка). Основная область карточки
+            // его не показывает ни при каком состоянии (`t_ef6fc241`).
+            // #card-context-menu
             Button(role: .destructive) {
                 onDelete()
             } label: {
                 Label("Удалить", systemImage: "trash")
             }
+            // #end-card-context-menu
         }
         // Тот же диалог, что в окне просмотра: одно поведение, один текст.
         .confirmationDialog(
@@ -880,6 +824,83 @@ struct ServiceCardView: View {
         return card.isRunning ? .green : .clear
     }
 
+    /// Основное действие карточки — одно на любое состояние.
+    ///
+    /// Набор решают ``CardPrimaryRules``: запуск, остановка, «в процессе» и
+    /// «недоступно» с причиной. Корзины в этом наборе нет ни при каком
+    /// состоянии: удаление живёт в меню по долгому нажатию и в режиме «Выбрать
+    /// несколько», а сюда попадало у контейнера без сервиса — «иногда появляется
+    /// красная кнопка на месте запуска» (`t_ef6fc241`).
+    private var primaryAction: CardPrimaryAction {
+        CardPrimaryRules.primary(
+            isOrphan: card.isOrphan,
+            isRunning: card.isRunning,
+            stopping: stoppingNow,
+            cancellingStart: busy,
+            startBlock: card.startBlock
+        )
+    }
+
+    /// Единственная кнопка в основной области карточки.
+    @ViewBuilder
+    private var primaryActionButton: some View {
+        Button {
+            primaryTap()
+        } label: {
+            Image(systemName: primaryIcon)
+                .font(.title3)
+                .foregroundStyle(primaryColor)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(primaryLabel)
+        .accessibilityHint(primaryAction.hint ?? "")
+        .accessibilityIdentifier("cardPrimary-\(primaryAction.kind.rawValue)")
+    }
+
+    private var primaryIcon: String {
+        switch primaryAction.kind {
+        case .start, .unavailable: return "play.circle.fill"
+        case .stop: return "stop.circle.fill"
+        case .cancelStart: return "xmark.circle.fill"
+        case .stopping: return "bolt.circle.fill"
+        }
+    }
+
+    /// Красный — только у рабочей остановки; отмена запуска красная потому, что
+    /// она прерывает уже начатую работу, и это действие, а не статус.
+    private var primaryColor: Color {
+        switch primaryAction.kind {
+        case .start: return primaryAction.isActive ? .green : .secondary
+        case .stop: return primaryAction.isActive ? .red : .secondary
+        case .cancelStart: return .red
+        case .stopping: return .orange
+        case .unavailable: return .secondary
+        }
+    }
+
+    private var primaryLabel: String {
+        switch primaryAction.kind {
+        case .start: return "Запустить"
+        case .stop: return "Остановить"
+        case .cancelStart: return "Отменить запуск"
+        case .stopping: return "Добить контейнер"
+        case .unavailable: return "Недоступно"
+        }
+    }
+
+    private func primaryTap() {
+        switch primaryAction.kind {
+        case .start:
+            startTap()
+        case .stop, .cancelStart:
+            stopTap()
+        case .stopping:
+            onStop()
+        case .unavailable:
+            showBlocked(primaryAction.hint ?? "Действий нет")
+        }
+    }
+
     /// Вторая строка под статусом: тап по серой кнопке сказал причину — она
     /// стоит пару секунд и гаснет. Иначе — что сделает второе нажатие.
     private var statusHint: String? {
@@ -893,10 +914,10 @@ struct ServiceCardView: View {
         card.startBlock.hint
     }
 
-    /// Почему «Остановить» не останавливает. Отмена запуска (`busy`) доступна
-    /// всегда: это уже начатая работа, её надо уметь прервать.
+    /// Почему «Остановить» не останавливает. Отмена запуска и остановка,
+    /// которая уже идёт, доступны всегда: это уже начатая работа.
     private var stopBlockedHint: String? {
-        busy ? nil : card.startBlock.hint
+        busy || stoppingNow ? nil : card.startBlock.hint
     }
 
     private func startTap() {
