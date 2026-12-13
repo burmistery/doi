@@ -12,7 +12,15 @@ import SteadCore
 /// through this protocol so the rest of the app stays testable on a Mac or on
 /// Linux without a device.
 protocol EngineHosting: Sendable {
-    func start(budget: SectionBudget) async throws
+    /// Поднимает среду. `restoreFrom` — файл состояния, из которого надо
+    /// продолжить работу вместо загрузки с нуля; `nil` — обычная загрузка.
+    ///
+    /// Восстановление и загрузка — разные пути, и вызывающий обязан сказать,
+    /// какой из них нужен: решает это `SnapshotPolicy`, а не движок.
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws
+    /// Снимает состояние машины в файл. Следующий запуск приложения продолжит
+    /// с этого места: контейнеры и списки на месте, загрузки с нуля нет.
+    func saveState(to url: URL) async throws
     func stop() async throws
     /// Ставит гостя на паузу: VCPU стоят, память и контейнеры живы.
     /// Приложение уходит в фон — иначе эмулятор жжёт CPU, телефон троттлит,
@@ -101,7 +109,8 @@ struct EngineLiveness: Equatable, Sendable {
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
 struct StubEngineHost: EngineHosting {
-    func start(budget: SectionBudget) async throws {}
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {}
+    func saveState(to url: URL) async throws {}
     func stop() async throws {}
     func pause() async throws {}
     func resume() async throws {}
@@ -145,5 +154,10 @@ extension EngineHosting {
     /// Скачивание без отчёта о прогрессе.
     func pullImage(reference: String) async throws {
         try await pullImage(reference: reference, progress: nil)
+    }
+
+    /// Обычный старт: без файла состояния.
+    func start(budget: SectionBudget) async throws {
+        try await start(budget: budget, restoreFrom: nil)
     }
 }

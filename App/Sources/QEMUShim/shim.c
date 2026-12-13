@@ -32,6 +32,15 @@ static char g_library_dir[PATH_MAX];
 static char g_log_path[PATH_MAX];
 static void *g_handle;
 
+/// Файл состояния, из которого поднимется следующий запуск.
+///
+/// Параметр `-incoming` читается `qemu_init` один раз, поэтому путь нельзя
+/// передать аргументом функции старта: `stead_qemu_start` остаётся прежним, а
+/// решение «восстановиться» принимается вызовом `stead_qemu_set_restore_source`
+/// до него.
+static char g_restore_path[PATH_MAX];
+static int g_restore_armed;
+
 typedef void (*qemu_init_fn)(int argc, char **argv);
 typedef int (*qemu_main_loop_fn)(void);
 
@@ -222,7 +231,10 @@ static void *run_qemu(void *opaque)
 ///
 /// Монитор — TCP на loopback: unix-сокет не годится, у песочницы iOS путь
 /// длиннее 104 байт, а это жёсткий предел sockaddr_un.
-static int qmp_command(int monitor_port, const char *command_json)
+///
+/// `out` (может быть NULL) получает сырой ответ целиком: по нему читается
+/// статус миграции (`query-migrate`), а не только факт отказа.
+static int qmp_exchange(int monitor_port, const char *command_json, char *out, size_t out_size)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -256,7 +268,7 @@ static int qmp_command(int monitor_port, const char *command_json)
         return -1;
     }
 
-    char buffer[2048];
+    char buffer[4096];
     ssize_t got = read(fd, buffer, sizeof(buffer) - 1);
     if (got <= 0) {
         close(fd);
@@ -277,12 +289,20 @@ static int qmp_command(int monitor_port, const char *command_json)
         return -1;
     }
     buffer[got] = '\0';
+    if (out != NULL && out_size > 0) {
+        snprintf(out, out_size, "%s", buffer);
+    }
 
     if (strstr(buffer, "\"error\"") != NULL) {
         set_error(buffer);
         return -1;
     }
     return 0;
+}
+
+static int qmp_command(int monitor_port, const char *command_json)
+{
+    return qmp_exchange(monitor_port, command_json, NULL, 0);
 }
 
 stead_qemu *stead_qemu_start(const char *kernel,
@@ -346,6 +366,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     char monitor_arg[PATH_MAX + 32];
     char netdev_arg[256];
     char serial_arg[PATH_MAX + 32];
+    char incoming_arg[PATH_MAX + 64];
     char memory_arg[32];
     char smp_arg[32];
 
@@ -401,6 +422,14 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = g_library_dir;
     args[argc++] = "-qmp";
     args[argc++] = monitor_arg;
+    // Восстановление из файла состояния: гость продолжает с того места, на
+    // котором его сняли. Диски открываются те же и в том же виде — в файл
+    // состояния они не входят, поэтому данные не подменяются.
+    if (g_restore_armed) {
+        snprintf(incoming_arg, sizeof(incoming_arg), "file:%s", g_restore_path);
+        args[argc++] = "-incoming";
+        args[argc++] = incoming_arg;
+    }
     args[argc++] = "-no-reboot";
     args[argc] = NULL;
 
@@ -520,6 +549,139 @@ int stead_qemu_savevm(stead_qemu *instance)
     return qmp_command(instance->monitor_port,
                        "{\"execute\":\"human-monitor-command\",\"arguments\":"
                        "{\"command-line\":\"savevm stead\"}}\n");
+}
+
+/// Предел снятия состояния: гигабайт памяти под интерпретатором пишется
+/// десятками секунд, а таймаут в 10 с обрывал бы удачную запись на середине.
+#define STEAD_SNAPSHOT_TIMEOUT_MS 180000
+
+static void sleep_ms(int milliseconds)
+{
+    struct timespec pause = { milliseconds / 1000, (long)(milliseconds % 1000) * 1000000L };
+    nanosleep(&pause, NULL);
+}
+
+/// Статус миграции: 1 — закончена, 0 — идёт, -1 — отказ.
+static int migration_status(int monitor_port)
+{
+    char response[4096];
+    if (qmp_exchange(monitor_port, "{\"execute\":\"query-migrate\"}\n",
+                     response, sizeof(response)) != 0) {
+        return -1;
+    }
+    if (strstr(response, "\"completed\"") != NULL) {
+        return 1;
+    }
+    if (strstr(response, "\"failed\"") != NULL || strstr(response, "\"cancelled\"") != NULL) {
+        // Причина отказа уже в ответе: её и показываем, а не «не удалось».
+        set_error(response);
+        return -1;
+    }
+    return 0;
+}
+
+int stead_qemu_save_state(stead_qemu *instance, const char *path)
+{
+    if (instance == NULL || path == NULL) {
+        set_error("не передано состояние движка или файл для него");
+        return -1;
+    }
+    if (!stead_qemu_is_alive(instance)) {
+        set_error("движок завершился — состояние не снять");
+        return -1;
+    }
+
+    // Файл от прошлой попытки мог остаться: QEMU пишет с начала и обрезает в
+    // конце, но пусть лучше его не будет вовсе, чем он будет недописанным.
+    unlink(path);
+
+    // VCPU останавливаем до миграции: иначе в файл попадает память, которую
+    // гость продолжает менять, — восстановление из такого снимка это лотерея.
+    if (qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n") != 0) {
+        return -1;
+    }
+
+    // Состояние машины в файл, а не в образ диска: `savevm` требует qcow2, а
+    // диски здесь raw, и менять формат ради снимка — отдельное решение.
+    char command[PATH_MAX + 128];
+    snprintf(command, sizeof(command),
+             "{\"execute\":\"migrate\",\"arguments\":{\"uri\":\"file:%s\"}}\n", path);
+    if (qmp_command(instance->monitor_port, command) != 0) {
+        qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        unlink(path);
+        return -1;
+    }
+
+    int waited = 0;
+    int status = 0;
+    while (waited < STEAD_SNAPSHOT_TIMEOUT_MS) {
+        status = migration_status(instance->monitor_port);
+        if (status != 0) {
+            break;
+        }
+        sleep_ms(250);
+        waited += 250;
+    }
+    if (status != 1) {
+        qmp_command(instance->monitor_port, "{\"execute\":\"migrate_cancel\"}\n");
+        qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        unlink(path);
+        if (status == 0) {
+            set_error("состояние снимается дольше трёх минут — недописанный файл удалён");
+        }
+        return -1;
+    }
+
+    // Снятие состояния — пауза, а не остановка: человек снова вернётся в это
+    // приложение, и среда должна продолжать работать.
+    qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+    return 0;
+}
+
+void stead_qemu_set_restore_source(const char *path);
+void stead_qemu_clear_restore_source(void);
+
+void stead_qemu_set_restore_source(const char *path)
+{
+    if (path == NULL) {
+        stead_qemu_clear_restore_source();
+        return;
+    }
+    snprintf(g_restore_path, sizeof(g_restore_path), "%s", path);
+    g_restore_armed = 1;
+}
+
+void stead_qemu_clear_restore_source(void)
+{
+    g_restore_armed = 0;
+    g_restore_path[0] = '\0';
+}
+
+/// Похож ли файл на состояние QEMU: первые четыре байта — `QEVM`.
+///
+/// Проверка дешёвая, но нужная: `-incoming` с посторонним файлом QEMU не
+/// отвергает словами, а вызывает `exit()` — приложение исчезло бы без строки
+/// на экране. Не сошлось — честный холодный старт.
+int stead_qemu_state_file_valid(const char *path)
+{
+    if (path == NULL) {
+        set_error("не передан файл состояния");
+        return 0;
+    }
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        set_error("файла состояния нет");
+        return 0;
+    }
+    unsigned char magic[4] = { 0, 0, 0, 0 };
+    size_t got = fread(magic, 1, sizeof(magic), file);
+    fclose(file);
+    if (got != sizeof(magic) || magic[0] != 'Q' || magic[1] != 'E'
+        || magic[2] != 'V' || magic[3] != 'M') {
+        set_error("файл состояния повреждён");
+        return 0;
+    }
+    return 1;
 }
 
 /// Перезагрузка гостя без пересоздания движка: `system_reset` в QMP.

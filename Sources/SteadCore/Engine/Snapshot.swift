@@ -71,7 +71,58 @@ public enum ColdBootReason: String, Equatable, Sendable, CustomStringConvertible
     }
 }
 
+/// Что лежит на диске рядом с образами и как это называется.
+///
+/// Файл состояния и манифест лежат парой: манифест пишется **после** того, как
+/// файл состояния дописан и переименован из `.part`. Оборванная запись в фоне
+/// (iOS усыпила приложение) оставляет `.part`, а не «снимок», из которого потом
+/// пытались бы восстановиться.
+public enum SnapshotFiles {
+    /// Состояние машины целиком: память, VCPU, устройства (QEMU migration).
+    public static let stateName = "vmstate.bin"
+    /// Куда пишется состояние, пока не дописано.
+    public static let partialName = "vmstate.bin.part"
+    /// Отпечаток: с чем снимок совместим и когда снят.
+    public static let manifestName = "vmstate.json"
+}
+
 public enum SnapshotPolicy {
+    /// Что сказать человеку, когда снимок есть, но он от другой сборки:
+    /// молчаливая холодная загрузка выглядит как сброс среды.
+    public static let incompatibleMessage = "состояние несовместимо, среда загружена заново"
+
+    /// Решение с учётом того, что манифест без файла состояния — не снимок:
+    /// файл могли не дописать, и восстанавливаться из него нечем.
+    public static func decide(
+        snapshot: SnapshotManifest?,
+        stateExists: Bool,
+        currentFingerprint: RuntimeFingerprint,
+        requestedMemoryMB: Int,
+        requestedCPUCount: Int,
+        requestedDiskSizeGB: Int
+    ) -> StartDecision {
+        guard stateExists else { return .coldBoot(reason: .noSnapshot) }
+        return decide(
+            snapshot: snapshot,
+            currentFingerprint: currentFingerprint,
+            requestedMemoryMB: requestedMemoryMB,
+            requestedCPUCount: requestedCPUCount,
+            requestedDiskSizeGB: requestedDiskSizeGB
+        )
+    }
+
+    /// Текст для журнала запусков: восстановление или почему его не было.
+    public static func note(for decision: StartDecision) -> String {
+        switch decision {
+        case .restoreSnapshot:
+            return "состояние восстановлено из снимка"
+        case .coldBoot(.noSnapshot):
+            return "снимка нет — загрузка с нуля"
+        case .coldBoot(let reason):
+            return "\(incompatibleMessage) (\(reason.description))"
+        }
+    }
+
     /// Decides whether to restore or to boot cold, with a reason the UI can show
     /// before the user waits two minutes.
     public static func decide(
@@ -97,5 +148,62 @@ public enum SnapshotPolicy {
             return .coldBoot(reason: .resourcesChanged)
         }
         return .restoreSnapshot
+    }
+}
+
+/// Пара файлов «состояние + отпечаток» в каталоге среды.
+///
+/// Восстановление опирается на два условия, и оба проверяются здесь: файл
+/// состояния **дописан** (рядом лежит манифест, а не `.part`) и он **совместим**
+/// (отпечаток). Разделять это приходится потому, что приложение может быть
+/// убито посреди записи: `.part` без манифеста — недописанный снимок, и
+/// восстанавливаться из него нельзя.
+public struct SnapshotStore: Sendable {
+    public let directory: URL
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public var stateURL: URL { directory.appendingPathComponent(SnapshotFiles.stateName) }
+    public var partialURL: URL { directory.appendingPathComponent(SnapshotFiles.partialName) }
+    public var manifestURL: URL { directory.appendingPathComponent(SnapshotFiles.manifestName) }
+
+    /// Снимок дописан: файл состояния на месте и манифест к нему есть.
+    public var isComplete: Bool {
+        FileManager.default.fileExists(atPath: stateURL.path)
+            && FileManager.default.fileExists(atPath: manifestURL.path)
+    }
+
+    public func loadManifest() -> SnapshotManifest? {
+        guard let data = try? Data(contentsOf: manifestURL) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(SnapshotManifest.self, from: data)
+    }
+
+    /// Записывает отпечаток. Манифест пишется **после** файла состояния:
+    /// манифест без состояния — обычный случай первого запуска, состояние без
+    /// манифеста — тоже (снимок не снялся), и путать их нельзя.
+    public func writeManifest(_ manifest: SnapshotManifest) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(manifest).write(to: manifestURL, options: .atomic)
+    }
+
+    /// Недописанный файл становится готовым. Вызывается только после того, как
+    /// состояние действительно снято.
+    public func commit() throws {
+        try? FileManager.default.removeItem(at: stateURL)
+        try FileManager.default.moveItem(at: partialURL, to: stateURL)
+    }
+
+    /// Снимок не подошёл: его файлы не должны пережить решение, иначе
+    /// следующая попытка восстановления упадёт так же.
+    public func discard() {
+        try? FileManager.default.removeItem(at: partialURL)
+        try? FileManager.default.removeItem(at: stateURL)
+        try? FileManager.default.removeItem(at: manifestURL)
     }
 }

@@ -5,6 +5,9 @@ import Foundation
 import Observation
 import os
 import SteadCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// os.Logger, а не NSLog: при запуске через `developer dvt launch` NSLog пишет
 /// в stderr и в syslog не попадает — по логам видно только системные фреймворки.
@@ -49,6 +52,12 @@ final class AppModel {
     var budget: SectionBudget
     var device: DeviceProfile
     private let host: EngineHosting
+    /// Момент старта, который восстановил состояние машины: по нему считается
+    /// «до готовности N с» для журнала запусков. `nil` — это была загрузка.
+    private var restoreStartedAt: Date?
+    /// Среда поднялась из файла состояния: контейнеры после этого надо
+    /// остановить (гость продолжил работу с того места, где его сняли).
+    private var restoredFromSnapshot = false
     /// Открытые страницы сервисов: живут дольше окна просмотра.
     let browser = BrowserSessionStore()
     /// Среда приостановлена системой: приложение побывало в фоне, и запрос к
@@ -164,11 +173,15 @@ final class AppModel {
         bootStage = 0
         // Настоящий подъём: прогресс показывается сразу, паузы возврата здесь нет.
         showBootProgressNow()
+        // Восстановление вместо загрузки: снимок состояния снимается при уходе
+        // в фон, поэтому следующий процесс продолжает работу, а не грузит
+        // систему с нуля девяносто секунд.
+        let stateURL = prepareRestoreSource()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
         beginRun()
         note("движок: запуск…")
         do {
-            try await host.start(budget: budget)
+            try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
             // Пока среда распаковывалась, приложение могли свернуть. Тогда
             // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
@@ -279,6 +292,127 @@ final class AppModel {
 
     /// Порт, который QEMU пробрасывает на Docker API гостя.
     private let dockerPort = 23750
+
+    // MARK: - Состояние машины: снимок вместо загрузки с нуля
+
+    /// Файлы состояния: пара «состояние + отпечаток» рядом с образами среды.
+    private var snapshotStore: SnapshotStore? {
+        guard let directory = GuestImage.guestDirectory() else { return nil }
+        return SnapshotStore(directory: directory)
+    }
+
+    /// Отпечаток сборки, движка и гостевого образа: по нему решается, можно ли
+    /// продолжать снимок или изменилось то, с чем он снят.
+    private var currentFingerprint: RuntimeFingerprint {
+        RuntimeFingerprint(
+            appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0",
+            qemuVersion: QEMUEngineHost.engineVersion,
+            guestImageDigest: GuestImage.bundleStamp()
+        )
+    }
+
+    /// Логический размер диска данных в гигабайтах — часть отпечатка: снимок
+    /// машины с диском другого размера не поднимется.
+    private var dataDiskSizeGB: Int {
+        guard let url = try? GuestImage.dataDiskURL(),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return 0 }
+        return size / (1 << 30)
+    }
+
+    /// Решает, восстанавливаться из снимка или грузиться с нуля, и говорит об
+    /// этом в журнале запусков.
+    ///
+    /// Несовместимый снимок — это **один** холодный старт со словами «состояние
+    /// несовместимо»: тихий сброс выглядел бы как потеря данных, а повторные
+    /// попытки восстановления — как бесконечный цикл.
+    private func prepareRestoreSource() -> URL? {
+        restoreStartedAt = nil
+        restoredFromSnapshot = false
+        guard let store = snapshotStore else { return nil }
+        let complete = store.isComplete
+        let decision = SnapshotPolicy.decide(
+            snapshot: complete ? store.loadManifest() : nil,
+            stateExists: complete,
+            currentFingerprint: currentFingerprint,
+            requestedMemoryMB: budget.guestMemoryMB,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: dataDiskSizeGB
+        )
+        switch decision {
+        case .restoreSnapshot:
+            restoreStartedAt = Date()
+            restoredFromSnapshot = true
+            note("снимок: восстанавливаю состояние машины из прошлого захода")
+            return store.stateURL
+        case .coldBoot(.noSnapshot):
+            return nil
+        case .coldBoot(let reason):
+            store.discard()
+            note(RunRecord.restoreDiscarded(reason: reason.description).line)
+            toast = SnapshotPolicy.incompatibleMessage
+            return nil
+        }
+    }
+
+    /// Снимает состояние машины в файл — при уходе в фон.
+    ///
+    /// Момент выбран не случайно: убийство из переключателя приложений идёт
+    /// через фон, а снимать состояние по ходу работы значило бы останавливать
+    /// VCPU каждые несколько секунд.
+    private func captureSnapshotForRestore() async {
+        guard engineState == .ready || engineState == .paused else { return }
+        guard let store = snapshotStore else { return }
+        // Запись гигабайта памяти длится секунды, а приложение уже в фоне: без
+        // этой просьбы iOS усыпит его на середине, и останется `.part`, из
+        // которого восстанавливаться нечем.
+        #if canImport(UIKit)
+        let task = UIApplication.shared.beginBackgroundTask(withName: "stead-snapshot")
+        defer {
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+        }
+        #endif
+        let started = Date()
+        do {
+            try await host.saveState(to: store.partialURL)
+            try store.commit()
+            try store.writeManifest(
+                SnapshotManifest(
+                    fingerprint: currentFingerprint,
+                    memoryMB: budget.guestMemoryMB,
+                    cpuCount: 2,
+                    diskSizeGB: dataDiskSizeGB
+                )
+            )
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            note("снимок: состояние машины сохранено за \(seconds) с")
+        } catch {
+            try? FileManager.default.removeItem(at: store.partialURL)
+            note("снимок: не удался (\(error)) — следующий запуск загрузится с нуля")
+        }
+    }
+
+    /// После восстановления контейнеры обязаны быть остановлены: гость
+    /// продолжил работу с того места, где его сняли, и контейнеры в нём
+    /// считают себя запущенными. Данные при остановке не теряются.
+    private func stopContainersAfterRestore() async {
+        guard restoredFromSnapshot else { return }
+        restoredFromSnapshot = false
+        do {
+            let running = try await host.containers().filter { $0.state.isRunning }
+            guard !running.isEmpty else {
+                note("восстановление: работающих контейнеров нет")
+                return
+            }
+            note("восстановление: останавливаю \(running.count) контейнер(ов)")
+            for container in running {
+                try? await host.stopOnly(containerID: container.id, graceSeconds: 5)
+            }
+        } catch {
+            note("восстановление: список контейнеров не получен (\(error))")
+        }
+        await refreshEngineState()
+    }
+
 
     /// Состояние ожидания, которое видно на экране: спиннер и текст.
     var enginePhase: String?
@@ -535,6 +669,14 @@ final class AppModel {
                 dockerLastOKAt = now
                 engineState = .ready
                 note("docker: \(version)")
+                // Восстановление закончилось готовностью демона: это и есть
+                // замер «перезаход до ready», и здесь же останавливаются
+                // контейнеры — контракт владельца после восстановления.
+                if let started = restoreStartedAt {
+                    restoreStartedAt = nil
+                    note(RunRecord.restore(seconds: Int(Date().timeIntervalSince(started))).line)
+                    Task { await stopContainersAfterRestore() }
+                }
                 return
             }
             do {
@@ -2138,6 +2280,10 @@ final class AppModel {
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
         note("фон: среда приостановлена, работающих сервисов: \(working)")
+        // Снимок состояния — здесь: убийство из переключателя приложений идёт
+        // через фон, и следующий процесс продолжит с этого места, а не будет
+        // грузить систему с нуля.
+        Task { await captureSnapshotForRestore() }
         // У системы есть секунды на завершение работы, а не минуты: пауза —
         // это один запрос в QMP.
         guard case .pause(let unload) = ScenePark.action(
