@@ -2,7 +2,14 @@
 // Copyright (C) 2026 Stead contributors
 
 import Foundation
+import SteadCore
 import UserNotifications
+import os
+
+/// Переключатель «Уведомлять о приостановке»: по syslog видно, дошло ли
+/// нажатие до модели и что ответила система — снаружи тумблер молчит
+/// одинаково и когда тап не дошёл, и когда его отменила система.
+let notifyLog = Logger(subsystem: "dev.stead.app", category: "notify")
 
 /// Уведомление на экране блокировки о том, что среда приостановлена.
 ///
@@ -23,13 +30,30 @@ enum PauseNotifier {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
-    /// Запрос разрешения. Если пользователь отказал, тумблер возвращается в
-    /// выключенное состояние: обещать уведомления, которых не будет, нельзя.
-    static func requestAuthorization() async -> Bool {
-        let center = UNUserNotificationCenter.current()
-        let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-        if !granted { isEnabled = false }
-        return granted
+    /// Что система уже решила про разрешение — без запроса диалога.
+    /// Нужно экрану: если уведомления запрещены, тумблер не включить, и это
+    /// надо сказать словами, а не молчанием.
+    static func permission() async -> NotifySwitch.Permission {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: return .granted
+        case .notDetermined: return .notDetermined
+        default: return .denied
+        }
+    }
+
+    /// Спросить разрешение у системы: диалог покажется, только если его ещё
+    /// не показывали. Ответ — то же решение, что читает ``permission()``.
+    static func requestPermission() async -> NotifySwitch.Permission {
+        do {
+            _ = try await UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .sound])
+        } catch {
+            // Без строки в логе отказ системы неотличим от «пользователь
+            // запретил»: тумблер в обоих случаях просто не включается.
+            notifyLog.error("requestAuthorization: \(error.localizedDescription, privacy: .public)")
+        }
+        return await permission()
     }
 
     /// Поставить уведомление о приостановке: один вызов на переход в фон.

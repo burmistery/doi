@@ -1280,19 +1280,47 @@ final class AppModel {
 
     /// Уведомления о приостановке: по умолчанию выключены — молчание лучше
     /// сообщения, которое пользователь не просил.
-    var notifyOnPause: Bool { PauseNotifier.isEnabled }
+    ///
+    /// Значение живёт в двух местах: в `UserDefaults` (переживает запуск) и
+    /// здесь (по нему перерисовывается экран). Экран читает именно это поле, а
+    /// не `UserDefaults`: раньше тумблер держал свою копию в `@State`, а модель
+    /// после разрешения не записывала `true` — и переключатель отскакивал
+    /// назад, не меняясь на экране вовсе.
+    var notifyOnPause: Bool = PauseNotifier.isEnabled
+
+    /// Пояснение под строкой: почему тумблер не включается. `nil` — объяснять
+    /// нечего (разрешено или ещё не спрашивали).
+    private(set) var notifyExplanation: String?
 
     func setNotifyOnPause(_ enabled: Bool) async {
-        guard enabled else {
-            PauseNotifier.isEnabled = false
-            PauseNotifier.clear()
-            return
-        }
-        let granted = await PauseNotifier.requestAuthorization()
-        if !granted {
-            PauseNotifier.isEnabled = false
-            failureMessage = "Уведомления запрещены в настройках iOS. Разреши их для Stead и попробуй снова."
-        }
+        notifyLog.notice("switch → \(enabled, privacy: .public)")
+        // Сначала показываем нажатие, потом спрашиваем систему: диалог
+        // разрешения держит ответ секундами, и тумблер не должен всё это время
+        // стоять в старом положении.
+        notifyOnPause = enabled
+        PauseNotifier.isEnabled = enabled
+        if !enabled { PauseNotifier.clear() }
+
+        // Диалог нужен только при включении; при выключении достаточно узнать,
+        // что система уже решила.
+        let permission = enabled
+            ? await PauseNotifier.requestPermission()
+            : await PauseNotifier.permission()
+        let outcome = NotifySwitch.apply(enabled: enabled, permission: permission)
+        notifyLog.notice("permission \(permission.rawValue, privacy: .public) → on \(outcome.isEnabled, privacy: .public)")
+        notifyOnPause = outcome.isEnabled
+        notifyExplanation = outcome.explanation
+        PauseNotifier.isEnabled = outcome.isEnabled
+        if !outcome.isEnabled { PauseNotifier.clear() }
+    }
+
+    /// Перечитать разрешение: пользователь мог включить уведомления в
+    /// «Настройках» iOS, пока приложение было свёрнуто.
+    func refreshNotifyExplanation() async {
+        let permission = await PauseNotifier.permission()
+        notifyExplanation = NotifySwitch
+            .apply(enabled: notifyOnPause, permission: permission)
+            .explanation
     }
 
     /// Что уже сделали с гостем при уходе с экрана — в терминах правила

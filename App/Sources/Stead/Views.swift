@@ -1798,9 +1798,12 @@ struct VolumesView: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var address = LocalNetwork.address()
-    @State private var notifyOnPause = PauseNotifier.isEnabled
 
     var body: some View {
+        // `@Bindable` — чтобы переключатель писал прямо в модель: только так
+        // его состояние и экран идут от одного значения. Своя копия (@State или
+        // замыкание `get` от модели) отставала, и тумблер выглядел мёртвым.
+        @Bindable var model = model
         List {
             Section("Адрес телефона") {
                 if let address {
@@ -1836,13 +1839,28 @@ struct SettingsView: View {
                 Text("Сервисы работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе со средой, поэтому открывай сервисы в самом Stead, а не в Safari.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("Уведомлять о приостановке", isOn: $notifyOnPause)
-                    .onChange(of: notifyOnPause) { _, value in
-                        Task {
-                            await model.setNotifyOnPause(value)
-                            notifyOnPause = model.notifyOnPause
-                        }
+                // Чтение в теле — это подписка экрана на изменение значения.
+                let notifyOn = model.notifyOnPause
+                Toggle("Уведомлять о приостановке", isOn: $model.notifyOnPause)
+                    .onChange(of: notifyOn) { _, value in
+                        // Разрешение спрашиваем после того, как тумблер уже
+                        // сдвинулся: диалог системы не должен подвешивать экран.
+                        notifyLog.notice("toggle tapped → \(value, privacy: .public)")
+                        Task { await model.setNotifyOnPause(value) }
                     }
+                if let explanation = model.notifyExplanation {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(explanation)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("Открыть настройки iOS") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.footnote)
+                    }
+                }
             }
 
             Section("Диагностика") {
@@ -1851,6 +1869,9 @@ struct SettingsView: View {
 
         }
         .navigationTitle("Настройки")
+        // Разрешение могли поменять в «Настройках» iOS, пока Stead был свёрнут:
+        // текст под тумблером обязан это учитывать.
+        .task { await model.refreshNotifyExplanation() }
     }
 }
 
