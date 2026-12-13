@@ -1219,6 +1219,29 @@ struct ImagesView: View {
                 .padding([.horizontal, .top], 12)
             }
 
+            if let load = model.imageLoad {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "arrow.down.to.line")
+                        .foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(load.title)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let fraction = load.fraction {
+                            ProgressView(value: fraction)
+                                .progressViewStyle(.linear)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Button("Отменить") { model.cancelImageLoad() }
+                        .buttonStyle(.borderless)
+                        .font(.footnote)
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+            }
+
             if model.images.contains(where: { ImageCatalog.isStoredID($0.id) }) {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "iphone")

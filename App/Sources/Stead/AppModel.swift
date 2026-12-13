@@ -538,6 +538,10 @@ final class AppModel {
                 dockerLastOKAt = now
                 engineState = .ready
                 note("docker: \(version)")
+                // Образы, скачанные на iPhone, отдаём движку уже после
+                // готовности: `ready` не ждёт передачи, иначе сервисы
+                // открывались бы только после сотен мегабайт.
+                startImageLoad()
                 return
             }
             do {
@@ -1105,6 +1109,109 @@ final class AppModel {
         let engineRows = images.filter { !ImageCatalog.isStoredID($0.id) }
         images = ImageCatalog.merge(stored: loaded, engine: engineRows)
         knownImages.formUnion(loaded.map(\.reference))
+    }
+
+    /// Отдаёт движку образы, скачанные на iPhone.
+    ///
+    /// Вызывается, когда среда стала `.ready`: готовность от передачи не
+    /// зависит, человек уже открывает сервисы, а образы едут фоном. По одному —
+    /// гость под TCI один, и канал 21–22 Мбит/с у всех общий.
+    func startImageLoad() {
+        guard imageLoadTask == nil, engineState == .ready else { return }
+        let pending = imagesWaitingForEngine()
+        guard !pending.isEmpty else { return }
+        note("образы: отдаю движку \(pending.count) шт. — по одному, фоном")
+        imageLoadTask = Task { [weak self] in
+            await self?.loadImagesIntoEngine(pending)
+            self?.imageLoadTask = nil
+        }
+    }
+
+    /// Что ещё не в движке: лежит в хранилище, а `docker images` о нём не знает.
+    ///
+    /// Решает список демона, а не отметка `loadedIntoEngineAt`: диск данных
+    /// могли пересоздать (сброс среды), и тогда отметка врёт — образ нужно
+    /// отдать снова. Отметка нужна журналу и `images.json`, а не решению.
+    func imagesWaitingForEngine() -> [StoredImage] {
+        let inEngine = Set(
+            images.filter { !ImageCatalog.isStoredID($0.id) }.flatMap { $0.repoTags }
+        )
+        return storedImages.filter { !inEngine.contains($0.reference) }
+    }
+
+    /// Останавливает передачу: среду гасят, приложение уходит в фон или человек
+    /// нажал «отменить».
+    func cancelImageLoad() {
+        guard let task = imageLoadTask else { return }
+        task.cancel()
+        imageLoadTask = nil
+        if let imageLoad {
+            note("образ \(imageLoad.reference): передача в движок отменена")
+        }
+        imageLoad = nil
+    }
+
+    private func loadImagesIntoEngine(_ pending: [StoredImage]) async {
+        guard let layout = ImageStore.layout() else { return }
+        let archive = DockerArchive(layout: layout)
+        for (offset, image) in pending.enumerated() {
+            guard !Task.isCancelled else { return }
+            imageLoad = ImageLoad(
+                reference: image.reference,
+                remaining: pending.count - offset - 1,
+                started: Date(),
+                progress: nil
+            )
+            let started = Date()
+            do {
+                let body = try archive.body(for: image.reference)
+                let names = try await host.loadImage(body: body) { [weak self] snapshot in
+                    Task { @MainActor [weak self] in
+                        guard var current = self?.imageLoad,
+                              current.reference == image.reference else { return }
+                        current.progress = snapshot
+                        self?.imageLoad = current
+                    }
+                }
+                let seconds = Date().timeIntervalSince(started)
+                let mebibytes = Double(image.sizeBytes) / 1_048_576
+                note(
+                    String(
+                        format: "образ %@ отдан движку за %.0f с, %.0f МиБ",
+                        image.reference, seconds, mebibytes
+                    )
+                )
+                markImageLoaded(image.reference, confirmed: names)
+            } catch {
+                guard !Self.isCancellation(error) else {
+                    note("образ \(image.reference): передача в движок отменена")
+                    imageLoad = nil
+                    return
+                }
+                // Остальные не гоним: причина (среда пропала, места нет) одна
+                // на всех, и повторять её N раз — шум в журнале.
+                note("образ \(image.reference): не отдан движку — \(Self.reason(for: error))")
+                imageLoad = nil
+                return
+            }
+        }
+        imageLoad = nil
+        // Список образов — из движка: после передачи строки `oci:` должны
+        // превратиться в строки демона, иначе человек видит «ещё не в движке».
+        await refreshEngineState()
+    }
+
+    /// Отметка в `Store/images.json` и в списке на экране.
+    private func markImageLoaded(_ reference: String, confirmed names: [String]) {
+        if let catalog = ImageStore.catalog() {
+            do {
+                try catalog.markLoaded(reference: reference, at: Date())
+            } catch {
+                note("образ \(reference): отметка о передаче не записалась — \(error)")
+            }
+        }
+        knownImages.formUnion(names)
+        reloadStoredImages()
     }
 
     private func saveCachedImages() {
@@ -1987,6 +2094,41 @@ final class AppModel {
 
     private(set) var downloading: [String: Download] = [:]
 
+    /// Передача скачанных на iPhone образов в движок: по одному, фоном, после
+    /// того как среда стала `.ready`.
+    ///
+    /// Отдельно от `downloading`: скачивание — это сеть и хранилище, а здесь
+    /// работает уже готовый демон и диск телефона. Смешивать их в одном
+    /// индикаторе значит показывать «скачиваю» там, где ничего не качается.
+    struct ImageLoad: Equatable {
+        var reference: String
+        /// Сколько образов ещё ждут очереди после этого.
+        var remaining: Int
+        var started: Date
+        var progress: ImageLoadProgress?
+
+        /// Доля отправленного для индикатора. `nil` — размер неизвестен.
+        var fraction: Double? { progress?.fraction }
+
+        /// Строка для вкладки «Образы»: что и сколько уже ушло.
+        var title: String {
+            var text = "Отдаю движку \(reference)"
+            if let fraction {
+                text += " · \(Int((fraction * 100).rounded())) %"
+            }
+            if remaining > 0 {
+                let plural = RussianPlural.form(remaining, one: "образ", few: "образа", many: "образов")
+                text += " · ещё \(remaining) \(plural)"
+            }
+            return text
+        }
+    }
+
+    /// Идущая передача образа в движок. `nil` — ничего не передаётся.
+    private(set) var imageLoad: ImageLoad?
+    /// Задача передачи: по ней работает отмена.
+    private var imageLoadTask: Task<Void, Never>?
+
     /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
     /// при чтении списка и сразу после скачивания: без этого каждый запуск
     /// начинался с сетевого запроса, и его таймаут превращался в «образ не
@@ -2213,6 +2355,9 @@ final class AppModel {
         // Ожидание демона в фоне не двигается, и строка «среда загружается ·
         // N с» замирает на числе, на котором приложение ушло в фон.
         stopDockerWait()
+        // Передача образа встанет вместе с гостем: недоделанная загрузка врала
+        // бы «отдаю», пока VCPU стоят.
+        cancelImageLoad()
         guard engineState.canPark else { return }
         do {
             try await host.pause()
@@ -3322,6 +3467,7 @@ final class AppModel {
 
     func stop() async {
         stopDockerWait()
+        cancelImageLoad()
         try? await host.stop()
         // Что QEMU успел сказать перед выходом — в журнал этого запуска, пока
         // файл ещё не переписан следующим.

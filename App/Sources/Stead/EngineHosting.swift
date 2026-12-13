@@ -61,6 +61,16 @@ protocol EngineHosting: Sendable {
     /// Установленные образы: что уже скачано в гостя.
     func images() async throws -> [ImageSummary]
 
+    /// Отдаёт движку образ, скачанный на iPhone: `POST /images/load`.
+    ///
+    /// Тело — docker-archive `tar`, собранный `DockerArchive` из `Store/oci`:
+    /// образ идёт потоком с диска, а не собирается в памяти. Возвращает имена,
+    /// которые демон подтвердил.
+    func loadImage(
+        body: DockerBody,
+        progress: (@Sendable (ImageLoadProgress) -> Void)?
+    ) async throws -> [String]
+
     /// Удаляет образ из гостя.
     func removeImage(id: String) async throws
 
@@ -129,6 +139,10 @@ struct StubEngineHost: EngineHosting {
     func startExisting(containerID: String) async throws {}
     func logs(containerID: String, tail: Int) async throws -> String { "" }
     func images() async throws -> [ImageSummary] { [] }
+    func loadImage(
+        body: DockerBody,
+        progress: (@Sendable (ImageLoadProgress) -> Void)?
+    ) async throws -> [String] { [] }
     func removeImage(id: String) async throws {}
     func volumes() async throws -> [VolumeSummary] { [] }
     func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }

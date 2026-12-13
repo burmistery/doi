@@ -17,6 +17,13 @@ public struct StoredImage: Codable, Equatable, Sendable {
     public var downloadedAt: Date
     /// Откуда скачали: `registry-1.docker.io`, `mirror.gcr.io`, свой адрес.
     public var sourceRegistry: String
+    /// Когда образ последний раз отдали движку (`docker load`). `nil` — ещё не
+    /// отдавали: при следующем старте среды его нужно передать.
+    ///
+    /// Живёт только в `images.json`: OCI-индекс описывает скачанное, а не то,
+    /// что уже попало в гостя, и после пересоздания диска данных это поле
+    /// устаревает — поэтому одного флага мало, нужна ещё проверка `docker images`.
+    public var loadedIntoEngineAt: Date?
 
     public init(
         reference: String,
@@ -24,7 +31,8 @@ public struct StoredImage: Codable, Equatable, Sendable {
         sizeBytes: Int64,
         platform: String,
         downloadedAt: Date,
-        sourceRegistry: String
+        sourceRegistry: String,
+        loadedIntoEngineAt: Date? = nil
     ) {
         self.reference = reference
         self.digest = digest
@@ -32,6 +40,7 @@ public struct StoredImage: Codable, Equatable, Sendable {
         self.platform = platform
         self.downloadedAt = downloadedAt
         self.sourceRegistry = sourceRegistry
+        self.loadedIntoEngineAt = loadedIntoEngineAt
     }
 }
 
@@ -61,6 +70,10 @@ public struct ImageCatalog: Sendable {
     /// приложение предложило бы качать заново то, что уже на диске.
     public func load() throws -> [StoredImage] {
         let descriptors = try layout.images()
+        // Когда образ отдавали движку, знает только `images.json`: OCI-индекс
+        // описывает скачанное. Без переноса этого поля `load()` обнулял бы
+        // отметку при каждом чтении списка, и образ грузился бы заново.
+        let loads = loadedIntoEngineTimes()
         let images = descriptors.compactMap { descriptor -> StoredImage? in
             guard let reference = descriptor.reference else { return nil }
             let downloadedAt = descriptor.annotations?[ImageLayout.downloadedAtAnnotation]
@@ -74,11 +87,34 @@ public struct ImageCatalog: Sendable {
                 sizeBytes: layout.imageSize(digest: descriptor.digest),
                 platform: descriptor.platform?.text ?? "linux/arm64",
                 downloadedAt: downloadedAt,
-                sourceRegistry: registry
+                sourceRegistry: registry,
+                loadedIntoEngineAt: loads[reference]
             )
         }
         saveIfChanged(images)
         return images
+    }
+
+    /// Отмечает, что образ отдан движку. Пишет `images.json`; `nil` — снять
+    /// отметку (образ удалили из движка и передадим снова).
+    public func markLoaded(reference: String, at date: Date?) throws {
+        var images = (try? load()) ?? []
+        guard let index = images.firstIndex(where: { $0.reference == reference }) else { return }
+        images[index].loadedIntoEngineAt = date
+        saveIfChanged(images)
+    }
+
+    /// `images.json` целиком — мелкий файл; читается ради отметок о загрузке.
+    private func loadedIntoEngineTimes() -> [String: Date] {
+        guard let data = try? Data(contentsOf: catalogURL) else { return [:] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let stored = try? decoder.decode([StoredImage].self, from: data) else { return [:] }
+        var result: [String: Date] = [:]
+        for image in stored {
+            if let loaded = image.loadedIntoEngineAt { result[image.reference] = loaded }
+        }
+        return result
     }
 
     /// Пересобирает `images.json`. Пишет только когда содержимое изменилось:
