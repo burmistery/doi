@@ -2598,23 +2598,45 @@ final class AppModel {
         throw ServiceDraftError.nameTaken(service.resolvedName, owner.title)
     }
 
-    /// Клонирует сервис: тот же образ и настройки, но своё имя и свои порты.
+    /// Имена, которые копия взять не может: имена всех сервисов (включая
+    /// клонируемый — копия не носит имя источника) и имена контейнеров,
+    /// которые принадлежат другим сервисам.
     ///
-    /// Порты сдвигаются на первый свободный: копия с тем же host-портом упадёт на
-    /// «address already in use», и пользователь получит непонятную ошибку вместо
-    /// второго контейнера.
-    @discardableResult
-    func cloneService(_ service: CatalogService) throws -> CatalogService {
-        // Имя копии свободно: занятыми считаются имена сервисов и имена
-        // контейнеров, которые принадлежат другим сервисам.
+    /// Считается на месте: между открытием шторки клонирования и нажатием
+    /// «Клонировать» имя могли занять.
+    private func takenContainerNames(excluding service: CatalogService) -> Set<String> {
         let owners = ownership
         var taken = Set(allServices.map { $0.resolvedName })
         for container in containers where owners.serviceByContainer[container.id] != service.id {
             taken.insert(container.displayName)
         }
-        let base = service.containerName ?? Self.slug(service.title)
-        let name = ContainerName.clone(of: base, taken: taken)
+        return taken
+    }
 
+    /// Предлагаемое имя клона: `<имя>-<id источника>-copy`.
+    ///
+    /// Токен — из id **источника**: видно, из какого контейнера сделана копия.
+    /// Правила — в `CloneName` (ядро, покрыто тестами).
+    func proposedCloneName(for service: CatalogService) -> String {
+        CloneName.propose(
+            root: service.containerName ?? Self.slug(service.title),
+            sourceID: service.id,
+            taken: takenContainerNames(excluding: service)
+        )
+    }
+
+    /// Клонирует сервис: тот же образ и настройки, но своё имя и свои порты.
+    ///
+    /// `name` приходит из шторки: предзаполнено предложением
+    /// (`proposedCloneName`), но человек может написать своё. Занятость и
+    /// допустимость имени проверяет `ServiceDraft` при сохранении — набор
+    /// имён мог устареть, пока шторка была открыта.
+    ///
+    /// Порты сдвигаются на первый свободный: копия с тем же host-портом упадёт на
+    /// «address already in use», и пользователь получит непонятную ошибку вместо
+    /// второго контейнера.
+    @discardableResult
+    func cloneService(_ service: CatalogService, name: String) throws -> CatalogService {
         let usedPorts = Set(
             allServices.flatMap { $0.ports.compactMap { try? PortMapping.parse($0) }.map { $0.hostPort } }
         )
