@@ -72,10 +72,12 @@ final class AppModel {
         let logsDirectory = (GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory)
             .appendingPathComponent("logs", isDirectory: true)
         self.runLog = RunLogStore(directory: logsDirectory)
+        self.containerStore = Self.makeContainerStore()
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
         loadCachedImages()
         loadCachedContainers()
+        loadContainerRecords()
         loadPorts()
         loadBindings()
         // Прошлый процесс мог оставить запуск открытым (приложение убили, среду
@@ -950,6 +952,12 @@ final class AppModel {
     private(set) var images: [ImageSummary] = []
     /// Тома гостя.
     private(set) var volumes: [VolumeSummary] = []
+    /// Свои записи о контейнерах из `Store/containers.json`: живут на iPhone и
+    /// читаются без движка. Движок их только уточняет, поэтому список виден,
+    /// даже когда среда не запущена.
+    private(set) var containerRecords: [ContainerRecord] = []
+    /// Хранилище этих записей. `nil` — каталог приложения недоступен.
+    private let containerStore: ContainerStore?
 
     /// Одна карточка на главном экране: сервис и его контейнер вместе.
     ///
@@ -963,6 +971,10 @@ final class AppModel {
         let service: CatalogService?
         let containerID: String?
         let state: ContainerStatus?
+        /// Контейнер есть (в своих записях или в ответе движка), но состояние не
+        /// подтверждено: среда не отвечала. Отличается от «контейнера нет» —
+        /// карточка говорит «неизвестно», а не «остановлен».
+        let stateUnknown: Bool
         let url: URL?
         let hostPort: Int?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
@@ -1014,6 +1026,10 @@ final class AppModel {
             let container = owners.containerByService[service.id].flatMap { id in
                 containers.first { $0.id == id }
             }
+            // Состояние процесса подтверждает только демон: пока среда не готова,
+            // карточка говорит «неизвестно», а не «остановлен».
+            let state = engineState == .ready ? container?.state : nil
+            let remembered = containerRecords.contains { $0.serviceID == service.id }
             result.append(
                 ServiceCard(
                     id: service.id,
@@ -1021,7 +1037,8 @@ final class AppModel {
                     subtitle: service.imageReference,
                     service: service,
                     containerID: container?.id,
-                    state: container?.state,
+                    state: state,
+                    stateUnknown: state == nil && engineState != .ready && (container != nil || remembered),
                     url: runningService(for: service)?.url ?? self.url(for: service),
                     hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
                     name: container?.displayName ?? service.resolvedName,
@@ -1036,19 +1053,28 @@ final class AppModel {
             )
         }
         // Контейнеры, у которых нет записи сервиса, тоже показываем: они живут
-        // и ими нужно управлять, иначе они становятся невидимыми.
-        for container in containers where owners.serviceByContainer[container.id] == nil {
+        // и ими нужно управлять, иначе они становятся невидимыми. Список берётся
+        // из хранилища и ответа движка (`containerRows`), а состояние — только из
+        // движка: без него честное слово одно — «неизвестно».
+        let ownedNames = Set(
+            containers.filter { owners.serviceByContainer[$0.id] != nil }.map(\.displayName)
+        )
+        for row in containerRows {
+            guard row.serviceID == nil,
+                  row.containerID.map({ owners.serviceByContainer[$0] == nil }) ?? true,
+                  !ownedNames.contains(row.name) else { continue }
             result.append(
                 ServiceCard(
-                    id: container.id,
-                    title: container.displayName,
-                    subtitle: Self.imageTitle(container.image),
+                    id: row.id,
+                    title: row.name,
+                    subtitle: Self.imageTitle(row.image),
                     service: nil,
-                    containerID: container.id,
-                    state: container.state,
+                    containerID: row.containerID,
+                    state: row.state.status,
+                    stateUnknown: row.state == .unknown,
                     url: nil,
                     hostPort: nil,
-                    name: container.displayName,
+                    name: row.name,
                     startBlock: StartBlock.of(engineState),
                     reachable: true,
                     stopping: false,
@@ -1108,6 +1134,78 @@ final class AppModel {
 
     private static var imagesCacheURL: URL? {
         GuestImage.guestDirectory()?.appendingPathComponent("images.cache.json")
+    }
+
+    // MARK: - Свои записи о контейнерах
+
+    /// Хранилище своих записей: `Application Support/Store`, рядом с `Guest/` —
+    /// распаковка образа гостя заново не должна стирать список контейнеров.
+    private static func makeContainerStore() -> ContainerStore? {
+        guard let guest = GuestImage.guestDirectory() else { return nil }
+        return ContainerStore(
+            directory: guest.deletingLastPathComponent()
+                .appendingPathComponent("Store", isDirectory: true)
+        )
+    }
+
+    /// Читает свои записи до первого ответа демона. Файла нет — пустой список
+    /// без ошибки; битый файл — строкой в журнал приложения, а не тишиной.
+    func loadContainerRecords() {
+        guard let containerStore else { return }
+        do {
+            containerRecords = try containerStore.load()
+        } catch {
+            note("хранилище контейнеров: \(error)")
+        }
+    }
+
+    /// Пишет то, что ответил демон: имена, образы и владельцев. Демон
+    /// перечислил всё, что у него есть, — записи без пары устарели.
+    private func saveContainerRecords(_ fetched: [ContainerSummary]) {
+        guard let containerStore else { return }
+        let owners = ContainerOwnership.resolve(
+            services: allServices,
+            containers: fetched,
+            bindings: bindings.mapValues { $0.containerID }
+        )
+        let records = fetched.map { container in
+            ContainerRecord(
+                id: container.id,
+                name: container.displayName,
+                image: container.image,
+                serviceID: owners.serviceByContainer[container.id]
+            )
+        }
+        containerRecords = records
+        do {
+            try containerStore.save(records)
+        } catch {
+            note("хранилище контейнеров: \(error)")
+        }
+    }
+
+    /// Список контейнеров на экране: свои записи плюс ответ движка. Готовность
+    /// среды решает, можно ли назвать состояние или честнее сказать «неизвестно».
+    var containerRows: [ContainerRow] {
+        ContainerList.rows(stored: storedContainerRecords, live: containers, engine: engineState)
+    }
+
+    /// Пояснение к вкладке: «Docker не запущен — состояние неизвестно».
+    var containerListNote: String? { ContainerList.note(engine: engineState) }
+
+    /// Свои записи; пока их нет (первый запуск после обновления), годится прежний
+    /// кэш ответа демона — он тоже лежит на iPhone.
+    private var storedContainerRecords: [ContainerRecord] {
+        guard containerRecords.isEmpty else { return containerRecords }
+        let owners = ownership
+        return containers.map { container in
+            ContainerRecord(
+                id: container.id,
+                name: container.displayName,
+                image: container.image,
+                serviceID: owners.serviceByContainer[container.id]
+            )
+        }
     }
 
     /// Создаёт том. Тома живут в госте и переживают контейнеры: сюда кладут
@@ -1546,6 +1644,7 @@ final class AppModel {
         // Демон ответил — значит среда жива, и «на паузе» больше не правда.
         isSuspended = false
         saveCachedContainers()
+        saveContainerRecords(fetched)
         if let fetchedVolumes = try? await host.volumes() {
             volumes = fetchedVolumes.sorted { $0.name < $1.name }
         }

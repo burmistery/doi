@@ -181,6 +181,7 @@ struct ContainersView: View {
             VStack(spacing: 0) {
                 engineBootingBanner
                 engineFailedBanner
+                engineIdleBanner
             }
         }
         .searchable(text: $searchText, prompt: "Имя или образ")
@@ -460,6 +461,28 @@ struct ContainersView: View {
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal, 12)
             .padding(.top, 8)
+        }
+    }
+
+    /// Движок не запущен: список контейнеров виден из хранилища на iPhone, но
+    /// состояние процесса не подтверждал никто. Одна строка на весь экран, чтобы
+    /// карточки не выдавали догадку за факт (у «среда не поднялась» свой баннер).
+    @ViewBuilder
+    private var engineIdleBanner: some View {
+        if model.engineState != .failed, let note = model.containerListNote {
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.circle")
+                    .foregroundStyle(.secondary)
+                Text(note)
+                    .font(.footnote)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .accessibilityIdentifier("engineIdleNote")
         }
     }
 
@@ -933,9 +956,11 @@ struct ServiceCardView: View {
     /// среда одна на приложение, её время и фазу показывает баннер над списком
     /// (дефект: «среда загружается · 42 с» в каждой карточке).
     private var statusText: String {
-        if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
+        // Контейнер есть, но среда не отвечала: «остановлен» было бы догадкой.
+        if card.stateUnknown { return "состояние неизвестно" }
+        if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
         if card.suspended { return "среда на паузе" }
         if card.isRunning, !card.reachable { return "запускается…" }
         guard let state = card.state else { return "остановлен" }
