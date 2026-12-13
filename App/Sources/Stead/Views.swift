@@ -42,6 +42,8 @@ struct ContainersView: View {
     @State private var showingGroupPicker = false
     @State private var showingFailureLogs = false
     @State private var failureDetail: String?
+    /// «Подробности» неудачного запуска: причина, совет и журнал попытки.
+    @State private var startFailureText: String?
     @State private var renamingGroup: ServiceGroup?
     @State private var renameText = ""
     @State private var deletingGroup: ServiceGroup?
@@ -127,6 +129,7 @@ struct ContainersView: View {
         ServiceCardView(
             card: card,
             busy: model.isBusy(serviceID: card.id) || model.isStopping(serviceID: card.id),
+            recovering: model.isRecovering(serviceID: card.id),
             phase: model.phase(for: card.id)
                 ?? (model.isBusy(serviceID: card.id) ? "запуск…" : nil)
                 ?? (model.isStopping(serviceID: card.id) ? "останавливаю…" : nil),
@@ -162,6 +165,15 @@ struct ContainersView: View {
                 }
             },
             onResetData: { pendingReset = card },
+            onRecreate: {
+                guard let service = card.service else { return }
+                Task { await model.recreateService(service) }
+            },
+            onResetState: {
+                guard let service = card.service else { return }
+                Task { await model.resetServiceState(service) }
+            },
+            onShowFailure: { startFailureText = model.startFailureDetails(for: card.id) },
             onRemove: { pendingRemove = card },
             onDelete: { pendingDelete = card },
             selectionTick: selecting ? selected.contains(card.id) : nil,
@@ -367,6 +379,9 @@ struct ContainersView: View {
             Button("Понятно", role: .cancel) { cloneError = nil }
         } message: {
             Text(cloneError ?? "")
+        }
+        .sheet(isPresented: isPresent(startFailureText, clearing: { startFailureText = nil })) {
+            ErrorDetailsView(text: startFailureText ?? "")
         }
     }
 
@@ -691,6 +706,10 @@ struct ServiceCardView: View {
 
     let card: AppModel.ServiceCard
     let busy: Bool
+    /// Идёт лечение: «Пересоздать» или «Сбросить состояние». Кнопок в этом
+    /// состоянии нет — только прогресс и фаза, иначе второе нажатие выглядело
+    /// бы как «отменить запуск».
+    let recovering: Bool
     let phase: String?
     let onStart: () -> Void
     let onStop: () -> Void
@@ -702,6 +721,12 @@ struct ServiceCardView: View {
     let onEdit: () -> Void
     let onClone: () -> Void
     let onResetData: () -> Void
+    /// «Пересоздать»: тот же конфиг, новый контейнер.
+    let onRecreate: () -> Void
+    /// «Сбросить состояние»: убрать застрявшее состояние и запустить снова.
+    let onResetState: () -> Void
+    /// «Подробности»: причина словами и журнал попытки.
+    let onShowFailure: () -> Void
     let onRemove: () -> Void
     let onDelete: () -> Void
     /// nil — обычный режим; true/false — режим выбора и признак выбранности.
@@ -751,7 +776,13 @@ struct ServiceCardView: View {
             HStack(spacing: 8) {
                 // Пока идёт запуск, кнопка тоже «остановить»: пользователь
                 // может передумать, пока качается образ или создаётся контейнер.
-                if card.service == nil, card.containerID != nil {
+                if recovering {
+                    // Идёт пересоздание или сброс: показываем прогресс, а не
+                    // кнопку, которую можно нажать второй раз.
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Идёт пересоздание")
+                } else if card.service == nil, card.containerID != nil {
                     // Контейнер без сервиса: остаётся только убрать его.
                     Button {
                         onRemove()
@@ -762,6 +793,36 @@ struct ServiceCardView: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Удалить контейнер")
+                } else if card.hasFailed, card.service != nil {
+                    // «Не удалось запустить»: лечение на месте кнопки запуска.
+                    // Удаления здесь нет и не будет — оно остаётся обычным
+                    // пунктом меню, а не лекарством от ошибки.
+                    HStack(spacing: 6) {
+                        Button(action: onRecreate) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Пересоздать")
+
+                        Button(action: onResetState) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Сбросить состояние")
+
+                        Button(action: onShowFailure) {
+                            Image(systemName: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Подробности")
+                    }
+                    .disabled(busy)
                 } else if card.isRunning || busy {
                     // Остановить можно только у готовой среды: пока гость
                     // поднимается, демон не ответит и кнопке нечего делать.
@@ -915,6 +976,7 @@ struct ServiceCardView: View {
     }
 
     private var statusColor: Color {
+        if card.hasFailed { return .red }
         if phase != nil { return .orange }
         if !card.startBlock.isAllowed { return .orange }
         return card.isRunning ? .green : Color.secondary.opacity(0.35)
@@ -923,6 +985,7 @@ struct ServiceCardView: View {
     /// Рамка состояния: зелёная у работающего, оранжевая, пока идёт запуск или
     /// остановка. Остановленный — без рамки: точку и текст уже видно.
     private var stateFrameColor: Color {
+        if card.hasFailed { return .red }
         if phase != nil || busy || card.stopping { return .orange }
         return card.isRunning ? .green : .clear
     }
@@ -930,7 +993,9 @@ struct ServiceCardView: View {
     /// Вторая строка под статусом: тап по серой кнопке сказал причину — она
     /// стоит пару секунд и гаснет. Иначе — почему контейнер не работает
     /// («завершился, код 0», «упал, код 1») или что сделает второе нажатие.
+    /// У неудачного запуска причина стоит постоянно: её лечат с карточки.
     private var statusHint: String? {
+        if let failure = card.failure { return failure }
         if let blockedHint { return blockedHint }
         if let reason = card.stoppedReason { return reason }
         return card.stopping ? "ещё раз — добить" : nil
@@ -981,6 +1046,8 @@ struct ServiceCardView: View {
     /// (дефект: «среда загружается · 42 с» в каждой карточке).
     private var statusText: String {
         if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
+        if card.hasFailed { return "не удалось запустить" }
+        if recovering { return phase ?? "пересоздаю…" }
         if card.stopping { return "останавливаю…" }
         if let phase { return phase }
         if card.suspended { return "Docker на паузе" }
