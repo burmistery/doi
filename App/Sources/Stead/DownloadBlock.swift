@@ -92,17 +92,34 @@ struct DownloadBlock: View {
                 .accessibilityIdentifier("download-fact-\(reference)")
             TimelineView(.periodic(from: download.started, by: 1)) { context in
                 let seconds = Int(context.date.timeIntervalSince(download.started))
-                Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    // Застывший процент — это тишина сервера, а не «приложение
+                    // повисло»: говорим, что ждём, и сколько уже ждём.
+                    if let stall = Self.stallMessage(download, at: context.date) {
+                        Text(verbatim: stall)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("download-stall-\(reference)")
+                    }
+                }
             }
         }
+    }
+
+    /// «Нет данных от сервера, ждём N с» — только когда байты перестали идти.
+    static func stallMessage(_ download: AppModel.Download, at now: Date) -> String? {
+        guard download.failure == nil else { return nil }
+        let anchor = download.lastChange ?? download.started
+        return PullStall(lastChange: anchor).message(at: now)
     }
 
     /// Доля для полосы. `nil` — честного процента нет: байты ещё не пришли
     /// либо скачивание уже кончилось и идёт распаковка/запись.
     private var shownFraction: Double? {
-        guard let snapshot = download.snapshot, snapshot.hasBytes else { return nil }
+        guard let snapshot = download.snapshot, snapshot.showsPercent else { return nil }
         guard snapshot.phase == .downloading else { return nil }
         return snapshot.fraction
     }

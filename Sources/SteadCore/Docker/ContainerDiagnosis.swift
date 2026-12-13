@@ -63,7 +63,6 @@ public enum ContainerDiagnosis {
         "layer does not exist",
         "error unpacking image",
         "failed to unpack image",
-        "no such image",
     ]
 
     public static func isBrokenImage(_ text: String) -> Bool {

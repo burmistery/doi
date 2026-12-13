@@ -178,6 +178,9 @@ public struct RegistryClient: Sendable {
         }
         try Task.checkCancellation()
         try layout.prepare()
+        // Отметка «качаем»: переживает перезапуск приложения, чтобы недокачанный
+        // образ назывался «прервано», а не «скачано» (жалоба владельца 13.12).
+        layout.markPull(reference.display)
         progress?(PullProgress(phase: .starting))
 
         let token = try await authorize(reference)
@@ -287,6 +290,8 @@ public struct RegistryClient: Sendable {
             ]
         )
         try layout.addImage(descriptor)
+        // Индекс записан — скачивание завершено по-настоящему.
+        layout.clearPull(reference.display)
 
         let stored = StoredImage(
             reference: reference.display,

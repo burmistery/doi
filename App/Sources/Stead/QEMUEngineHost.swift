@@ -286,6 +286,14 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         // `No such image`, если его нет. Решение «скачать» принимает приложение,
         // где есть и кэш имён, и карточка прогресса.
         _ = imagePresent
+        // Но убедиться, что образ вообще есть, надо ДО создания контейнера:
+        // иначе демон создаёт зомби, который потом никто не запускает. Ошибку
+        // «спросить не удалось» (обрыв связи) не путаем с «образа нет».
+        if let present = try? await client.imagePresence(image), !present {
+            throw HostError.startFailed(
+                "образ \(image) не скачался в движок: скачайте его во вкладке «Образы»"
+            )
+        }
         // Тело запроса собирает ядро (`ContainerCreateSpec`): там же живут
         // порты, память и параметры `docker run`. Хост только отправляет.
         let config: CreateContainerRequest
@@ -320,7 +328,17 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         } catch {
             throw Self.friendly(error, image: image, options: options)
         }
-        try await retrying { try await client.startContainer(id: id) }
+        do {
+            try await retrying { try await client.startContainer(id: id) }
+        } catch {
+            // Контейнер из образа без слоёв создаётся, а старт падает 500
+            // `RWLayer … unexpectedly nil`. Такой контейнер — зомби: убрать его
+            // надо сразу, а человеку сказать, что образ надо перекачать.
+            if ContainerDiagnosis.isBrokenImage("\(error)") {
+                try? await client.removeContainer(id: id, force: true)
+            }
+            throw Self.friendly(error, image: image, options: options)
+        }
         return id
     }
 
@@ -334,6 +352,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что среда загрузилась, и повторите")
         }
         let text = "\(error)"
+        // Образ в движке есть, а слоёв нет: `500 RWLayer of container … is
+        // unexpectedly nil`. Сырой текст ничего не говорит — человеку нужно
+        // «образ повреждён, перекачайте».
+        if let explanation = ContainerDiagnosis.brokenImageExplanation(text, image: image) {
+            return HostError.startFailed(explanation)
+        }
         if text.contains("No such image") {
             return HostError.startFailed("образ \(image) не скачался. Проверьте сеть и скачайте его во вкладке «Образы»")
         }

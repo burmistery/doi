@@ -113,6 +113,8 @@ public struct ImageLayout: Sendable {
     public var indexURL: URL { root.appendingPathComponent("index.json") }
     public var blobDirectory: URL { root.appendingPathComponent("blobs/sha256", isDirectory: true) }
     public var temporaryDirectory: URL { root.appendingPathComponent("tmp", isDirectory: true) }
+    /// Отметки «этот образ качался и не докачался».
+    public var pullDirectory: URL { root.appendingPathComponent("pulling", isDirectory: true) }
 
     /// Готовит каталоги и `oci-layout`. Повторный вызов ничего не ломает.
     public func prepare() throws {
@@ -218,6 +220,52 @@ public struct ImageLayout: Sendable {
         for name in names {
             try? FileManager.default.removeItem(at: temporaryDirectory.appendingPathComponent(name))
         }
+    }
+
+    // MARK: - Отметки незавершённого скачивания
+
+    /// Запоминает, что образ начали качать. Файл-отметка переживает
+    /// перезапуск приложения — иначе недокачанный образ после перезапуска
+    /// выглядел как «скачано» (жалоба владельца 13.12: `nginx:alpine` «скачан»,
+    /// а Docker его не видит), потому что список строится по индексу, а
+    /// отсутствие индекса означает «образа нет», а не «качали и не докачали».
+    ///
+    /// Имя файла — SHA-256 от ссылки: в имени образа бывают `/` и `:`, а
+    /// содержимое — сама ссылка, чтобы читать отметку без разбора имён.
+    public func markPull(_ reference: String) {
+        guard !reference.isEmpty else { return }
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: pullDirectory, withIntermediateDirectories: true)
+            try Data(reference.utf8).write(to: pullMarkerURL(reference), options: .atomic)
+        } catch {
+            // Отметка — подсказка для интерфейса, а не условие скачивания.
+        }
+    }
+
+    /// Скачивание дошло до конца (индекс записан) — отметка больше не нужна.
+    public func clearPull(_ reference: String) {
+        guard !reference.isEmpty else { return }
+        try? FileManager.default.removeItem(at: pullMarkerURL(reference))
+    }
+
+    /// Образы, скачивание которых не завершилось: их надо назвать словами
+    /// («прервано, продолжить»), а не показывать готовыми.
+    public func pendingPulls() -> [String] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: pullDirectory.path) else {
+            return []
+        }
+        return names.compactMap { name in
+            guard let data = try? Data(contentsOf: pullDirectory.appendingPathComponent(name)),
+                  let reference = String(data: data, encoding: .utf8),
+                  !reference.isEmpty else { return nil }
+            return reference
+        }.sorted()
+    }
+
+    private func pullMarkerURL(_ reference: String) -> URL {
+        let hex = String(SHA256.digest(of: Data(reference.utf8)).dropFirst("sha256:".count))
+        return pullDirectory.appendingPathComponent(hex + ".ref")
     }
 
     /// Образы из индекса. Нет файла — пустое хранилище, это не ошибка. Файл

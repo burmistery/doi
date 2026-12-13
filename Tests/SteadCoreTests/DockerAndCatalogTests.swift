@@ -138,7 +138,13 @@ final class DockerClientTests: XCTestCase {
             query: ["fromImage": "busybox", "tag": "latest", "platform": "linux/arm64"]
         )
         let transport = FakeTransport(
-            responses: [expected: DockerResponse(status: 200, body: Data(#"{"status":"ok"}"#.utf8))]
+            responses: [
+                expected: DockerResponse(status: 200, body: Data(#"{"status":"ok"}"#.utf8)),
+                // Демон подтверждает образ после скачивания — без этого
+                // «скачано» не считается правдой.
+                DockerRequest(method: "GET", path: "/images/busybox:latest/json"):
+                    DockerResponse(status: 200, body: Data(#"{"Id":"sha256:abc"}"#.utf8)),
+            ]
         )
         let client = DockerClient(transport: transport)
         try await client.pullImage(reference: "busybox:latest")
@@ -296,7 +302,9 @@ final class PullRetryTests: XCTestCase {
         )
         let client = DockerClient(transport: transport)
         try await client.pullImage(reference: "ubuntu:latest")
-        XCTAssertEqual(transport.calls, 3, "два обрыва должны быть пережиты повтором")
+        // Три попытки скачивания (два обрыва и успех) плюс подтверждение
+        // образа у движка в конце.
+        XCTAssertEqual(transport.calls, 4, "два обрыва должны быть пережиты повтором")
     }
 
     func testPullGivesUpAfterThreeAttempts() async {

@@ -190,6 +190,57 @@ final class RegistryClientTests: XCTestCase {
         XCTAssertTrue(try layout.images().isEmpty)
     }
 
+    func testLayerSmallerThanManifestIsNotReady() async throws {
+        // Digest сходится, а размер — нет: так выглядит слой, который реестр
+        // отдал не целиком. «Готово» по факту наличия файла здесь было бы
+        // ложью, и контейнер из такого образа падал бы 500 RWLayer nil.
+        let short = Data(repeating: 0x44, count: 32)
+        let config = ImageLayoutTests.configJSON(architecture: "arm64")
+        let configDigest = SHA256.digest(of: config)
+        let layerDigest = SHA256.digest(of: short)
+        let manifest = ImageLayoutTests.manifestJSON(
+            config: (configDigest, Int64(config.count)),
+            layers: [(layerDigest, 64)]
+        )
+        transport.blobs[configDigest] = config
+        transport.blobs[layerDigest] = short
+        transport.routes[manifestPath] = RegistryResponse(
+            status: 200,
+            headers: [
+                "Content-Type": "application/vnd.oci.image.manifest.v1+json",
+                "Docker-Content-Digest": SHA256.digest(of: manifest),
+            ],
+            body: manifest
+        )
+
+        do {
+            _ = try await makeClient().pull(reference: reference, into: layout)
+            XCTFail("слой меньше обещанного манифестом не должен считаться скачанным")
+        } catch let error as RegistryError {
+            guard case .downloadIncomplete(let missing) = error else {
+                return XCTFail("ожидали downloadIncomplete, получили \(error)")
+            }
+            XCTAssertEqual(missing, [layerDigest])
+        }
+        XCTAssertTrue(try layout.images().isEmpty, "индекс не пишется, пока слой неполный")
+    }
+
+    func testInterruptedPullLeavesMarkerForNextLaunch() async throws {
+        let layerDigest = serveImage()
+        transport.blobs[layerDigest] = nil
+        do {
+            _ = try await makeClient().pull(reference: reference, into: layout)
+            XCTFail("слой не пришёл — это отказ")
+        } catch {}
+        // Отметка переживает перезапуск: следующее приложение скажет
+        // «прервано, продолжить», а не «скачано».
+        XCTAssertEqual(layout.pendingPulls(), [reference])
+
+        serveImage()
+        _ = try await makeClient().pull(reference: reference, into: layout)
+        XCTAssertEqual(layout.pendingPulls(), [], "успешное скачивание снимает отметку")
+    }
+
     func testRateLimitIsAHumanText() async throws {
         transport.routes["/v2/"] = RegistryResponse(status: 429, headers: [:], body: Data())
         do {

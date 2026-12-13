@@ -130,6 +130,12 @@ public struct ImageCatalog: Sendable {
         return result
     }
 
+    /// Образы, чьё скачивание не завершилось (отметки в хранилище).
+    /// Переживает перезапуск: их надо показать как «прервано, продолжить».
+    public func pendingPulls() -> [String] {
+        layout.pendingPulls()
+    }
+
     /// Как имя образа сравнивается между источниками: без реестра по умолчанию,
     /// без `library/` и с явным `:latest`. `docker.io/library/nginx` и
     /// `nginx:latest` — это один образ.

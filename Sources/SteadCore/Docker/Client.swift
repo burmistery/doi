@@ -136,10 +136,23 @@ public struct DockerClient: Sendable {
     /// в списке есть, а контейнер из него создаётся и падает на старте
     /// `RWLayer of container … is unexpectedly nil`.
     public func hasImage(_ reference: String) async -> Bool {
-        let path = reference.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? reference
-        guard let response = try? await transport.send(
+        (try? await imagePresence(reference)) ?? false
+    }
+
+    /// То же, но с честной ошибкой: транспорт не ответил — исключение, а не
+    /// «образа нет». Нужно там, где «нет образа» ведёт к скачиванию: обрыв
+    /// связи не должен выглядеть как отсутствующий образ.
+    public func imagePresence(_ reference: String) async throws -> Bool {
+        // `:` и `/` — часть имени образа (`busybox:latest`,
+        // `registry.example.test/nginx:alpine`), и Docker ждёт их в пути как
+        // есть. Процентное кодирование превращало имя в `busybox%3Alatest` и
+        // получало 404 на живой образ — то есть проверка молча говорила «нет».
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.insert(charactersIn: ":/")
+        let path = reference.addingPercentEncoding(withAllowedCharacters: allowed) ?? reference
+        let response = try await transport.send(
             DockerRequest(method: "GET", path: "/images/\(path)/json")
-        ) else { return false }
+        )
         return response.status == 200
     }
 
@@ -161,6 +174,16 @@ public struct DockerClient: Sendable {
         for attempt in 1...3 {
             do {
                 try await pullOnce(reference: reference, attempt: attempt, progress: progress)
+                // Демон ответил 200 — но это не значит, что образ есть. Docker 28
+                // с containerd-хранилищем пишет `Error unpacking image …` в поток
+                // и загрузку не отменяет: образ числится в списке, а слоёв нет,
+                // и контейнер из него падает на старте
+                // `RWLayer of container … is unexpectedly nil`. Поэтому «скачано»
+                // подтверждает сам движок (`GET /images/{name}/json`), а не код
+                // ответа на `/images/create`.
+                guard await hasImage(reference) else {
+                    throw DockerClientError.imageNotUsable(reference)
+                }
                 return
             } catch {
                 guard Self.isInterruptedTransfer(error), attempt < 3 else { throw error }
@@ -219,9 +242,15 @@ public struct DockerClient: Sendable {
                 message: String(decoding: response.body, as: UTF8.self)
             )
         }
-        if let text = String(data: response.body, encoding: .utf8),
-           text.contains("\"error\"") {
-            throw DockerClientError.unexpectedStatus(code: response.status, message: text)
+        // Ответ вида «образ не распаковался» приходит строкой потока, а не
+        // ошибкой HTTP: переводим его в человеческий текст сразу, иначе
+        // приложение покажет 500 и предложит повторить то же самое.
+        let body = String(decoding: response.body, as: UTF8.self)
+        if ContainerDiagnosis.isBrokenImage(body) {
+            throw DockerClientError.imageNotUsable(reference)
+        }
+        if body.contains("\"error\"") {
+            throw DockerClientError.unexpectedStatus(code: response.status, message: body)
         }
     }
 

@@ -1448,6 +1448,23 @@ final class AppModel {
         let engineRows = images.filter { !ImageCatalog.isStoredID($0.id) }
         images = ImageCatalog.merge(stored: loaded, engine: engineRows)
         knownImages.formUnion(loaded.map(\.reference))
+        // Недокачанные образы (отметки пережили перезапуск) называем словами:
+        // «прервано, продолжить», а не «скачано» и не «образа нет».
+        for reference in catalog.pendingPulls() {
+            guard !loaded.contains(where: { $0.reference == reference }) else {
+                // Индекс уже есть — значит скачивание завершилось, а отметку
+                // не успели убрать (приложение убили сразу после записи).
+                ImageStore.layout()?.clearPull(reference)
+                continue
+            }
+            guard downloading[reference] == nil else { continue }
+            downloading[reference] = Download(
+                serviceTitle: "",
+                started: Date(),
+                failure: "скачивание прервано — нажмите «Повторить»",
+                retryInEngine: false
+            )
+        }
     }
 
     private func saveCachedImages() {
@@ -1975,12 +1992,12 @@ final class AppModel {
             // образ может лежать в хранилище и ещё не быть в движке. Идущие
             // загрузки движок не знает вовсе — их строки возвращаем сами, иначе
             // образ пропадает из списка на очередном обновлении.
-            images = ImageCatalog.merge(stored: storedImages, engine: fromEngine) + downloadingRows
+            images = withDownloadingRows(ImageCatalog.merge(stored: storedImages, engine: fromEngine))
             knownImages = Set(fromEngine.flatMap { $0.repoTags })
                 .union(storedImages.map(\.reference))
             saveCachedImages()
         } else if let retry = try? await host.images() {
-            images = ImageCatalog.merge(stored: storedImages, engine: retry) + downloadingRows
+            images = withDownloadingRows(ImageCatalog.merge(stored: storedImages, engine: retry))
             knownImages = Set(retry.flatMap { $0.repoTags })
                 .union(storedImages.map(\.reference))
             saveCachedImages()
@@ -2203,6 +2220,25 @@ final class AppModel {
                     options: service.options
                 )
             } catch {
+                // Образ в движке есть, а слоёв нет (`500 RWLayer of container …
+                // is unexpectedly nil`). Контейнер уже убран хостом, а человеку
+                // нужен не 500, а «образ повреждён, перекачайте» и кнопка.
+                if ContainerDiagnosis.isBrokenImage("\(error)") {
+                    // Хост уже переводит 500 в слова; если до нас дошёл сырой
+                    // текст — переводим здесь.
+                    let text = ContainerDiagnosis.brokenImageExplanation("\(error)", image: reference)
+                        ?? "\(error)"
+                    record("образ \(reference) повреждён: \(text)", for: service.id)
+                    note("сервис \(service.title): \(text)")
+                    servicePhases[service.id] = nil
+                    failEngineImage(
+                        reference,
+                        message: text,
+                        serviceTitle: service.title,
+                        serviceID: service.id
+                    )
+                    return
+                }
                 guard Self.isMissingImage(error) else { throw error }
                 // Образа нет: не качаем молча, а спрашиваем. Пользователь мог
                 // ошибиться в имени — тогда скачивание только добавит мусор.
@@ -2302,6 +2338,14 @@ final class AppModel {
         /// Сервис, ради которого идёт загрузка. nil — скачали кнопкой: такую
         /// загрузку удаление контейнера не отменяет, она не его.
         var serviceID: String?
+        /// Повтор надо делать в движке: образ в Docker есть, а слоёв нет
+        /// (`RWLayer … unexpectedly nil`), и заново скачивать в хранилище
+        /// iPhone незачем — надо снять образ с движка и залить его снова.
+        var retryInEngine: Bool = false
+        /// Когда в последний раз менялись байты или фаза. По этому времени
+        /// видно зависание: «висел на одном проценте» — это тишина сервера, и
+        /// человеку надо сказать «ждём», а не показывать застывшее число.
+        var lastChange: Date?
 
         /// Идёт ли загрузка прямо сейчас (не закончилась отказом).
         var isRunning: Bool { failure == nil }
@@ -2318,6 +2362,7 @@ final class AppModel {
         /// как «размер уточняется». Новая попытка (`attempt`) — не откат, а
         /// явно новое состояние: она начинается с нуля честно.
         mutating func apply(_ next: PullProgress) {
+            lastChange = Date()
             guard let current = snapshot else {
                 snapshot = next
                 return
@@ -2357,6 +2402,20 @@ final class AppModel {
             images.first { $0.id == "downloading-\(reference)" }
                 ?? ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0)
         }
+    }
+
+    /// Добавляет строки идущих загрузок, только если такого образа ещё нет.
+    ///
+    /// Один образ — одна строка (владелец видел `nginx:alpine` дважды): если
+    /// движок или хранилище уже дали строку для этого имени, вторая не нужна —
+    /// прогресс всё равно показан блоком загрузки, а не строкой списка.
+    private func withDownloadingRows(_ rows: [ImageSummary]) -> [ImageSummary] {
+        let present = Set(rows.flatMap { $0.repoTags.map(ImageCatalog.normalized) })
+        let extra = downloadingRows.filter { row in
+            guard let tag = row.repoTags.first else { return true }
+            return !present.contains(ImageCatalog.normalized(tag))
+        }
+        return rows + extra
     }
 
     /// Имена образов, про которые мы точно знаем, что они в госте. Заполняется
@@ -2755,6 +2814,43 @@ final class AppModel {
     /// Задания скачивания образов: по ним работает кнопка «отменить».
     private var downloadTasks: [String: Task<Void, Never>] = [:]
 
+    /// Одна запись загрузки на образ.
+    ///
+    /// Владелец запустил `nginx:alpine` из карточки контейнера и увидел в списке
+    /// образов **две** одинаковые строки: входов два (вкладка «Образы» и
+    /// карточка контейнера), и каждый добавлял свою. Запись и строка списка
+    /// теперь создаются здесь — по имени образа, без дублей.
+    private func beginDownloadRecord(
+        _ reference: String,
+        serviceTitle: String = "",
+        serviceID: String? = nil,
+        retryInEngine: Bool = false
+    ) {
+        if var existing = downloading[reference] {
+            // Уже качается или ждёт повтора: второй записи не будет — новая
+            // попытка просто продолжает ту же строку.
+            existing.serviceTitle = existing.serviceTitle.isEmpty ? serviceTitle : existing.serviceTitle
+            existing.serviceID = existing.serviceID ?? serviceID
+            existing.failure = nil
+            existing.retryInEngine = retryInEngine
+            downloading[reference] = existing
+        } else {
+            downloading[reference] = Download(
+                serviceTitle: serviceTitle,
+                started: Date(),
+                serviceID: serviceID,
+                retryInEngine: retryInEngine
+            )
+        }
+        let rowID = "downloading-\(reference)"
+        guard !images.contains(where: { $0.id == rowID }) else { return }
+        // Образ уже есть строкой движка — вторая строка не нужна.
+        guard !images.contains(where: { image in
+            !ImageCatalog.isStoredID(image.id) && image.repoTags.contains(reference)
+        }) else { return }
+        images.insert(ImageSummary(id: rowID, repoTags: [reference], sizeBytes: 0), at: 0)
+    }
+
     /// Скачивает образ по имени в отдельной задаче, чтобы скачивание можно было
     /// отменить. Отдельное действие: запуск контейнера работает с тем, что уже
     /// лежит в госте.
@@ -2763,15 +2859,12 @@ final class AppModel {
         let server = server.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !image.isEmpty else { return }
         let reference = server.isEmpty ? image : "\(server)/\(image)"
+        // Уже качаем этот образ — присоединяемся к текущей загрузке, а не
+        // начинаем вторую: один образ — одна строка и один прогресс.
+        if let current = downloading[reference], current.isRunning { return }
         guard downloadTasks[reference] == nil else { return }
 
-        downloading[reference] = Download(serviceTitle: "", started: Date())
-        if !images.contains(where: { $0.repoTags.contains(reference) }) {
-            images.insert(
-                ImageSummary(id: "downloading-\(reference)", repoTags: [reference], sizeBytes: 0),
-                at: 0
-            )
-        }
+        beginDownloadRecord(reference)
 
         downloadTasks[reference] = Task { [weak self] in
             guard let self else { return }
@@ -2893,16 +2986,26 @@ final class AppModel {
         guard let service = allServices.first(where: { $0.id == offer.serviceID }) else { return }
 
         servicePhases[service.id] = "скачивание образа…"
-        downloading[offer.reference] = Download(
+        // Та же запись, что и у вкладки «Образы»: запуск из карточки контейнера
+        // не создаёт вторую строку для того же образа (владелец видел
+        // `nginx:alpine` дважды).
+        beginDownloadRecord(
+            offer.reference,
             serviceTitle: offer.serviceTitle,
-            started: Date(),
             serviceID: service.id
         )
-        images.insert(
-            ImageSummary(id: "downloading-\(offer.reference)", repoTags: [offer.reference], sizeBytes: 0),
-            at: 0
-        )
         do {
+            // Образ уже качается в хранилище iPhone (запуск из «Образов»):
+            // дожидаемся той же загрузки, а не начинаем вторую. В движок он
+            // всё равно попадает через `docker pull` — потоковую загрузку из
+            // хранилища (`/images/load`) даёт отдельный PR #37.
+            if let running = downloadTasks[offer.reference] {
+                await running.value
+                guard downloading[offer.reference]?.failure == nil else {
+                    servicePhases[service.id] = nil
+                    return
+                }
+            }
             // Архитектура — до скачивания: так же, как в `downloadImage`.
             // Иначе `amd64`-образ тянулся целиком ради сырого текста на старте.
             try await ensureImageRunsOnPhone(reference: offer.reference)
@@ -2968,9 +3071,71 @@ final class AppModel {
 
     /// Повтор после отказа: запись снимаем и начинаем честно с нуля.
     func retryDownload(_ reference: String) {
-        guard downloading[reference]?.failure != nil else { return }
+        guard let failed = downloading[reference], failed.failure != nil else { return }
         downloading[reference] = nil
-        downloadImage(image: reference)
+        images.removeAll { $0.id == "downloading-\(reference)" }
+        if failed.retryInEngine {
+            // Образ повреждён в движке: перекачивать в хранилище iPhone
+            // незачем — снимаем его с движка и тянем заново.
+            reloadImageInEngine(reference)
+        } else {
+            downloadImage(image: reference)
+        }
+    }
+
+    /// Отметка «образ в движке повреждён»: причина и кнопка «Повторить».
+    ///
+    /// Демон заводит контейнер из образа, который не распаковался, и старт
+    /// падает `500 RWLayer … unexpectedly nil`. Запись с причиной нужна, чтобы
+    /// человек видел не 500, а «образ повреждён» и мог перекачать одной кнопкой.
+    private func failEngineImage(
+        _ reference: String,
+        message: String,
+        serviceTitle: String,
+        serviceID: String?
+    ) {
+        beginDownloadRecord(
+            reference,
+            serviceTitle: serviceTitle,
+            serviceID: serviceID,
+            retryInEngine: true
+        )
+        guard var download = downloading[reference] else { return }
+        download.failure = message
+        download.retryInEngine = true
+        downloading[reference] = download
+        images.removeAll { $0.id == "downloading-\(reference)" || $0.id == "pending-\(reference)" }
+    }
+
+    /// Перезагружает образ в движке: снять повреждённый и скачать заново.
+    private func reloadImageInEngine(_ reference: String) {
+        guard downloadTasks[reference] == nil else { return }
+        beginDownloadRecord(reference, retryInEngine: true)
+        downloadTasks[reference] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try? await self.host.removeImage(id: reference)
+                try await self.host.pullImage(reference: reference) { [weak self] snapshot in
+                    Task { @MainActor [weak self] in
+                        self?.applyProgress(snapshot, to: reference)
+                    }
+                }
+                self.knownImages.insert(reference)
+            } catch {
+                self.failEngineImage(
+                    reference,
+                    message: Self.downloadFailure(reference: reference, error: error),
+                    serviceTitle: "",
+                    serviceID: nil
+                )
+                self.downloadTasks[reference] = nil
+                return
+            }
+            self.downloading[reference] = nil
+            self.images.removeAll { $0.id == "downloading-\(reference)" }
+            self.downloadTasks[reference] = nil
+            await self.refreshEngineState()
+        }
     }
 
     /// Человек прочитал причину и закрыл: запись об отказе убираем.

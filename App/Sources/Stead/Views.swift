@@ -1590,11 +1590,23 @@ struct ImagesView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            // Три состояния образа, а не одно «скачано»: файлы на iPhone и образ
+            // в Docker — разные вещи, и владелец видел «скачано» там, где
+            // контейнер запустить нельзя.
             if ImageCatalog.isStoredID(image.id) {
-                Text("скачан на iPhone, ждёт движка")
+                Text("скачано, не загружено в Docker — загрузится при запуске сервиса")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-            } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
+                    .accessibilityIdentifier("image-stage-stored")
+            } else if image.id.hasPrefix("downloading-") {
+                Text("скачивается на iPhone")
+                    .font(.caption2)
+                    .foregroundStyle(.tint)
+            } else if !image.id.hasPrefix("pending-") {
+                Text("готово: образ в Docker")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("image-stage-ready")
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())
                     .foregroundStyle(.tertiary)
