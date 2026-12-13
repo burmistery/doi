@@ -186,6 +186,11 @@ final class AppModel {
             // сохраняет — в нём единственный след того, почему QMP умер и
             // почему остановка не удалась (файл уже открыт движком, и после
             // удаления строки уходят в никуда).
+            //
+            // Хвост уходящего файла сначала переносим в журнал текущего запуска:
+            // иначе stderr QEMU прошлого запуска исчезал, и в списке запусков
+            // оставались только шаги приложения.
+            appendEngineLog()
             if let log = engineLogURL { try? FileManager.default.removeItem(at: log) }
         }
         // Прежний экземпляр мог остаться живым (пауза, зависшая загрузка), а
@@ -2421,6 +2426,9 @@ final class AppModel {
     func stop() async {
         stopDockerWait()
         try? await host.stop()
+        // Что QEMU успел сказать перед выходом — в журнал этого запуска, пока
+        // файл ещё не переписан следующим.
+        appendEngineLog()
         runLog.end(.manual)
         parkedInBackground = .none
         engineState = .stopped
