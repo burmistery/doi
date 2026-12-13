@@ -16,6 +16,10 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         case guestImageMissing(String)
         case startFailed(String)
         case notReady(String)
+        /// Движок уже работал в этом образе библиотеки, а выгрузить её не
+        /// удалось: второй `qemu_init` в ней зовёт `abort()` («ran out of space
+        /// in drive_config_groups»). Запуск отказывает словами, а не падает.
+        case restartBlocked(String)
 
         var description: String {
             switch self {
@@ -27,6 +31,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 // Текст уже содержит ответ «что делать»: префикс «движок не
                 // запустился» только путал, когда дело было в образе.
                 return message
+            case .restartBlocked(let report):
+                return "движок нельзя запустить заново в этом приложении: \(report)"
             case .notReady(let message):
                 return "среда не готова: \(message)"
             }
@@ -74,6 +80,13 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             defer { lock.unlock() }
             guard instance == nil else { return }
             guard stead_qemu_is_available() == 1 else { throw HostError.engineMissing }
+            // Таблицы QEMU рассчитаны на один `qemu_init` за жизнь образа
+            // библиотеки: второй зовёт `abort()` (крэши 13.12 12:26 и 12:29).
+            // Шов говорит об этом заранее — после остановки движка библиотека
+            // выгружается, и только подтверждённая выгрузка снимает запрет.
+            guard stead_qemu_can_start_again() == 1 else {
+                throw HostError.restartBlocked(String(cString: stead_qemu_last_unload_report()))
+            }
 
             let console = Self.consoleLogURL?.path ?? "/dev/null"
             guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, 2, port) else {

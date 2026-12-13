@@ -189,8 +189,22 @@ final class AppModel {
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
             // классификацией: у неё есть «что случилось» и «что делать».
-            bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
+            bootFailed(startFailure(error))
         }
+    }
+
+    /// Отказ запуска движка как причина с советом.
+    ///
+    /// Шов отказывает словами, когда библиотеку QEMU не удалось выгрузить из
+    /// памяти: второй `qemu_init` в том же образе зовёт `abort()` («ran out of
+    /// space in drive_config_groups»), и это не «попробуйте ещё раз», а
+    /// «нужно новое приложение». Всё остальное — движок не запустился.
+    private func startFailure(_ error: Error) -> BootFailure {
+        if let hostError = error as? QEMUEngineHost.HostError,
+           case .restartBlocked(let detail) = hostError {
+            return BootFailure(kind: .restartBlocked(detail), detail: detail)
+        }
+        return BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)")
     }
 
     /// Повторный прогон запуска после ошибки.
@@ -225,17 +239,11 @@ final class AppModel {
         // следующий запуск начинается с чистых глобальных переменных движка.
         stopDockerWait()
         let liveness = await host.engineLiveness()
-        if liveness.everStarted, liveness.alive != true {
-            // Движок уже запускался в этом процессе и умер. Поднять его снова
-            // нельзя: второй `qemu_init` в той же загруженной библиотеке QEMU
-            // завершается abort()'ом (крэш 13.12 «ran out of space in
-            // drive_config_groups»), а выгрузка библиотеки на iOS не
-            // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
-            note("перезапуск: движок уже запускался в этом процессе — нужен новый запуск приложения")
-            toast = "Движок среды завершился. Закройте приложение и откройте заново — только так среда поднимется снова."
-            return
-        }
-        if liveness.alive == true {
+        switch EngineRestart.plan(alive: liveness.alive) {
+        case .resetGuest:
+            // Движок жив: гость перезагружается на месте (`system_reset`), без
+            // нового `qemu_init` — QEMU его в том же образе библиотеки не
+            // переживает (abort на drive_config_groups, крэши 13.12).
             bootFailure = nil
             bootStalledSeconds = nil
             do {
@@ -243,7 +251,7 @@ final class AppModel {
                 // Гость мог стоять на паузе после отказа: снимаем её, иначе
                 // перезагрузка начнётся и сразу замрёт.
                 try? await host.resume()
-                note("перезапуск: гость перезагружен (system_reset)")
+                note(EngineRestart.journalLine(for: .resetGuest))
                 engineRestartNote = nil
                 dockerVersion = nil
                 engineState = .booting
@@ -254,7 +262,15 @@ final class AppModel {
             } catch {
                 note("перезапуск: сброс гостя не удался — \(error)")
             }
+        case .coldStart:
+            break
         }
+        // Движка нет (умер или не запускался): холодный запуск. Остановка здесь
+        // не формальность — она выгружает библиотеку QEMU, а свежий образ
+        // (запасной файл из бандла) и есть условие повторного `qemu_init`.
+        // Не удалось ни выгрузить, ни взять запасной — `host.start` откажет
+        // словами (`BootFailure.restartBlocked`), а не позовёт abort().
+        note(EngineRestart.journalLine(for: .coldStart))
         do {
             try await host.stop()
         } catch {

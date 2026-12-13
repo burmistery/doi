@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <mach-o/dyld.h>
 #include <netinet/in.h>
 #include <limits.h>
 #include <pthread.h>
@@ -32,12 +33,62 @@ static char g_library_dir[PATH_MAX];
 static char g_log_path[PATH_MAX];
 static void *g_handle;
 
+/// `qemu_init` уже звался в том образе библиотеки, который сейчас в памяти.
+///
+/// QEMU рассчитывает свои статические таблицы (`drive_config_groups`,
+/// `vm_config_groups` в `util/qemu-config.c`) на один запуск за жизнь образа:
+/// второй `qemu_init` на них зовёт `abort()` — крэш 13.12 12:26, стек
+/// `qemu_add_drive_opts.cold.1`. Снимает флаг только доказательство, что
+/// следующий `dlopen` вернёт другой образ.
+static int g_image_dirty;
+/// Выгрузка подтверждена: следующий `dlopen` вернёт не тот же образ.
+static int g_image_reloadable = 1;
+/// Что получилось при последней выгрузке — для журнала запуска.
+static char g_unload_report[STEAD_ERROR_MAX];
+/// Каталог для журнала перезапуска: рядом с журналом запуска, там же, где QEMU
+/// пишет консоль гостя (бандл приложения только для чтения).
+static char g_work_dir[PATH_MAX];
+/// Запасной образ движка уже загружался: второго в бандле нет, а этот в памяти
+/// останется до конца процесса.
+static int g_spare_used;
+/// Запасной образ движка, который кладётся в бандл рядом с основным при сборке
+/// (`scripts/fetch-engine.sh`, `App/xtool.yml`). Каждый такой файл — ещё один
+/// шанс поднять среду в этом же процессе приложения: iOS загруженный образ не
+/// выгружает, а второй образ dyld со своими статическими таблицами — грузит.
+#define STEAD_QEMU_SPARE_LIBRARY "libqemu-aarch64-softmmu-2.dylib"
+
 typedef void (*qemu_init_fn)(int argc, char **argv);
 typedef int (*qemu_main_loop_fn)(void);
+/// Парная уборка к `qemu_init`: в обычном QEMU её зовёт `main()` сразу после
+/// `qemu_main_loop`, и без неё закрытые монитор, chardev и сетевые устройства
+/// остаются в глобальных таблицах движка (порты заняты, сокеты висят), а
+/// следующий запуск в этом процессе упирается в них.
+typedef void (*qemu_cleanup_fn)(int, int);
 
 static void set_error(const char *message)
 {
     snprintf(g_last_error, sizeof(g_last_error), "%s", message);
+}
+
+/// Пишет строку в «журнал перезапуска» рядом с образами среды.
+///
+/// `qemu.log` при ручном перезапуске удаляется (в нём был лог упавшего движка),
+/// а причина отказа `dlopen` нужна после неудачи — поэтому она идёт в отдельный
+/// файл, который живёт до следующей очистки логов.
+static void append_restart_log(const char *line)
+{
+    if (g_work_dir[0] == '\0') {
+        return;
+    }
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/engine-restart.log", g_work_dir);
+    int fd = open(path, O_CREAT | O_WRONLY | O_APPEND, 0644);
+    if (fd < 0) {
+        return;
+    }
+    write(fd, line, strlen(line));
+    write(fd, "\n", 1);
+    close(fd);
 }
 
 const char *stead_qemu_last_error(void)
@@ -54,6 +105,46 @@ void stead_qemu_set_library_dir(const char *directory)
     snprintf(g_library_dir, sizeof(g_library_dir), "%s", directory);
 }
 
+
+/// Путь к запасному образу движка в бандле: `libqemu-aarch64-softmmu-2.dylib`.
+///
+/// Запасной образ — та же библиотека, положенная рядом при сборке и подписанная
+/// вместе с приложением (`scripts/fetch-engine.sh`, `App/xtool.yml`). Он нужен
+/// потому, что iOS загруженный образ не выгружает: `dlclose` возвращает 0, а
+/// образ остаётся в памяти (в нём есть ObjC-класс; замер на устройстве 13.12 —
+/// «dlclose 0, образов 1465→1465, qemu_init на месте»), и копию в контейнере
+/// приложения система грузить отказывается («code signature invalid»). Второй
+/// файл в бандле для dyld — другой образ, со своими статическими таблицами,
+/// поэтому `qemu_init` в нём начинается с чистых, и среда поднимается без
+/// перезапуска приложения.
+///
+/// Возвращает 0 и путь к запасному образу в `out`; -1 — образа нет или он уже
+/// использован (причина в `g_unload_report`).
+static int prepare_spare_image(char *out, size_t size)
+{
+    if (g_spare_used) {
+        snprintf(g_unload_report, sizeof(g_unload_report),
+                 "запасной образ движка уже использован в этом запуске приложения");
+        return -1;
+    }
+    if (g_library_dir[0] == '\0') {
+        snprintf(g_unload_report, sizeof(g_unload_report),
+                 "не задан каталог с библиотеками движка");
+        return -1;
+    }
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s", g_library_dir, STEAD_QEMU_SPARE_LIBRARY);
+    if (access(path, R_OK) != 0) {
+        snprintf(g_unload_report, sizeof(g_unload_report),
+                 "в бандле нет запасного образа движка (%s)", STEAD_QEMU_SPARE_LIBRARY);
+        return -1;
+    }
+    g_spare_used = 1;
+    snprintf(out, size, "%s", path);
+    append_restart_log(path);
+    return 0;
+}
+
 /// Загружает движок один раз. Возвращает NULL и пишет причину в g_last_error.
 static void *load_engine(void)
 {
@@ -66,19 +157,99 @@ static void *load_engine(void)
     }
 
     char path[PATH_MAX];
-    snprintf(path, sizeof(path), "%s/%s", g_library_dir, STEAD_QEMU_LIBRARY);
+    // Образ из бандла годится, пока в нём не звался `qemu_init` или пока
+    // прошлую выгрузку удалось подтвердить. Иначе — запасной образ из бандла:
+    // это другой файл, то есть для dyld другой образ со своими таблицами.
+    if (g_image_reloadable) {
+        snprintf(path, sizeof(path), "%s/%s", g_library_dir, STEAD_QEMU_LIBRARY);
+    } else if (prepare_spare_image(path, sizeof(path)) != 0) {
+        char message[STEAD_ERROR_MAX];
+        snprintf(message, sizeof(message),
+                 "движок нельзя запустить заново: %s", g_unload_report);
+        set_error(message);
+        return NULL;
+    }
 
     // RTLD_GLOBAL: glib и pixman из состава движка должны видеть друг друга.
     g_handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
     if (g_handle == NULL) {
         const char *reason = dlerror();
+        // dyld пишет причину в конце своей строки («… (code signature invalid)»),
+        // а путь к копии длиной в 150 знаков съедает весь буфер. Поэтому в
+        // сообщение идёт хвост, а полный текст — в stderr.
+        const char *tail = reason != NULL ? reason : "неизвестная ошибка dlopen";
+        size_t length = strlen(tail);
+        if (length > 360) {
+            tail += length - 360;
+        }
+        fprintf(stderr, "Stead: dlopen %s — %s\n", path, reason != NULL ? reason : "?");
+        append_restart_log(reason != NULL ? reason : "dlopen: неизвестная ошибка");
         char message[STEAD_ERROR_MAX];
-        snprintf(message, sizeof(message), "не удалось загрузить движок: %s",
-                 reason != NULL ? reason : "неизвестная ошибка dlopen");
+        snprintf(message, sizeof(message), "не удалось загрузить движок: …%s", tail);
         set_error(message);
         return NULL;
     }
+    // Свежий образ dyld: статические таблицы QEMU в нём пусты, `qemu_init`
+    // можно звать. Флаг снова снимает только следующий `dlopen`/выгрузка.
+    g_image_dirty = 0;
     return g_handle;
+}
+
+int stead_qemu_can_start_again(void)
+{
+    if (!g_image_dirty) {
+        return 1;
+    }
+    if (g_image_reloadable) {
+        return 1;
+    }
+    return g_spare_used ? 0 : 1;
+}
+
+const char *stead_qemu_last_unload_report(void)
+{
+    return g_unload_report;
+}
+
+/// Выгружает библиотеку движка и проверяет, что она действительно ушла.
+///
+/// `dlclose` на iOS умеет выгружать приложенческие dylib'ы, но полагаться на
+/// одно лишь возвращаемое значение нельзя: пока образ (и его glib) остаются в
+/// памяти, второй `qemu_init` работает со старыми статическими таблицами.
+/// Поэтому после `dlclose` смотрим число образов dyld и ищем символ движка в
+/// глобальной области видимости — по ним видно, ушёл образ или нет.
+///
+/// Возвращает 0, когда можно грузить заново, -1 — когда образ остался.
+static int unload_engine(void)
+{
+    if (g_handle == NULL) {
+        return 0;
+    }
+    uint32_t images_before = _dyld_image_count();
+    int closed = dlclose(g_handle);
+    uint32_t images_after = _dyld_image_count();
+    g_handle = NULL;
+    // RTLD_DEFAULT отвечает по загруженным образам, а не по нашему дескриптору:
+    // символ на месте — значит библиотека всё ещё в памяти.
+    int still_loaded = dlsym(RTLD_DEFAULT, "qemu_init") != NULL;
+
+    if (closed != 0 || still_loaded || images_after >= images_before) {
+        g_image_reloadable = 0;
+        snprintf(g_unload_report, sizeof(g_unload_report),
+                 "выгрузка не удалась: dlclose %d, образов %u→%u, qemu_init %s",
+                 closed, images_before, images_after, still_loaded ? "на месте" : "нет");
+        fprintf(stderr, "Stead: движок не выгружен — %s\n", g_unload_report);
+        append_restart_log(g_unload_report);
+        return -1;
+    }
+
+    g_image_dirty = 0;
+    g_image_reloadable = 1;
+    snprintf(g_unload_report, sizeof(g_unload_report),
+             "выгружен: образов dyld %u→%u", images_before, images_after);
+    fprintf(stderr, "Stead: движок %s\n", g_unload_report);
+    append_restart_log(g_unload_report);
+    return 0;
 }
 
 int stead_qemu_is_available(void)
@@ -214,6 +385,13 @@ static void *run_qemu(void *opaque)
 
     qemu_init(argc, argv);
     qemu_main_loop();
+    // Уборка движка после выхода из цикла — как в `main()` самого QEMU. Без неё
+    // поток vCPU и занятые порты остаются от прошлого запуска, и поднять среду
+    // заново в этом процессе нельзя даже со свежим образом библиотеки.
+    qemu_cleanup_fn qemu_cleanup = (qemu_cleanup_fn)dlsym(handle, "qemu_cleanup");
+    if (qemu_cleanup != NULL) {
+        qemu_cleanup(0, 0);
+    }
     mark_engine_finished(instance);
     return NULL;
 }
@@ -317,6 +495,17 @@ stead_qemu *stead_qemu_start(const char *kernel,
         return NULL;
     }
 
+    // Свежего образа больше нет: образы кончились или копию не сделать.
+    // Честный отказ вместо `abort()` посреди `qemu_init`.
+    if (!stead_qemu_can_start_again()) {
+        char message[STEAD_ERROR_MAX];
+        snprintf(message, sizeof(message),
+                 "движок нельзя запустить заново: %s — закройте приложение и откройте его заново",
+                 g_unload_report[0] != '\0' ? g_unload_report : "нет свежего образа движка");
+        set_error(message);
+        return NULL;
+    }
+
     stead_qemu *instance = calloc(1, sizeof(stead_qemu));
     if (instance == NULL) {
         set_error("нет памяти под состояние движка");
@@ -336,6 +525,10 @@ stead_qemu *stead_qemu_start(const char *kernel,
     instance->docker_port = docker_port;
     char work_dir[PATH_MAX];
     work_directory_for(console_path, work_dir, sizeof(work_dir));
+    // Сюда же идёт журнал перезапуска: если библиотеку не удалось выгрузить, в
+    // нём остаётся причина, читаемая и после неудачного запуска (qemu.log при
+    // ручном перезапуске удаляется).
+    snprintf(g_work_dir, sizeof(g_work_dir), "%s", work_dir);
     snprintf(instance->log_path, sizeof(instance->log_path), "%s/qemu.log", work_dir);
     snprintf(g_log_path, sizeof(g_log_path), "%s", instance->log_path);
     instance->monitor_port = docker_port + 1;
@@ -442,6 +635,9 @@ stead_qemu *stead_qemu_start(const char *kernel,
         free(instance);
         return NULL;
     }
+    // Образ библиотеки с этого момента использован: второй qemu_init в нём
+    // невозможен до подтверждённой выгрузки.
+    g_image_dirty = 1;
     instance->started = 1;
     pthread_mutex_lock(&g_running_lock);
     g_running = instance;
@@ -585,15 +781,15 @@ int stead_qemu_stop(stead_qemu *instance)
     pthread_cond_destroy(&instance->finished_signal);
     pthread_mutex_destroy(&instance->lock);
     free(instance);
-    // Движок выгружается: его статические таблицы (например
-    // drive_config_groups в vl.c) рассчитаны на один `qemu_init` за жизнь
-    // процесса, и второй запуск в той же загруженной библиотеке зовёт
-    // abort() — крэш 13.12 12:26 при нажатии «Перезапустить среду».
-    // dlclose даёт следующему dlopen чистые глобальные переменные, поэтому
-    // запуск после отказа честно работает.
-    if (g_handle != NULL) {
-        dlclose(g_handle);
-        g_handle = NULL;
+    // Движок выгружается: его статические таблицы (drive_config_groups в
+    // util/qemu-config.c) рассчитаны на один `qemu_init` за жизнь образа
+    // библиотеки, и второй запуск в нём зовёт abort() — крэш 13.12 12:26 при
+    // нажатии «Перезапустить среду». iOS образ с ObjC-классами не выгружает,
+    // поэтому неудачная выгрузка — не отказ остановки: следующий запуск возьмёт
+    // запасной образ из бандла (prepare_spare_image), а если и его не будет —
+    // честно откажет словами. Движка здесь уже нет, поток соединён и освобождён.
+    if (unload_engine() != 0) {
+        set_error(g_unload_report);
     }
     return 0;
 }
