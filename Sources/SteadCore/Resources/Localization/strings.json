@@ -6,6 +6,102 @@
     "en"
   ],
   "strings": {
+    "boot.advice.data.disk": {
+      "ru": "Диск с данными не читается. Перезапуск не поможет — откройте «Настройки» и посмотрите размер файла в диагностике; удалять его не нужно.",
+      "en": "The data disk is unreadable. Restarting will not help — open Settings and check the file size in diagnostics; there is no need to delete it."
+    },
+    "boot.advice.reset": {
+      "ru": "Перезапуск не поможет: сбросьте Docker в «Настройках» — он распакуется из приложения заново. Данные на диске данных при этом сохранятся.",
+      "en": "Restarting will not help: reset Docker in Settings — it will be unpacked from the app again. Data on the data disk is kept."
+    },
+    "boot.advice.restart": {
+      "ru": "Попробуйте перезапустить Docker.",
+      "en": "Try restarting Docker."
+    },
+    "boot.advice.space": {
+      "ru": "Освободите место на телефоне и попробуйте перезапустить.",
+      "en": "Free some space on the phone and try restarting."
+    },
+    "boot.advice.unknown": {
+      "ru": "Попробуйте перезапустить Docker. Если не поможет — откройте логи и пришлите хвост запуска.",
+      "en": "Try restarting Docker. If that does not help, open the logs and send the tail of the startup log."
+    },
+    "boot.duration.minutes.few": {
+      "ru": "%d минуты",
+      "en": "%d minutes"
+    },
+    "boot.duration.minutes.many": {
+      "ru": "%d минут",
+      "en": "%d minutes"
+    },
+    "boot.duration.minutes.one": {
+      "ru": "%d минуту",
+      "en": "%d minute"
+    },
+    "boot.duration.minutes.other": {
+      "ru": "%d минут",
+      "en": "%d minutes"
+    },
+    "boot.duration.seconds": {
+      "ru": "%d с",
+      "en": "%d s"
+    },
+    "boot.failure.accelerator": {
+      "ru": "Docker не отвечает",
+      "en": "Docker is not responding"
+    },
+    "boot.failure.data.disk": {
+      "ru": "диск данных не читается",
+      "en": "the data disk is unreadable"
+    },
+    "boot.failure.image.corrupt": {
+      "ru": "образ Docker повреждён",
+      "en": "the Docker image is corrupted"
+    },
+    "boot.failure.image.empty": {
+      "ru": "файл образа Docker пуст",
+      "en": "the Docker image file is empty"
+    },
+    "boot.failure.image.missing": {
+      "ru": "образ Docker не найден",
+      "en": "the Docker image was not found"
+    },
+    "boot.failure.message": {
+      "ru": "Docker не запустился: %@. %@",
+      "en": "Docker failed to start: %@. %@"
+    },
+    "boot.failure.mount": {
+      "ru": "гость не смог смонтировать образ",
+      "en": "the guest could not mount the image"
+    },
+    "boot.failure.no.space": {
+      "ru": "на телефоне не хватает места: свободно %d МБ, нужно %d МБ",
+      "en": "not enough space on the phone: %d MB free, %d MB needed"
+    },
+    "boot.failure.process.code": {
+      "ru": "процесс Docker завершился: код %d",
+      "en": "the Docker process exited with code %d"
+    },
+    "boot.failure.process.exited": {
+      "ru": "процесс Docker завершился",
+      "en": "the Docker process exited"
+    },
+    "boot.failure.process.signal": {
+      "ru": "процесс Docker остановлен: сигнал %d",
+      "en": "the Docker process was stopped by signal %d"
+    },
+    "boot.failure.progress.timeout": {
+      "ru": "загрузка встала: %@ без признаков прогресса",
+      "en": "loading stalled: no progress for %@"
+    },
+    "boot.failure.too.long": {
+      "ru": "Docker не стал готов за %@",
+      "en": "Docker did not become ready within %@"
+    },
+    "boot.failure.unknown": {
+      "ru": "причина неизвестна",
+      "en": "the cause is unknown"
+    },
     "bootLogs.empty": {
       "ru": "Журнал запуска пуст",
       "en": "The launch log is empty"
@@ -825,6 +921,58 @@
     "settings.title": {
       "ru": "Настройки",
       "en": "Settings"
+    },
+    "start.failure.advice.environment": {
+      "ru": "Дело не в контейнере: не поднялся Docker. Дождись загрузки, потом нажми «Сбросить состояние».",
+      "en": "The container is not the problem: Docker is not up. Wait for it to load, then tap “Reset state”."
+    },
+    "start.failure.advice.image": {
+      "ru": "Образ нужно скачать заново: «Сбросить состояние», затем скачивание из вкладки «Образы».",
+      "en": "The image must be downloaded again: “Reset state”, then download it from the Images tab."
+    },
+    "start.failure.advice.other": {
+      "ru": "Посмотри «Подробности». Запуск можно повторить или пересоздать контейнер с теми же настройками.",
+      "en": "Check Details. You can retry the start or recreate the container with the same settings."
+    },
+    "start.failure.advice.port.busy": {
+      "ru": "Порт занят другим контейнером. Освободи его или измени порт сервиса, затем нажми «Пересоздать».",
+      "en": "The port is taken by another container. Free it or change the service port, then tap “Recreate”."
+    },
+    "start.failure.advice.raise.docker": {
+      "ru": "Поднимите Docker и повторите запуск",
+      "en": "Start Docker and retry the launch"
+    },
+    "start.failure.reason.details": {
+      "ru": "причина в «Подробностях»",
+      "en": "the cause is in Details"
+    },
+    "start.failure.reason.environment": {
+      "ru": "Docker не отвечает",
+      "en": "Docker is not responding"
+    },
+    "start.failure.reason.environment.no.answer": {
+      "ru": "Docker не ответил",
+      "en": "Docker did not respond"
+    },
+    "start.failure.reason.image.corrupted": {
+      "ru": "образ повреждён",
+      "en": "the image is corrupted"
+    },
+    "start.failure.reason.image.not.downloaded": {
+      "ru": "образ не скачался",
+      "en": "the image was not downloaded"
+    },
+    "start.failure.reason.port.busy": {
+      "ru": "порт уже занят",
+      "en": "the port is already in use"
+    },
+    "start.failure.reason.port.holder": {
+      "ru": "порт %d занят %@",
+      "en": "port %d is taken by %@"
+    },
+    "start.failure.title": {
+      "ru": "Не удалось запустить",
+      "en": "Could not start"
     },
     "tab.containers": {
       "ru": "Контейнеры",

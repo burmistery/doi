@@ -126,7 +126,7 @@ struct SetupBannerView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Настройка не завершилась")
                         .font(.footnote.weight(.semibold))
-                    Text(model.bootFailure?.headline ?? "Docker не запустился")
+                    Text(model.bootFailure.map { coreText($0.headline) } ?? "Docker не запустился")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

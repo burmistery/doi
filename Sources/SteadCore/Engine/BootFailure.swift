@@ -53,67 +53,72 @@ public struct BootFailure: Equatable, Sendable {
     }
 
     /// Одна строка: что случилось. Без точки в конце — её ставит ``message``.
-    public var headline: String {
+    ///
+    /// Текст не собирается здесь: ядро не знает языка приложения, поэтому отдаёт
+    /// ключ и аргументы (`LocalizedMessage`), а слова выбирает экран.
+    public var headline: LocalizedMessage {
         switch kind {
         case .engineExited(let code, let signal):
             if let signal {
-                return "процесс Docker остановлен: сигнал \(signal)"
+                return .number("boot.failure.process.signal", Int(signal))
             }
             if let code {
-                return "процесс Docker завершился: код \(code)"
+                return .number("boot.failure.process.code", Int(code))
             }
-            return "процесс Docker завершился"
+            return .text("boot.failure.process.exited")
         case .imageMissing:
-            return "образ Docker не найден"
+            return .text("boot.failure.image.missing")
         case .imageEmpty:
-            return "файл образа Docker пуст"
+            return .text("boot.failure.image.empty")
         case .imageCorrupt:
-            return "образ Docker повреждён"
+            return .text("boot.failure.image.corrupt")
         case .dataDiskUnreadable:
-            return "диск данных не читается"
+            return .text("boot.failure.data.disk")
         case .noSpace(let freeMB, let neededMB):
-            return "на телефоне не хватает места: свободно \(freeMB) МБ, нужно \(neededMB) МБ"
+            return LocalizedMessage(
+                "boot.failure.no.space",
+                .number(freeMB),
+                .number(neededMB)
+            )
         case .acceleratorUnavailable:
-            return "Docker не отвечает"
+            return .text("boot.failure.accelerator")
         case .mountFailed:
-            return "гость не смог смонтировать образ"
+            return .text("boot.failure.mount")
         case .progressTimeout(let seconds):
-            return "загрузка встала: \(Self.duration(seconds)) без признаков прогресса"
+            return LocalizedMessage("boot.failure.progress.timeout", .message(Self.duration(seconds)))
         case .tookTooLong(let seconds):
-            return "Docker не стал готов за \(Self.duration(seconds))"
+            return LocalizedMessage("boot.failure.too.long", .message(Self.duration(seconds)))
         case .unknown:
-            return "причина неизвестна"
+            return .text("boot.failure.unknown")
         }
     }
 
     /// Что сделать человеку. Коротко и по делу: без этого текст ошибки — тупик.
-    public var advice: String {
+    public var advice: LocalizedMessage {
         switch kind {
         case .engineExited, .acceleratorUnavailable, .mountFailed, .progressTimeout, .tookTooLong:
-            return "Попробуйте перезапустить Docker."
+            return .text("boot.advice.restart")
         case .imageMissing, .imageEmpty, .imageCorrupt:
-            return "Перезапуск не поможет: сбросьте Docker в «Настройках» — он распакуется из приложения заново. Данные на диске данных при этом сохранятся."
+            return .text("boot.advice.reset")
         case .dataDiskUnreadable:
-            return "Диск с данными не читается. Перезапуск не поможет — откройте «Настройки» и посмотрите размер файла в диагностике; удалять его не нужно."
+            return .text("boot.advice.data.disk")
         case .noSpace:
-            return "Освободите место на телефоне и попробуйте перезапустить."
+            return .text("boot.advice.space")
         case .unknown:
-            return "Попробуйте перезапустить Docker. Если не поможет — откройте логи и пришлите хвост запуска."
+            return .text("boot.advice.unknown")
         }
     }
 
-    /// Готовая строка для экрана и журнала.
-    public var message: String {
-        "Docker не запустился: \(headline). \(advice)"
+    /// Готовая строка для экрана и журнала: причина и совет одним сообщением.
+    public var message: LocalizedMessage {
+        LocalizedMessage("boot.failure.message", .message(headline), .message(advice))
     }
 
-    private static func duration(_ seconds: Int) -> String {
+    private static func duration(_ seconds: Int) -> LocalizedMessage {
         if seconds % 60 == 0, seconds >= 60 {
-            let minutes = seconds / 60
-            let word = RussianPlural.form(minutes, one: "минуту", few: "минуты", many: "минут")
-            return "\(minutes) \(word)"
+            return .plural("boot.duration.minutes", count: seconds / 60)
         }
-        return "\(seconds) с"
+        return .number("boot.duration.seconds", seconds)
     }
 }
 

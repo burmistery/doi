@@ -159,13 +159,13 @@ final class EngineDemandTests: XCTestCase {
         // сбрасывать данные) бессмысленно, пока среда лежит. Карточка говорит
         // причину и предлагает «Повторить», а не «Пересоздать».
         let failure = EngineDemand.environmentFailure(
-            reason: "Docker не ответил",
+            reason: .text("start.failure.reason.environment.no.answer"),
             details: "ожидание демона 360 с"
         )
         XCTAssertEqual(failure.kind, .environmentUnavailable)
         XCTAssertTrue(failure.blamesEnvironment)
-        XCTAssertEqual(failure.reason, "Docker не ответил")
-        XCTAssertFalse(failure.reason.contains("\n"), "причина — одна строка для карточки")
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.environment.no.answer")
+        XCTAssertEqual(failure.advice.key, "start.failure.advice.raise.docker")
         XCTAssertEqual(failure.details, "ожидание демона 360 с")
     }
 

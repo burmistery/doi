@@ -179,9 +179,9 @@ final class RunRecordTests: XCTestCase {
         for (kind, expected) in cases {
             let failure = BootFailure(kind: kind)
             XCTAssertEqual(
-                RunRecord.code(forHeadline: failure.headline),
+                RunRecord.code(forHeadline: failure.headline.key),
                 expected,
-                "подпись «\(failure.headline)» потеряла свой код"
+                "сообщение «\(failure.headline.logText)» потеряло свой код"
             )
             XCTAssertEqual(RunRecord.failure(failure).code, expected)
         }

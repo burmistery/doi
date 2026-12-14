@@ -609,9 +609,9 @@ struct ContainersView: View {
                     Text(L("containers.failed.title"))
                         .font(.subheadline.weight(.semibold))
                 }
-                Text(model.bootFailure?.headline ?? L("containers.failed.headlineFallback"))
+                Text(model.bootFailure.map { coreText($0.headline) } ?? L("containers.failed.headlineFallback"))
                     .font(.footnote.weight(.medium))
-                Text(model.bootFailure?.advice ?? L("containers.failed.adviceFallback"))
+                Text(model.bootFailure.map { coreText($0.advice) } ?? L("containers.failed.adviceFallback"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -135,6 +135,12 @@ final class TerminologyTests: XCTestCase {
     func testRuntimeStringsUseDocker() {
         var texts: [(String, String)] = []
 
+        /// Текст сообщения ядра на языке-источнике: проверяется то, что человек
+        /// прочтёт на русском экране.
+        func render(_ message: LocalizedMessage) -> String {
+            message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+        }
+
         for state in [EngineState.preparing, .booting, .paused, .failed, .stopped] {
             if let hint = StartBlock.of(state).hint { texts.append(("подсказка кнопки \(state)", hint)) }
         }
@@ -164,7 +170,9 @@ final class TerminologyTests: XCTestCase {
         ]
         for kind in failures {
             let failure = BootFailure(kind: kind)
-            texts.append(("баннер об отказе \(kind)", failure.message))
+            texts.append(("баннер об отказе \(kind)", render(failure.message)))
+            texts.append(("заголовок отказа \(kind)", render(failure.headline)))
+            texts.append(("совет отказа \(kind)", render(failure.advice)))
             texts.append(("журнал об отказе \(kind)", RunRecord.failure(failure).text))
             texts.append(("журнал об отказе \(kind) (деталь)", RunRecord.failure(failure).detail ?? ""))
         }

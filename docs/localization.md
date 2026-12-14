@@ -52,6 +52,33 @@
   берёт `one` (1), `few` (2–4), `many` (0, 5–20); английский — `one`/`other`.
   В коде это `LP("resources.cores", count: 3)`.
 
+## Сообщения ядра (`LocalizedMessage`)
+
+Ядро (`Sources/SteadCore`) не знает, на каком языке говорит приложение, и не
+читает каталог. Поэтому текст, который ядро собирает для экрана, — не строка, а
+значение:
+
+```swift
+public var headline: LocalizedMessage   // ключ + аргументы, а не слова
+```
+
+* Собирается ключом и аргументами: `LocalizedMessage("boot.failure.no.space", .number(free), .number(needed))`;
+  простая строка — `.text("boot.advice.restart")`, число — `.number("…", 7)`,
+  составная — вложенное сообщение `.message(...)`.
+* Множественное число — `.plural("boot.duration.minutes", count: 3)`: форма
+  выбирается по языку, ключи `<base>.one/.few/.many/.other`.
+* Текст появляется только на стороне приложения:
+  `message.text(using: catalog, language: language)`. Во вьюхах и модели для
+  этого есть короткая обёртка `coreText(_:)` (`App/Sources/Stead/CoreMessageText.swift`).
+* Тест ядра сравнивает **ключи и аргументы** (`message.key`, `message.values`,
+  `message.logText`), а не русский текст: иначе тест закреплял бы перевод.
+* `LocalizationUsageTests` проверяет, что каждый ключ, который ядро просит
+  (`LocalizedMessage("…")`, `.text/.number/.plural("…")`), есть в каталоге.
+
+Что сообщением **не** становится и остаётся текстом: сырые ответы Docker API,
+коды (`errno`, HTTP-статусы), имена сервисов и путей, технические детали для
+«Подробностей». Их не переводят — по ним ищут причину.
+
 ## Как вынести строку из кода
 
 1. Найти литерал: `./scripts/l10n-audit.py --list`.
