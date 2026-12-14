@@ -28,6 +28,10 @@ SOURCE_DIRS = ["App/Sources/Stead", "Sources/SteadCore"]
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 # Файлы, где русский текст — данные, а не интерфейс.
 SKIP_PARTS = ("/Tests/",)
+# Снимок текущих утечек: с ним сверяется страж-тест
+# `Tests/SteadCoreTests/LocalizationLeakTests.swift`. Формат строки —
+# `путь<TAB>текст`, по одной на литерал, отсортировано.
+DEFAULT_BASELINE = ROOT / "Tests/SteadCoreTests/Localization/code-literals.txt"
 
 
 def literals(path: Path) -> list[tuple[int, str]]:
@@ -89,6 +93,16 @@ def literals(path: Path) -> list[tuple[int, str]]:
     return result
 
 
+def one_line(text: str) -> str:
+    """Одна строка снимка: переводы строк и табуляции — экранированными.
+
+    В снимке `путь<TAB>текст` текст обязан быть одной строкой, иначе запись с
+    многострочным литералом развалит файл на куски и страж начнёт ругаться на
+    несуществующие утечки.
+    """
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "").replace("\t", "\\t")
+
+
 def scan() -> list[dict]:
     rows: list[dict] = []
     for directory in SOURCE_DIRS:
@@ -116,6 +130,18 @@ def main() -> int:
     parser.add_argument("--list", action="store_true", help="показать каждый литерал")
     parser.add_argument("--json", action="store_true", help="машинный вывод")
     parser.add_argument("--max", type=int, metavar="N", help="предел: больше — провал")
+    parser.add_argument(
+        "--baseline",
+        nargs="?",
+        const=str(DEFAULT_BASELINE),
+        metavar="ФАЙЛ",
+        help="записать снимок утечек (по умолчанию Tests/SteadCoreTests/Localization/code-literals.txt)",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="сверить снимок с кодом: новые утечки — провал (то же делает тест)",
+    )
     args = parser.parse_args()
 
     rows = scan()
@@ -123,6 +149,32 @@ def main() -> int:
     for row in rows:
         by_file[row["file"]] = by_file.get(row["file"], 0) + 1
     total = len(rows)
+
+    if args.baseline:
+        target = Path(args.baseline)
+        lines = sorted(f"{one_line(row['file'])}\t{one_line(row['text'])}" for row in rows)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"снимок утечек записан: {target} — {total} строк")
+        return 0
+
+    if args.check:
+        target = Path(args.baseline or DEFAULT_BASELINE)
+        known = set(
+            line.rstrip("\n") for line in target.read_text(encoding="utf-8").splitlines() if line.strip()
+        )
+        current = {f"{one_line(row['file'])}\t{one_line(row['text'])}" for row in rows}
+        new = sorted(current - known)
+        stale = sorted(known - current)
+        if new:
+            print("новые русские литералы мимо каталога:", file=sys.stderr)
+            for line in new:
+                print("  " + line.replace("\t", ": "), file=sys.stderr)
+        if stale:
+            print("вынесенные строки остались в снимке (обновите --baseline):", file=sys.stderr)
+            for line in stale:
+                print("  " + line.replace("\t", ": "), file=sys.stderr)
+        return 1 if (new or stale) else 0
 
     if args.json:
         print(json.dumps({"total": total, "by_file": by_file, "rows": rows}, ensure_ascii=False, indent=2))

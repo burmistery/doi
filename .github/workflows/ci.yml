@@ -83,6 +83,19 @@ jobs:
       - name: Подписи у иконочных кнопок
         run: ./scripts/a11y-labels.py
 
+  l10n:
+    # Строки интерфейса: русские литералы мимо каталога. Тот же счёт, что и в
+    # страж-тесте (`LocalizationLeakTests`), но без Swift: провал виден
+    # отдельным шагом, а не тонет в логе девятисот тестов.
+    name: Строки интерфейса (вне каталога)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Русские литералы мимо каталога
+        run: ./scripts/l10n-audit.py --check
+
   core:
     name: Ядро и тесты (Linux)
     runs-on: ubuntu-24.04

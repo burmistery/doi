@@ -74,11 +74,11 @@ final class HttpsProxy: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .identity:
-                return "сертификат и ключ не собрались"
+                return L("https.error.identity")
             case let .badPort(port):
-                return "порт \(port) вне диапазона"
+                return L("https.error.bad.port", port)
             case let .listen(port):
-                return "порт \(port) занят"
+                return L("https.error.port.busy", port)
             }
         }
     }

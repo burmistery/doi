@@ -169,6 +169,18 @@
       "ru": "Логи запуска №%d",
       "en": "Launch Log #%d"
     },
+    "bytes.kb": {
+      "ru": "%d КБ",
+      "en": "%d KB"
+    },
+    "bytes.mb": {
+      "ru": "%d МБ",
+      "en": "%d MB"
+    },
+    "bytes.mb.decimal": {
+      "ru": "%.1f МБ",
+      "en": "%.1f MB"
+    },
     "card.a11y.hint": {
       "ru": "Двойное касание — открыть журнал. Действия — в роторе «Действия».",
       "en": "Double-tap to open the log. Actions are in the Actions rotor."
@@ -1461,6 +1473,10 @@
       "ru": "Образ",
       "en": "Image"
     },
+    "download.on.request": {
+      "ru": "по запросу",
+      "en": "on request"
+    },
     "download.registry.section": {
       "ru": "Сервер",
       "en": "Registry"
@@ -1469,6 +1485,18 @@
       "ru": "Продолжить",
       "en": "Resume"
     },
+    "engine.action.restart": {
+      "ru": "Перезапустить Docker",
+      "en": "Restart Docker"
+    },
+    "engine.action.start": {
+      "ru": "Запустить Docker",
+      "en": "Start Docker"
+    },
+    "engine.action.state.logs": {
+      "ru": "Состояние и логи",
+      "en": "Status and logs"
+    },
     "engine.bundle.missing": {
       "ru": "в бандле нет %@",
       "en": "missing from the bundle: %@"
@@ -1476,6 +1504,50 @@
     "engine.connection.lost": {
       "ru": "связь с демоном Docker пропала. Проверьте, что Docker загрузился, и повторите",
       "en": "lost connection to the Docker daemon. Check that Docker has loaded and try again"
+    },
+    "engine.docker.current.run": {
+      "ru": "Текущий запуск",
+      "en": "Current run"
+    },
+    "engine.docker.footer": {
+      "ru": "Docker запускается только вместе с первым контейнером и выключается через минуту после остановки последнего. Списки контейнеров, образов и папок видны и без него.",
+      "en": "Docker starts only together with the first container and shuts down a minute after the last one stops. Container, image and folder lists work without it."
+    },
+    "engine.docker.last.reply": {
+      "ru": "Последний ответ",
+      "en": "Last reply"
+    },
+    "engine.docker.no.reply": {
+      "ru": "нет ответа",
+      "en": "no reply"
+    },
+    "engine.docker.reply": {
+      "ru": "Ответ Docker",
+      "en": "Docker reply"
+    },
+    "engine.docker.version": {
+      "ru": "версия %@",
+      "en": "version %@"
+    },
+    "engine.idle.footer": {
+      "ru": "Работающих контейнеров нет. Запустите контейнер — остановка отменится.",
+      "en": "No containers are running. Start a container and the shutdown is cancelled."
+    },
+    "engine.idle.label": {
+      "ru": "Docker выключится по простою",
+      "en": "Docker will shut down when idle"
+    },
+    "engine.idle.section": {
+      "ru": "Простой",
+      "en": "Idle"
+    },
+    "engine.idle.stop.hint": {
+      "ru": "Не ждать конца окна и выключить Docker со снимком состояния",
+      "en": "Do not wait for the window to end — stop Docker with a state snapshot now"
+    },
+    "engine.idle.stop.now.button": {
+      "ru": "Остановить сейчас",
+      "en": "Stop now"
     },
     "engine.image.missing": {
       "ru": "образ %@ не скачался. Проверьте сеть и скачайте его во вкладке «Образы»",
@@ -1509,6 +1581,30 @@
       "ru": "Docker на паузе",
       "en": "Docker is paused"
     },
+    "engine.setup.explain": {
+      "ru": "Загрузим Docker и снимем точку отката — это разовая настройка.",
+      "en": "We will download Docker and take a rollback point — this is a one-time setup."
+    },
+    "engine.setup.failed.title": {
+      "ru": "Настройка не завершилась",
+      "en": "Setup did not finish"
+    },
+    "engine.setup.first.note": {
+      "ru": "Первая загрузка Docker и точка отката — обычно около двух минут.",
+      "en": "The first Docker download and the rollback point usually take about two minutes."
+    },
+    "engine.setup.not.ready": {
+      "ru": "Docker ещё не настроен",
+      "en": "Docker is not set up yet"
+    },
+    "engine.setup.start": {
+      "ru": "Настроить",
+      "en": "Set up"
+    },
+    "engine.start.hint": {
+      "ru": "Поднять Docker без контейнера",
+      "en": "Start Docker without a container"
+    },
     "engine.state.booting": {
       "ru": "загрузка",
       "en": "loading"
@@ -1536,6 +1632,10 @@
     "engine.state.stopped": {
       "ru": "остановлена",
       "en": "stopped"
+    },
+    "engine.status.open": {
+      "ru": "Открыть состояние Docker",
+      "en": "Open Docker status"
     },
     "engine.unknown.error": {
       "ru": "неизвестная ошибка",
@@ -1796,6 +1896,82 @@
     "guest.zlib.code": {
       "ru": "zlib: код %@",
       "en": "zlib: code %@"
+    },
+    "https.addresses": {
+      "ru": "Адреса",
+      "en": "Addresses"
+    },
+    "https.addresses.empty": {
+      "ru": "Запустите контейнер — адрес появится здесь.",
+      "en": "Start a container and its address appears here."
+    },
+    "https.check": {
+      "ru": "Проверить",
+      "en": "Check"
+    },
+    "https.check.failed": {
+      "ru": "проверка не удалась",
+      "en": "the check failed"
+    },
+    "https.check.not.checked": {
+      "ru": "не проверено",
+      "en": "not checked"
+    },
+    "https.check.profile.missing": {
+      "ru": "профиль не установлен или нет полного доверия",
+      "en": "the profile is not installed or is not fully trusted"
+    },
+    "https.check.proxy.silent": {
+      "ru": "прокси не отвечает",
+      "en": "the proxy does not respond"
+    },
+    "https.check.trusted": {
+      "ru": "сертификату доверяют",
+      "en": "the certificate is trusted"
+    },
+    "https.error.bad.port": {
+      "ru": "порт %@ вне диапазона",
+      "en": "port %@ is out of range"
+    },
+    "https.error.identity": {
+      "ru": "сертификат и ключ не собрались",
+      "en": "the certificate and key could not be built"
+    },
+    "https.error.port.busy": {
+      "ru": "порт %@ занят",
+      "en": "port %@ is taken"
+    },
+    "https.external": {
+      "ru": "с другого устройства: %@",
+      "en": "from another device: %@"
+    },
+    "https.no.address": {
+      "ru": "пока нет https-адреса",
+      "en": "no https address yet"
+    },
+    "https.no.port": {
+      "ru": "Нет свободного https-порта для «%@».",
+      "en": "No free https port for “%@”."
+    },
+    "https.other.devices": {
+      "ru": "Другие устройства",
+      "en": "Other devices"
+    },
+    "https.profile": {
+      "ru": "Профиль",
+      "en": "Profile"
+    },
+    "https.profile.install": {
+      "ru": "Установить профиль",
+      "en": "Install profile"
+    },
+    "https.status": {
+      "ru": "Статус",
+      "en": "Status"
+    },
+    "https.title": {
+      "ru": "HTTPS для контейнеров",
+      "en": "HTTPS for containers"
     },
     "images.a11y.noTag": {
       "ru": "образ без тега",
@@ -2957,6 +3133,18 @@
       "ru": "сторож подъёма: пороги уменьшены проверкой — «нет ответа» через %@ с, отказ через %@ с",
       "en": "boot watchdog: thresholds tightened by the check — “no answer” after %@ s, failure after %@ s"
     },
+    "keychain.auth.failed": {
+      "ru": "Keychain не пустил: разблокируйте телефон и попробуйте снова",
+      "en": "Keychain refused: unlock the phone and try again"
+    },
+    "keychain.duplicate": {
+      "ru": "такой вход уже сохранён",
+      "en": "this sign-in is already saved"
+    },
+    "keychain.status": {
+      "ru": "Keychain ответил кодом %@",
+      "en": "Keychain answered with code %@"
+    },
     "language.en": {
       "ru": "Английский",
       "en": "English"
@@ -2976,6 +3164,22 @@
     "log.container.not.found": {
       "ru": "контейнер не найден: сервис не запущен",
       "en": "container not found: the service is not running"
+    },
+    "log.date.locale": {
+      "ru": "ru_RU",
+      "en": "en_US"
+    },
+    "log.date.today": {
+      "ru": "сегодня HH:mm:ss",
+      "en": "HH:mm:ss 'today'"
+    },
+    "log.date.yesterday": {
+      "ru": "вчера HH:mm:ss",
+      "en": "HH:mm:ss 'yesterday'"
+    },
+    "log.masked": {
+      "ru": "<скрыто>",
+      "en": "<hidden>"
     },
     "logs.clear.all.action": {
       "ru": "Очистить все логи",
@@ -3257,6 +3461,126 @@
       "ru": "Docker приостановлен",
       "en": "Docker paused"
     },
+    "open.elsewhere.address": {
+      "ru": "Адрес",
+      "en": "Address"
+    },
+    "open.elsewhere.address.copy": {
+      "ru": "Скопировать адрес",
+      "en": "Copy address"
+    },
+    "open.elsewhere.by.name": {
+      "ru": "По имени",
+      "en": "By name"
+    },
+    "open.elsewhere.explain": {
+      "ru": "Отдельный сервер и настройка сети не нужны: телефон сам рассказывает о сервисе по Bonjour.",
+      "en": "No separate server and no network setup: the phone advertises the service over Bonjour itself."
+    },
+    "open.elsewhere.how": {
+      "ru": "Как открыть с ноутбука",
+      "en": "How to open it from a laptop"
+    },
+    "open.elsewhere.qr.label": {
+      "ru": "QR-код с адресом %@",
+      "en": "QR code with the address %@"
+    },
+    "open.elsewhere.steps": {
+      "ru": "Три шага",
+      "en": "Three steps"
+    },
+    "open.elsewhere.this.phone": {
+      "ru": "На этом телефоне",
+      "en": "On this phone"
+    },
+    "open.elsewhere.title": {
+      "ru": "Открыть на другом устройстве",
+      "en": "Open on another device"
+    },
+    "open.elsewhere.unreachable": {
+      "ru": "С других устройств не открыть",
+      "en": "Cannot be opened from other devices"
+    },
+    "params.add": {
+      "ru": "Добавить параметр",
+      "en": "Add parameter"
+    },
+    "params.empty.hint": {
+      "ru": "Попробуй другое слово — например, «dns» или «память».",
+      "en": "Try another word — for example “dns” or “memory”."
+    },
+    "params.empty.title": {
+      "ru": "Такого параметра нет",
+      "en": "No such parameter"
+    },
+    "params.example": {
+      "ru": "например, %@",
+      "en": "for example, %@"
+    },
+    "params.name.placeholder.empty": {
+      "ru": "Пусто — будет показано «%@»",
+      "en": "Empty — “%@” will be shown"
+    },
+    "params.search.placeholder": {
+      "ru": "Название или флаг: dns, cap-add, память",
+      "en": "Name or flag: dns, cap-add, memory"
+    },
+    "rate.mb.per.second": {
+      "ru": "%@/с",
+      "en": "%@/s"
+    },
+    "registries.common.servers": {
+      "ru": "Обычные серверы",
+      "en": "Common servers"
+    },
+    "registries.hint.dockerhub": {
+      "ru": "Docker Hub: исчерпан лимит анонимных загрузок — войдите, и лимит станет выше. Токен создаётся на hub.docker.com → Account settings → Personal access tokens, права достаточно «Read-only»: приватные образы всё равно остаются закрытыми для чужих.",
+      "en": "Docker Hub: the anonymous download limit is used up — sign in and the limit gets higher. Create the token at hub.docker.com → Account settings → Personal access tokens; “Read-only” is enough: private images stay closed to others anyway."
+    },
+    "registries.hint.keychain": {
+      "ru": "Логин и токен хранятся в Keychain телефона, а не в файлах и не в журнале запусков. В журнал попадает только маска токена.",
+      "en": "The login and token live in the phone’s Keychain, not in files and not in the run log. Only the masked token reaches the log."
+    },
+    "registries.hint.others": {
+      "ru": "Для ghcr.io и quay.io — тот же порядок: сервер, логин, токен с правом чтения пакетов.",
+      "en": "For ghcr.io and quay.io it works the same way: server, login, a token allowed to read packages."
+    },
+    "registries.login": {
+      "ru": "Логин",
+      "en": "Login"
+    },
+    "registries.login.title": {
+      "ru": "Вход в реестр",
+      "en": "Registry sign-in"
+    },
+    "registries.removed": {
+      "ru": "вход для %@ удалён — снова анонимно",
+      "en": "the sign-in for %@ is removed — anonymous again"
+    },
+    "registries.save": {
+      "ru": "Сохранить вход",
+      "en": "Save sign-in"
+    },
+    "registries.saved": {
+      "ru": "Сохранённые входы",
+      "en": "Saved sign-ins"
+    },
+    "registries.saved.hint": {
+      "ru": "вход сохранён: повторите загрузку — лимит обходится",
+      "en": "sign-in saved: retry the download — the limit is bypassed"
+    },
+    "registries.title": {
+      "ru": "Реестры",
+      "en": "Registries"
+    },
+    "registries.token": {
+      "ru": "Токен (Personal Access Token)",
+      "en": "Token (Personal Access Token)"
+    },
+    "registries.token.masked": {
+      "ru": "токен %@",
+      "en": "token %@"
+    },
     "registry.address.hint": {
       "ru": "адрес реестра: docker.io, ghcr.io, quay.io или хост с портом",
       "en": "registry address: docker.io, ghcr.io, quay.io or a host with a port"
@@ -3421,6 +3745,26 @@
       "ru": "Ресурсы",
       "en": "Resources"
     },
+    "run.attempt.log": {
+      "ru": "\n\nЖурнал попытки:\n",
+      "en": "\n\nAttempt log:\n"
+    },
+    "run.code.label": {
+      "ru": "код ",
+      "en": "code "
+    },
+    "run.details.label": {
+      "ru": "подробности:",
+      "en": "details:"
+    },
+    "run.failure.label": {
+      "ru": "отказ:",
+      "en": "failure:"
+    },
+    "run.guest.label": {
+      "ru": "гость:",
+      "en": "guest:"
+    },
     "run.restart.resources.title": {
       "ru": "перезапуск с новыми ресурсами",
       "en": "restart with new resources"
@@ -3428,6 +3772,10 @@
     "run.restart.title": {
       "ru": "перезапуск Docker",
       "en": "restarting Docker"
+    },
+    "run.result.label": {
+      "ru": "итог:",
+      "en": "result:"
     },
     "run.start.title": {
       "ru": "запуск Docker",
@@ -3941,6 +4289,18 @@
       "ru": "Не удалось запустить",
       "en": "Could not start"
     },
+    "state.not.running.word": {
+      "ru": "остановлен",
+      "en": "stopped"
+    },
+    "state.running.word": {
+      "ru": "запущен",
+      "en": "running"
+    },
+    "state.unknown.word": {
+      "ru": "неизвестно",
+      "en": "unknown"
+    },
     "status.creating.container": {
       "ru": "создаю контейнер…",
       "en": "creating the container…"
@@ -3969,6 +4329,10 @@
       "ru": "не удалось удалить: %@",
       "en": "could not remove: %@"
     },
+    "status.removing.remnant": {
+      "ru": "убираю остаток…",
+      "en": "cleaning up the remainder…"
+    },
     "status.starting": {
       "ru": "запуск…",
       "en": "starting…"
@@ -3976,6 +4340,10 @@
     "status.starting.container": {
       "ru": "запускаю контейнер…",
       "en": "starting the container…"
+    },
+    "status.stopping.remnant": {
+      "ru": "останавливаю остаток…",
+      "en": "stopping the remainder…"
     },
     "status.waiting.service": {
       "ru": "жду ответа сервиса…",

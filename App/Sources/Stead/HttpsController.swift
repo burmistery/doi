@@ -97,7 +97,7 @@ final class HttpsController {
                 )
                 let issued = try HttpsAuthority.issue(container: container.id, names: names)
                 guard let port = HttpsMode.httpsPort(for: container.hostPort, taken: taken) else {
-                    error = "Нет свободного https-порта для «\(container.name)»."
+                    error = L("https.no.port", container.name)
                     continue
                 }
                 proxies[container.id] = try HttpsProxy.start(

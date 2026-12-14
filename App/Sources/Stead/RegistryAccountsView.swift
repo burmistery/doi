@@ -25,15 +25,15 @@ struct RegistryAccountsView: View {
     var body: some View {
         Form {
             if !model.registryAccounts.isEmpty {
-                Section("Сохранённые входы") {
+                Section(L("registries.saved")) {
                     ForEach(model.registryAccounts, id: \.host) { account in
                         accountRow(account)
                     }
                 }
             }
 
-            Section("Вход в реестр") {
-                TextField("Сервер", text: $server)
+            Section(L("registries.login.title")) {
+                TextField(L("download.registry.section"), text: $server)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("registry-server")
@@ -46,19 +46,19 @@ struct RegistryAccountsView: View {
                             .accessibilityIdentifier("registry-preset-\(host)")
                     }
                 } label: {
-                    Label("Обычные серверы", systemImage: "chevron.up.chevron.down")
+                    Label(L("registries.common.servers"), systemImage: "chevron.up.chevron.down")
                         .font(.callout)
                 }
                 .accessibilityIdentifier("registry-presets")
-                TextField("Логин", text: $login)
+                TextField(L("registries.login"), text: $login)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("registry-login")
-                SecureField("Токен (Personal Access Token)", text: $token)
+                SecureField(L("registries.token"), text: $token)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("registry-token")
-                Button("Сохранить вход") { save() }
+                Button(L("registries.save")) { save() }
                     .disabled(server.isEmpty || login.isEmpty || token.isEmpty)
                     .accessibilityIdentifier("registry-save")
                 if let saved {
@@ -77,18 +77,18 @@ struct RegistryAccountsView: View {
             }
 
             Section {
-                Text("Docker Hub: исчерпан лимит анонимных загрузок — войдите, и лимит станет выше. Токен создаётся на hub.docker.com → Account settings → Personal access tokens, права достаточно «Read-only»: приватные образы читаются, писать ничего не нужно.")
+                Text(L("registries.hint.dockerhub"))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
-                Text("Логин и токен хранятся в Keychain телефона, а не в файлах и не в журнале запусков. В журнал попадает только маска токена.")
+                Text(L("registries.hint.keychain"))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
-                Text("Для ghcr.io и quay.io — тот же порядок: сервер, логин, токен с правом чтения пакетов.")
+                Text(L("registries.hint.others"))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
             }
         }
-        .navigationTitle("Реестры")
+        .navigationTitle(L("registries.title"))
         .task {
             // Экран открыли по кнопке у отказа: адрес уже понятен, подставляем
             // Docker Hub, чтобы осталось ввести логин и токен.
@@ -100,14 +100,14 @@ struct RegistryAccountsView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: "\(account.host) — \(account.login)")
                 .font(.callout)
-            Text(verbatim: "токен \(account.maskedToken)")
+            Text(verbatim: L("registries.token.masked", account.maskedToken))
                 .font(.caption.monospaced())
                 .foregroundStyle(SteadTheme.secondaryText)
         }
         .swipeActions {
-            Button("Удалить", role: .destructive) {
+            Button(L("common.delete"), role: .destructive) {
                 model.removeRegistryAccount(account)
-                saved = "вход для \(account.host) удалён — снова анонимно"
+                saved = L("registries.removed", account.host)
                 error = nil
             }
         }
@@ -119,7 +119,7 @@ struct RegistryAccountsView: View {
             saved = nil
             return
         }
-        saved = "вход сохранён: повторите загрузку — лимит обходится"
+        saved = L("registries.saved.hint")
         // Поле токена чистим сразу: он больше не нужен на экране.
         token = ""
     }

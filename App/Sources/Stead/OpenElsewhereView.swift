@@ -44,16 +44,16 @@ struct OpenElsewhereView: View {
                     Button {
                         showingHowTo = true
                     } label: {
-                        Label("Как открыть с ноутбука", systemImage: "laptopcomputer")
+                        Label(L("open.elsewhere.how"), systemImage: "laptopcomputer")
                     }
                 }
                 .padding(20)
             }
-            .navigationTitle("Открыть на другом устройстве")
+            .navigationTitle(L("open.elsewhere.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }
+                    Button(L("common.done")) { dismiss() }
                 }
             }
             .sheet(isPresented: $showingHowTo) {
@@ -82,10 +82,10 @@ struct OpenElsewhereView: View {
                 .scaledToFit()
                 .frame(maxWidth: 220)
                 .frame(maxWidth: .infinity)
-                .accessibilityLabel("QR-код с адресом \(qrCode)")
+                .accessibilityLabel(L("open.elsewhere.qr.label", qrCode))
         }
         VStack(alignment: .leading, spacing: 8) {
-            Text("Адрес")
+            Text(L("open.elsewhere.address"))
                 .font(.caption)
                 .foregroundStyle(SteadTheme.secondaryText)
             Text(url)
@@ -95,7 +95,7 @@ struct OpenElsewhereView: View {
                 UIPasteboard.general.string = url
                 copied = true
             } label: {
-                Label(copied ? "Скопировано" : "Скопировать адрес", systemImage: "doc.on.doc")
+                Label(copied ? L("common.copied") : L("open.elsewhere.address.copy"), systemImage: "doc.on.doc")
             }
             .buttonStyle(.borderedProminent)
         }
@@ -103,20 +103,20 @@ struct OpenElsewhereView: View {
             .font(.footnote)
             .foregroundStyle(SteadTheme.secondaryText)
         if let local {
-            LabeledContent("По имени", value: local)
+            LabeledContent(L("open.elsewhere.by.name"), value: local)
                 .font(.footnote)
         }
     }
 
     private var noWifiSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("С других устройств не открыть", systemImage: "wifi.slash")
+            Label(L("open.elsewhere.unreachable"), systemImage: "wifi.slash")
                 .font(.headline)
                 .foregroundStyle(SteadTheme.attention)
             Text(coreText(OpenElsewhere.noWifiMessage))
                 .font(.footnote)
                 .foregroundStyle(SteadTheme.secondaryText)
-            LabeledContent("На этом телефоне", value: model.address)
+            LabeledContent(L("open.elsewhere.this.phone"), value: model.address)
                 .font(.footnote)
         }
     }
@@ -141,12 +141,12 @@ struct OpenFromLaptopView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Адрес") {
+                Section(L("open.elsewhere.address")) {
                     Text(address)
                         .font(.body.monospaced())
                         .textSelection(.enabled)
                 }
-                Section("Три шага") {
+                Section(L("open.elsewhere.steps")) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                         VStack(alignment: .leading, spacing: 4) {
                             Text("\(index + 1). \(coreText(step.title))")
@@ -159,16 +159,16 @@ struct OpenFromLaptopView: View {
                     }
                 }
                 Section {
-                    Text("Отдельный сервер и настройка сети не нужны: телефон сам рассказывает о сервисе по Bonjour.")
+                    Text(L("open.elsewhere.explain"))
                         .font(.footnote)
                         .foregroundStyle(SteadTheme.secondaryText)
                 }
             }
-            .navigationTitle("Как открыть с ноутбука")
+            .navigationTitle(L("open.elsewhere.how"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }
+                    Button(L("common.done")) { dismiss() }
                 }
             }
         }

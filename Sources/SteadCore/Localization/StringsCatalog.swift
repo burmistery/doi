@@ -118,10 +118,29 @@ public struct StringsCatalog: Sendable, Equatable {
     ///
     /// Ключ в ответе виден только там, где перевод забыли: это заметно на
     /// экране и в тесте, а пустая строка на месте кнопки — нет.
+    ///
+    /// Русский текст вместо перевода не отдаётся никогда: если языка в каталоге
+    /// нет (`settings.title` без `en`), на английском экране появился бы русский
+    /// заголовок — это и есть утечка, которую видит владелец, а не «мягкая
+    /// деградация». Вместо него — видимый плейсхолдер `[ключ]` и запись в
+    /// ``StringMisses``: такую строку видно на экране, в журнале и в страж-тесте.
     public func text(_ key: String, language: String) -> String {
         if let text = entries[key]?[language], !text.isEmpty { return text }
-        if let text = entries[key]?[Self.sourceLanguage], !text.isEmpty { return text }
-        return key
+        if language == Self.sourceLanguage {
+            if let text = entries[key]?[Self.sourceLanguage], !text.isEmpty { return text }
+            return key
+        }
+        // Перевод отсутствует: подменять его языком-источником нельзя.
+        StringMisses.shared.record(key, language: language)
+        return Self.placeholder(key)
+    }
+
+    /// Видимый плейсхолдер вместо отсутствующего перевода.
+    ///
+    /// Скобки — не украшение: строка `[settings.title]` на экране сразу говорит
+    /// «ключа нет», а голый ключ можно принять за название.
+    public static func placeholder(_ key: String) -> String {
+        "[\(key)]"
     }
 
     /// Текст с подстановкой: `strings.format("images.downloaded", language: l, 3, 5)`.

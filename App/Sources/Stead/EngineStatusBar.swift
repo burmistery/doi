@@ -55,14 +55,14 @@ struct EngineStatusStrip: View {
             // Кнопка рядом, а не внутри строки: у строки своё действие —
             // открыть «Состояние».
             if model.engineStatus.offersStart {
-                Button("Запустить") {
+                Button(L("card.start")) {
                     model.startDocker()
                 }
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
                 .accessibilityIdentifier("engineStatusStart")
-                .accessibilityHint("Поднять Docker без контейнера")
+                .accessibilityHint(L("engine.start.hint"))
                 // Натуральная ширина: кнопка не сжимается ни при каком шрифте.
                 .fixedSize()
                 .layoutPriority(1)
@@ -97,7 +97,7 @@ struct EngineStatusStrip: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("engineStatusBar")
         .accessibilityLabel("Docker: \(coreText(model.engineStatus.title))")
-        .accessibilityHint("Открыть состояние Docker")
+        .accessibilityHint(L("engine.status.open"))
     }
 
     /// Пока идёт подъём, секунды тикают сами: между опросами демона число иначе
@@ -185,7 +185,7 @@ struct SetupBannerView: View {
                         Text(model.engineLoadingLabel(at: Date()))
                             .font(.footnote.weight(.semibold))
                     }
-                    Text("Первая загрузка Docker и точка отката — обычно около двух минут.")
+                    Text(L("engine.setup.first.note"))
                         .font(.caption2)
                         .foregroundStyle(SteadTheme.secondaryText)
                 }
@@ -194,28 +194,28 @@ struct SetupBannerView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(SteadTheme.failed)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Настройка не завершилась")
+                    Text(L("engine.setup.failed.title"))
                         .font(.footnote.weight(.semibold))
-                    Text(model.bootFailure.map { coreText($0.headline) } ?? "Docker не запустился")
+                    Text(model.bootFailure.map { coreText($0.headline) } ?? L("engine.failure.not.started"))
                         .font(.caption2)
                         .foregroundStyle(SteadTheme.secondaryText)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 0)
-                Button("Повторить") { model.startDocker() }
+                Button(L("common.retry")) { model.startDocker() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Docker ещё не настроен")
+                    Text(L("engine.setup.not.ready"))
                         .font(.footnote.weight(.semibold))
-                    Text("Загрузим Docker и снимем точку отката — это разовая настройка.")
+                    Text(L("engine.setup.explain"))
                         .font(.caption2)
                         .foregroundStyle(SteadTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Button("Настроить") { model.startDocker() }
+                Button(L("engine.setup.start")) { model.startDocker() }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .accessibilityIdentifier("setupStart")
@@ -242,19 +242,19 @@ struct EngineStatusSheet: View {
         NavigationStack {
             List {
                 Section {
-                    LabeledContent("Состояние") {
+                    LabeledContent(L("common.state")) {
                         Text(coreText(model.engineStatus.title))
                             .accessibilityIdentifier("engineStatusDetail")
                     }
                     LabeledContent(
-                        "Ответ Docker",
-                        value: model.dockerVersion.map { "версия \($0)" } ?? "нет ответа"
+                        L("engine.docker.reply"),
+                        value: model.dockerVersion.map { L("engine.docker.version", $0) } ?? L("engine.docker.no.reply")
                     )
                     if let at = model.dockerLastOKAt {
-                        LabeledContent("Последний ответ", value: LogsScreen.time(at))
+                        LabeledContent(L("engine.docker.last.reply"), value: LogsScreen.time(at))
                     }
                     if let running = model.runLog.currentRunID {
-                        LabeledContent("Текущий запуск", value: "№\(running)")
+                        LabeledContent(L("engine.docker.current.run"), value: "№\(running)")
                     }
                     if let failure = model.engineStatus.failureReason {
                         Text(coreText(failure))
@@ -264,7 +264,7 @@ struct EngineStatusSheet: View {
                 } header: {
                     Text("Docker")
                 } footer: {
-                    Text("Docker запускается только вместе с первым контейнером и выключается через минуту после остановки последнего. Списки контейнеров, образов и папок видны и без него.")
+                    Text(L("engine.docker.footer"))
                 }
 
                 // Окно простоя: работающих контейнеров нет, Docker гаснет через
@@ -277,41 +277,41 @@ struct EngineStatusSheet: View {
                             coreText(EngineDemand.idleStopLabel(remaining: model.idleStopRemaining(at: date) ?? 0))
                         }
                         .accessibilityIdentifier("idleStopCountdown")
-                        .accessibilityLabel("Docker выключится по простою")
+                        .accessibilityLabel(L("engine.idle.label"))
 
-                        Button("Остановить сейчас") {
+                        Button(L("engine.idle.stop.now.button")) {
                             model.stopIdleEngineNow()
                         }
                         .accessibilityIdentifier("idleStopNow")
-                        .accessibilityHint("Не ждать конца окна и выключить Docker со снимком состояния")
+                        .accessibilityHint(L("engine.idle.stop.hint"))
                     } header: {
-                        Text("Простой")
+                        Text(L("engine.idle.section"))
                     } footer: {
-                        Text("Работающих контейнеров нет. Запустите контейнер — остановка отменится.")
+                        Text(L("engine.idle.footer"))
                     }
                 }
 
                 Section {
                     if model.engineState != .ready {
-                        Button("Запустить Docker") {
+                        Button(L("engine.action.start")) {
                             model.startDocker()
                         }
                         .accessibilityIdentifier("engineStartManual")
                     }
-                    Button("Перезапустить Docker") {
+                    Button(L("engine.action.restart")) {
                         Task { await model.restart() }
                     }
                     .disabled(model.isPreparingGuest)
-                    NavigationLink("Состояние и логи") {
+                    NavigationLink(L("engine.action.state.logs")) {
                         StateFactsView()
                     }
                 }
             }
-            .navigationTitle("Состояние")
+            .navigationTitle(L("common.state"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { dismiss() }
+                    Button(L("common.done")) { dismiss() }
                 }
             }
         }

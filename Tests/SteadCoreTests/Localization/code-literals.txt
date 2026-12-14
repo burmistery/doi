@@ -1,0 +1,269 @@
+App/Sources/Stead/AppModel.swift	не скачал
+App/Sources/Stead/DockerLog.swift	журнал запросов не очищен: \\(error, privacy: .public)
+App/Sources/Stead/DockerLog.swift	журнал запросов: скрыто значений окружения в строках \\(changed)
+App/Sources/Stead/DockerLog.swift	← %d за %.1f с %@
+App/Sources/Stead/DockerLog.swift	← %d за %.1f с (поток, %d байт)
+App/Sources/Stead/DockerLog.swift	→ \\(request.method) \\(request.path) (поток)
+App/Sources/Stead/HttpsAuthority.swift	Ключи: \\(step) (\\(status))
+App/Sources/Stead/HttpsAuthority.swift	Пара «сертификат + ключ» не собралась (\\(status))
+App/Sources/Stead/HttpsAuthority.swift	Профиль конфигурации не записался
+App/Sources/Stead/HttpsAuthority.swift	Сертификат не собрался: DER не читается системой
+App/Sources/Stead/HttpsAuthority.swift	открытый ключ
+App/Sources/Stead/HttpsAuthority.swift	подпись
+App/Sources/Stead/HttpsAuthority.swift	создание ключа
+App/Sources/Stead/HttpsAuthority.swift	экспорт открытого ключа
+App/Sources/Stead/ImageStore.swift	хранилище: \\(error.localizedDescription, privacy: .public)
+App/Sources/Stead/RegistryCredentialsKeychain.swift	Keychain: чтение не удалось, код \\(status)
+App/Sources/Stead/RegistryCredentialsKeychain.swift	реестр \\(credential.masked, privacy: .public): токен в Keychain
+App/Sources/Stead/URLSessionRegistryTransport.swift	GET \\(request.url.path, privacy: .public) → \\(status) за \\(Date().timeIntervalSince(started), format: .fixed(precision: 2)) с
+App/Sources/Stead/URLSessionRegistryTransport.swift	слой \\(request.url.path, privacy: .public): \\(response.status) за \\(Date().timeIntervalSince(started), format: .fixed(precision: 2)) с
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	второстепенный текст на карточке
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	второстепенный текст на фоне
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	основной текст на карточке
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	основной текст на фоне
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	подпись «Запустить»
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	подпись «Остановить»
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	подпись «ждёт»
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	точка «ждёт»
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	точка «запущен»
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	точка «остановлен»
+Sources/SteadCore/Accessibility/AccessiblePalette.swift	точка «упал»
+Sources/SteadCore/Catalog/ContainerOwnership.swift	такое имя уже есть у «\\(owner.resolvedDisplayName)» — это не ошибка: docker-имена разные
+Sources/SteadCore/Catalog/ContainerRuntime.swift	запущен
+Sources/SteadCore/Catalog/ContainerRuntime.swift	неизвестно
+Sources/SteadCore/Catalog/ContainerRuntime.swift	остановлен
+Sources/SteadCore/Catalog/DisplayNameRule.swift	Пусто — будет показано «\\(name)»
+Sources/SteadCore/Docker/Client.swift	Docker вернул пустой ответ
+Sources/SteadCore/Docker/Client.swift	Docker не увидел образ «\\(reference)» после загрузки
+Sources/SteadCore/Docker/Client.swift	Docker ответил \\(code): \\(message)
+Sources/SteadCore/Docker/Client.swift	не удалось разобрать ответ Docker: \\(message)
+Sources/SteadCore/Docker/Client.swift	непонятное имя образа «\\(reference)»: нужно имя и тег, например nginx:alpine
+Sources/SteadCore/Docker/Client.swift	файл не читается: \\(error.localizedDescription)
+Sources/SteadCore/Docker/ContainerRemoval.swift	контейнер
+Sources/SteadCore/Docker/ContainerRemoval.swift	не найден
+Sources/SteadCore/Docker/ContainerRemoval.swift	уже удаляется
+Sources/SteadCore/Docker/DownloadBoard.swift	для «\\(serviceTitle)»
+Sources/SteadCore/Docker/DownloadBoard.swift	по запросу
+Sources/SteadCore/Docker/DownloadStatus.swift	%.1f МБ
+Sources/SteadCore/Docker/DownloadStatus.swift	\\(Int(mb.rounded())) МБ
+Sources/SteadCore/Docker/DownloadStatus.swift	\\(max(0, Int(Double(bytes) / 1024))) КБ
+Sources/SteadCore/Docker/DownloadStatus.swift	\\(megabytes(Int64(max(0, bytesPerSecond))))/с
+Sources/SteadCore/Docker/LogMasking.swift	<скрыто>
+Sources/SteadCore/Docker/Network.swift	Контейнер использует сеть самого Docker; порты не пробрасываются, доступ только внутри Docker. Опубликовать сервис на телефоне в этом режиме нельзя — порт-маппинг не работает.
+Sources/SteadCore/Docker/Network.swift	Обычная сеть docker (по умолчанию)
+Sources/SteadCore/Docker/Network.swift	Своя сеть у каждого контейнера, как раньше. Чтобы контейнеры видели друг друга по имени, включите общую сеть у группы.
+Sources/SteadCore/Docker/Network.swift	Сеть Docker (host)
+Sources/SteadCore/Docker/Network.swift	Сеть docker по умолчанию, заданная явно: между контейнерами только IP, имена не разрешаются. Порты на телефон пробрасываются.
+Sources/SteadCore/Docker/Network.swift	Стандартная сеть docker (bridge)
+Sources/SteadCore/Docker/StartFailure.swift	\\n\\nЖурнал попытки:\\n
+Sources/SteadCore/Docker/StartFailure.swift	docker не готов
+Sources/SteadCore/Docker/StartFailure.swift	docker не запустился
+Sources/SteadCore/Docker/StartFailure.swift	docker не отвечает
+Sources/SteadCore/Docker/StartFailure.swift	docker не поднялся
+Sources/SteadCore/Docker/StartFailure.swift	docker не стал готов
+Sources/SteadCore/Docker/StartFailure.swift	запускаю контейнер…
+Sources/SteadCore/Docker/StartFailure.swift	не скачал
+Sources/SteadCore/Docker/StartFailure.swift	не скачал
+Sources/SteadCore/Docker/StartFailure.swift	образ поврежд
+Sources/SteadCore/Docker/StartFailure.swift	останавливаю остаток…
+Sources/SteadCore/Docker/StartFailure.swift	порт занят
+Sources/SteadCore/Docker/StartFailure.swift	порт уже занят
+Sources/SteadCore/Docker/StartFailure.swift	связь с демоном
+Sources/SteadCore/Docker/StartFailure.swift	создаю контейнер…
+Sources/SteadCore/Docker/StartFailure.swift	убираю остаток…
+Sources/SteadCore/Engine/BootBanner.swift	возврат: Docker не перезагружается — прогресс подъёма скрыт на \\(milliseconds) мс
+Sources/SteadCore/Engine/BootFailure.swift	код \\(value)
+Sources/SteadCore/Engine/BootFailure.swift	ожидалась файловая система ext4, в суперблоке \\(shown)
+Sources/SteadCore/Engine/BootFailure.swift	размер \\(snapshot.logicalSize) байт
+Sources/SteadCore/Engine/BootFailure.swift	сигнал \\(value)
+Sources/SteadCore/Engine/BootResume.swift	Docker не отвечает — перезапускаю (\\(attempt) из \\(Self.limit)), это займёт ~2 минуты
+Sources/SteadCore/Engine/BootWatch.swift	Docker завершился: \\($0.description)
+Sources/SteadCore/Engine/BootWatch.swift	Docker: завершился (\\(exit.description))
+Sources/SteadCore/Engine/BootWatch.swift	ждали \\(Int(waited)) с, прогресс был \\(silence(at: now)) с назад
+Sources/SteadCore/Engine/DeviceLoad.swift	%.1f из %d ядер
+Sources/SteadCore/Engine/DeviceLoad.swift	память \\(max(0, used)) из \\(totalMB) МБ (\\(percent) %)
+Sources/SteadCore/Engine/DeviceLoad.swift	память —
+Sources/SteadCore/Engine/DeviceLoad.swift	процессор %.0f %%
+Sources/SteadCore/Engine/DeviceLoad.swift	процессор —
+Sources/SteadCore/Engine/EngineState.swift	переход \\(event) невозможен из состояния \\(state.rawValue)
+Sources/SteadCore/Engine/EngineStop.swift	Docker не остановился (таймаут \\(Int(timeout)) с)
+Sources/SteadCore/Engine/EngineStop.swift	— закройте приложение и откройте заново
+Sources/SteadCore/Engine/GuestDisk.swift	диск данных \\(path) есть, но его блоки не читаются — файл не тронут
+Sources/SteadCore/Engine/GuestStall.swift	\\(seconds) с
+Sources/SteadCore/Engine/GuestStall.swift	гость: soft lockup — \\(what); ядро гостя не получало процессор
+Sources/SteadCore/Engine/MemoryBudget.swift	занято \\(used) МБ из \\(available) МБ
+Sources/SteadCore/Engine/MemoryBudget.swift	нужно \\(needed) МБ, доступно \\(available) МБ; не помещаются: \\(names)
+Sources/SteadCore/Engine/NotifySwitch.swift	Уведомления запрещены в настройках iOS. Разреши их: Настройки → Stead → \\\n        Уведомления → «Разрешить уведомления». Пока запрет стоит, Stead не сможет \\\n        сообщить о приостановке Docker.
+Sources/SteadCore/Engine/RestoreResume.swift	QMP не отвечает \\(seconds) с после восстановления
+Sources/SteadCore/Engine/RestoreResume.swift	гость не вышел из паузы: query-status=\\(status) после \\(attempts) команд cont
+Sources/SteadCore/Engine/RestoreResume.swift	гость после восстановления в состоянии \\(status) — продолжать нечем
+Sources/SteadCore/Engine/RestoreResume.swift	состояние не загрузилось за \\(seconds) с (query-status так и не сменился)
+Sources/SteadCore/Engine/RunLog.swift	не остановился
+Sources/SteadCore/Engine/RunLog.swift	не отвечает
+Sources/SteadCore/Engine/RunLog.swift	не поднялась
+Sources/SteadCore/Engine/RunLog.swift	не смог
+Sources/SteadCore/Engine/RunLog.swift	не удалось
+Sources/SteadCore/Engine/RunLog.swift	отказ
+Sources/SteadCore/Engine/RunLog.swift	ошибк
+Sources/SteadCore/Engine/RunLog.swift	сбой
+Sources/SteadCore/Engine/RunRecord.swift	Docker не отвечает
+Sources/SteadCore/Engine/RunRecord.swift	Docker не стал готов
+Sources/SteadCore/Engine/RunRecord.swift	гость не смог смонтировать образ
+Sources/SteadCore/Engine/RunRecord.swift	гость:
+Sources/SteadCore/Engine/RunRecord.swift	диск данных не читается
+Sources/SteadCore/Engine/RunRecord.swift	загрузка встала
+Sources/SteadCore/Engine/RunRecord.swift	итог:
+Sources/SteadCore/Engine/RunRecord.swift	код
+Sources/SteadCore/Engine/RunRecord.swift	не хватает места
+Sources/SteadCore/Engine/RunRecord.swift	образ Docker не найден
+Sources/SteadCore/Engine/RunRecord.swift	образ Docker повреждён
+Sources/SteadCore/Engine/RunRecord.swift	отказ:
+Sources/SteadCore/Engine/RunRecord.swift	подробности:
+Sources/SteadCore/Engine/RunRecord.swift	процесс Docker завершился
+Sources/SteadCore/Engine/RunRecord.swift	процесс Docker остановлен
+Sources/SteadCore/Engine/RunRecord.swift	файл образа Docker пуст
+Sources/SteadCore/Engine/Snapshot.swift	\\(SnapshotFiles.partialName) не похож на состояние Docker: \\(bytes) байт, магии QEVM нет
+Sources/SteadCore/Engine/Snapshot.swift	изменились ресурсы Docker
+Sources/SteadCore/Engine/Snapshot.swift	изменился Docker
+Sources/SteadCore/Engine/Snapshot.swift	изменился гостевой образ
+Sources/SteadCore/Engine/Snapshot.swift	изменился набор дисков
+Sources/SteadCore/Engine/Snapshot.swift	код=\\(code); \\(text)
+Sources/SteadCore/Engine/Snapshot.swift	попытки не было
+Sources/SteadCore/Engine/Snapshot.swift	приложение обновилось
+Sources/SteadCore/Engine/Snapshot.swift	причина не записана
+Sources/SteadCore/Engine/Snapshot.swift	снимка нет — загрузка с нуля
+Sources/SteadCore/Engine/Snapshot.swift	состояние восстановлено из снимка
+Sources/SteadCore/Engine/Snapshot.swift	состояние несовместимо, Docker загружена заново
+Sources/SteadCore/Engine/Snapshot.swift	состояние снято не из готового Docker
+Sources/SteadCore/Engine/Snapshot.swift	сохранённого состояния ещё нет
+Sources/SteadCore/Engine/SnapshotCapture.swift	Docker не готов (\\(state))
+Sources/SteadCore/Engine/SnapshotCapture.swift	Docker не ответил на /version — состояние не снимается
+Sources/SteadCore/Engine/SnapshotCapture.swift	гость на паузе, но Docker ни разу не ответил: пауза посреди загрузки
+Sources/SteadCore/Engine/SnapshotCapture.swift	список контейнеров не читается — состояние не снимается
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	(код=\\(code))
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	))): savevm на raw отказывает, нужен qcow2
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	; было: \\(reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	Docker не поднимает состояние из файла: \\(reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	Docker не снимает состояние машины
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	Docker отказал при восстановлении: \\(reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	\\(head); прошлая попытка: \\(last)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	boot.cold: причина — код=\\(blocker.code); \\(blocker.technical)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: ok — состояние поднято из \\(file), до ответа демона \\(seconds) с
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: отказ — код=\\(blocker.code); \\(blocker.technical)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: отказ — код=\\(stall.code); \\(stall.reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: повтор — недописанный \\(SnapshotFiles.partialName) (\\(bytes / 1_000_000) МБ) удалён, проверяю снова
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: состояние поднято из \\(file)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: ok — состояние снято, \\(file), \\(megabytes) МБ за \\(took) с
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: начинаю — \\(reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: отказ — код=\\(blocker.code); \\(blocker.technical)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: отказ — код=\\(failure.rawValue); \\(failure.technical)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: повтор — код=\\(failure.rawValue); попытка \\(attempt) из \\(total)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: пропуск, причина=\\(reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: пропуск, причина=снимок только что восстановлен — перезаписывать нечего
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: пропуск, причина=состояние не менялось
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: убираю недописанный \\(SnapshotFiles.partialName) (\\(bytes / 1_000_000) МБ) — прошлая запись оборвалась
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	диски в format=raw (\\(disks.joined(separator:
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	есть только недописанный vmstate.bin.part (\\(bytes / 1_000_000) МБ): снятие состояния не закончилось
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	мало места под файл состояния: нужно \\(neededMB) МБ, свободно \\(freeMB) МБ
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	набор дисков не совпадает: в снимке (\\(before)), сейчас (\\(current.joined(separator:
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	набор неизвестен
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	нет пути загрузки состояния
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	отпечаток vmstate.json не читается: \\(reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	размер файла состояния не тот, что при снятии: было \\(expected) байт, сейчас \\(actual)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	снимок снят не из готового Docker (в отпечатке нет valid: true)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	снятие состояния не удалось: \\(reason)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	состояние снято другой сборкой: \\(reason.description)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файл состояния есть, а отпечатка vmstate.json нет
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файл состояния повреждён (\\(bytes) байт, магии QEVM нет)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файл состояния пуст (\\(bytes) байт)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файла состояния нет (vmstate.bin отсутствует)
+Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файла состояния нет (vmstate.bin отсутствует); прошлая попытка сохранить: \\(last)
+Sources/SteadCore/Engine/SnapshotFreshness.swift	выполнена команда в контейнере
+Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены контейнеры
+Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены настройки
+Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены образы
+Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены папки с данными
+Sources/SteadCore/Engine/SnapshotSave.swift	Docker завершился до съёмки состояния
+Sources/SteadCore/Engine/SnapshotSave.swift	Docker не дописал файл состояния за отведённое время
+Sources/SteadCore/Engine/SnapshotSave.swift	Docker не назвал причину
+Sources/SteadCore/Engine/SnapshotSave.swift	Docker отказал снимать состояние
+Sources/SteadCore/Engine/SnapshotSave.swift	Docker прошлого запуска ещё не остановлен
+Sources/SteadCore/Engine/SnapshotSave.swift	QMP-монитор не принимает подключение — движок не отвечает
+Sources/SteadCore/Engine/SnapshotSave.swift	запись файла состояния оборвалась
+Sources/SteadCore/Engine/SnapshotSave.swift	на диске не хватило места под файл состояния
+Sources/SteadCore/Engine/SnapshotSave.swift	не удалось заменить файл состояния: \\(text) (errno \\(errorNumber))
+Sources/SteadCore/Engine/SnapshotSave.swift	прошлая съёмка состояния ещё идёт
+Sources/SteadCore/Engine/SnapshotSave.swift	система не дала фонового времени на запись
+Sources/SteadCore/Engine/SnapshotSave.swift	сохранение требует qcow2, а диски в format=raw
+Sources/SteadCore/Engine/SnapshotSave.swift	съёмка состояния отменена
+Sources/SteadCore/Engine/StartBlock.swift	Docker загружается
+Sources/SteadCore/Engine/StartBlock.swift	Docker на паузе
+Sources/SteadCore/Engine/StartBlock.swift	Docker не запустился
+Sources/SteadCore/Engine/Stopwatch.swift	%d мин %02d с
+Sources/SteadCore/Engine/Stopwatch.swift	%d ч %02d мин
+Sources/SteadCore/Engine/Stopwatch.swift	\\(total) с
+Sources/SteadCore/Localization/StringMisses.swift	строки: нет перевода «\\(key)» на «\\(language)» — на экране плейсхолдер
+Sources/SteadCore/Localization/StringsCatalog.swift	каталог строк: \\(why)
+Sources/SteadCore/Localization/StringsCatalog.swift	корень не объект
+Sources/SteadCore/Localization/StringsCatalog.swift	не JSON: \\(error)
+Sources/SteadCore/Localization/StringsCatalog.swift	нет раздела strings
+Sources/SteadCore/Localization/StringsCatalog.swift	нет списка языков
+Sources/SteadCore/Localization/StringsCatalog.swift	строка «\\(key)» / «\\(language)» не текст
+Sources/SteadCore/Localization/StringsCatalog.swift	строка «\\(key)» не объект язык→текст
+Sources/SteadCore/OCI/DockerArchive.swift	в манифест-листе нет digest
+Sources/SteadCore/OCI/DockerArchive.swift	в хранилище iPhone нет блоба \\(digest) — образ скачан не полностью
+Sources/SteadCore/OCI/DockerArchive.swift	в хранилище iPhone нет образа «\\(reference)»
+Sources/SteadCore/OCI/DockerArchive.swift	манифест образа не разбирается: \\(reason)
+Sources/SteadCore/OCI/DockerArchive.swift	не удалось создать \\(url.lastPathComponent)
+Sources/SteadCore/OCI/DockerArchive.swift	не удалось узнать размер \\(url.lastPathComponent)
+Sources/SteadCore/OCI/DockerArchive.swift	нет конфига
+Sources/SteadCore/OCI/DockerArchive.swift	нет слоёв
+Sources/SteadCore/OCI/DockerArchive.swift	у слоя нет digest
+Sources/SteadCore/OCI/DockerArchive.swift	это не JSON-объект
+Sources/SteadCore/OCI/ImageImport.swift	в Docker
+Sources/SteadCore/OCI/ImageImport.swift	в хранилище
+Sources/SteadCore/OCI/ImageImport.swift	в хранилище
+Sources/SteadCore/OCI/ImageImport.swift	в хранилище · в Docker
+Sources/SteadCore/OCI/ImageImport.swift	импортирую образ…
+Sources/SteadCore/OCI/ImageImport.swift	ошибка импорта: \\(reason)
+Sources/SteadCore/OCI/ImageLayout.swift	index.json испорчен (\\(reason)); скачанные блобы на месте, чинить нужно индекс
+Sources/SteadCore/OCI/ImageLayout.swift	в хранилище нет блоба \\(digest)
+Sources/SteadCore/OCI/ImageLayout.swift	индекс не кодируется: \\(error.localizedDescription)
+Sources/SteadCore/OCI/ImageLayout.swift	контрольная сумма не сошлась: ожидали \\(expected), получили \\(actual)
+Sources/SteadCore/OCI/ImageLayout.swift	не удалось записать index.json: \\(error.localizedDescription)
+Sources/SteadCore/OCI/ImageLayout.swift	не удалось записать oci-layout: \\(error.localizedDescription)
+Sources/SteadCore/OCI/ImageLayout.swift	не удалось записать блоб \\(actual): \\(error.localizedDescription)
+Sources/SteadCore/OCI/ImageLayout.swift	не удалось положить блоб \\(digest): \\(error.localizedDescription)
+Sources/SteadCore/OCI/ImageLayout.swift	не удалось создать временный файл в \\(temporaryDirectory.path)
+Sources/SteadCore/OCI/ImageLayout.swift	не удалось создать каталоги: \\(error.localizedDescription)
+Sources/SteadCore/OCI/ImageLayout.swift	непонятный digest «\\(digest)»: ожидается sha256:<64 шестнадцатеричных знака>
+Sources/SteadCore/OCI/ImageLayout.swift	файл не читается: \\(error.localizedDescription)
+Sources/SteadCore/OCI/ImageLayout.swift	файл пуст
+Sources/SteadCore/OCI/ImageLayout.swift	хранилище образов: \\(reason)
+Sources/SteadCore/OCI/RegistryAuth.swift	\\(host) — \\(login) (токен \\(maskedToken))
+Sources/SteadCore/OCI/RegistryClient.swift	Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов).
+Sources/SteadCore/OCI/RegistryClient.swift	Войдите в Docker Hub или попробуйте позже.
+Sources/SteadCore/OCI/RegistryClient.swift	Войти в Docker Hub
+Sources/SteadCore/OCI/RegistryClient.swift	Войти в реестр
+Sources/SteadCore/OCI/RegistryClient.swift	Войти в реестр
+Sources/SteadCore/OCI/RegistryClient.swift	Этот образ в закрытом реестре — нужны учётные данные.
+Sources/SteadCore/OCI/RegistryClient.swift	блоба нет в хранилище
+Sources/SteadCore/OCI/RegistryClient.swift	в манифесте нет конфига образа
+Sources/SteadCore/OCI/RegistryClient.swift	меньше минуты
+Sources/SteadCore/OCI/RegistryClient.swift	на iPhone не хватает места: нужно \\(formatter.string(fromByteCount: needed)),
+Sources/SteadCore/OCI/RegistryClient.swift	не удалось открыть временный файл: \\(error.localizedDescription)
+Sources/SteadCore/OCI/RegistryClient.swift	недокачанный файл удалён
+Sources/SteadCore/OCI/RegistryClient.swift	непонятное имя образа «\\(raw)»: нужно имя и тег, например nginx:alpine
+Sources/SteadCore/OCI/RegistryClient.swift	образ «\\(reference)»: в реестре нет варианта для arm64 — на iPhone его не запустить
+Sources/SteadCore/OCI/RegistryClient.swift	образа «\\(reference)» нет в реестре
+Sources/SteadCore/OCI/RegistryClient.swift	реестр «\\(registry)» ограничил скачивания — войдите в него или попробуйте позже
+Sources/SteadCore/OCI/RegistryClient.swift	реестр ответил \\(code)\\(safe.isEmpty ?
+Sources/SteadCore/OCI/RegistryClient.swift	реестр прислал манифест, который не читается: \\(reason)
+Sources/SteadCore/OCI/RegistryClient.swift	свободно \\(formatter.string(fromByteCount: available))
+Sources/SteadCore/OCI/RegistryClient.swift	связь с реестром оборвалась: \\(reason)
+Sources/SteadCore/OCI/RegistryClient.swift	слой не скачался
+Sources/SteadCore/OCI/RegistryClient.swift	слой не сошёлся по контрольной сумме (ожидали \\(expected), получили \\(actual)) —
+Sources/SteadCore/OCI/RegistryClient.swift	≈ \\(minutes) мин
+Sources/SteadCore/Sharing/ConfigImporter.swift	корень не объект
+Sources/SteadCore/TLS/MobileConfig.swift	Stead: локальный сертификат
+Sources/SteadCore/TLS/MobileConfig.swift	Корневой сертификат Stead. Он нужен только для https-адресов контейнеров \\\n    на этом устройстве. После установки включите «Полное доверие» в настройках \\\n    профиля, иначе Safari продолжит ругаться на сертификат.

@@ -96,11 +96,11 @@ struct RegistryKeychainError: LocalizedError {
     var errorDescription: String? {
         switch status {
         case errSecAuthFailed, errSecInteractionNotAllowed:
-            return "Keychain не пустил: разблокируйте телефон и попробуйте снова"
+            return L("keychain.auth.failed")
         case errSecDuplicateItem:
-            return "такой вход уже сохранён"
+            return L("keychain.duplicate")
         default:
-            return "Keychain ответил кодом \(status)"
+            return L("keychain.status", status)
         }
     }
 }

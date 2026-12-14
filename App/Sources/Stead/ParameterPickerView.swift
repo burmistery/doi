@@ -72,21 +72,21 @@ struct ParameterPickerView: View {
             .searchable(
                 text: $query,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Название или флаг: dns, cap-add, память"
+                prompt: L("params.search.placeholder")
             )
-            .navigationTitle("Добавить параметр")
+            .navigationTitle(L("params.add"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
+                    Button(L("common.cancel")) { dismiss() }
                 }
             }
             .overlay {
                 if visible.isEmpty {
                     ContentUnavailableView {
-                        Label("Такого параметра нет", systemImage: "magnifyingglass")
+                        Label(L("params.empty.title"), systemImage: "magnifyingglass")
                     } description: {
-                        Text("Попробуй другое слово — например, «dns» или «память».")
+                        Text(L("params.empty.hint"))
                     }
                     .background(.background)
                 }
@@ -110,7 +110,7 @@ struct ParameterPickerView: View {
                     .foregroundStyle(.tint)
             }
             if !parameter.example.isEmpty {
-                Text("например, \(parameter.example)")
+                Text(L("params.example", parameter.example))
                     .font(.caption2.monospaced())
                     .foregroundStyle(SteadTheme.secondaryText)
             }

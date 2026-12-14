@@ -374,11 +374,11 @@ struct LogsScreen: View {
     static func time(_ date: Date) -> String {
         let calendar = Calendar.current
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.locale = Locale(identifier: L("log.date.locale"))
         if calendar.isDateInToday(date) {
-            formatter.dateFormat = "сегодня HH:mm:ss"
+            formatter.dateFormat = L("log.date.today")
         } else if calendar.isDateInYesterday(date) {
-            formatter.dateFormat = "вчера HH:mm:ss"
+            formatter.dateFormat = L("log.date.yesterday")
         } else {
             formatter.dateFormat = "dd.MM HH:mm:ss"
         }

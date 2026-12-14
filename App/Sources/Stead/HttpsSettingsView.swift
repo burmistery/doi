@@ -16,8 +16,8 @@ struct HttpsSettingsView: View {
     var body: some View {
         @Bindable var https = model.https
         List {
-            Section("HTTPS для контейнеров") {
-                Toggle("HTTPS для контейнеров", isOn: Binding(
+            Section(L("https.title")) {
+                Toggle(L("https.title"), isOn: Binding(
                     get: { https.enabled },
                     set: { value in
                         https.setEnabled(value, containers: model.httpsContainers)
@@ -34,10 +34,10 @@ struct HttpsSettingsView: View {
             }
 
             if https.enabled {
-                Section("Профиль") {
+                Section(L("https.profile")) {
                     if let url = https.profileURL {
                         ShareLink(item: url) {
-                            Label("Установить профиль", systemImage: "square.and.arrow.up")
+                            Label(L("https.profile.install"), systemImage: "square.and.arrow.up")
                         }
                     }
                     ForEach(Array(HttpsMode.installSteps.enumerated()), id: \.offset) { index, step in
@@ -45,12 +45,12 @@ struct HttpsSettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(SteadTheme.secondaryText)
                     }
-                    LabeledContent("Статус", value: statusText)
+                    LabeledContent(L("https.status"), value: statusText)
                 }
 
-                Section("Адреса") {
+                Section(L("https.addresses")) {
                     if model.httpsContainers.isEmpty {
-                        Text("Запустите контейнер — адрес появится здесь.")
+                        Text(L("https.addresses.empty"))
                             .font(.footnote)
                             .foregroundStyle(SteadTheme.secondaryText)
                     }
@@ -59,7 +59,7 @@ struct HttpsSettingsView: View {
                     }
                 }
 
-                Section("Другие устройства") {
+                Section(L("https.other.devices")) {
                     Text(coreText(HttpsMode.otherDeviceText))
                         .font(.footnote)
                         .foregroundStyle(SteadTheme.secondaryText)
@@ -79,16 +79,16 @@ struct HttpsSettingsView: View {
                     .font(.footnote.monospaced())
                     .textSelection(.enabled)
             } else {
-                Text("пока нет https-адреса")
+                Text(L("https.no.address"))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
             }
             if let external = model.https.externalAddress(for: container.id) {
-                Text("с другого устройства: \(external)")
+                Text(L("https.external", external))
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
             }
-            Button("Проверить") {
+            Button(L("https.check")) {
                 Task { await model.https.check(containerID: container.id) }
             }
             if let probe = probeResult(for: container),
@@ -108,11 +108,11 @@ struct HttpsSettingsView: View {
 
     private var statusText: String {
         switch model.https.probe {
-        case .trusted: return "сертификату доверяют"
-        case .certificateUntrusted: return "профиль не установлен или нет полного доверия"
-        case .proxyDown: return "прокси не отвечает"
-        case .failed: return "проверка не удалась"
-        case nil: return "не проверено"
+        case .trusted: return L("https.check.trusted")
+        case .certificateUntrusted: return L("https.check.profile.missing")
+        case .proxyDown: return L("https.check.proxy.silent")
+        case .failed: return L("https.check.failed")
+        case nil: return L("https.check.not.checked")
         }
     }
 }

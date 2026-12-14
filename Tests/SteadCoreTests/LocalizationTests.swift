@@ -61,13 +61,23 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
-    func testMissingTranslationFallsBackToSource() {
+    /// Отсутствующий перевод не подменяется языком-источником.
+    ///
+    /// Раньше здесь ожидался русский текст — именно так на английском экране
+    /// появлялся русский заголовок. Теперь на месте перевода — видимый
+    /// плейсхолдер, а промах записан.
+    func testMissingTranslationIsPlaceholderNotSource() {
         let partial = StringsCatalog(
             languages: ["ru", "en"],
             entries: ["only.ru": ["ru": "Только по-русски"]]
         )
-        let source = partial.text("only.ru", language: StringsCatalog.sourceLanguage)
-        XCTAssertEqual(partial.text("only.ru", language: "en"), source)
+        StringMisses.shared.reset()
+        let english = partial.text("only.ru", language: "en")
+        XCTAssertFalse(english.contains("Только"), "на английский экран попал русский текст: \(english)")
+        XCTAssertEqual(english, StringsCatalog.placeholder("only.ru"))
+        XCTAssertEqual(StringMisses.shared.keys(for: "en"), ["only.ru"])
+        // Источник на своём языке отдаётся как есть — это не промах.
+        XCTAssertEqual(partial.text("only.ru", language: "ru"), "Только по-русски")
     }
 
     func testUnknownKeyIsVisible() {
