@@ -17,7 +17,7 @@ protocol EngineHosting: Sendable {
     ///
     /// Восстановление и загрузка — разные пути, и вызывающий обязан сказать,
     /// какой из них нужен: решает это `SnapshotPolicy`, а не движок.
-    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws
+    func start(budget: SectionBudget, cpus: Int, restoreFrom stateURL: URL?) async throws
     /// Снимает паузу, в которой гость приходит из снимка, и подтверждает, что он
     /// идёт (`query-status` → `running`).
     ///
@@ -179,7 +179,7 @@ struct EngineLiveness: Equatable, Sendable {
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
 struct StubEngineHost: EngineHosting {
-    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {}
+    func start(budget: SectionBudget, cpus: Int, restoreFrom stateURL: URL?) async throws {}
     /// Восстанавливаться заглушке не из чего: честный ответ — «гость уже шёл»,
     /// ведь снимать с паузы нечего.
     func resumeAfterRestore() async throws -> RestoreResumeReport {
@@ -257,8 +257,8 @@ struct StubEngineHost: EngineHosting {
 }
 
 extension EngineHosting {
-    /// Обычный старт: без файла состояния.
-    func start(budget: SectionBudget) async throws {
-        try await start(budget: budget, restoreFrom: nil)
+    /// Обычный старт: без файла состояния и с двумя ядрами по умолчанию.
+    func start(budget: SectionBudget, cpus: Int = 2) async throws {
+        try await start(budget: budget, cpus: cpus, restoreFrom: nil)
     }
 }

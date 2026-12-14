@@ -81,7 +81,14 @@ struct EngineStatusIndicator: View {
     /// (и в подписи для VoiceOver).
     @ViewBuilder
     private var statusText: some View {
-        if let anchor = model.bootTickAnchor, case .starting = model.engineStatus {
+        if case .syncing = model.engineStatus {
+            // Пока шлюз закрыт, индикатор показывает и режим, и этап.
+            Text(coreText(model.engineStatus.title))
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.6)
+        } else if let anchor = model.bootTickAnchor, case .starting = model.engineStatus {
             TickingText(anchor: anchor) { _ in coreText(model.engineStatus.stripTitle) }
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
@@ -100,7 +107,7 @@ struct EngineStatusIndicator: View {
     private var color: Color {
         switch model.engineStatus {
         case .running: return SteadTheme.running
-        case .starting, .stopping: return SteadTheme.attention
+        case .starting, .stopping, .syncing: return SteadTheme.attention
         case .failed: return SteadTheme.failed
         case .stopped, .paused: return .secondary
         }

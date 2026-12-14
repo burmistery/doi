@@ -75,6 +75,19 @@ final class AppModel {
     private var automaticMemoryRetry = false
     /// Выбранная RAM гостя переживает перезапуск приложения.
     private static let guestMemoryDefaultsKey = "steadGuestMemoryMB"
+    /// Выбранное число ядер гостя тоже переживает перезапуск приложения.
+    private static let guestCPUsDefaultsKey = "steadGuestCPUs"
+    /// Желаемые RAM и ядра: применяются при следующем плановом холодном старте.
+    /// Смена ресурсов на ходу не перезапускает работающую среду и не сбрасывает
+    /// её снимок (``changeResources``).
+    private var desiredCPUCount = 2
+    /// Фактические RAM и ядра работающего (или последнего) гостя: по ним пишется
+    /// отпечаток снимка и проверяется совместимость, пока среда жива.
+    private var appliedMemoryMB = 768
+    private var appliedCPUCount = 2
+    /// Шлюз готовности при открытии приложения: пока восстановление и сбор
+    /// состояния не закончены, операции недоступны.
+    private(set) var readinessGate = ReadinessGate()
     /// Когда демон последний раз ответил: по этому числу на диагностике видно,
     /// «молчит давно» или «молчит только что».
     private(set) var dockerLastOKAt: Date?
@@ -191,6 +204,10 @@ final class AppModel {
         let storedMemory = UserDefaults.standard.integer(forKey: Self.guestMemoryDefaultsKey)
         let initialMemory = storedMemory > 0 ? storedMemory : device.memoryBudget.recommendedGuestMemoryMB
         self.budget = SectionBudget(guestMemoryMB: initialMemory)
+        self.appliedMemoryMB = initialMemory
+        let storedCPUs = UserDefaults.standard.integer(forKey: Self.guestCPUsDefaultsKey)
+        self.desiredCPUCount = storedCPUs > 0 ? min(max(storedCPUs, 1), 4) : 2
+        self.appliedCPUCount = 2
         let guestDirectory = GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory
         let logsDirectory = guestDirectory.appendingPathComponent("logs", isDirectory: true)
         self.runLog = RunLogStore(directory: logsDirectory, render: coreText)
@@ -261,6 +278,11 @@ final class AppModel {
         guard !launchStarted else { return }
         launchStarted = true
         loadCatalog()
+        // Диагноз снимка — сразу при открытии: если восстановление невозможно,
+        // причина видна до нажатия «Запустить», а не после.
+        if let store = snapshotStore {
+            snapshotDiagnosis = makeDiagnosis(store: store)
+        }
         note(L("journal.catalog.count", catalog.services.count))
         // Прошлый подъём прервала система: решаем, повторять ли с меньшей RAM
         // или честно сказать про нехватку памяти.
@@ -315,6 +337,22 @@ final class AppModel {
 
     private func persistGuestMemory(_ memoryMB: Int) {
         UserDefaults.standard.set(memoryMB, forKey: Self.guestMemoryDefaultsKey)
+    }
+
+    private func persistGuestCPUs(_ cpus: Int) {
+        UserDefaults.standard.set(cpus, forKey: Self.guestCPUsDefaultsKey)
+    }
+
+    /// С какими ресурсами сверять снимок: пока среда жива — с фактическими
+    /// (смена настроек на ходу снимок не инвалидирует), когда среда выключена
+    /// — с желаемыми (следующий запуск будет новым холодным стартом).
+    private var diagnosisRequests: (memoryMB: Int, cpuCount: Int) {
+        switch engineState {
+        case .ready, .paused:
+            return (appliedMemoryMB, appliedCPUCount)
+        case .preparing, .booting, .stopped, .failed:
+            return (budget.guestMemoryMB, desiredCPUCount)
+        }
     }
 
     /// Оставляет от больших журналов хвост перед запуском движка: `qemu.log`
@@ -425,13 +463,91 @@ final class AppModel {
             operationInProgress: !busyServiceIDs.isEmpty || startOperations.hasRunningOperation,
             stoppingEngine: isStoppingEngine,
             failure: bootFailure.map { $0.headline }
-                ?? lastErrorLine.map { LocalizedMessage("core.text.as.is", .text($0)) }
+                ?? lastErrorLine.map { LocalizedMessage("core.text.as.is", .text($0)) },
+            gatePhase: readinessGate.isBlocked ? readinessGate.phaseTitle : nil
         )
+    }
+
+    /// Шлюз готовности закрыт: идёт восстановление и сбор состояния.
+    var isSyncingState: Bool { readinessGate.isBlocked }
+    /// Этап под шлюзом для баннера и окна состояния.
+    var syncPhaseTitle: LocalizedMessage? {
+        readinessGate.isBlocked ? readinessGate.phaseTitle : nil
+    }
+
+    /// Вход в восстановление: один на одно открытие приложения.
+    ///
+    /// Второй вход при закрытом шлюзе отвергается (никаких «возврат из паузы»
+    /// параллельно с «запуск по нажатию»). Строка журнала — одна на вход.
+    @discardableResult
+    private func beginRecoveryIfNeeded(_ entry: RecoveryEntry) -> Bool {
+        if readinessGate.isBlocked { return false }
+        guard readinessGate.beginEntry(entry) else { return false }
+        note(L("journal.restore.entry", coreText(entry.message)))
+        return true
+    }
+
+    /// Отказ операции, пришедший в момент восстановления: не запускаем второй
+    /// подъём, а громко говорим в журнал и подсказкой на экране.
+    private func refuseOperationWhileSyncing() {
+        note(L("journal.restore.deferred.start"))
+        flash(L("start.blocked.restoring"))
+    }
+
+    /// Нажатие «Запустить» дошло до модели в момент восстановления: в журнал
+    /// идёт строка «запуск отложен: идёт восстановление», второй подъём не
+    /// начинается.
+    func noteStartAttemptWhileSyncing() {
+        refuseOperationWhileSyncing()
+    }
+
+    /// Собирает всё, без чего шлюз не откроется: статус демона, контейнеры,
+    /// образы, очередь импорта/загрузок, активные операции.
+    private func collectReadinessState() async {
+        guard readinessGate.isBlocked else { return }
+        readinessGate.startCollecting()
+        var daemonAnswered = engineState == .ready && dockerVersion != nil
+        if engineState == .ready, !daemonAnswered {
+            daemonAnswered = await probeDocker() != nil
+        }
+        if daemonAnswered {
+            readinessGate.collect(.daemon)
+        }
+        await refreshEngineState()
+        // Очередь импорта и активные операции известны по состоянию модели:
+        // перед сбором уход в фон уже прервал незавершённые передачи.
+        readinessGate.collect(.imports)
+        readinessGate.collect(.operations)
+        var tries = 0
+        while !readinessGate.remainingFacts.isEmpty, tries < 3 {
+            let missing = readinessGate.remainingFacts
+            if missing.contains(.daemon), await probeDocker() != nil {
+                readinessGate.collect(.daemon)
+            }
+            if missing.contains(.containers) || missing.contains(.images) {
+                await refreshEngineState()
+            }
+            for fact in readinessGate.remainingFacts
+            where fact != .daemon && fact != .containers && fact != .images {
+                readinessGate.collect(fact)
+            }
+            tries += 1
+            if !readinessGate.remainingFacts.isEmpty {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        // Демон так и не ответил — шлюз закрывается аварийно: баннер отказа
+        // скажет причину, а «Получаю состояние…» не должно висеть вечно.
+        if readinessGate.isBlocked { readinessGate.finish() }
     }
 
     /// Кнопка «Запустить Docker»: подъём по требованию из окна «Состояние» и из
     /// баннера настройки.
     func startDocker() {
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return
+        }
         guard engineState != .ready else { return }
         Task { [weak self] in
             guard let self else { return }
@@ -444,6 +560,10 @@ final class AppModel {
     /// - Returns: `true` — демон ответил, контейнеры можно запускать.
     @discardableResult
     func ensureEngineReady() async -> Bool {
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return false
+        }
         // Docker выключается после простоя: сначала ждём выхода движка, иначе
         // запуск и снятие состояния пойдут по одной машине одновременно.
         var waited = 0.0
@@ -460,10 +580,12 @@ final class AppModel {
             return true
         case .resume:
             // Гость стоит после фона: снимаем паузу сами, не дожидаясь возврата.
+            beginRecoveryIfNeeded(.resumeFromPause)
             do {
                 try await host.resume()
             } catch {
                 note(L("journal.start.pause.failed", error))
+                readinessGate.finish()
                 return false
             }
             holdBootProgressAfterReturn()
@@ -497,13 +619,17 @@ final class AppModel {
             switch engineState {
             case .ready:
                 // Гость из снимка: пока его контейнеры останавливаются, подъём
-                // не закончен — запуск по требованию ждёт.
-                guard isSettlingRestore else { return true }
-                do {
-                    try await Task.sleep(for: .milliseconds(200))
-                } catch {
-                    return false
+                // не закончен — запуск по требованию ждёт. И шлюз готовности:
+                // пока не собрано всё состояние, операция не начинается.
+                guard !isSettlingRestore, !readinessGate.isBlocked else {
+                    do {
+                        try await Task.sleep(for: .milliseconds(200))
+                    } catch {
+                        return false
+                    }
+                    continue
                 }
+                return true
             case .stopped, .failed:
                 return false
             default:
@@ -529,6 +655,7 @@ final class AppModel {
         // Второй `qemu_init` в том же процессе убивает приложение: поднимать
         // можно только из выключенного состояния (`EngineStop`).
         guard engineState == .stopped || engineState == .failed else { return }
+        beginRecoveryIfNeeded(.coldBoot)
         loadCatalog()
         note(L("journal.catalog.count", catalog.services.count))
         note(L("journal.docker.start.on.tap"))
@@ -648,7 +775,15 @@ final class AppModel {
         // запуск увидит его и закроет журнал кодом BOOT-ABORTED с пиком памяти.
         beginBootAttempt()
         do {
-            try await host.start(budget: budget, restoreFrom: stateURL)
+            // Плановый холодный старт: только здесь применяются желаемые RAM и
+            // ядра — смена ресурсов на ходу текущий снимок не трогает.
+            appliedMemoryMB = budget.guestMemoryMB
+            appliedCPUCount = desiredCPUCount
+            try await host.start(
+                budget: budget,
+                cpus: desiredCPUCount,
+                restoreFrom: stateURL
+            )
             bootStage = 1
             // Восстановленный гость приходит в том состоянии, в каком его сняли,
             // а снимок снимается с поставленной на паузу машины (иначе память
@@ -723,6 +858,7 @@ final class AppModel {
     ///   бюджета не возвращает — иначе получился бы цикл.
     func restart(resetAutomaticBudget: Bool = true) async {
         cancelIdleStop()
+        beginRecoveryIfNeeded(.coldBoot)
         if resetAutomaticBudget {
             automaticRestarts = 0
             engineRestartNote = nil
@@ -756,6 +892,7 @@ final class AppModel {
             // drive_config_groups»), а выгрузка библиотеки на iOS не
             // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
             note(L("journal.restart.same.process"))
+            readinessGate.finish()
             toast = L("toast.docker.exited")
             return
         }
@@ -825,8 +962,14 @@ final class AppModel {
     /// когда человек ждёт восстановления. На первом запуске после установки
     /// восстанавливать было нечего, и баннер был бы шумом.
     var showsSnapshotNotice: Bool {
-        hadPreviousRun && snapshotNotice != nil
-            && (engineState == .ready || engineState == .paused)
+        guard hadPreviousRun, snapshotNotice != nil else { return false }
+        // И на выключенной среде — до нажатия «Запустить», а не после: если
+        // изменение ресурсов сделало снимок несовместимым, человек узнает об
+        // этом заранее (п. 6 карточки t_f203c075).
+        switch engineState {
+        case .ready, .paused, .stopped: return true
+        default: return false
+        }
     }
 
     /// Технические причины — для «Подробностей»: формат, файл, байты.
@@ -967,6 +1110,7 @@ final class AppModel {
         let manifestError: String? = (manifest == nil && store.manifestBytes != nil)
             ? L("journal.snapshot.unreadable")
             : nil
+        let requests = diagnosisRequests
         return SnapshotGate.diagnose(
             capability: host.snapshotCapability,
             stateBytes: store.stateBytes,
@@ -974,8 +1118,8 @@ final class AppModel {
             manifest: manifest,
             manifestError: manifestError,
             currentFingerprint: currentFingerprint,
-            requestedMemoryMB: budget.guestMemoryMB,
-            requestedCPUCount: 2,
+            requestedMemoryMB: requests.memoryMB,
+            requestedCPUCount: requests.cpuCount,
             requestedDiskSizeGB: dataDiskSizeGB,
             lastSaveFailure: store.loadAttempt()?.failureReason,
             freeMB: Int(Self.freeBytes(at: store.directory) / 1_000_000),
@@ -1112,8 +1256,10 @@ final class AppModel {
                 try store.writeManifest(
                     SnapshotManifest(
                         fingerprint: currentFingerprint,
-                        memoryMB: budget.guestMemoryMB,
-                        cpuCount: 2,
+                        // Фактические ресурсы гостя, а не желаемые: смена RAM/CPU
+                        // на ходу применяется позже, а снимок снят с этой машины.
+                        memoryMB: appliedMemoryMB,
+                        cpuCount: appliedCPUCount,
                         diskSizeGB: dataDiskSizeGB,
                         // Признак «снято из готового состояния» и ровно тот
                         // набор дисков, с которым QEMU запущен: без него
@@ -1679,6 +1825,11 @@ final class AppModel {
                     await stopContainersAfterRestore()
                     isSettlingRestore = false
                 }
+                // Шлюз готовности: демон ответил, но интерфейс откроется только
+                // когда собраны контейнеры, образы, очередь импорта и операции.
+                if readinessGate.isBlocked {
+                    await collectReadinessState()
+                }
                 // Среда готова: забираем из хранилища iPhone образы, которых в
                 // ней нет (скачанные при выключенном движке). Список образов
                 // сначала обновляем — иначе очередь импортировала бы то, что
@@ -1960,6 +2111,8 @@ final class AppModel {
         dockerVersion = nil
         bootFailure = failure
         engineState = .failed
+        // Шлюз не должен застрять в «Получаю состояние…» при отказе подъёма.
+        readinessGate.finish()
         loadError = coreText(failure.message)
         note(L("journal.failure", coreText(failure.headline)))
         if let detail = failure.detail { note(L("journal.failure.detail", detail)) }
@@ -2678,7 +2831,7 @@ final class AppModel {
                     shareEndpoints: endpoints,
                     name: service.resolvedDisplayName,
                     dockerName: container?.displayName ?? service.resolvedName,
-                    startBlock: StartBlock.of(engineState),
+                    startBlock: StartBlock.of(engineState, syncing: readinessGate.isBlocked),
                     reachable: reachableServiceIDs.contains(service.id)
                         || servicePorts[service.id] == nil,
                     stopping: stoppingServiceIDs.contains(service.id),
@@ -2711,7 +2864,7 @@ final class AppModel {
                     shareEndpoints: nil,
                     name: container.displayName,
                     dockerName: container.displayName,
-                    startBlock: StartBlock.of(engineState),
+                    startBlock: StartBlock.of(engineState, syncing: readinessGate.isBlocked),
                     reachable: true,
                     stopping: false,
                     suspended: isSuspended,
@@ -2842,6 +2995,10 @@ final class AppModel {
     /// Владелец считается теми же правилами, что и на карточках: контейнер
     /// прошлой сборки, который разбор отдал сервису по образу, остаётся.
     func removeContainersWithoutService() async {
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return
+        }
         let owners = ownership
         let victims = containers.filter { owners.serviceByContainer[$0.id] == nil }
         guard !victims.isEmpty else {
@@ -3159,6 +3316,10 @@ final class AppModel {
         serviceID: String? = nil,
         dropVolumes: Bool = true
     ) async -> Bool {
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return false
+        }
         // Убираем карточку сразу: ответ демона под TCI идёт десятки секунд, и
         // держать человека у «удаляется…» незачем. Не вышло — вернём ниже.
         let before = containers
@@ -3401,6 +3562,7 @@ final class AppModel {
         // его карточка и порт остаются скрытыми, пока демон не подтвердит, что
         // контейнера нет (`t_b2002cb4`).
         containers = removals.filter(fetched)
+        if readinessGate.isCollecting { readinessGate.collect(.containers) }
         // Отказ принудительной остановки не вечен: контейнер мог встать сам или
         // его сняли извне. Демон ответил — правда известна, и держать на
         // карточке «Не удалось остановить» незачем (`t_94b07ddc`).
@@ -3420,7 +3582,17 @@ final class AppModel {
         // Папки, которые Docker завёл сам, запоминаем под читаемыми именами:
         // иначе они навсегда останутся хешами (`t_68dbd0bf`).
         adoptAutomaticVolumes()
-        let pollImages = ImageImport.shouldPollImages(states: importStates)
+        let importsActive = importStates.values.contains { state in
+            switch state {
+            case .buildingArchive, .transferring, .extracting, .importing: return true
+            case .idle, .queued, .loaded, .failed, .cancelled, .interrupted: return false
+            }
+        }
+        // Шлюз готовности обязан увидеть список образов: прерванный импорт не
+        // мешает опросу, а активный импорт — мешает и вне шлюза.
+        let pollImages = readinessGate.isCollecting
+            ? !importsActive
+            : ImageImport.shouldPollImages(states: importStates)
         if pollImages, let fetchedImages = try? await host.images() {
             imagesFetchNoteSent = false
             let fromEngine = fetchedImages.filter { image in
@@ -3439,6 +3611,7 @@ final class AppModel {
             engineImageTags = Set(fromEngine.flatMap { $0.repoTags }.map(ImageName.key))
             knownImages = engineImageTags.union(storedImages.map(\.canonical))
             saveCachedImages()
+            if readinessGate.isCollecting { readinessGate.collect(.images) }
         } else if !pollImages {
             // Пока идёт импорт, список образов Docker не опрашиваем: запросы к
             // демону конкурируют с `docker load`, а ответ «только хранилище»
@@ -3450,6 +3623,7 @@ final class AppModel {
             engineImageTags = Set(retry.flatMap { $0.repoTags }.map(ImageName.key))
             knownImages = engineImageTags.union(storedImages.map(\.canonical))
             saveCachedImages()
+            if readinessGate.isCollecting { readinessGate.collect(.images) }
         } else {
             // Список движка не прочитался — это не «образов нет», а «мы их не
             // видим». Молчать нельзя: именно из-за молчаливой ошибки ответа
@@ -3575,6 +3749,10 @@ final class AppModel {
 
     /// Запускает сервис в отдельной задаче, чтобы запуск можно было отменить.
     func start(_ service: CatalogService) {
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return
+        }
         guard !busyServiceIDs.contains(service.id), startTasks[service.id] == nil else { return }
         // Уже идёт операция (например, скачивание или импорт): второй сессии и
         // второго запуска не надо.
@@ -3800,6 +3978,10 @@ final class AppModel {
     private func startService(_ service: CatalogService) async -> LaunchOutcome {
         // Запусков может быть несколько сразу: каждый контейнер — своя
         // последовательность запросов к демону, и ждать чужой pull бессмысленно.
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return .cancelled
+        }
         guard !busyServiceIDs.contains(service.id) else { return .started }
         serviceError = nil
         // Новая попытка — новая причина: старое «не удалось» на карточке
@@ -4586,6 +4768,12 @@ final class AppModel {
         interruptImportsForSnapshot()
         isSuspended = true
         isOnScreen = false
+        // Таймер простоя в фоне не идёт: гость на паузе, отсчёт начнётся заново
+        // после возврата.
+        cancelIdleStop()
+        // Импорт и скачивание не должны «продолжаться» сквозь паузу: незавершённые
+        // передачи прерываются с понятным статусом.
+        suspendTransfersForBackground()
         saveCachedContainers()
         saveCachedImages()
         let working = cards.filter { $0.isRunning }.count
@@ -4638,6 +4826,43 @@ final class AppModel {
             }
             endSnapshotBackgroundTask()
         }
+    }
+
+    /// Активная операция идёт: импорт, скачивание, создание или запуск
+    /// контейнера, остановка. Пока хоть одна идёт, таймер простоя (60 с) не
+    /// выключает движок — в запуске #9 он выстрелил прямо во время `docker load`.
+    private var hasActiveOperations: Bool {
+        importJobs.values.contains { $0.isActive }
+            || !importQueue.isEmpty
+            || !downloads.active.isEmpty
+            || startOperations.hasRunningOperation
+            || !busyServiceIDs.isEmpty
+            || !stopSessions.isEmpty
+            || !recoveringServiceIDs.isEmpty
+            || batchRunning > 0
+            || !batchQueue.isEmpty
+    }
+
+    /// Уход в фон посреди скачивания: загрузка прерывается, а не «идёт» сквозь
+    /// паузу. После возврата человек видит понятный статус и «Продолжить».
+    /// Импорт в фон обрывает и повторяет при возврате `interruptImportsForSnapshot`
+    /// (`t_b821febb`), здесь только загрузки.
+    private func suspendTransfersForBackground() {
+        for record in downloads.active {
+            downloadTasks[record.reference]?.cancel()
+            downloadTasks[record.reference] = nil
+            downloads.interrupt(
+                record.reference,
+                message: .text("error.download.interrupted.background"),
+                at: Date()
+            )
+            note(L("journal.download.interrupted.background", record.reference))
+            if let serviceID = record.serviceID {
+                servicePhases[serviceID] = nil
+                startOperations.clear(serviceID: serviceID)
+            }
+        }
+        saveDownloads()
     }
 
     /// Останавливает VCPU гостя, пока приложение не на экране.
@@ -4771,6 +4996,9 @@ final class AppModel {
         switch ScenePark.action(phase: .active, guest: engineState, parked: scenePark) {
         case .resume:
             parkedInBackground = .none
+            // Один вход в восстановление: пока шлюз закрыт, второй «возврат из
+            // паузы» не начинается.
+            guard beginRecoveryIfNeeded(.resumeFromPause) else { return }
             // Один отказ QMP сразу после возврата — ещё не гибель гостя: первое
             // подключение к монитору отбивается, со второй попытки `cont` идёт.
             // Прежний путь после первого же отказа звал `restart()`, упирался в
@@ -4798,7 +5026,10 @@ final class AppModel {
                         rememberDockerVersion(version)
                         dockerLastOKAt = Date()
                         note(L("journal.return.resumed.ready"))
-                        await refreshEngineState()
+                        // Шлюз закрывается только после того, как собрано всё:
+                        // демон, контейнеры, образы, импорт и операции.
+                        await collectReadinessState()
+                        // Прерванные снимком импорты повторяются сами.
                         resumeInterruptedImports()
                         // Окно простоя не переживает фон: пока приложение спало,
                         // гость стоял на паузе, и отсчёт («остановлю через N с»)
@@ -4831,6 +5062,7 @@ final class AppModel {
             // единого запроса к демону).
             note(L("journal.return.resume.failed.limit", retry.attempts))
             if await restartAutomaticallyIfAllowed() { return }
+            readinessGate.finish()
             engineState = .failed
             loadError = L("error.docker.resume.failed", lastError ?? L("engine.unknown.error"))
             bootTicker = nil
@@ -4842,6 +5074,7 @@ final class AppModel {
             // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
             // среда осталась бы остановленной без объяснения почему.
             note(L("journal.return.docker.unloaded"))
+            beginRecoveryIfNeeded(.coldBoot)
             await restart()
             return
         case .none, .pause:
@@ -4855,7 +5088,14 @@ final class AppModel {
             restartDockerWaitIfBooting()
             return
         }
-        await refreshEngineState()
+        // Возврат к живому Docker: тоже один вход в сбор состояния.
+        if beginRecoveryIfNeeded(.resumeFromPause) {
+            await collectReadinessState()
+        } else if readinessGate.isBlocked {
+            return
+        } else {
+            await refreshEngineState()
+        }
         resumeInterruptedImports()
         // Вернулись к готовому Docker: если работающих контейнеров нет, отсчёт
         // до выключения начинается заново — в фоне он не мог дойти до конца.
@@ -6198,6 +6438,15 @@ final class AppModel {
         // Второй заход (таймер и «Остановить сейчас» совпали) не должен гасить
         // ту же машину дважды: снимок уже снимается первым.
         guard !isStoppingEngine else { return }
+        // Таймер простоя не срабатывает, пока идёт активная операция (импорт,
+        // скачивание, создание контейнера): в запуске #9 он выстрелил прямо во
+        // время `docker load`. Перевзводим отсчёт через окно простоя.
+        if hasActiveOperations {
+            note(L("journal.idle.deferred.operation"))
+            idleStop.cancel()
+            await scheduleIdleStop()
+            return
+        }
         // Пока шла пауза, контейнер могли запустить снова.
         let running = (try? await host.containers())?.filter { $0.state.isRunning } ?? []
         guard running.isEmpty else {
@@ -6241,6 +6490,11 @@ final class AppModel {
         dockerVersion = nil
         bootTicker = nil
         enginePhase = nil
+        // Для следующего запуска диагноз считается по желаемым ресурсам: если
+        // они менялись, причина холодного старта видна до нажатия.
+        if let store = snapshotStore {
+            snapshotDiagnosis = makeDiagnosis(store: store)
+        }
         note(L("journal.docker.off.no.containers"))
     }
 
@@ -6718,6 +6972,10 @@ final class AppModel {
     /// Удаляет пользовательский сервис. Тома в госте остаются: удаляется только
     /// рецепт, а не данные.
     func deleteCustomService(id: String) {
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return
+        }
         guard let service = customServices.first(where: { $0.id == id }) else { return }
         deleteService(service)
     }
@@ -6994,6 +7252,10 @@ final class AppModel {
     /// выбранное». Пропускаются только те, что уже работают или запускаются:
     /// остановленный сервис с сохранившимся контейнером запускается как обычно.
     func startBatch(_ services: [CatalogService]) {
+        guard !readinessGate.isBlocked else {
+            refuseOperationWhileSyncing()
+            return
+        }
         for service in services {
             guard !busyServiceIDs.contains(service.id),
                   !startOperations.isRunning(serviceID: service.id),
@@ -7323,45 +7585,49 @@ final class AppModel {
         daemonHealth.forget()
         dockerVersion = nil
         bootTicker = nil
+        // Ручная остановка закрывает шлюз: интерфейс не должен остаться в
+        // «Получаю состояние…» после того, как среды уже нет.
+        readinessGate.finish()
+        // Среды больше нет: диагноз снимка пересчитываем по желаемым ресурсам,
+        // чтобы причина холодного старта была видна до нажатия.
+        if let store = snapshotStore {
+            snapshotDiagnosis = makeDiagnosis(store: store)
+        }
     }
 
+    /// Смена RAM и ядер: применяется при следующем плановом холодном старте.
+    ///
+    /// Смена ресурсов на ходу не перезапускает работающую среду и не делает её
+    /// снимок несовместимым посреди работы (`t_f203c075`, п. 6; см.
+    /// `t_692a7504`). Работающий гость продолжает с фактическими ресурсами,
+    /// отпечаток снимка пишется по ним, а желаемые значения лягут в следующий
+    /// плановый холодный старт — тогда снимок честно окажется несовместим и
+    /// приложение скажет об этом до запуска.
     func changeResources(memoryMB: Int, cpus: Int) {
         let allowed = min(max(memoryMB, minGuestMemoryMB), maxGuestMemoryMB)
         if allowed != memoryMB {
             note(L("journal.boot.memory.clamped", memoryMB, allowed))
         }
+        let allowedCPUs = min(max(cpus, 1), 4)
+        let changed = allowed != budget.guestMemoryMB || allowedCPUs != desiredCPUCount
         budget = SectionBudget(guestMemoryMB: allowed)
+        desiredCPUCount = allowedCPUs
         persistGuestMemory(allowed)
-        clearBootAttempt()
-        engineState = .preparing
-        // Движок пересоздаётся: ответы прежнего к новому не относятся.
-        readiness.forget()
-        daemonHealth.forget()
-        dockerVersion = nil
-        // Смена ресурсов — новый подъём, то есть и новый счётчик секунд.
-        bootTicker = nil
-        stopDockerWait()
-        // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
-        bootStageSeen = .kernel
-        resetGuestBootTracking()
-        beginRun(L("run.restart.resources.title"))
-        beginBootAttempt()
-        Task {
-            do {
-                try await host.restart(budget: budget, cpus: cpus)
-            } catch {
-                // Второй `qemu_init` в этом процессе невозможен: заполненные
-                // таблицы QEMU (drive_config_groups) уносят приложение через
-                // `exit()`. Шов отказывает словами — и это причина на экран, а
-                // не «загружается» до таймаута.
-                note(L("journal.restart.resources.failed", error))
-                bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
-                return
+        persistGuestCPUs(allowedCPUs)
+        guard changed else { return }
+        note(L("journal.resources.deferred", allowed, allowedCPUs))
+        switch engineState {
+        case .ready, .paused, .preparing, .booting:
+            // Гость жив (или поднимается с прежними ресурсами): не трогаем его
+            // и не сбрасываем снимок — новые значения применятся в следующий
+            // холодный старт.
+            break
+        case .stopped, .failed:
+            // Среда выключена: следующий запуск и будет тем плановым холодным
+            // стартом. Обновляем диагноз, чтобы причина была видна до нажатия.
+            if let store = snapshotStore {
+                snapshotDiagnosis = makeDiagnosis(store: store)
             }
-            // Та же дорога, что и при первом запуске: «готова» — только после
-            // ответа демона.
-            engineState = .booting
-            waitForDocker()
         }
     }
 }

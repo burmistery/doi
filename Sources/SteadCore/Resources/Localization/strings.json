@@ -1733,6 +1733,78 @@
       "ru": "Настроить",
       "en": "Set up"
     },
+    "engine.status.collecting": {
+      "ru": "Получаю состояние…",
+      "en": "Getting state…"
+    },
+    "engine.status.collecting.phase": {
+      "ru": "Получаю состояние… (%@)",
+      "en": "Getting state… (%@)"
+    },
+    "state.fact.daemon": {
+      "ru": "статус демона",
+      "en": "daemon status"
+    },
+    "state.fact.containers": {
+      "ru": "контейнеры",
+      "en": "containers"
+    },
+    "state.fact.images": {
+      "ru": "образы",
+      "en": "images"
+    },
+    "state.fact.imports": {
+      "ru": "очередь импорта",
+      "en": "import queue"
+    },
+    "state.fact.operations": {
+      "ru": "активные операции",
+      "en": "active operations"
+    },
+    "state.gate.phase.resume": {
+      "ru": "возврат из паузы",
+      "en": "resuming from pause"
+    },
+    "state.gate.phase.cold": {
+      "ru": "запуск среды",
+      "en": "starting the environment"
+    },
+    "state.gate.phase.restore": {
+      "ru": "восстановление среды",
+      "en": "restoring the environment"
+    },
+    "state.gate.phase.collecting": {
+      "ru": "сбор состояния",
+      "en": "collecting state"
+    },
+    "start.blocked.restoring": {
+      "ru": "идёт восстановление, подождите",
+      "en": "restoration is in progress, please wait"
+    },
+    "error.download.interrupted.background": {
+      "ru": "загрузка прервана: приложение ушло в фон",
+      "en": "download interrupted: the app went to the background"
+    },
+    "journal.restore.deferred.start": {
+      "ru": "запуск отложен: идёт восстановление",
+      "en": "start deferred: restoration is in progress"
+    },
+    "journal.restore.entry": {
+      "ru": "восстановление: вход — %@",
+      "en": "restoration: entering — %@"
+    },
+    "journal.idle.deferred.operation": {
+      "ru": "простой: идёт операция — выключение отложено",
+      "en": "idle: an operation is in progress — shutdown deferred"
+    },
+    "journal.download.interrupted.background": {
+      "ru": "образ %@: загрузка прервана — приложение ушло в фон",
+      "en": "image %@: download interrupted — the app went to the background"
+    },
+    "journal.resources.deferred": {
+      "ru": "ресурсы: %d МБ, %d ядер — применятся при следующем холодном старте",
+      "en": "resources: %d MB, %d CPUs — will apply on the next cold start"
+    },
     "engine.start.hint": {
       "ru": "Поднять Docker без контейнера",
       "en": "Start Docker without a container"
@@ -4206,8 +4278,8 @@
       "en": "CPU cores"
     },
     "resources.hint": {
-      "ru": "Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные контейнеров сохранятся.",
-      "en": "Changing resources recreates Docker: the next start takes about two minutes; container data is kept."
+      "ru": "Новые RAM и ядра применятся при следующем запуске Docker; текущий снимок не сбрасывается.",
+      "en": "New RAM and CPU settings apply on the next Docker start; the current saved state is kept."
     },
     "resources.memory.label": {
       "ru": "Память",
@@ -4226,12 +4298,12 @@
       "en": "%d MB"
     },
     "resources.restart.message": {
-      "ru": "Docker загрузится заново. Запущенные контейнеры будут перезапущены, папки с данными и образы останутся на месте.",
-      "en": "Docker will boot again. Running containers will restart; data folders and images stay in place."
+      "ru": "Новые RAM и ядра применятся при следующем запуске Docker. Сейчас среда продолжит работу, снимок состояния не сбрасывается.",
+      "en": "The new RAM and CPU settings will apply on the next Docker start. The environment keeps running now, and the saved state is not dropped."
     },
     "resources.restart.title": {
-      "ru": "Перезапустить Docker?",
-      "en": "Restart Docker?"
+      "ru": "Применить при следующем запуске?",
+      "en": "Apply on the next start?"
     },
     "resources.title": {
       "ru": "Ресурсы",

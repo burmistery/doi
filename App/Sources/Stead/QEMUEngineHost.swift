@@ -55,7 +55,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         GuestImage.guestDirectory()?.appendingPathComponent("console.log")
     }
 
-    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {
+    func start(budget: SectionBudget, cpus: Int, restoreFrom stateURL: URL?) async throws {
         stead_qemu_set_library_dir(Self.libraryDirectory)
 
         // Сначала проверяем движок: распаковывать образ среды ради отказа
@@ -98,7 +98,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             defer { stead_qemu_clear_restore_source() }
 
             let console = Self.consoleLogURL?.path ?? "/dev/null"
-            guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, 2, port) else {
+            guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, Int32(cpus), port) else {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))
             }
             // Готовность здесь НЕ ждём: прежний `stead_qemu_wait_ready(90_000)`
@@ -203,7 +203,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     func restart(budget: SectionBudget, cpus: Int) async throws {
         try await stop()
-        try await start(budget: budget)
+        try await start(budget: budget, cpus: cpus, restoreFrom: nil)
     }
 
     /// Останавливает VCPU гостя через QMP (`stop`). Память, диски и

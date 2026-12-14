@@ -24,8 +24,11 @@ public enum StartBlock: Equatable, Sendable {
     case paused
     /// Среда не поднялась: причина — в баннере над списком.
     case failed
+    /// Идёт восстановление и сбор состояния (шлюз готовности закрыт).
+    case restoring
 
-    public static func of(_ state: EngineState) -> StartBlock {
+    public static func of(_ state: EngineState, syncing: Bool = false) -> StartBlock {
+        if syncing { return .restoring }
         switch state {
         case .ready: return .allowed
         case .preparing, .booting: return .starting
@@ -53,6 +56,11 @@ public enum StartBlock: Equatable, Sendable {
         case .starting: return "Docker загружается"
         case .paused: return "Docker на паузе"
         case .failed: return "Docker не запустился"
+        case .restoring: return Self.restoringHint
         }
     }
+
+    /// Подсказка кнопки, пока шлюз готовности закрыт: «идёт восстановление,
+    /// подождите». Та же фраза — в тосте, когда нажатие всё же дошло до модели.
+    public static let restoringHint = "идёт восстановление, подождите"
 }

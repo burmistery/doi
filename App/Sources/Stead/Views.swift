@@ -561,9 +561,28 @@ struct ContainersView: View {
     /// «вторым окном» (владелец, 14.12).
     @ViewBuilder
     private var engineBootingBanner: some View {
-        // Условие — не голое `.booting`: при возврате из фона состояние проходит
-        // через него за 300 мс, и баннер мигал на живом экране (``BootBanner``).
-        if model.engineProgressVisible, !model.showsSetupBanner {
+        // Пока шлюз готовности закрыт — «Получаю состояние…» с этапом, а не
+        // обычный баннер загрузки: операции в это время недоступны.
+        if let phase = model.syncPhaseTitle {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(coreText(LocalizedMessage("engine.status.collecting.phase", .message(phase))))
+                        .font(.footnote.weight(.semibold))
+                    Text(L("containers.booting.hint"))
+                        .font(.caption2)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .accessibilityIdentifier("stateSyncBanner")
+        } else if model.engineProgressVisible, !model.showsSetupBanner {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
@@ -698,6 +717,7 @@ struct ContainersView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
+                .disabled(model.isSyncingState)
                 .accessibilityLabel(L("containers.add"))
             }
         }
@@ -769,7 +789,7 @@ struct ContainersView: View {
             } label: {
                 Label(L("containers.selection.start"), systemImage: "play.fill")
             }
-            .disabled(selected.isEmpty)
+            .disabled(selected.isEmpty || model.isSyncingState)
             .accessibilityLabel(L("containers.selection.start"))
 
             Spacer()
@@ -791,7 +811,7 @@ struct ContainersView: View {
             } label: {
                 Label(L("common.delete"), systemImage: "trash")
             }
-            .disabled(selected.isEmpty)
+            .disabled(selected.isEmpty || model.isSyncingState)
             .accessibilityLabel(L("common.deleteSelected"))
         }
     }
@@ -1031,8 +1051,16 @@ struct ServiceCardView: View {
         .accessibilityActionIf(card.service != nil && !card.isRunning, named: L("card.edit"), onEdit)
         .accessibilityActionIf(card.service != nil, named: L("card.clone"), onClone)
         .accessibilityActionIf(card.service != nil, named: L("common.resetData"), onResetData)
-        .accessibilityActionIf(card.service == nil, named: L("common.remove"), onRemove)
-        .accessibilityActionIf(card.service != nil, named: L("common.delete"), onDelete)
+        .accessibilityActionIf(
+            card.service == nil && card.startBlock != .restoring,
+            named: L("common.remove"),
+            onRemove
+        )
+        .accessibilityActionIf(
+            card.service != nil && card.startBlock != .restoring,
+            named: L("common.delete"),
+            onDelete
+        )
         .contextMenu {
             if card.service != nil {
                 // Переименовать можно только своё: у поставляемого каталога
@@ -1091,6 +1119,7 @@ struct ServiceCardView: View {
             } label: {
                 Label(L("common.delete"), systemImage: "trash")
             }
+            .disabled(card.startBlock == .restoring)
         }
         // Экспорт настроек: файл отдаёт системный лист, второго экрана
         // «поделиться» нет.
@@ -1292,7 +1321,7 @@ struct ServiceCardView: View {
     }
 
     private var canStopFromCard: Bool {
-        card.isRunning && !busy && !recovering && stop == nil
+        card.isRunning && !busy && !recovering && stop == nil && card.startBlock != .restoring
     }
 
     /// «Отменить» в роторе действий: только пока операция идёт и кнопка
@@ -1363,6 +1392,14 @@ struct ServiceCardView: View {
     }
 
     private func startTap() {
+        if model.isSyncingState {
+            // Шлюз готовности закрыт: событие игнорируется (второй подъём не
+            // начинается), в журнал идёт «запуск отложен: идёт восстановление»,
+            // на экране — подсказка «идёт восстановление, подождите».
+            model.noteStartAttemptWhileSyncing()
+            showBlocked(L("start.blocked.restoring"))
+            return
+        }
         guard let hint = startBlockHint else {
             onStart()
             return
@@ -3155,7 +3192,7 @@ struct ResourcesView: View {
         }
         .alert(L("resources.restart.title"), isPresented: $showingWarning) {
             Button(L("common.cancel"), role: .cancel) {}
-            Button(L("common.restart"), role: .destructive) {
+            Button(L("resources.apply")) {
                 model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
             }
         } message: {

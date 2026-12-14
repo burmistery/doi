@@ -163,8 +163,19 @@ public struct IdleStop: Equatable, Sendable {
     }
 
     /// Пора гасить Docker: он работает, работающих контейнеров нет и пауза прошла.
-    public func shouldStop(at now: Date, engine: EngineState, runningContainers: Int) -> Bool {
-        guard engine == .ready, runningContainers == 0, let deadline else { return false }
+    ///
+    /// `activeOperations` — идут импорт, скачивание или создание контейнера.
+    /// Пока они идут, таймер простоя не имеет права выключить движок: в
+    /// запуске #9 он выстрелил прямо во время `docker load`.
+    public func shouldStop(
+        at now: Date,
+        engine: EngineState,
+        runningContainers: Int,
+        activeOperations: Int = 0
+    ) -> Bool {
+        guard engine == .ready, runningContainers == 0, activeOperations == 0, let deadline else {
+            return false
+        }
         return now >= deadline
     }
 
@@ -195,6 +206,9 @@ public enum EngineStatus: Equatable, Sendable {
     case starting(seconds: Int?)
     /// Docker выключается: пауза, снимок состояния, выход движка.
     case stopping
+    /// Шлюз готовности закрыт: восстановление и сбор состояния, операции
+    /// недоступны. `phase` — этап словами («возврат из паузы», «сбор состояния»).
+    case syncing(phase: LocalizedMessage)
     case failed(reason: LocalizedMessage)
 
     /// - Parameters:
@@ -214,8 +228,12 @@ public enum EngineStatus: Equatable, Sendable {
         daemonAnswers: Bool = true,
         operationInProgress: Bool = false,
         stoppingEngine: Bool = false,
-        failure: LocalizedMessage? = nil
+        failure: LocalizedMessage? = nil,
+        gatePhase: LocalizedMessage? = nil
     ) -> EngineStatus {
+        // Шлюз готовности важнее состояния движка: пока он закрыт, интерфейс
+        // честно говорит «Получаю состояние…» с этапом, а не «Запускается…».
+        if let gatePhase { return .syncing(phase: gatePhase) }
         if stoppingEngine { return .stopping }
         switch state {
         case .ready:
@@ -250,6 +268,8 @@ public enum EngineStatus: Equatable, Sendable {
             return LocalizedMessage("engine.status.starting.seconds", .number(seconds))
         case .stopping:
             return .text("engine.status.stopping")
+        case .syncing(let phase):
+            return LocalizedMessage("engine.status.collecting.phase", .message(phase))
         case .failed(let reason):
             return LocalizedMessage("engine.status.failed", .message(reason))
         }
@@ -263,6 +283,7 @@ public enum EngineStatus: Equatable, Sendable {
     /// VoiceOver.
     public var stripTitle: LocalizedMessage {
         if case .failed = self { return .text("engine.status.failed.short") }
+        if case .syncing = self { return ReadinessGate.stripTitle }
         return title
     }
 

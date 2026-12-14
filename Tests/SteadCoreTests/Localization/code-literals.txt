@@ -93,6 +93,7 @@ Sources/SteadCore/Engine/RunRecord.swift	файл образа Docker пуст
 Sources/SteadCore/Engine/StartBlock.swift	Docker загружается
 Sources/SteadCore/Engine/StartBlock.swift	Docker на паузе
 Sources/SteadCore/Engine/StartBlock.swift	Docker не запустился
+Sources/SteadCore/Engine/StartBlock.swift	идёт восстановление, подождите
 Sources/SteadCore/Localization/StringMisses.swift	строки: нет перевода «\\(key)» на «\\(language)» — на экране плейсхолдер
 Sources/SteadCore/Localization/StringsCatalog.swift	каталог строк: \\(why)
 Sources/SteadCore/Localization/StringsCatalog.swift	корень не объект
