@@ -2,6 +2,10 @@
 
 Сборка и установка: `./scripts/install.sh`.
 
+Гостевой смоук: `./scripts/guest-smoke.sh` (на Linux, без телефона; нужен
+`qemu-system-aarch64` — на Fedora `sudo dnf install qemu-system-aarch64`).
+Меняешь `guest/` — прогони guest-smoke.
+
 Два набора, один скрипт — `scripts/test.sh`. Выбор по тому, что человек
 собирается делать дальше, а не по настроению.
 
