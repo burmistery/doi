@@ -31,7 +31,7 @@ struct EngineStatusHeader: View {
                         statusText
                         Image(systemName: "chevron.right")
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                     }
                     .contentShape(Rectangle())
                 }
@@ -86,9 +86,9 @@ struct EngineStatusHeader: View {
 
     private var color: Color {
         switch model.engineStatus {
-        case .running: return .green
-        case .starting, .stopping: return .orange
-        case .failed: return .red
+        case .running: return SteadTheme.running
+        case .starting, .stopping: return SteadTheme.attention
+        case .failed: return SteadTheme.failed
         case .stopped, .paused: return .secondary
         }
     }
@@ -117,18 +117,18 @@ struct SetupBannerView: View {
                     }
                     Text("Первая загрузка Docker и точка отката — обычно около двух минут.")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 Spacer(minLength: 0)
             } else if model.engineState == .failed {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(SteadTheme.failed)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Настройка не завершилась")
                         .font(.footnote.weight(.semibold))
                     Text(model.bootFailure?.headline ?? "Docker не запустился")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 0)
@@ -141,7 +141,7 @@ struct SetupBannerView: View {
                         .font(.footnote.weight(.semibold))
                     Text("Загрузим Docker и снимем точку отката — это разовая настройка.")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -189,7 +189,7 @@ struct EngineStatusSheet: View {
                     if let failure = model.engineStatus.failureReason {
                         Text(failure)
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(SteadTheme.failed)
                     }
                 } header: {
                     Text("Docker")

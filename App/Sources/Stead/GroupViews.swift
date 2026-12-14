@@ -15,7 +15,7 @@ extension GroupColor {
         case .indigo: return .indigo
         case .violet: return .purple
         case .pink: return .pink
-        case .orange: return .orange
+        case .orange: return SteadTheme.attention
         case .teal: return .teal
         case .brown: return .brown
         case .olive: return Color(red: 0.45, green: 0.45, blue: 0.18)
@@ -53,19 +53,22 @@ struct GroupBlockView<Card: View>: View {
                 Circle()
                     .fill(group.color.color)
                     .frame(width: 10, height: 10)
+                    // Цвет группы — только для глаз: название группы рядом и
+                    // сказано словами.
+                    .accessibilityHidden(true)
                 Button(action: onStart) {
                     HStack(spacing: 8) {
                         Text(group.name)
                             .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
+                            .adaptiveLineLimit()
                         Spacer(minLength: 0)
                         Text(counterText)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .foregroundStyle(SteadTheme.secondaryText)
+                            .adaptiveLineLimit()
                         Image(systemName: hasStopped ? "play.circle.fill" : "checkmark.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(canStart ? Color.green : Color.secondary)
+                            .foregroundStyle(canStart ? SteadTheme.running : SteadTheme.secondaryText)
                     }
                     .contentShape(Rectangle())
                 }
@@ -124,14 +127,14 @@ struct GroupBlockView<Card: View>: View {
                 // человек должен видеть, что именно поменялось.
                 Text("общая сеть: контейнеры группы видят друг друга по имени")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .padding(.leading, 18)
             }
 
             if cards.isEmpty {
                 Text("нет контейнеров")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .padding(.leading, 18)
             } else {
                 LazyVGrid(columns: columns, spacing: 12) {
@@ -193,7 +196,7 @@ struct GroupPickerView: View {
                                     Spacer()
                                     Text("\(group.memberIDs.count)")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(SteadTheme.secondaryText)
                                 }
                             }
                         }
@@ -212,7 +215,7 @@ struct GroupPickerView: View {
                     Section {
                         Text("Контейнеры без сервиса в группу не добавляются: \(skippedCount). Сервис нужен, чтобы группа помнила, что запускать.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                     }
                 }
 
@@ -220,7 +223,7 @@ struct GroupPickerView: View {
                     Section {
                         Text(error)
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(SteadTheme.failed)
                     }
                 }
             }

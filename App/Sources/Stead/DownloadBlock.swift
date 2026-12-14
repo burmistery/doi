@@ -24,6 +24,10 @@ struct DownloadBlock: View {
     var signInTitle: String? = nil
     var onSignIn: () -> Void = {}
 
+    /// «Уменьшение движения»: блок появляется и исчезает, и переход не должен
+    /// быть движением, если человек попросил систему его убрать.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// Загрузка остановлена: прогресс сохранён, дальше — по кнопке.
     private var isStopped: Bool { !download.isRunning }
 
@@ -38,8 +42,12 @@ struct DownloadBlock: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
+        // Блок ведёт во вкладку «Образы», но для VoiceOver был просто текстом:
+        // касание работало только для зрячего.
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Двойное касание — открыть вкладку «Образы».")
     }
 
     private var header: some View {
@@ -49,15 +57,16 @@ struct DownloadBlock: View {
                 .foregroundStyle(iconTint)
             Text(Self.shortReference(reference))
                 .font(.caption.monospaced())
-                .lineLimit(1)
+                .adaptiveLineLimit()
             Spacer(minLength: 0)
             if download.state == .done {
                 // Скачано: предлагать нечего, кнопка одна — убрать сообщение.
                 Button(action: onDismiss) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 .buttonStyle(.borderless)
+                .tapTarget()
                 .accessibilityLabel("Закрыть сообщение о загрузке")
                 .accessibilityIdentifier("download-close-\(reference)")
             } else if isStopped {
@@ -69,9 +78,10 @@ struct DownloadBlock: View {
                     )
                 Button(action: onDismiss) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 .buttonStyle(.borderless)
+                .tapTarget()
                 .accessibilityLabel("Закрыть сообщение о загрузке")
                 .accessibilityIdentifier("download-close-\(reference)")
                 .accessibilityHint(download.message ?? "")
@@ -80,9 +90,10 @@ struct DownloadBlock: View {
                 // реестр может не ответить вовсе, и ждать этого бесконечно нельзя.
                 Button(action: onCancel) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 .buttonStyle(.borderless)
+                .tapTarget()
                 .accessibilityLabel("Отменить скачивание")
                 .accessibilityIdentifier("download-cancel-\(reference)")
             }
@@ -103,8 +114,8 @@ struct DownloadBlock: View {
         case .running: return AnyShapeStyle(.tint)
         case .done: return AnyShapeStyle(.green)
         case .stalled: return AnyShapeStyle(.secondary)
-        case .interrupted: return AnyShapeStyle(Color.orange)
-        case .failed: return AnyShapeStyle(Color.orange)
+        case .interrupted: return AnyShapeStyle(SteadTheme.attention)
+        case .failed: return AnyShapeStyle(SteadTheme.attention)
         }
     }
 
@@ -120,20 +131,20 @@ struct DownloadBlock: View {
                     .animation(.linear(duration: 0.3), value: fraction)
                 Text(verbatim: "\(Int((fraction * 100).rounded(.down))) %")
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-percent-\(reference)")
             } else if download.isRunning {
                 ProgressView()
                 Text(verbatim: DownloadStatus.detail(download))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-phase-\(reference)")
             } else {
                 // Остановленная загрузка без честного процента: спиннер здесь
                 // врал бы «работаю», вместо него — что делать дальше.
                 Text(verbatim: DownloadStatus.detail(download))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-phase-\(reference)")
             }
             if download.state == .stalled {
@@ -141,12 +152,12 @@ struct DownloadBlock: View {
                 // прямо, но загрузку не трогаем — связь может вернуться.
                 Text(verbatim: DownloadStatus.short(download))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-stall-\(reference)")
             }
             Text(verbatim: DownloadStatus.facts(download))
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
                 .accessibilityIdentifier("download-fact-\(reference)")
             // Медленная сеть называется словами через 30 с: «висит 15 минут» —
             // это наша неисправность или честная мобильная сеть, и человек
@@ -155,13 +166,13 @@ struct DownloadBlock: View {
                 if let hint = DownloadStatus.hint(download, at: context.date) {
                     Text(verbatim: hint)
                         .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(SteadTheme.attention)
                         .accessibilityIdentifier("download-slow-\(reference)")
                 }
                 if let summary = DownloadStatus.summary(download) {
                     Text(verbatim: summary)
                         .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .accessibilityIdentifier("download-summary-\(reference)")
                 }
             }
@@ -171,14 +182,14 @@ struct DownloadBlock: View {
             if let estimate = DownloadStatus.estimate(download) {
                 Text(verbatim: estimate)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-estimate-\(reference)")
             }
             TimelineView(.periodic(from: download.started, by: 1)) { context in
                 let seconds = Int(context.date.timeIntervalSince(download.started))
                 Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
     }
@@ -203,7 +214,7 @@ struct DownloadBlock: View {
             // иначе выглядел бы просто куском текста без статуса (`t_7d63356c`).
             Text(verbatim: "\(DownloadStatus.short(download)): \(failure)")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("download-error-\(reference)")
             // Лимит Docker Hub и закрытый образ лечатся входом: предлагаем его
@@ -238,6 +249,7 @@ struct DownloadBlock: View {
 /// есть, и после перезапуска приложения — «прервано, продолжить».
 struct DownloadStrip: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Идущие и остановленные загрузки: в порядке старта, а не по алфавиту —
     /// так строки не перескакивают местами по ходу дела.
@@ -262,7 +274,7 @@ struct DownloadStrip: View {
                     )
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: records.count)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: records.count)
         }
     }
 }

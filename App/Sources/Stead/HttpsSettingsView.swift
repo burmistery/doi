@@ -25,11 +25,11 @@ struct HttpsSettingsView: View {
                 ))
                 Text(HttpsMode.honestyText)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                 if let error = https.error {
                     Text(error)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(SteadTheme.failed)
                 }
             }
 
@@ -43,7 +43,7 @@ struct HttpsSettingsView: View {
                     ForEach(Array(HttpsMode.installSteps.enumerated()), id: \.offset) { index, step in
                         Text("\(index + 1). \(step)")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                     }
                     LabeledContent("Статус", value: statusText)
                 }
@@ -52,7 +52,7 @@ struct HttpsSettingsView: View {
                     if model.httpsContainers.isEmpty {
                         Text("Запустите контейнер — адрес появится здесь.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                     }
                     ForEach(model.httpsContainers) { container in
                         addressRow(container)
@@ -62,7 +62,7 @@ struct HttpsSettingsView: View {
                 Section("Другие устройства") {
                     Text(HttpsMode.otherDeviceText)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
             }
         }
@@ -81,12 +81,12 @@ struct HttpsSettingsView: View {
             } else {
                 Text("пока нет https-адреса")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
             if let external = model.https.externalAddress(for: container.id) {
                 Text("с другого устройства: \(external)")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
             Button("Проверить") {
                 Task { await model.https.check(containerID: container.id) }
@@ -95,7 +95,7 @@ struct HttpsSettingsView: View {
                let guidance = HttpsMode.guidance(probe) {
                 Text(guidance)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
     }

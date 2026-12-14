@@ -572,13 +572,13 @@ struct ContainersView: View {
                     }
                     Text("Можно пользоваться другими разделами: «Образы», «Данные», «Настройки».")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal, 12)
             .padding(.top, 8)
         }
@@ -597,7 +597,7 @@ struct ContainersView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(SteadTheme.failed)
                     Text("Docker не запустился")
                         .font(.subheadline.weight(.semibold))
                 }
@@ -605,7 +605,7 @@ struct ContainersView: View {
                     .font(.footnote.weight(.medium))
                 Text(model.bootFailure?.advice ?? "Попробуйте перезапустить Docker.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
                     Button("Перезапустить Docker") {
@@ -627,7 +627,7 @@ struct ContainersView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.red, lineWidth: 2))
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -656,21 +656,21 @@ struct ContainersView: View {
         if model.showsSnapshotNotice, let notice = model.snapshotNotice {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(notice)
                         .font(.footnote.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text("После закрытия приложения Docker запустится заново — это около двух минут.")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal, 12)
             .padding(.top, 8)
             .accessibilityIdentifier("snapshotUnavailable")
@@ -847,30 +847,40 @@ struct ServiceCardView: View {
     @State private var blockedHint: String?
     @State private var blockedHintTask: Task<Void, Never>?
 
+    /// «Увеличить контраст» — из системных настроек: человек включает его один
+    /// раз для всей системы и ждёт, что приложение послушается.
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var increasedContrast: Bool { contrast == .increased }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(statusColor)
                     .frame(width: 8, height: 8)
+                    // Точка — только для глаз: состояние сказано словом ниже и
+                    // в подписи карточки. Иначе VoiceOver читает «Круг» перед
+                    // каждым именем.
+                    .accessibilityHidden(true)
                 Text(card.name)
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+                    .adaptiveLineLimit()
                 Spacer(minLength: 0)
             }
 
             Text(card.subtitle)
                 .font(.caption.monospaced())
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .adaptiveLineLimit()
 
             // Заданные расширенные параметры — одной строкой и только они:
             // «задано: DNS 1.1.1.1 · ещё 2». Пустые место не занимают.
             if let summary = card.optionsSummary {
                 Text(summary)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(SteadTheme.secondaryText)
+                    .adaptiveLineLimit()
             }
 
             if let network = card.network {
@@ -878,8 +888,8 @@ struct ServiceCardView: View {
                 // контейнерами нет, и подсказка была бы ложью.
                 Text(network.note)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(SteadTheme.secondaryText)
+                    .adaptiveLineLimit()
                     .accessibilityLabel("Сеть: \(network.groupTitle), внутри \(network.internalAddress ?? "нет адреса")")
             }
 
@@ -895,11 +905,14 @@ struct ServiceCardView: View {
                 if let hint = statusHint {
                     Text(hint)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                        .accessibilityHidden(true)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            // Состояние словами уже в подписи карточки: второй раз VoiceOver его
+            // не читает, иначе обход карточки — «статус, статус, статус».
+            .accessibilityHidden(true)
 
             // Кнопка действия одна: «Остановить» → «Останавливается… N с» →
             // «Остановить принудительно». Второй кнопки остановки рядом нет —
@@ -924,6 +937,7 @@ struct ServiceCardView: View {
                             .font(.footnote)
                     }
                     .buttonStyle(.borderless)
+                    .tapTarget()
                     .accessibilityLabel("Открыть на другом устройстве")
                     Button {
                         onOpenBrowser()
@@ -932,17 +946,18 @@ struct ServiceCardView: View {
                             .font(.footnote)
                     }
                     .buttonStyle(.borderless)
+                    .tapTarget()
                     .accessibilityLabel("Открыть сервис в Safari")
                 }
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: Self.cardHeight, alignment: .topLeading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(stateFrameColor, lineWidth: 2)
+                .strokeBorder(stateFrameColor, lineWidth: SteadTheme.frameWidth(increasedContrast: increasedContrast))
         )
         .overlay(alignment: .topTrailing) {
             if let tick = selectionTick {
@@ -950,11 +965,47 @@ struct ServiceCardView: View {
                     .font(.footnote)
                     .foregroundStyle(tick ? Color.accentColor : Color.secondary)
                     .padding(6)
+                    // Выбранность сказана в подписи карточки словами.
+                    .accessibilityHidden(true)
             }
         }
         .onTapGesture {
             if selectionTick == nil { onOpen() } else { onToggleSelect() }
         }
+        // Карточка — один элемент для VoiceOver: «nginx, остановлен,
+        // nginx:1.27». Иначе незрячий слышит три безымянные кнопки и не знает,
+        // к какому контейнеру они относятся, а сама карточка (она открывается
+        // касанием) вообще не попадала в обход.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(cardAccessibilityLabel)
+        .accessibilityHint(cardAccessibilityHint)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            if selectionTick == nil { onOpen() } else { onToggleSelect() }
+        }
+        // Кастомные свайпы VoiceOver не читает: действия живут в роторе
+        // «Действия», а не только в иконках и долгом нажатии. Пункт появляется
+        // только тогда, когда действие действительно доступно.
+        .accessibilityActionIf(canStartFromCard, named: "Запустить", startTap)
+        .accessibilityActionIf(canStopFromCard, named: "Остановить", stopTap)
+        .accessibilityActionIf(canForceStop, named: "Остановить принудительно", onForceStop)
+        .accessibilityActionIf(busy && !recovering, named: "Отменить запуск", stopTap)
+        .accessibilityActionIf(startBlockHint != nil, named: "Почему нельзя запустить") {
+            showBlocked(startBlockHint ?? "")
+        }
+        .accessibilityActionIf(card.hasFailed && card.offersRetry, named: "Повторить", onStart)
+        .accessibilityActionIf(card.hasFailed && !card.offersRetry, named: "Пересоздать", onRecreate)
+        .accessibilityActionIf(card.hasFailed && !card.offersRetry, named: "Сбросить состояние", onResetState)
+        .accessibilityActionIf(card.hasFailed, named: "Подробности", onShowFailure)
+        .accessibilityActionIf(card.service != nil, named: "Открыть журнал", onLogs)
+        .accessibilityActionIf(card.canOpenBrowser, named: "Открыть сервис в Safari", onOpenBrowser)
+        .accessibilityActionIf(card.canOpenBrowser, named: "Открыть на другом устройстве", onOpenElsewhere)
+        .accessibilityActionIf(card.service?.origin == .custom, named: "Переименовать", onRename)
+        .accessibilityActionIf(card.service != nil && !card.isRunning, named: "Изменить", onEdit)
+        .accessibilityActionIf(card.service != nil, named: "Клонировать", onClone)
+        .accessibilityActionIf(card.service != nil, named: "Сбросить данные", onResetData)
+        .accessibilityActionIf(card.service == nil, named: "Убрать контейнер", onRemove)
+        .accessibilityActionIf(card.service != nil, named: "Удалить", onDelete)
         .contextMenu {
             if card.service != nil {
                 // Переименовать можно только своё: у поставляемого каталога
@@ -1022,12 +1073,12 @@ struct ServiceCardView: View {
                 ProgressView().controlSize(.small)
                 Text("пересоздаю…")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
             .accessibilityLabel("Идёт пересоздание")
         } else if card.service == nil, card.containerID != nil {
             // Контейнер без сервиса: остаётся только убрать его.
-            actionLabel("Удалить", symbol: "trash", tint: .red, action: onRemove)
+            actionLabel("Удалить", symbol: "trash", tint: SteadTheme.failedText, action: onRemove)
         } else if card.hasFailed, card.service != nil {
             // «Не удалось запустить»: лечение на месте кнопки запуска.
             // Удаления здесь нет и не будет — оно остаётся обычным пунктом
@@ -1052,25 +1103,28 @@ struct ServiceCardView: View {
                     Button(action: onRecreate) {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(SteadTheme.attentionText)
                     }
                     .buttonStyle(.borderless)
+                    .tapTarget()
                     .accessibilityLabel("Пересоздать")
 
                     Button(action: onResetState) {
                         Image(systemName: "arrow.counterclockwise")
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(SteadTheme.attentionText)
                     }
                     .buttonStyle(.borderless)
+                    .tapTarget()
                     .accessibilityLabel("Сбросить состояние")
 
                     Button(action: onShowFailure) {
                         Image(systemName: "info.circle")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                     }
                     .buttonStyle(.borderless)
+                    .tapTarget()
                     .accessibilityLabel("Подробности")
                 }
                 .disabled(busy)
@@ -1083,13 +1137,13 @@ struct ServiceCardView: View {
             // Пока идёт запуск, кнопка отменяет его: человек может передумать,
             // пока качается образ или создаётся контейнер.
             actionLabel("Отменить запуск", symbol: "xmark.circle.fill",
-                        tint: .red, action: stopTap)
+                        tint: SteadTheme.failedText, action: stopTap)
         } else if card.isRunning {
             // Остановить можно только у готовой среды: пока гость поднимается,
             // демон не ответит и кнопке нечего делать. Серая, но не мёртвая —
             // тап называет причину.
             actionLabel("Остановить", symbol: "stop.circle.fill",
-                        tint: stopBlockedHint == nil ? .red : .secondary,
+                        tint: stopBlockedHint == nil ? SteadTheme.failedText : SteadTheme.secondaryText,
                         hint: stopBlockedHint,
                         action: stopTap)
         } else {
@@ -1097,7 +1151,7 @@ struct ServiceCardView: View {
             // подсказкой по тапу: неактивность видно, а причина сказана
             // словами (``StartBlock``).
             actionLabel("Запустить", symbol: "play.circle.fill",
-                        tint: card.startBlock.isAllowed ? .green : .secondary,
+                        tint: card.startBlock.isAllowed ? SteadTheme.runningText : SteadTheme.secondaryText,
                         hint: startBlockHint,
                         action: startTap)
         }
@@ -1132,18 +1186,62 @@ struct ServiceCardView: View {
     }
 
     private var statusColor: Color {
-        if card.hasFailed { return .red }
-        if card.stopping || phase != nil { return .orange }
-        if !card.startBlock.isAllowed { return .orange }
-        return card.isRunning ? .green : Color.secondary.opacity(0.35)
+        if card.hasFailed { return SteadTheme.failed }
+        if card.stopping || phase != nil { return SteadTheme.attention }
+        if !card.startBlock.isAllowed { return SteadTheme.attention }
+        return card.isRunning ? SteadTheme.running : SteadTheme.stoppedDot
     }
 
     /// Рамка состояния: зелёная у работающего, оранжевая, пока идёт запуск или
     /// остановка. Остановленный — без рамки: точку и текст уже видно.
     private var stateFrameColor: Color {
-        if card.hasFailed { return .red }
-        if phase != nil || busy || card.stopping { return .orange }
-        return card.isRunning ? .green : .clear
+        if card.hasFailed { return SteadTheme.failed }
+        if phase != nil || busy || card.stopping { return SteadTheme.attention }
+        return card.isRunning ? SteadTheme.running : .clear
+    }
+
+    /// «Запустить» есть в меню действий только там, где она доступна и на
+    /// экране: пункт, который молча ничего не делает, хуже его отсутствия.
+    private var canStartFromCard: Bool {
+        card.service != nil && !card.isRunning && !busy && !card.hasFailed
+            && !recovering && stop == nil && card.startBlock.isAllowed
+    }
+
+    private var canStopFromCard: Bool {
+        card.isRunning && !busy && !recovering && stop == nil
+    }
+
+    /// Мягкая остановка не уложилась в срок — доступна принудительная.
+    private var canForceStop: Bool {
+        guard let stop else { return false }
+        if case .forceReady = stop { return true }
+        return false
+    }
+
+    /// Подпись карточки для VoiceOver: имя, состояние словами, образ, заданные
+    /// параметры, выбранность. Причина, по которой запуск недоступен, тоже
+    /// здесь: незрячий не видит серую кнопку и не догадается спросить.
+    private var cardAccessibilityLabel: String {
+        var label = ContainerStatusSpeech.cardLabel(
+            name: card.name,
+            status: statusText,
+            detail: card.subtitle,
+            options: card.optionsSummary,
+            selected: selectionTick
+        )
+        if let network = card.network {
+            label += ". сеть группы «\(network.groupTitle)», внутри \(network.internalAddress ?? "нет адреса")"
+        }
+        if let hint = startBlockHint, !card.isRunning, !busy {
+            label += ". Запуск недоступен: \(hint)"
+        }
+        return label
+    }
+
+    private var cardAccessibilityHint: String {
+        selectionTick == nil
+            ? "Двойное касание — открыть журнал. Действия — в роторе «Действия»."
+            : "Двойное касание — выбрать или снять выбор."
     }
 
     /// Вторая строка под статусом: тап по серой кнопке сказал причину — она
@@ -1189,9 +1287,14 @@ struct ServiceCardView: View {
 
     /// Короткая подсказка вместо молчания: тап по серой кнопке называет причину
     /// на пару секунд. Модальных окон не открываем — экран остаётся экраном.
+    ///
+    /// Подсказка ещё и проговаривается: строка статуса скрыта от дерева
+    /// доступности (состояние сказано в подписи карточки), поэтому без явного
+    /// объявления нажатие серой кнопки дало бы незрячему тишину.
     private func showBlocked(_ hint: String) {
         blockedHintTask?.cancel()
         blockedHint = hint
+        AccessibilityNotification.Announcement(hint).post()
         blockedHintTask = Task {
             try? await Task.sleep(for: .seconds(2.5))
             guard !Task.isCancelled else { return }
@@ -1202,35 +1305,35 @@ struct ServiceCardView: View {
     /// Текст карточки — только про сам контейнер. Состояния среды здесь нет:
     /// среда одна на приложение, её время и фазу показывает баннер над списком
     /// (дефект: «среда загружается · 42 с» в каждой карточке).
+    /// Слова состояния живут в ``ContainerStatusSpeech``: их проверяет тест, а
+    /// не глаз на телефоне. Здесь только то, что знает экран, — подпись ступени
+    /// остановки («не остановился за 10 с»).
     private var statusText: String {
-        // Остановка называет себя сама: подпись кнопки — секунды, строка
-        // статуса — что именно происходит, чтобы «останавливаю…» не висело
-        // без объяснения.
-        if let stop {
-            switch stop {
-            case .stopping: return "останавливается"
-            case .forceReady: return "не остановился за \(Int(StopButton.softGrace)) с"
-            case .forcing: return "Останавливается принудительно…"
-            case .stopped: return "остановлен"
-            case .stop: break
-            }
-        }
-        if card.service == nil { return card.state?.isRunning == true ? "работает без сервиса" : "остановлен" }
-        if card.hasFailed { return "не удалось запустить" }
-        if recovering { return phase ?? "пересоздаю…" }
-        if card.stopping { return "останавливается" }
-        if let phase { return phase }
-        if card.suspended { return "Docker на паузе" }
-        if card.isRunning, !card.reachable { return "запускается…" }
-        guard let state = card.state else { return "остановлен" }
-        switch state {
-        case .running: return card.hostPort.map { "\($0) · работает" } ?? "работает"
-        case .restarting: return "перезапускается"
-        case .paused: return "на паузе"
-        case .created: return "остановлен"
-        case .exited: return "остановлен"
-        case .removing: return "удаляется"
-        case .dead: return "упал"
+        ContainerStatusSpeech.text(
+            .init(
+                state: card.state,
+                hasService: card.service != nil,
+                stopping: card.stopping,
+                phase: stopPhase ?? phase,
+                suspended: card.suspended,
+                reachable: card.reachable,
+                hostPort: card.hostPort,
+                failed: card.hasFailed,
+                recovering: recovering
+            )
+        )
+    }
+
+    /// Ступень остановки словами: подпись кнопки — секунды, строка статуса —
+    /// что именно происходит, чтобы «останавливаю…» не висело без объяснения.
+    private var stopPhase: String? {
+        guard let stop else { return nil }
+        switch stop {
+        case .stopping: return "останавливается"
+        case .forceReady: return "не остановился за \(Int(StopButton.softGrace)) с"
+        case .forcing: return "Останавливается принудительно…"
+        case .stopped: return "остановлен"
+        case .stop: return nil
         }
     }
 }
@@ -1282,9 +1385,9 @@ private struct StopActionButton: View {
 
     private func tint(_ current: StopButton) -> Color {
         switch current {
-        case .forceReady, .forcing: return .orange
-        case .stopped: return .green
-        case .stop, .stopping: return .red
+        case .forceReady, .forcing: return SteadTheme.attentionText
+        case .stopped: return SteadTheme.runningText
+        case .stop, .stopping: return SteadTheme.failedText
         }
     }
 }
@@ -1338,7 +1441,7 @@ struct ContainerDetailView: View {
                 if let dockerName = card.dockerName, dockerName != card.name {
                     Text("в docker: \(dockerName)")
                         .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal)
                         .padding(.bottom, 6)
@@ -1364,6 +1467,25 @@ struct ContainerDetailView: View {
                     }
                     .accessibilityLabel("Обновить")
                 }
+                // Журнал и вывод терминала нужны вне приложения: отправить
+                // коллеге, приложить к отчёту. У незрячего это ещё и способ
+                // прочитать вывод диктовкой и нормальным шрифтом, а не
+                // построчно в маленьком окне.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ShareLink(item: shareText) {
+                            Label("Поделиться", systemImage: "square.and.arrow.up")
+                        }
+                        Button {
+                            UIPasteboard.general.string = shareText
+                        } label: {
+                            Label("Копировать", systemImage: "doc.on.doc")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Поделиться или копировать текст")
+                }
             }
             // Лог не читается один раз: пока экран открыт, строки идут, и
             // человек ждёт их в реальном времени, а не по кнопке «обновить».
@@ -1384,20 +1506,20 @@ struct ContainerDetailView: View {
                 Section("Что случилось") {
                     Text(failure)
                         .font(.footnote.monospaced())
-                        .foregroundStyle(.red)
+                        .foregroundStyle(SteadTheme.failed)
                         .textSelection(.enabled)
                 }
             } else if let note = architectureNote {
                 Section("Что случилось") {
                     Text(note)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(SteadTheme.failed)
                         .textSelection(.enabled)
                 }
             }
             Section("События") {
                 if events.isEmpty {
-                    Text("пока ничего не происходило").font(.footnote).foregroundStyle(.secondary)
+                    Text("пока ничего не происходило").font(.footnote).foregroundStyle(SteadTheme.secondaryText)
                 } else {
                     ForEach(Array(events.enumerated()), id: \.offset) { _, line in
                         Text(line).font(.caption2.monospaced()).textSelection(.enabled)
@@ -1406,7 +1528,7 @@ struct ContainerDetailView: View {
             }
             Section("Запросы к Docker") {
                 if dockerLines.isEmpty {
-                    Text("нет подходящих записей").font(.footnote).foregroundStyle(.secondary)
+                    Text("нет подходящих записей").font(.footnote).foregroundStyle(SteadTheme.secondaryText)
                 } else {
                     ForEach(Array(dockerLines.enumerated()), id: \.offset) { _, line in
                         Text(line).font(.caption2.monospaced()).textSelection(.enabled)
@@ -1414,7 +1536,16 @@ struct ContainerDetailView: View {
                 }
             }
             Section("Вывод контейнера") {
-                Text(output).font(.caption2.monospaced()).textSelection(.enabled)
+                if outputLines.isEmpty {
+                    Text("вывода нет").font(.footnote).foregroundStyle(SteadTheme.secondaryText)
+                } else {
+                    // Построчно: VoiceOver читает строку за строкой, а не
+                    // проглатывает весь вывод одним куском. Визуально то же
+                    // самое — каждая строка уже была отдельной.
+                    ForEach(Array(outputLines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2.monospaced()).textSelection(.enabled)
+                    }
+                }
             }
         }
     }
@@ -1427,15 +1558,21 @@ struct ContainerDetailView: View {
                     // говорит «завершился, код 0», а упавший — код и причину.
                     Text(stopReasonText)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
                 } else if !terminal.isEmpty {
-                    Text(terminal)
-                        .font(.caption2.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
+                    // Построчно — по той же причине, что и вывод в журнале:
+                    // незрячий читает вывод строкой за строкой.
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(terminalLines.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding()
                 }
             }
             Divider()
@@ -1445,6 +1582,8 @@ struct ContainerDetailView: View {
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
                     .onSubmit { send() }
+                    .accessibilityLabel("Команда для контейнера")
+                    .accessibilityHint("Терминал выполняет одну команду за раз: интерактивные программы вроде vim и top здесь не работают.")
                 Button {
                     send()
                 } label: {
@@ -1455,6 +1594,7 @@ struct ContainerDetailView: View {
                     }
                 }
                 .buttonStyle(.borderless)
+                .tapTarget()
                 .disabled(!card.isRunning
                           || running
                           || command.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -1462,6 +1602,30 @@ struct ContainerDetailView: View {
             }
             .padding(12)
         }
+    }
+
+    /// То, что уходит в «Поделиться» и «Копировать»: журнал текущей вкладки.
+    private var shareText: String {
+        if tab == .terminal, supportsTerminal {
+            return terminal.isEmpty ? "Терминал: вывода пока нет" : terminal
+        }
+        var parts: [String] = ["События"]
+        parts.append(contentsOf: events.isEmpty ? ["—"] : events)
+        parts.append("")
+        parts.append("Запросы к Docker")
+        parts.append(contentsOf: dockerLines.isEmpty ? ["—"] : dockerLines)
+        parts.append("")
+        parts.append("Вывод контейнера")
+        parts.append(contentsOf: outputLines.isEmpty ? ["—"] : outputLines)
+        return parts.joined(separator: "\n")
+    }
+
+    private var outputLines: [String] {
+        output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    private var terminalLines: [String] {
+        terminal.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
 
     private func send() {
@@ -1652,7 +1816,7 @@ struct ImagesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Нужно скачать")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .padding(.horizontal, 4)
                     ForEach(model.missingImages) { missing in
                         missingImageRow(missing)
@@ -1669,7 +1833,7 @@ struct ImagesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
             }
@@ -1879,6 +2043,22 @@ struct ImagesView: View {
         }
     }
 
+    /// Подпись карточки образа для VoiceOver: имя, размер или ход загрузки,
+    /// статус места и выбранность. Собирается словами, а не из иконок.
+    private func imageAccessibilityLabel(_ image: ImageSummary) -> String {
+        var parts = [image.repoTags.first.map(shortReference) ?? "образ без тега"]
+        if let download = model.download(rowID: image.id) {
+            parts.append(DownloadStatus.short(download))
+        } else if image.sizeBytes > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file))
+        } else {
+            parts.append("размер неизвестен")
+        }
+        if let title = model.imageStatus(for: image).title { parts.append(title) }
+        if selecting { parts.append(selected.contains(image.id) ? "выбран" : "не выбран") }
+        return parts.joined(separator: ", ")
+    }
+
     private func imageCard(_ image: ImageSummary) -> some View {
         let reference = image.repoTags.first ?? ""
         let status = model.imageStatus(for: image)
@@ -1894,14 +2074,14 @@ struct ImagesView: View {
                 // правда, что в блоке прогресса и на карточке контейнера.
                 Text(verbatim: DownloadStatus.short(download))
                     .font(.caption2)
-                    .foregroundStyle(download.state == .running ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.orange))
+                    .foregroundStyle(download.state == .running ? AnyShapeStyle(.tint) : AnyShapeStyle(SteadTheme.attention))
                     .accessibilityIdentifier("image-download-\(download.reference)")
             } else {
                 Text(image.sizeBytes > 0
                      ? ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)
                      : "? Б")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
             // Статус образа — одной строкой из одной модели (`ImageStatus`):
             // «в хранилище», «в Docker», «в хранилище · в Docker», «импортирую
@@ -1911,7 +2091,7 @@ struct ImagesView: View {
                 HStack(spacing: 8) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(status.canRetryImport ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(status.canRetryImport ? AnyShapeStyle(SteadTheme.attention) : AnyShapeStyle(.secondary))
                         .lineLimit(2)
                         .accessibilityIdentifier("image-status-\(image.id)")
                     if status.canRetryImport {
@@ -1925,23 +2105,48 @@ struct ImagesView: View {
             } else if !image.id.hasPrefix("pending-"), !image.id.hasPrefix("downloading-") {
                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: ServiceCardView.cardHeight, alignment: .topLeading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if selecting {
                 Image(systemName: selected.contains(image.id) ? "checkmark.circle.fill" : "circle")
                     .font(.footnote)
                     .foregroundStyle(selected.contains(image.id) ? Color.accentColor : Color.secondary)
                     .padding(6)
+                    // Выбранность сказана в подписи карточки словами.
+                    .accessibilityHidden(true)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture {
             if selecting { toggleSelection(image) }
+        }
+        // Карточка образа — тоже один элемент: имя, размер, статус и то, выбран
+        // ли он. Действия дублируются в меню действий: до контекстного меню
+        // долгого нажатия незрячий на элементе, которого нет в обходе, не
+        // доберётся.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(imageAccessibilityLabel(image))
+        .accessibilityAddTraits(selecting ? .isButton : AccessibilityTraits())
+        .accessibilityHint(selecting
+                           ? "Двойное касание — выбрать или снять выбор."
+                           : "Действия — в роторе «Действия».")
+        .accessibilityAction {
+            if selecting { toggleSelection(image) }
+        }
+        .accessibilityActionIf(!selecting, named: "Создать контейнер") {
+            createContainerImage = image.repoTags.first.map(shortReference) ?? image.id
+            showingCreateContainer = true
+        }
+        .accessibilityActionIf(!selecting && model.imageStatus(for: image).canRetryImport, named: "Повторить импорт") {
+            model.retryImport(reference)
+        }
+        .accessibilityActionIf(!selecting, named: "Удалить") {
+            pendingDelete = image
         }
         .contextMenu {
             if !selecting {
@@ -1981,7 +2186,7 @@ struct ImagesView: View {
                     .lineLimit(1)
                 Text(missing.serviceTitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
             Spacer(minLength: 0)
             Button("Скачать") {
@@ -1991,7 +2196,7 @@ struct ImagesView: View {
             .controlSize(.small)
         }
         .padding(10)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -2137,7 +2342,7 @@ struct VolumesView: View {
                     if namedRows.isEmpty {
                         Text("С этим фильтром подходящих папок нет.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                     } else {
                         LazyVGrid(columns: columns, spacing: 12) {
                             ForEach(namedRows) { row in
@@ -2352,7 +2557,7 @@ struct VolumesView: View {
             }
             Text("Эти папки не нужны ни одному контейнеру, либо их имя придумал Docker. Пока они здесь, место занято.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(unnamedRows) { row in
                     volumeCard(row)
@@ -2364,6 +2569,13 @@ struct VolumesView: View {
 
     /// Карточка папки: имя, происхождение (кто создал и чей контейнер),
     /// размер. У папок без хозяина — кнопка удаления прямо на карточке.
+    /// Подпись карточки папки для VoiceOver: имя, кто создал, размер.
+    private func volumeAccessibilityLabel(_ row: VolumeRow) -> String {
+        var parts = ["папка \(row.title)", row.originText, row.sizeText]
+        if selecting { parts.append(selected.contains(row.id) ? "выбран" : "не выбран") }
+        return parts.joined(separator: ", ")
+    }
+
     private func volumeCard(_ row: VolumeRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(row.title)
@@ -2371,22 +2583,24 @@ struct VolumesView: View {
                 .lineLimit(2)
             Text(row.originText)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
                 .lineLimit(3)
             Text(row.sizeText)
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(SteadTheme.secondaryText)
             Spacer(minLength: 0)
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: ServiceCardView.cardHeight, alignment: .topLeading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
             if selecting {
                 Image(systemName: selected.contains(row.id) ? "checkmark.circle.fill" : "circle")
                     .font(.footnote)
                     .foregroundStyle(selected.contains(row.id) ? Color.accentColor : Color.secondary)
                     .padding(6)
+                    // Выбранность сказана в подписи карточки словами.
+                    .accessibilityHidden(true)
             }
         }
         .overlay(alignment: .bottomTrailing) {
@@ -2399,13 +2613,35 @@ struct VolumesView: View {
                         .padding(8)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
+                .tapTarget()
                 .accessibilityLabel("Удалить \(row.title)")
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture {
             if selecting { toggleSelection(row.volume) }
+        }
+        // Папка — один элемент обхода: имя, происхождение, размер и то, выбран
+        // ли он. Кнопка удаления внутри карточки для VoiceOver становится
+        // действием: у элемента с `children: .ignore` своих кнопок нет.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(volumeAccessibilityLabel(row))
+        .accessibilityAddTraits(selecting ? .isButton : AccessibilityTraits())
+        .accessibilityHint(selecting
+                           ? "Двойное касание — выбрать или снять выбор."
+                           : "Действия — в роторе «Действия».")
+        .accessibilityAction {
+            if selecting { toggleSelection(row.volume) }
+        }
+        .accessibilityActionIf(!selecting && row.isUnnamed, named: "Удалить") {
+            pendingDelete = row.volume
+        }
+        .accessibilityActionIf(!selecting, named: "Сбросить данные") {
+            pendingReset = row.volume
+        }
+        .accessibilityActionIf(!selecting, named: "Удалить") {
+            pendingDelete = row.volume
         }
         .contextMenu {
             if !selecting {
@@ -2453,13 +2689,13 @@ struct SettingsView: View {
                 if presence.routes.isEmpty {
                     Text("нет сети")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 if presence.cellularAddress != nil, !presence.canBeReached {
                     // Честно: адрес оператора другому устройству не виден.
                     Text("С других устройств телефон по этому адресу не открыть — нужна одна Wi-Fi-сеть.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 Button("Обновить") { presence = LocalNetwork.presence() }
                 if let port = model.servicePorts.values.sorted().first {
@@ -2499,7 +2735,7 @@ struct SettingsView: View {
                 // фоновую работу нельзя, iOS приостановит приложение.
                 Text("Контейнеры работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай контейнеры в самом Stead, а не в Safari.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                 // Чтение в теле — это подписка экрана на изменение значения.
                 let notifyOn = model.notifyOnPause
                 Toggle("Уведомлять о приостановке", isOn: $model.notifyOnPause)
@@ -2513,7 +2749,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(explanation)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                         Button("Открыть настройки iOS") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
@@ -2534,7 +2770,7 @@ struct SettingsView: View {
                 NavigationLink("HTTPS для контейнеров") { HttpsSettingsView() }
                 Text(model.https.enabled ? "включено" : "выключено")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
 
         }
@@ -2571,7 +2807,7 @@ struct ResourcesView: View {
             Section {
                 Text("Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные контейнеров сохранятся.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                 Button("Применить") {
                     showingWarning = true
                 }
@@ -2636,7 +2872,7 @@ struct BootFailureLogView: View {
                 if lines.isEmpty {
                     Text("Журнал запуска пуст")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
                 } else {

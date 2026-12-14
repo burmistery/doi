@@ -99,11 +99,11 @@ struct ParameterPickerView: View {
             HStack(spacing: 6) {
                 Text(parameter.title)
                     .font(.callout)
-                    .foregroundStyle(parameter.risky ? Color.orange : Color.primary)
+                    .foregroundStyle(parameter.risky ? SteadTheme.attention : Color.primary)
                 if let key = parameter.key {
                     Text(key.rawValue)
                         .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "plus.circle")
@@ -112,7 +112,7 @@ struct ParameterPickerView: View {
             if !parameter.example.isEmpty {
                 Text("например, \(parameter.example)")
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
         .contentShape(Rectangle())

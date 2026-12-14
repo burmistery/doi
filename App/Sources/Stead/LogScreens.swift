@@ -149,7 +149,7 @@ struct LogsScreen: View {
                 HStack(spacing: 6) {
                     Image(systemName: "clock.arrow.circlepath")
                     Text(pickerTitle)
-                        .lineLimit(1)
+                        .adaptiveLineLimit()
                     Image(systemName: "chevron.down")
                         .font(.caption2)
                 }
@@ -162,11 +162,11 @@ struct LogsScreen: View {
             if let run = shownRun, let end = run.end {
                 Text(end.label)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             } else if let run = shownRun {
                 Text("идёт · \(Self.duration(run.duration()))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
         .padding(.horizontal)
@@ -190,7 +190,7 @@ struct LogsScreen: View {
             Spacer()
             Text(counter)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
         }
         .padding(.horizontal)
         .padding(.bottom, 8)
@@ -221,7 +221,7 @@ struct LogsScreen: View {
                     if split.summary.isEmpty {
                         Text(visibleEmptyText)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                             .padding(.top, 24)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .id(-1)
@@ -260,7 +260,7 @@ struct LogsScreen: View {
             ForEach(Array(split.details.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -310,6 +310,13 @@ struct LogsScreen: View {
                 Label(copied ? "Скопировано" : "Копировать", systemImage: copied ? "checkmark" : "doc.on.doc")
             }
             .accessibilityLabel("Копировать")
+
+            // Длинный журнал читают не только глазами: строки уходят в
+            // «Поделиться», откуда их берёт VoiceOver, диктовка и почта.
+            ShareLink(item: copiedText) {
+                Label("Поделиться", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityLabel("Поделиться журналом")
         }
         .font(.footnote)
         .padding(.horizontal)
@@ -469,7 +476,7 @@ struct StateFactsView: View {
                     LabeledContent("Последняя ошибка") {
                         Text(error)
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(SteadTheme.failed)
                             .multilineTextAlignment(.trailing)
                     }
                 }
@@ -515,17 +522,17 @@ struct StateFactsView: View {
                             Text("Удалить распакованное")
                             Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и данные останутся.")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .foregroundStyle(.red)
+                    .foregroundStyle(SteadTheme.failed)
                     if showingDetails {
                         let qemu = model.engineLogTail()
                         if !qemu.isEmpty {
                             Text("— qemu.log —")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SteadTheme.secondaryText)
                             ForEach(Array(qemu.enumerated()), id: \.offset) { _, line in
                                 Text(line)
                                     .font(.caption2.monospaced())
@@ -536,7 +543,7 @@ struct StateFactsView: View {
                         if !console.isEmpty {
                             Text("— консоль гостя —")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SteadTheme.secondaryText)
                             ForEach(Array(console.enumerated()), id: \.offset) { _, line in
                                 Text(line)
                                     .font(.caption2.monospaced())
@@ -554,7 +561,7 @@ struct StateFactsView: View {
                     if !model.dockerAPILog.isEmpty {
                         Text("— запросы к Docker —")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                         ForEach(Array(model.dockerAPILog.enumerated()), id: \.offset) { _, line in
                             Text(line)
                                 .font(.caption2.monospaced())
@@ -564,7 +571,7 @@ struct StateFactsView: View {
                     if !model.running.isEmpty {
                         Text("— запущенные сервисы —")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                         ForEach(model.running) { item in
                             Text("\(item.title)  \(item.shortContainerID)  \(item.url?.absoluteString ?? "порт не опубликован")")
                                 .font(.caption2.monospaced())

@@ -87,7 +87,7 @@ struct OpenElsewhereView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Адрес")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             Text(url)
                 .font(.body.monospaced())
                 .textSelection(.enabled)
@@ -101,7 +101,7 @@ struct OpenElsewhereView: View {
         }
         Text(OpenElsewhere.hint(deviceName: deviceName))
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SteadTheme.secondaryText)
         if let local {
             LabeledContent("По имени", value: local)
                 .font(.footnote)
@@ -112,10 +112,10 @@ struct OpenElsewhereView: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("С других устройств не открыть", systemImage: "wifi.slash")
                 .font(.headline)
-                .foregroundStyle(.orange)
+                .foregroundStyle(SteadTheme.attention)
             Text(OpenElsewhere.noWifiMessage)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             LabeledContent("На этом телефоне", value: model.address)
                 .font(.footnote)
         }
@@ -153,7 +153,7 @@ struct OpenFromLaptopView: View {
                                 .font(.headline)
                             Text(step.detail)
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .padding(.vertical, 2)
                     }
@@ -161,7 +161,7 @@ struct OpenFromLaptopView: View {
                 Section {
                     Text("Отдельный сервер и настройка сети не нужны: телефон сам рассказывает о сервисе по Bonjour.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
             }
             .navigationTitle("Как открыть с ноутбука")

@@ -64,13 +64,13 @@ struct RegistryAccountsView: View {
                 if let saved {
                     Text(saved)
                         .font(.footnote)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(SteadTheme.runningText)
                         .accessibilityIdentifier("registry-saved")
                 }
                 if let error {
                     Text(error)
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(SteadTheme.attention)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("registry-error")
                 }
@@ -79,13 +79,13 @@ struct RegistryAccountsView: View {
             Section {
                 Text("Docker Hub: исчерпан лимит анонимных загрузок — войдите, и лимит станет выше. Токен создаётся на hub.docker.com → Account settings → Personal access tokens, права достаточно «Read-only»: приватные образы читаются, писать ничего не нужно.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                 Text("Логин и токен хранятся в Keychain телефона, а не в файлах и не в журнале запусков. В журнал попадает только маска токена.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                 Text("Для ghcr.io и quay.io — тот же порядок: сервер, логин, токен с правом чтения пакетов.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
         .navigationTitle("Реестры")
@@ -102,7 +102,7 @@ struct RegistryAccountsView: View {
                 .font(.callout)
             Text(verbatim: "токен \(account.maskedToken)")
                 .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
         }
         .swipeActions {
             Button("Удалить", role: .destructive) {

@@ -19,6 +19,7 @@ struct SteadApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection = SteadTab.containers
     /// Сырой текст ошибки для экрана «Подробности»: домен, код, адрес демона.
     @State private var detailsText: String?
@@ -101,7 +102,13 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: model.toast)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.toast)
+        // Всплывающий итог действия виден две секунды и исчезает: беззвучный и
+        // мимолётный текст для незрячего — это тишина. Проговариваем его.
+        .onChange(of: model.toast) { _, toast in
+            guard let toast, !toast.isEmpty else { return }
+            AccessibilityNotification.Announcement(toast).post()
+        }
         .alert(
             "Нет образа",
             isPresented: Binding(
@@ -201,11 +208,11 @@ struct EngineBadge: View {
                     spoken: { "Docker: \(ticker.badgeText(at: $0))" }
                 ) { ticker.badgeText(at: $0) }
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             } else {
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityLabel("Docker: \(title)")
             }
         }
@@ -224,9 +231,9 @@ struct EngineBadge: View {
 
     private var color: Color {
         switch state {
-        case .ready: return .green
-        case .preparing, .booting: return .orange
-        case .failed: return .red
+        case .ready: return SteadTheme.running
+        case .preparing, .booting: return SteadTheme.attention
+        case .failed: return SteadTheme.failed
         default: return .secondary
         }
     }
