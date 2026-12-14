@@ -67,23 +67,35 @@ final class ServiceDraftTests: XCTestCase {
     }
 
     func testContainerNameIsTakenAsIs() throws {
-        let service = try ServiceDraft(image: "nginx:alpine", containerName: " my-nginx ")
+        let service = try ServiceDraft(image: "nginx:alpine", displayName: " my-nginx ")
             .makeService(id: "custom-1")
-        XCTAssertEqual(service.resolvedName, "my-nginx")
+        XCTAssertEqual(service.resolvedDisplayName, "my-nginx")
+        // Docker-имя выдаётся отдельно: четыре знака id, имя пользователя в нём
+        // только основа.
+        XCTAssertEqual(service.resolvedName, "my-nginx-1")
     }
 
     func testDefaultContainerNameIsReadable() throws {
         let service = try ServiceDraft(image: "nginx:alpine").makeService(id: "custom-7d2addb4")
-        XCTAssertEqual(service.resolvedName, "nginx-2addb4")
+        // Четыре знака, а не шесть: короткий id один на весь проект (`ShortID`).
+        XCTAssertEqual(service.resolvedName, "nginx-7d2a")
+        XCTAssertEqual(service.resolvedName.count, "nginx-7d2a".count)
         XCTAssertFalse(service.resolvedName.hasPrefix("stead-"))
     }
 
-    func testContainerNameIsValidated() {
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "My Nginx").makeService(id: "x"))
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "nginx;rm -rf").makeService(id: "x"))
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "-nginx").makeService(id: "x"))
-        XCTAssertThrowsError(try ServiceDraft(image: "nginx", containerName: "nginx_верх").makeService(id: "x"))
-        XCTAssertNoThrow(try ServiceDraft(image: "nginx", containerName: "nginx_1.0").makeService(id: "x"))
+    func testDisplayNameIsFreeFormButDockerNameStaysValid() throws {
+        // Пользовательское имя — подпись на экране: кириллица и пробелы можно.
+        let ru = try ServiceDraft(image: "nginx", displayName: "Мой Nginx").makeService(id: "custom-7d2addb4")
+        XCTAssertEqual(ru.resolvedDisplayName, "Мой Nginx")
+        // В docker уходит только имя из допустимых символов.
+        XCTAssertEqual(ru.resolvedName, "nginx-7d2a")
+        XCTAssertTrue(ServiceDraft.isValidName(ru.resolvedName))
+
+        // Отказ остаётся один — имя, которое не влезет: длиннее 64 символов.
+        let long = String(repeating: "я", count: CatalogService.maxDisplayNameLength + 1)
+        XCTAssertThrowsError(try ServiceDraft(image: "nginx", displayName: long).makeService(id: "x")) { error in
+            XCTAssertEqual(error as? ServiceDraftError, .displayNameTooLong(long.count))
+        }
     }
 
     func testTitleFromImageWithRegistryAndPort() {
@@ -106,11 +118,10 @@ final class ServiceDraftTests: XCTestCase {
             XCTAssertEqual(architecture, "amd64")
             // Текст для человека: образ, архитектура, что делать. Без сырого
             // Docker и без «no matching manifest».
-            let text = "\(error)"
-            XCTAssertTrue(text.contains("hello-world:latest"), text)
-            XCTAssertTrue(text.contains("amd64"), text)
-            XCTAssertTrue(text.contains("arm64"), text)
-            XCTAssertFalse(text.lowercased().contains("manifest"), text)
+            XCTAssertEqual(
+                (error as? ServiceDraftError)?.message,
+                LocalizedMessage("service.draft.architecture", .text(image), .text(architecture))
+            )
         }
     }
 
@@ -189,25 +200,40 @@ final class ServiceDraftTests: XCTestCase {
             guard case .badOption(let option, let reason)? = error as? ServiceDraftError else {
                 return XCTFail("ожидали отказ по параметру, пришло: \(error)")
             }
-            XCTAssertEqual(option, "DNS-серверы")
-            XCTAssertFalse(reason.isEmpty)
-            // Текст для человека: имя параметра и значение, без сырого Docker.
-            let text = "\(error)"
-            XCTAssertTrue(text.contains("DNS-серверы"), text)
-            XCTAssertTrue(text.contains("не-адрес"), text)
+            // Имя параметра и причина (вместе со значением) — ключи каталога:
+            // текст выберет приложение.
+            XCTAssertEqual(option.key, "container.param.dns.title")
+            XCTAssertEqual(reason.key, "container.option.error.value")
+            XCTAssertEqual(reason.values.first, .text("не-адрес"))
         }
     }
 
-    func testStartAfterCreateDefaultsToTrue() throws {
-        XCTAssertTrue(ServiceDraft(image: "nginx").startAfterCreate)
-        let service = try ServiceDraft(image: "nginx").makeService(id: "x")
-        XCTAssertEqual(service.startAfterCreate, true)
-        XCTAssertTrue(service.startsAfterCreate)
+    /// Отказ параметра приходит формой сообщения: его можно показать на языке
+    /// приложения, а не только по-русски, как остальные отказы формы.
+    func testBadOptionHasAMessageForTheScreen() {
+        let draft = ServiceDraft(image: "nginx", options: ContainerOptions(dns: ["не-адрес"]))
+        XCTAssertThrowsError(try draft.makeService(id: "x")) { error in
+            guard let message = (error as? ServiceDraftError)?.message else {
+                return XCTFail("у отказа параметра нет сообщения: \(error)")
+            }
+            XCTAssertEqual(message.key, "service.draft.badOption")
+            // Параметр и причина (со значением) — вложенные сообщения.
+            XCTAssertEqual(message.values.count, 2)
+            guard case .message(let option)? = message.values.first,
+                  case .message(let detail)? = message.values.last else {
+                return XCTFail("ожидали вложенные сообщения: \(message.values)")
+            }
+            XCTAssertEqual(option.key, "container.param.dns.title")
+            XCTAssertEqual(detail.key, "container.option.error.value")
+        }
     }
 
-    func testStartAfterCreateCanBeTurnedOff() throws {
-        let service = try ServiceDraft(image: "nginx", startAfterCreate: false).makeService(id: "x")
-        XCTAssertEqual(service.startAfterCreate, false)
-        XCTAssertFalse(service.startsAfterCreate)
+    /// «Запускать сразу» убрано из формы вместе с полем модели: контейнер
+    /// создаётся остановленным, а запуск — отдельное действие.
+    func testDraftHasNoStartAfterCreateField() throws {
+        let service = try ServiceDraft(image: "nginx").makeService(id: "x")
+        let json = try JSONEncoder().encode(service)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        XCTAssertNil(object["startAfterCreate"])
     }
 }

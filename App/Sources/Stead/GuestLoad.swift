@@ -3,34 +3,44 @@
 
 import Darwin
 import Foundation
+import SteadCore
 
-/// Загрузка эмулятора в процентах от одного ядра.
+/// Нагрузка движка на телефоне: доля ёмкости процессора и занятая память.
 ///
 /// QEMU крутится внутри процесса приложения (интерпретатор TCI), поэтому
-/// «сколько ест гость» — это CPU процесса. На диагностике это единственное
-/// число, по которому видно, что среда не просто стоит, а работает; больше
-/// 100 % нормально: гость занимает несколько ядер.
+/// «сколько ест гость» — это процессорное время процесса. Счёт, окно замера и
+/// сглаживание живут в `SteadCore` (`CpuLoadSampler`), здесь — только два
+/// отсчёта у системы: Mach без телефона не проверить.
 struct GuestLoad {
-    private var lastCPUSeconds: Double?
-    private var lastSampleAt: TimeInterval?
+    /// Потолок — все ядра телефона: «900 %» означало девять занятых ядер из
+    /// десяти и не помещалось в подпись «занято столько-то».
+    private var sampler = CpuLoadSampler(cores: ProcessInfo.processInfo.processorCount)
 
-    /// Замер с прошлого вызова. `nil` — первый вызов (сравнивать не с чем) или
-    /// систему не удалось спросить.
-    mutating func sample() -> Double? {
-        guard let cpu = Self.cpuSeconds() else { return nil }
-        let now = ProcessInfo.processInfo.systemUptime
-        defer {
-            lastCPUSeconds = cpu
-            lastSampleAt = now
-        }
-        guard let previousCPU = lastCPUSeconds, let previousAt = lastSampleAt else { return nil }
-        let wall = now - previousAt
-        guard wall > 0.05 else { return nil }
-        let busy = max(0, cpu - previousCPU)
-        return busy / wall * 100
+    /// Замер: окно в секунду, короткие окна не считаются (см. `CpuLoadSampler`).
+    /// `nil` — данных ещё нет: экран показывает «—», а не 0 %.
+    mutating func sample() -> CpuLoad? {
+        sampler.sample(cpuSeconds: Self.cpuSeconds(), at: ProcessInfo.processInfo.systemUptime)
     }
 
-    /// Сколько секунд CPU израсходовал процесс: user + system.
+    /// Сколько занимает приложение в мегабайтах — это и есть занятая память:
+    /// гостевая RAM выделяется внутри того же процесса, лениво, по мере
+    /// обращения, и попадает в `phys_footprint` вместе с самим приложением.
+    /// Отсюда «использовано / всего»: знаменатель — бюджет гостя.
+    static func residentMemoryMB() -> Int? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+        )
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), rebound, &count)
+            }
+        }
+        guard status == KERN_SUCCESS else { return nil }
+        return Int(info.phys_footprint / 1_000_000)
+    }
+
+    /// Сколько секунд процессора израсходовал процесс: user + system.
     private static func cpuSeconds() -> Double? {
         var info = task_basic_info_64()
         var count = mach_msg_type_number_t(
@@ -53,11 +63,11 @@ struct GuestLoad {
 enum ThermalText {
     static func label(_ state: ProcessInfo.ThermalState) -> String {
         switch state {
-        case .nominal: return "нормальный"
-        case .fair: return "тёплый"
-        case .serious: return "горячий"
-        case .critical: return "перегрев"
-        @unknown default: return "неизвестно"
+        case .nominal: return L("thermal.nominal")
+        case .fair: return L("thermal.fair")
+        case .serious: return L("thermal.serious")
+        case .critical: return L("thermal.critical")
+        @unknown default: return L("thermal.unknown")
         }
     }
 }

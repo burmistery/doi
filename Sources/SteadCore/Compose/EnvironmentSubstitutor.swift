@@ -138,21 +138,25 @@ public struct EnvironmentSubstitutor: Sendable {
     }
 }
 
-public enum EnvironmentExpansionError: Error, Equatable, CustomStringConvertible {
+public enum EnvironmentExpansionError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case unterminated(String)
     case badExpression(String)
     case required(String)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .unterminated(let text):
-            return "незакрытая подстановка в \"\(text)\""
+            return LocalizedMessage("compose.substitution.unterminated", .text(text))
         case .badExpression(let expression):
-            return "непонятное выражение ${\(expression)}"
+            return LocalizedMessage("compose.substitution.bad.expression", .text(expression))
         case .required(let name):
-            return "переменная \(name) обязательна, но не задана"
+            return LocalizedMessage("compose.substitution.required", .text(name))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 public enum DotEnv {

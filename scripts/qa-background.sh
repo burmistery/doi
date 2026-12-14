@@ -15,6 +15,8 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 "$ROOT/scripts/device_gate.py" require scripts/qa-background.sh "$@" || exit $?
 STAMP=$(date +%Y%m%d-%H%M%S)
 OUT="$ROOT/dist/qa/${STAMP}-background"
 mkdir -p "$OUT"
@@ -75,12 +77,12 @@ fi
 
 # --- 1. Вкладки переключаются, пока среда грузится ---------------------------
 echo "## 1. Интерфейс отзывчив"
-if dc a11y 2>/dev/null | grep -q "среда загружается"; then
-    note "на экране «среда загружается» — проверяем тап именно в этом состоянии"
+if dc a11y 2>/dev/null | grep -q "Docker загружается"; then
+    note "на экране «Docker загружается» — проверяем тап именно в этом состоянии"
 elif env_ready; then
-    note "среда уже готова (кнопка «Запустить» активна): тап проверяет обычное переключение вкладок"
+    note "Docker уже готов (кнопка «Запустить» активна): тап проверяет обычное переключение вкладок"
 else
-    fail "среда ни грузится, ни готова: нет ни «среда загружается», ни активной «Запустить» — прогон шёл бы на мёртвом движке"
+    fail "Docker ни грузится, ни готов: нет ни «Docker загружается», ни активной «Запустить» — прогон шёл бы на мёртвом Docker"
 fi
 dc shot "$OUT/02-containers.png" >/dev/null 2>&1
 T0=$(date +%s%N)
@@ -111,20 +113,20 @@ echo "## 3. Возврат из фона"
 RET0=$(date +%s)
 dc launch >/dev/null 2>&1
 dc shot "$OUT/04-return.png" >/dev/null 2>&1
-if wait_for_label "среда не поднялась" 60; then
-    pass "экран честно сказал «среда не поднялась» и позвал перезапустить движок"
+if wait_for_label "Docker не поднялся" 60; then
+    pass "экран честно сказал «Docker не поднялся» и позвал перезапустить Docker"
     dc a11y > "$OUT/a11y-failed.txt" 2>/dev/null
-    grep -q "Перезапустить движок" "$OUT/a11y-failed.txt" \
+    grep -q "Перезапустить Docker" "$OUT/a11y-failed.txt" \
         && pass "кнопка повтора на месте" \
         || fail "кнопки повтора нет на экране отказа"
-elif wait_for_label "среда загружается" 3; then
+elif wait_for_label "Docker загружается" 3; then
     # Грузится (в том числе после автоматического перезапуска) — ждём не
     # подпись «Контейнеры», а активную кнопку «Запустить»: только она значит,
     # что демон ответил.
     if wait_env_ready 180; then
-        pass "среда поднялась за $(( $(date +%s) - RET0 )) с после возврата (кнопка «Запустить» активна)"
+        pass "Docker поднялся за $(( $(date +%s) - RET0 )) с после возврата (кнопка «Запустить» активна)"
     else
-        fail "среда не поднялась за 180 с после возврата (a11y в $OUT/a11y-ready.txt)"
+        fail "Docker не поднялся за 180 с после возврата (a11y в $OUT/a11y-ready.txt)"
         dc shot "$OUT/05-stuck.png" >/dev/null 2>&1
     fi
 elif env_ready; then

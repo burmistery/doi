@@ -5,13 +5,16 @@ import Foundation
 
 /// Можно ли сейчас запускать контейнер, и если нет — почему.
 ///
-/// Среда одна на приложение: пока `dockerd` не ответил, «Запустить» в карточке
+/// Docker одна на приложение: пока `dockerd` не ответил, «Запустить» в карточке
 /// нечего делать — запрос уходит в никуда. Раньше неактивность была молчаливой
 /// («нажал — ничего не произошло»), а причина висела на самой карточке строкой
 /// «среда загружается · 42 с». Секунды подъёма среды с карточек убраны (их
 /// показывает баннер над списком), а причина неактивности приходит к кнопке
 /// короткой подсказкой — слова подбираются здесь, чтобы карточка не выдумывала
 /// свой текст на каждое состояние.
+///
+/// Docker выключенный — не запрет: он поднимается вместе с первым контейнером
+/// (`EngineDemand`), поэтому `.stopped` разрешает запуск.
 public enum StartBlock: Equatable, Sendable {
     /// Среда готова: кнопка активна.
     case allowed
@@ -21,8 +24,6 @@ public enum StartBlock: Equatable, Sendable {
     case paused
     /// Среда не поднялась: причина — в баннере над списком.
     case failed
-    /// Среда остановлена: запускать пока нечего.
-    case idle
 
     public static func of(_ state: EngineState) -> StartBlock {
         switch state {
@@ -30,11 +31,15 @@ public enum StartBlock: Equatable, Sendable {
         case .preparing, .booting: return .starting
         case .paused: return .paused
         case .failed: return .failed
-        case .stopped: return .idle
+        // Docker по требованию: выключенный движок не запрет, а повод поднять
+        // его вместе с первым контейнером (`EngineDemand`). Кнопка активна —
+        // иначе человек видел бы серую кнопку и не знал, как начать.
+        case .stopped: return .allowed
         }
     }
 
-    /// Кнопка активна только у готовой среды.
+    /// Кнопка активна у готовой среды и у выключенной: её нажатие поднимает
+    /// Docker.
     public var isAllowed: Bool { self == .allowed }
 
     /// Короткая причина, почему кнопка серая. `nil` — кнопка активна и
@@ -45,10 +50,9 @@ public enum StartBlock: Equatable, Sendable {
     public var hint: String? {
         switch self {
         case .allowed: return nil
-        case .starting: return "Среда загружается"
-        case .paused: return "Среда на паузе"
-        case .failed: return "Среда не запустилась"
-        case .idle: return "Пока среда не готова"
+        case .starting: return "Docker загружается"
+        case .paused: return "Docker на паузе"
+        case .failed: return "Docker не запустился"
         }
     }
 }

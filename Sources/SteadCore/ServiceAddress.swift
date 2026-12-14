@@ -29,6 +29,18 @@ public enum ServiceAddress {
         return !host.isEmpty
     }
 
+    /// Может ли системный браузер внутри приложения открыть этот адрес.
+    ///
+    /// `SFSafariViewController` принимает только `http` и `https` — на другой
+    /// схеме он падает в рантайме, а не показывает ошибку. Поэтому адрес
+    /// проверяется до показа контроллера.
+    public static func canOpenInSystemBrowser(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return false
+        }
+        return !(url.host ?? "").isEmpty
+    }
+
     /// Считать ли host «своим», то есть тем, чью страницу показываем внутри
     /// окна просмотра. Остальные адреса уходят в системный браузер.
     public static func isLoopback(_ host: String?) -> Bool {

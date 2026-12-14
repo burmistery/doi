@@ -59,30 +59,57 @@ public extension DockerTransport {
         onChunk(response.body)
         return response
     }
+
+    /// Отправка тела из файла: `docker load` несёт сотни мегабайт, и держать
+    /// их в памяти на телефоне нельзя. Транспорт без потоковой загрузки (тесты)
+    /// читает файл целиком — поведение то же, цена другая.
+    func sendFile(_ request: DockerRequest, from url: URL) async throws -> DockerResponse {
+        var request = request
+        do {
+            request.body = try Data(contentsOf: url)
+        } catch {
+            throw DockerClientError.unexpectedStatus(code: 0, message: "файл не читается: \(error.localizedDescription)")
+        }
+        return try await send(request)
+    }
 }
 
 public enum DockerClientError: Error, Equatable, CustomStringConvertible {
     case unexpectedStatus(code: Int, message: String)
     case decoding(String)
     case emptyResponse
+    /// `docker load` вернул успех, а `docker image inspect` образа не нашёл.
+    case imageNotLoaded(reference: String)
 
     public var description: String {
         switch self {
         case .unexpectedStatus(let code, let message):
-            return "движок ответил \(code): \(message)"
+            return "Docker ответил \(code): \(message)"
         case .decoding(let message):
-            return "не удалось разобрать ответ движка: \(message)"
+            return "не удалось разобрать ответ Docker: \(message)"
         case .emptyResponse:
-            return "движок вернул пустой ответ"
+            return "Docker вернул пустой ответ"
+        case .imageNotLoaded(let reference):
+            return "Docker не увидел образ «\(reference)» после загрузки"
         }
     }
 }
 
 public struct DockerClient: Sendable {
     private let transport: DockerTransport
+    /// Пауза перед повтором прерванной передачи, в зависимости от номера
+    /// попытки. В приложении — 2 и 4 секунды (номер попытки × 2): демон не
+    /// качает уже распакованные слои, так что пауза даёт hostfwd остыть, а не
+    /// тратит время зря. Параметром она стала ради проверок: тест на повторы
+    /// не должен спать по-настоящему (`docs/dev.md`).
+    private let retryPause: @Sendable (Int) -> Duration
 
-    public init(transport: DockerTransport) {
+    public init(
+        transport: DockerTransport,
+        retryPause: @escaping @Sendable (Int) -> Duration = { .seconds($0 * 2) }
+    ) {
         self.transport = transport
+        self.retryPause = retryPause
     }
 
     public func ping() async throws {
@@ -147,7 +174,7 @@ public struct DockerClient: Sendable {
                 // Повтор — новое состояние, а не откат: вторая попытка
                 // начинается честно с нуля и называет себя словами.
                 progress?(PullProgress(attempt: attempt + 1))
-                try? await Task.sleep(for: .seconds(attempt * 2))
+                try? await Task.sleep(for: retryPause(attempt))
             }
         }
         throw lastError ?? DockerClientError.emptyResponse
@@ -168,27 +195,35 @@ public struct DockerClient: Sendable {
         attempt: Int,
         progress: (@Sendable (PullProgress) -> Void)?
     ) async throws {
-        let parts = ImageReference.split(reference)
+        // Имя образа — по одному правилу на всё приложение (`ImageName`):
+        // `fromImage` без тега, как его ждёт демон, `tag` отдельно.
+        guard let image = ImageName.parse(reference) else {
+            throw DockerClientError.unexpectedStatus(
+                code: 400,
+                message: "непонятное имя образа «\(reference)»: нужно имя и тег, например nginx:alpine"
+            )
+        }
         let tracker = PullProgressTracker(attempt: attempt)
+        // Вариант из манифест-списка выбирает демон, но только когда знает, что
+        // нам нужен arm64. Без `platform` он брал сборку по своей конфигурации,
+        // и на телефоне оказывался amd64-образ — он падал на старте с
+        // `exec /bin/sh: exec format error`.
+        let query = [
+            "fromImage": image.name,
+            "tag": image.tag,
+            "platform": ImagePlatformInfo.phone
+        ]
         let response: DockerResponse
         if let progress {
             response = try await transport.stream(
-                DockerRequest(
-                    method: "POST",
-                    path: "/images/create",
-                    query: ["fromImage": parts.repository, "tag": parts.tag]
-                )
+                DockerRequest(method: "POST", path: "/images/create", query: query)
             ) { chunk in
                 tracker.consume(chunk)
                 if let snapshot = tracker.snapshot { progress(snapshot) }
             }
         } else {
             response = try await transport.send(
-                DockerRequest(
-                    method: "POST",
-                    path: "/images/create",
-                    query: ["fromImage": parts.repository, "tag": parts.tag]
-                )
+                DockerRequest(method: "POST", path: "/images/create", query: query)
             )
         }
         guard (200..<300).contains(response.status) else {
@@ -203,19 +238,74 @@ public struct DockerClient: Sendable {
         }
     }
 
-    /// Разбирает `nginx:alpine` на репозиторий и тег.
-    public enum ImageReference {
-        public static func split(_ reference: String) -> (repository: String, tag: String) {
-            // Тег — после последнего двоеточия, но только если оно правее
-            // последнего слэша: `registry:5000/app` — это репозиторий без тега.
-            let slash = reference.lastIndex(of: "/") ?? reference.startIndex
-            if let colon = reference.lastIndex(of: ":"), colon > slash {
-                let repository = String(reference[..<colon])
-                let tag = String(reference[reference.index(after: colon)...])
-                return (repository, tag.isEmpty ? "latest" : tag)
-            }
-            return (reference, "latest")
+    /// Разбор `nginx:alpine` на репозиторий и тег — теперь в `ImageName`, чтобы
+    /// правила docker были в одном месте (`t_322a4e89`). Здесь остался только
+    /// перевод «имя из ссылки» в пару для `POST /images/create`.
+
+    /// Загружает образ из `docker-archive` (`docker load`).
+    ///
+    /// Архив собирается из `Store/oci` (`DockerArchive.write`) и уходит в
+    /// демон файлом: `POST /images/load` с `Content-Type: application/x-tar`.
+    /// Успех демона — ещё не факт: он может ответить 200 и сказать об ошибке в
+    /// теле, поэтому текст ответа проверяется, а наличие образа подтверждает
+    /// отдельный ``hasImage(reference:)`` (то же, что `docker image inspect`).
+    public func loadImage(fileAt url: URL, quiet: Bool = true) async throws {
+        let response = try await transport.sendFile(
+            DockerRequest(
+                method: "POST",
+                path: "/images/load",
+                query: ["quiet": quiet ? "1" : "0"],
+                headers: ["Content-Type": "application/x-tar"]
+            ),
+            from: url
+        )
+        guard (200..<300).contains(response.status) else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(decoding: response.body, as: UTF8.self)
+            )
         }
+        if let error = Self.loadError(in: response.body) {
+            throw DockerClientError.unexpectedStatus(code: response.status, message: error)
+        }
+    }
+
+    /// Есть ли образ в демоне: `GET /images/{name}/json`, то же, что
+    /// `docker image inspect`. `404` — нет образа, это ответ, а не ошибка.
+    public func hasImage(reference: String) async throws -> Bool {
+        let response = try await transport.send(
+            DockerRequest(method: "GET", path: "/images/\(reference)/json")
+        )
+        switch response.status {
+        case 200:
+            return true
+        case 404:
+            return false
+        default:
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(decoding: response.body, as: UTF8.self)
+            )
+        }
+    }
+
+    /// Текст отказа из потока `docker load`: `{"errorDetail":{"message":…}}`.
+    /// Демон отвечает 200 и на неудачную загрузку, поэтому 200 сам по себе —
+    /// не доказательство.
+    static func loadError(in body: Data) -> String? {
+        for line in body.split(separator: UInt8(ascii: "\n")) {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
+                continue
+            }
+            if let detail = object["errorDetail"] as? [String: Any],
+               let message = detail["message"] as? String, !message.isEmpty {
+                return message
+            }
+            if let message = object["error"] as? String, !message.isEmpty {
+                return message
+            }
+        }
+        return nil
     }
 
     public func createContainer(_ request: CreateContainerRequest, name: String? = nil) async throws -> String {
@@ -233,6 +323,59 @@ public struct DockerClient: Sendable {
         )
         let created = try decode(CreateContainerResponse.self, from: response)
         return created.id
+    }
+
+    /// Создаёт пользовательскую сеть, если её ещё нет.
+    ///
+    /// Идемпотентно по замыслу: повторный вызов после готовности движка ничего
+    /// не меняет. Ответ «уже существует» (409) — не ошибка, а норма: сеть
+    /// создаётся один раз на группу и переживает пересоздание контейнеров.
+    public func ensureNetwork(name: String) async throws {
+        let existing = try await transport.send(
+            DockerRequest(method: "GET", path: "/networks/\(name)")
+        )
+        if existing.status == 200 { return }
+        guard existing.status == 404 else {
+            throw DockerClientError.unexpectedStatus(
+                code: existing.status,
+                message: String(data: existing.body, encoding: .utf8) ?? ""
+            )
+        }
+
+        let body = try JSONEncoder().encode(["Name": name, "Driver": "bridge"])
+        let created = try await transport.send(
+            DockerRequest(
+                method: "POST",
+                path: "/networks/create",
+                body: body,
+                headers: ["Content-Type": "application/json"]
+            )
+        )
+        // 409 — «сеть с таким именем уже есть»: её создали параллельно.
+        guard created.status == 201 || created.status == 200 || created.status == 409 else {
+            throw DockerClientError.unexpectedStatus(
+                code: created.status,
+                message: String(data: created.body, encoding: .utf8) ?? ""
+            )
+        }
+    }
+
+    /// Удаляет сеть группы, когда в ней не осталось участников.
+    ///
+    /// Отказ не ошибка: сеть может быть занята пересоздаваемым контейнером, и
+    /// тогда она удалится при следующей уборке. Держать её живой безвредно —
+    /// подключиться к ней больше некому.
+    public func removeNetwork(name: String) async throws {
+        let response = try await transport.send(
+            DockerRequest(method: "DELETE", path: "/networks/\(name)")
+        )
+        // 404 — сети уже нет, 403/409 — в ней ещё есть контейнеры.
+        guard response.status == 200 || response.status == 204 || response.status == 404 else {
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(data: response.body, encoding: .utf8) ?? ""
+            )
+        }
     }
 
     public func startContainer(id: String) async throws {
@@ -255,18 +398,56 @@ public struct DockerClient: Sendable {
         return try decode(VolumeListResponse.self, from: response).volumes
     }
 
-    /// Создаёт том.
-    public func createVolume(name: String) async throws -> VolumeSummary {
-        let body = try JSONEncoder().encode(["Name": name])
+    /// Создаёт том. Метки — происхождение папки (`t_68dbd0bf`): без них потом
+    /// не отличить «создал человек» от «создал образ».
+    public func createVolume(name: String, labels: [String: String] = [:]) async throws -> VolumeSummary {
+        var body: [String: Any] = ["Name": name]
+        if !labels.isEmpty { body["Labels"] = labels }
+        let data = try JSONSerialization.data(withJSONObject: body)
         let response = try await transport.send(
             DockerRequest(
                 method: "POST",
                 path: "/volumes/create",
-                body: body,
+                body: data,
                 headers: ["Content-Type": "application/json"]
             )
         )
         return try decode(VolumeSummary.self, from: response)
+    }
+
+    /// Размеры папок с данными: `GET /system/df` (то же, что `docker system df`).
+    ///
+    /// Обычный `/volumes` размеров не отдаёт, а показывать «0 Б» вместо
+    /// настоящего размера — врать. Отдельный запрос дороже, поэтому его
+    /// спрашивают только на экране «Данные», а не в каждом обновлении списка.
+    public func volumeUsage() async throws -> [String: Int64] {
+        let response = try await transport.send(DockerRequest(method: "GET", path: "/system/df"))
+        let volumes = try decode(VolumeListResponse.self, from: response).volumes
+        return volumes.reduce(into: [String: Int64]()) { result, volume in
+            if let size = volume.sizeBytes { result[volume.name] = size }
+        }
+    }
+
+    /// Пути, которые образ объявляет как `VOLUME` (`docker image inspect`).
+    ///
+    /// Docker создаёт на них анонимные тома с именем-хешем, если контейнер
+    /// запущен без явного монтирования. Список нужен, чтобы завести вместо них
+    /// папки с понятными именами.
+    public func imageVolumes(reference: String) async throws -> [String] {
+        let response = try await transport.send(
+            DockerRequest(method: "GET", path: "/images/\(reference)/json")
+        )
+        switch response.status {
+        case 200:
+            return ImageInspect.volumes(from: response.body)
+        case 404:
+            return []
+        default:
+            throw DockerClientError.unexpectedStatus(
+                code: response.status,
+                message: String(decoding: response.body, as: UTF8.self)
+            )
+        }
     }
 
     /// Удаляет том. `force` позволяет снять его, даже если он ещё числится
@@ -281,10 +462,17 @@ public struct DockerClient: Sendable {
         )
     }
 
-    /// Убивает контейнер сразу (SIGKILL), без ожидания завершения процессов.
-    public func killContainer(id: String) async throws {
+    /// Посылает контейнеру сигнал, не удаляя его.
+    ///
+    /// `signal` — имя (`TERM`, `SIGTERM`) или номер; `nil` — SIGKILL, как у
+    /// `docker kill` по умолчанию. Мягкая остановка — это `TERM` без
+    /// последующего автоматического SIGKILL: `docker stop` добил бы контейнер
+    /// сам через `t` секунд, а нам нужно сначала спросить человека.
+    public func killContainer(id: String, signal: String? = nil) async throws {
+        var query: [String: String] = [:]
+        if let signal { query["signal"] = signal }
         try await expectNoContent(
-            DockerRequest(method: "POST", path: "/containers/\(id)/kill")
+            DockerRequest(method: "POST", path: "/containers/\(id)/kill", query: query)
         )
     }
 
@@ -464,6 +652,15 @@ public struct LoopbackDockerTransport: DockerTransport {
     public func send(_ request: DockerRequest) async throws -> DockerResponse {
         let urlRequest = try makeRequest(request)
         let (data, response) = try await session.data(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return DockerResponse(status: status, body: data)
+    }
+
+    /// Тело из файла уходит потоком с диска: `docker load` — сотни мегабайт, и
+    /// `Data(contentsOf:)` на телефоне кончился бы падением по памяти.
+    public func sendFile(_ request: DockerRequest, from url: URL) async throws -> DockerResponse {
+        let urlRequest = try makeRequest(request)
+        let (data, response) = try await session.upload(for: urlRequest, fromFile: url)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return DockerResponse(status: status, body: data)
     }

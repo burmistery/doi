@@ -14,11 +14,14 @@ import XCTest
 /// карточке нет состояния среды, кнопки недоступны до готовности, тап по серой
 /// кнопке называет причину.
 final class StartBlockTests: XCTestCase {
-    func testOnlyReadyEnvironmentAllowsStart() {
+    func testOnlyReadyAndStoppedEnvironmentAllowStart() {
         XCTAssertTrue(StartBlock.of(.ready).isAllowed)
-        for state in [EngineState.stopped, .preparing, .booting, .paused, .failed] {
+        // Docker по требованию: выключенный движок — не запрет, а повод поднять
+        // его вместе с первым контейнером (`t_e9bce67f`).
+        XCTAssertTrue(StartBlock.of(.stopped).isAllowed)
+        for state in [EngineState.preparing, .booting, .paused, .failed] {
             let block = StartBlock.of(state)
-            XCTAssertFalse(block.isAllowed, "\(state.rawValue): запуск до готовности среды недопустим")
+            XCTAssertFalse(block.isAllowed, "\(state.rawValue): запуск до готовности Docker недопустим")
             XCTAssertNotNil(block.hint, "\(state.rawValue): серая кнопка обязана объяснить причину")
         }
     }
@@ -26,14 +29,14 @@ final class StartBlockTests: XCTestCase {
     func testLoadingEnvironmentSaysItIsLoading() {
         // Пока идёт подъём среды, подсказка — та же фраза, что и в баннере:
         // две разные формулировки одного состояния в одном приложении — шум.
-        XCTAssertEqual(StartBlock.of(.preparing).hint, "Среда загружается")
-        XCTAssertEqual(StartBlock.of(.booting).hint, "Среда загружается")
+        XCTAssertEqual(StartBlock.of(.preparing).hint, "Docker загружается")
+        XCTAssertEqual(StartBlock.of(.booting).hint, "Docker загружается")
     }
 
     func testFailedEnvironmentPointsAtTheBanner() {
         // Причина отказа живёт в баннере над списком; подсказка кнопки ведёт
         // туда словами, а не молчит.
-        XCTAssertEqual(StartBlock.of(.failed).hint, "Среда не запустилась")
+        XCTAssertEqual(StartBlock.of(.failed).hint, "Docker не запустился")
     }
 
     func testAllowedHasNoHintToRepeat() {

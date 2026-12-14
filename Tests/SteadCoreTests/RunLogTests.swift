@@ -30,7 +30,7 @@ final class RunLogTests: XCTestCase {
     func testEachStartGetsNextNumber() {
         let log = store()
         XCTAssertEqual(log.begin(at: t0).id, 1)
-        log.append("движок: запуск…", at: t0)
+        log.append("Docker: запуск…", at: t0)
         log.end(.manual, at: t0.addingTimeInterval(60))
 
         XCTAssertEqual(log.begin(at: t0.addingTimeInterval(120)).id, 2)
@@ -62,10 +62,12 @@ final class RunLogTests: XCTestCase {
         log.append("docker: 1.57", at: t0.addingTimeInterval(5))
 
         let lines = log.lines(of: 1)
-        XCTAssertEqual(lines.count, 3, "строка начала запуска плюс две записи")
+        // Начало запуска — заголовок и «Подробности» (две строки), затем две
+        // записи: код начала не в заголовке, но и не потерян.
+        XCTAssertEqual(lines.count, 4, "две строки начала запуска плюс две записи")
         XCTAssertTrue(lines.allSatisfy { $0.hasPrefix("#1 ") })
-        XCTAssertEqual(RunLogLine.parse(lines[1])?.text, "гость: загрузка")
-        XCTAssertEqual(RunLogLine.parse(lines[1])?.run, 1)
+        XCTAssertEqual(RunLogLine.parse(lines[2])?.text, "гость: загрузка")
+        XCTAssertEqual(RunLogLine.parse(lines[2])?.run, 1)
     }
 
     func testStartOfNewRunClosesPreviousAsReplaced() {
@@ -121,11 +123,11 @@ final class RunLogTests: XCTestCase {
         // а не молча.
         log.begin(at: t0.addingTimeInterval(900))
         let text = (log.runs.flatMap { log.lines(of: $0.id) }).joined(separator: "\n")
-        XCTAssertTrue(text.contains("из-за лимита"), "вытеснение объяснено: \(text)")
+        XCTAssertTrue(text.contains("journal.prune.note"), "вытеснение объяснено: \(text)")
         // Каждый проход лимита пишет свою строку: номера 1 и 2 удалялись
         // разными запусками, и оба случая названы.
-        XCTAssertTrue(text.contains("№1 ") || text.contains("№1 из-за"), "номер 1 назван: \(text)")
-        XCTAssertTrue(text.contains("№2 ") || text.contains("№2 из-за"), "номер 2 назван: \(text)")
+        XCTAssertTrue(text.contains("journal.prune.note(1,"), "номер 1 назван: \(text)")
+        XCTAssertTrue(text.contains("journal.prune.note(2,"), "номер 2 назван: \(text)")
     }
 
     func testTotalSizeLimitEvictsOldestFirst() {
@@ -146,7 +148,9 @@ final class RunLogTests: XCTestCase {
     func testOversizedCurrentRunIsTrimmedNotDeleted() {
         let log = store(RunLogLimits(maxRuns: 10, maxBytes: 8_000))
         log.begin(at: t0)
-        for line in 0..<400 {
+        // 120 строк по ~110 байт — вчетверо больше предела: обрезка срабатывает
+        // многократно, но прогон не тратит секунды на перезапись файла.
+        for line in 0..<120 {
             log.append(String(repeating: "y", count: 100) + " \(line)", at: t0)
         }
         let entry = try? XCTUnwrap(log.run(id: 1))
@@ -154,7 +158,7 @@ final class RunLogTests: XCTestCase {
         XCTAssertLessThanOrEqual(entry?.bytes ?? .max, 8_000, "файл подрезан")
         let lines = log.lines(of: 1)
         XCTAssertFalse(lines.isEmpty)
-        XCTAssertTrue(lines.last?.contains("399") ?? false, "остался свежий хвост, а не начало")
+        XCTAssertTrue(lines.last?.contains("119") ?? false, "остался свежий хвост, а не начало")
     }
 
     // MARK: - Очистка

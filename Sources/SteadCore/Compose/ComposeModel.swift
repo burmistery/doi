@@ -182,7 +182,7 @@ public struct ComposeLoadResult: Equatable, Sendable {
     }
 }
 
-public enum ComposeError: Error, Equatable, CustomStringConvertible {
+public enum ComposeError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case emptyFile
     case notAMapping
     case missingServices
@@ -191,22 +191,27 @@ public enum ComposeError: Error, Equatable, CustomStringConvertible {
     case invalidVolume(String, service: String)
     case interpolation(String)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .emptyFile:
-            return "compose-файл пуст"
+            return .text("compose.error.empty")
         case .notAMapping:
-            return "compose-файл должен быть словарём верхнего уровня"
+            return .text("compose.error.not.a.mapping")
         case .missingServices:
-            return "в compose-файле нет секции services"
+            return .text("compose.error.no.services")
         case .serviceNotAMapping(let name):
-            return "сервис \(name) должен быть словарём"
+            return LocalizedMessage("compose.error.service.not.a.mapping", .text(name))
         case .invalidPort(let value, let service):
-            return "некорректная запись порта \(value) в сервисе \(service)"
+            return LocalizedMessage("compose.error.port", .text(value), .text(service))
         case .invalidVolume(let value, let service):
-            return "некорректная запись тома \(value) в сервисе \(service)"
+            // ui-ok: импорт compose — слово из файла, человек ждёт docker-термин
+            return LocalizedMessage("compose.error.volume", .text(value), .text(service))
         case .interpolation(let message):
-            return "ошибка подстановки переменных: \(message)"
+            return LocalizedMessage("compose.error.interpolation", .text(message))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }

@@ -41,6 +41,15 @@ public struct BootWatch: Equatable, Sendable {
             self.hardLimit = hardLimit
             self.absoluteLimit = absoluteLimit
         }
+
+        /// Пределы для восстановления из сохранённого состояния.
+        ///
+        /// Гость приходит уже загруженным, но демон после `-incoming` заново
+        /// разбирает своё состояние: в замере 13.12 он ответил через 51 с
+        /// после `snapshot.restore`. Молчать про «нет ответа» на 60-й секунде
+        /// здесь неправда — восстановление идёт, — поэтому тишина до 90 с, а
+        /// отказ по 240 с: с запасом и с названной причиной, а не молчанием.
+        public static let restoring = Limits(stallLimit: 90, hardLimit: 240)
     }
 
     /// Признаки того, что подъём идёт. Любое изменение — прогресс.
@@ -171,7 +180,7 @@ public struct BootWatch: Equatable, Sendable {
             }
             return .failed(BootFailure(
                 kind: kind,
-                detail: exit.map { "движок завершился: \($0.description)" }
+                detail: exit.map { "Docker завершился: \($0.description)" }
             ))
         }
         let waited = now.timeIntervalSince(started)
@@ -196,6 +205,6 @@ public struct BootWatch: Equatable, Sendable {
 
     private func exitDetail(_ exit: EngineExit?) -> String? {
         guard let exit else { return nil }
-        return "движок: завершился (\(exit.description))"
+        return "Docker: завершился (\(exit.description))"
     }
 }

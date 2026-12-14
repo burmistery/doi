@@ -8,7 +8,7 @@ import XCTest
 /// словами «что случилось» и «что делать». Проверяется здесь, потому что на
 /// устройстве эти сценарии дорого повторять: они ломают среду.
 final class BootFailureTests: XCTestCase {
-    // MARK: - Человеческий текст
+    // MARK: - Сообщение вместо текста
 
     func testEveryCriticalKindHasHeadlineAndAdvice() {
         let kinds: [BootFailure.Kind] = [
@@ -25,33 +25,52 @@ final class BootFailureTests: XCTestCase {
             .tookTooLong(seconds: 600),
             .unknown("—"),
         ]
+        let catalog = StringsCatalog.bundled()
         for kind in kinds {
             let failure = BootFailure(kind: kind)
-            XCTAssertFalse(failure.headline.isEmpty, "заголовок для \(kind)")
-            XCTAssertFalse(failure.advice.isEmpty, "совет для \(kind)")
-            XCTAssertTrue(
-                failure.message.hasPrefix("Среда не запустилась:"),
-                "общая формулировка для \(kind): \(failure.message)"
-            )
-            XCTAssertTrue(failure.message.contains(failure.headline), "заголовок внутри сообщения")
+            // Тест держит ключи, а не перевод: формулировку меняют в каталоге,
+            // и тест не должен краснеть от правки слова.
+            XCTAssertNotNil(catalog.entries[failure.headline.key], "заголовок \(kind) без строки в каталоге")
+            XCTAssertNotNil(catalog.entries[failure.advice.key], "совет \(kind) без строки в каталоге")
+            XCTAssertEqual(failure.message.key, "boot.failure.message", "общая формулировка для \(kind)")
+            XCTAssertEqual(failure.message.values.count, 2, "в общем сообщении причина и совет")
         }
     }
 
     func testEngineExitNamesCodeAndSignal() {
-        XCTAssertTrue(BootFailure(kind: .engineExited(code: 7, signal: nil)).headline.contains("код 7"))
-        XCTAssertTrue(BootFailure(kind: .engineExited(code: nil, signal: 9)).headline.contains("сигнал 9"))
+        XCTAssertEqual(
+            BootFailure(kind: .engineExited(code: 7, signal: nil)).headline,
+            LocalizedMessage("boot.failure.process.code", .number(7))
+        )
+        XCTAssertEqual(
+            BootFailure(kind: .engineExited(code: nil, signal: 9)).headline,
+            LocalizedMessage("boot.failure.process.signal", .number(9))
+        )
     }
 
     func testTimeoutAdviceSaysRestart() {
         let failure = BootFailure(kind: .progressTimeout(seconds: 180))
-        XCTAssertTrue(failure.advice.contains("перезапустить"))
-        XCTAssertTrue(failure.headline.contains("3 минуты"), "время названо словами: \(failure.headline)")
+        XCTAssertEqual(failure.advice.key, "boot.advice.restart")
+        // Время названо словами — форма множественного числа и число в аргументах.
+        XCTAssertEqual(failure.headline.key, "boot.failure.progress.timeout")
+        XCTAssertEqual(
+            failure.headline.values,
+            [.message(LocalizedMessage.plural("boot.duration.minutes", count: 3))]
+        )
     }
 
     func testUnknownKeepsDetailAndDoesNotHideIt() {
         let failure = BootFailure(kind: .unknown("—"), detail: "qemu: unexpected exit")
         XCTAssertEqual(failure.detail, "qemu: unexpected exit")
-        XCTAssertTrue(failure.advice.contains("логи"), "при неизвестной причине совет шлёт в логи")
+        XCTAssertEqual(failure.advice.key, "boot.advice.unknown", "при неизвестной причине совет шлёт в логи")
+    }
+
+    /// Каталог переводит сообщение, но ядро его не читает: текст появляется
+    /// только на стороне приложения.
+    func testMessageRendersOnlyWithCatalog() {
+        let failure = BootFailure(kind: .noSpace(freeMB: 120, neededMB: 2_800))
+        XCTAssertNil(failure.detail)
+        XCTAssertEqual(failure.headline.logText, "boot.failure.no.space(120, 2800)")
     }
 
     // MARK: - Разбор логов
@@ -154,7 +173,7 @@ final class BootFailureTests: XCTestCase {
             header: ext4Header(magic: [0x00, 0x00])
         )
         guard case .imageCorrupt? = GuestImageCheck.failure(for: snapshot)?.kind else {
-            return XCTFail("битая магия — отказ до запуска движка")
+            return XCTFail("битая магия — отказ до запуска Docker")
         }
     }
 

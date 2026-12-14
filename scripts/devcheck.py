@@ -11,7 +11,9 @@
     ./scripts/devcheck.py press home        аппаратная кнопка
     ./scripts/devcheck.py type "nginx"      ввод текста (раскладка телефона!)
     ./scripts/devcheck.py key backspace 3   служебные клавиши
-    ./scripts/devcheck.py unlock "1234"     разбудить и ввести код (или STEAD_PASSCODE=1234)
+    ./scripts/devcheck.py unlock "1234"     разбудить и ввести код (или STEAD_PASSCODE=1234);
+                                            --dry-run — только показать состояние, --verify — ещё и яркость,
+                                            --state — одно слово состояния для скриптов
     ./scripts/devcheck.py state             что сейчас на экране: поле кода / Use Passcode / погашен
     ./scripts/devcheck.py find-color #34c759   где на экране кнопка такого цвета
     ./scripts/devcheck.py a11y              дерево доступности (что за элементы)
@@ -48,6 +50,9 @@ NOISE = re.compile(r"INFO Trying again")
 SHOTS = ROOT / "dist/shots"
 SNAPSHOTS = ROOT / "dist/backups"
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 
 def die(msg: str) -> "NoReturn":
     print(f"ОШИБКА: {msg}", file=sys.stderr)
@@ -55,6 +60,9 @@ def die(msg: str) -> "NoReturn":
 
 
 def pmd3(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    # Дверь к телефону одна на все вызовы pymobiledevice3: библиотекой (qa-walk)
+    # и своим main() этот модуль тоже пользуются, гейт нужен в самом низу.
+    require_device_ok("scripts/devcheck.py", list(args))
     if not PMD3.exists():
         die(f"нет pymobiledevice3: {PMD3} (pip install pymobiledevice3 в ~/.local/pymd3)")
     proc = subprocess.run([str(PMD3), *args], capture_output=True, text=True)
@@ -128,7 +136,24 @@ def cmd_press(args: list[str]) -> int:
     return 0
 
 
+def _require_raw_hid_permission(what: str) -> None:
+    """Ручной ввод с клавиатуры — только через ./scripts/unlock-phone.sh.
+
+    Правило словами боты нарушают, а отказ в коде — нет. Через обёртку печать
+    идёт с STEAD_ALLOW_RAW_HID=1: там бюджет попыток, блокировка от второй
+    разблокировки и проверка состояния до нажатий. Прямой вызов `type`/`key` из
+    шелла — это и есть «плохо разблокировал»: цифры уходят в чужое поле, попытки
+    сгорают, следов нет.
+    """
+    if os.environ.get("STEAD_ALLOW_RAW_HID") == "1":
+        return
+    die(f"{what}: ручной ввод с устройства выключен. Разблокировка — "
+        "./scripts/unlock-phone.sh (сначала --dry-run), шаги прогона — маршрутом "
+        "qa-walk. Нужен осознанный обход — STEAD_ALLOW_RAW_HID=1 в окружении.")
+
+
 def cmd_type(args: list[str]) -> int:
+    _require_raw_hid_permission("type")
     if not args:
         die("нужен текст")
     # Ввод идёт физическими кодами клавиш: при русской раскладке на телефоне
@@ -138,6 +163,7 @@ def cmd_type(args: list[str]) -> int:
 
 
 def cmd_key(args: list[str]) -> int:
+    _require_raw_hid_permission("key")
     if not args:
         die("нужна клавиша: backspace | enter | escape | tab | left | right | up | down")
     extra = args[1:]
@@ -149,8 +175,16 @@ def cmd_key(args: list[str]) -> int:
 
 UNLOCK_DELAYS = ("--inter-delay", "0.1", "--char-delay", "0.06")
 PMD3_PYTHON = Path(os.environ.get("PMD3_PYTHON", str(PMD3.parent / "python")))
+WIPE_ATTEMPTS = 10  # «Стирать данные» в iOS стирает телефон после 10 неудачных попыток
 A11Y_STATE = ROOT / "scripts/a11y-state.py"
 SWIPE_UP = (32768, 60000, 32768, 28000)
+
+
+def _error_state(reason: str) -> dict:
+    """Состояние «прочитать не удалось» — с причиной словами, а не traceback."""
+    return {"state": "error", "error": reason, "locked": None, "captions": [],
+            "entered": None, "wrong_code": False, "emergency": False, "total_digits": None,
+            "attempts_left": None, "attempts_failed": None}
 
 
 def screen_state() -> dict:
@@ -161,9 +195,15 @@ def screen_state() -> dict:
     «Passcode field, 0 of 4 values entered», «1, Plays Sound, Keyboard Key»,
     «Use Passcode». По ним и выбирается ветка — по факту, а не по предположению.
     """
-    proc = subprocess.run(
-        [str(PMD3_PYTHON), str(A11Y_STATE)], capture_output=True, text=True, timeout=120
-    )
+    require_device_ok("scripts/devcheck.py", ["a11y-state"])
+    try:
+        proc = subprocess.run(
+            [str(PMD3_PYTHON), str(A11Y_STATE)], capture_output=True, text=True, timeout=120
+        )
+    except subprocess.TimeoutExpired:
+        return _error_state("чтение экрана не ответило за 120 с — телефон занят или отключён")
+    except OSError as exc:
+        return _error_state(f"не удалось запустить чтение экрана: {exc.strerror or exc}")
     for line in reversed(proc.stdout.strip().splitlines()):
         line = line.strip()
         if line.startswith("{"):
@@ -172,8 +212,24 @@ def screen_state() -> dict:
             except json.JSONDecodeError:
                 continue
     tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["нет ответа"]
-    return {"state": "error", "error": tail[0][:300], "locked": None, "captions": [],
-            "entered": None, "wrong_code": False, "emergency": False, "total_digits": None}
+    return _error_state(tail[0][:300])
+
+
+def _wait_state(predicate, timeout: float, interval: float = 0.4) -> dict:
+    """Ждать состояние, опрашивая его, а не паузой на глаз.
+
+    Одно чтение состояния — 2,6–3,0 с, поэтому лишняя фиксированная пауза в 1,5 с
+    почти всегда тратится зря: экран успевает ожить быстрее. Опрос возвращается
+    сразу, как только условие выполнено, и упирается в timeout, если нет.
+    """
+    deadline = time.time() + timeout
+    state = screen_state()
+    while time.time() < deadline:
+        if predicate(state):
+            return state
+        time.sleep(interval)
+        state = screen_state()
+    return state
 
 
 def _wake() -> None:
@@ -228,17 +284,41 @@ def _to_keypad(state: dict) -> dict:
     return state
 
 
-def _unlock_once(code: str) -> str | None:
-    """Одна полная попытка. None — разблокировано, иначе причина отказа."""
+def _attempts_left(state: dict) -> int | None:
+    """Сколько попыток осталось до стирания — по худшей из двух надписей.
+
+    Локскрин говорит либо «осталось N попыток», либо «N Failed Passcode Attempts»
+    (это счётчик уже сожжённых, а не остаток). Второе число нельзя читать как
+    остаток: 5 неудач при пороге 10 — это 5 оставшихся, а не 5 из 5. Поэтому
+    остаток считается из обоих полей, и берётся меньший: ошибиться в сторону
+    «ещё можно» здесь стоит данных на телефоне.
+    """
+    known = [state.get("attempts_left")]
+    failed = state.get("attempts_failed")
+    if failed is not None:
+        known.append(max(0, WIPE_ATTEMPTS - failed))
+    known = [value for value in known if value is not None]
+    return min(known) if known else None
+
+
+def _unlock_once(code: str, verify: bool = False) -> str | None:
+    """Одна полная попытка. None — разблокировано, иначе причина отказа.
+
+    Дорогое здесь — не нажатия, а чтения состояния: каждое ~2,6–3,0 с (замер
+    13.12.2026). Поэтому ожидания адаптивные (опрос вместо фиксированных пауз), а
+    промежуточное чтение после первых цифр убрано: если цифры доехали не все,
+    поле не заполнено и iOS код не отправляет — попытка не сгорает, так что
+    проверять это отдельным чтением незачем. Одно чтение осталось на входе и одно
+    на результат.
+    """
     state = screen_state()
-    if state["state"] in ("off", "error"):
-        _wake()
-        time.sleep(1.5)
-        state = screen_state()
+    if state["state"] == "off":  # только погашенный экран: на «error» кнопка lock
+        _wake()                  # перевернула бы включённый экран в заблокированный
+        state = _wait_state(lambda s: s["state"] not in ("off",), timeout=4.0)
     if state["state"] == "unlocked":
         return None
     if state["state"] in ("off", "error"):
-        return "screen_off"
+        return "screen_off" if state["state"] == "off" else "a11y_error"
     state = _to_keypad(state)
     if state["state"] == "unlocked":
         return None
@@ -247,52 +327,37 @@ def _unlock_once(code: str) -> str | None:
     # Поле уже с частью цифр — печатать поверх нельзя: уйдёт не тот код.
     if state["entered"]:
         _key("backspace")
-        time.sleep(0.4)
-        state = screen_state()
-        if state["state"] != "keypad":
-            return "no_keypad"
-        if state["entered"]:
-            _key("backspace")
-            time.sleep(0.4)
-            state = screen_state()
+        state = _wait_state(lambda s: not s.get("entered"), timeout=3.0)
+        if state["state"] != "keypad" or state.get("entered"):
+            return "field_dirty"
+    left = _attempts_left(state)
+    if left is not None and left <= 2:
+        print(f"unlock: осталось {left} попытки до стирания — код не ввожу, "
+              "нужен человек", file=sys.stderr)
+        return "attempts_low"
     total = state["total_digits"]
     if total and len(code) != total:
         print(f"unlock: код из {len(code)} цифр, а локскрин ждёт {total} — не ввожу, "
               "попытка не сгорела", file=sys.stderr)
         return "code_length"
-    # Сначала все цифры, кроме последней: пока поле не заполнено, iOS его не
-    # отправляет, и по счётчику «N of M values entered» видно, доехали ли нажатия.
-    # Так отказ «неверный код» не путается с «цифры не дошли» (та беда не сжигает
-    # попытку, а неверный код сжигает — повторять его нельзя).
-    head, last = code[:-1], code[-1]
-    arrived = None
-    if head:
-        pmd3("developer", "core-device", "universal-hid-service", "type", head, *UNLOCK_DELAYS)
-        time.sleep(1.0)
-        mid = screen_state()
-        if mid["state"] == "unlocked":
-            return None
-        arrived = mid.get("entered")
-        if arrived is not None and arrived != len(head):
-            print(f"unlock: доехало {arrived} из {len(head)} цифр — поле не отправлено, "
-                  "попытка не сгорела", file=sys.stderr)
-            return "no_keypad"
-    # Последняя цифра отправляет код.
-    pmd3("developer", "core-device", "universal-hid-service", "type", last, *UNLOCK_DELAYS)
-    time.sleep(1.8)
-    after = screen_state()
+    # Весь код одной сессией HID: последняя цифра отправляет поле. Недоехавшие
+    # цифры оставляют поле незаполненным — это не сжигает попытку, поэтому
+    # отдельное чтение между цифрами не нужно.
+    pmd3("developer", "core-device", "universal-hid-service", "type", code, *UNLOCK_DELAYS)
+    after = _wait_state(lambda s: s["state"] != "keypad" or s.get("wrong_code"), timeout=6.0)
     if after["state"] == "unlocked":
-        brightness = _brightness()
-        if brightness is None or brightness > 8:
+        if not verify:
             return None
-        return "screen_off"
-    if after["wrong_code"]:
+        brightness = _brightness()
+        return None if (brightness is None or brightness > 8) else "screen_off"
+    if after.get("wrong_code"):
         return "wrong_code"
     if after["state"] in ("off", "error"):
         return "screen_off"
-    if arrived is not None:
-        # Цифры подтверждённо доехали, код ушёл целиком, а экран закрыт: код неверный.
-        return "wrong_code"
+    if after["state"] == "keypad" and after.get("entered") is not None:
+        print(f"unlock: доехало {after['entered']} из {total or len(code)} цифр — поле не "
+              "отправлено, попытка не сгорела", file=sys.stderr)
+        return "digits_lost"
     return "no_keypad"
 
 
@@ -308,21 +373,72 @@ def cmd_unlock(args: list[str]) -> int:
     Неверный код не повторяется: попытки на телефоне считаются, и при включённом
     «Стирать данные» перебор стирает телефон.
     """
-    code = (args[0] if args else os.environ.get("STEAD_PASSCODE", "")).strip()
+    verify = "--verify" in args
+    dry = "--dry-run" in args
+    state_only = "--state" in args
+    code = "".join(a for a in args if a not in ("--verify", "--dry-run", "--state")).strip()
+    if not code:
+        code = os.environ.get("STEAD_PASSCODE", "").strip()
+    if state_only:
+        # Машинный контракт: stdout — одно слово состояния и ничего больше.
+        # Вызывающий код (./scripts/unlock-phone.sh) не парсит прозу. Ни одного
+        # нажатия: это чтение дерева доступности и всё.
+        state = screen_state()
+        token = state.get("state") or "error"
+        if token == "error":
+            print(f"unlock: состояние экрана не прочитано — "
+                  f"{state.get('error') or 'телефон не отвечает'}", file=sys.stderr)
+            print("  ни одного нажатия не сделано", file=sys.stderr)
+            return 1
+        print(token)
+        left = _attempts_left(state)
+        detail = f"unlock: состояние {token}"
+        if state.get("entered") is not None and state.get("total_digits"):
+            detail += f", введено {state['entered']} из {state['total_digits']}"
+        if left is not None:
+            detail += f", до стирания {left}"
+        print(detail, file=sys.stderr)
+        return 0
+    if dry:
+        # Ни одного нажатия: только сказать, что видно и что было бы сделано.
+        state = screen_state()
+        plan = {"unlocked": "ничего: экран уже разблокирован",
+                "keypad": f"ввёл бы код из {len(code)} цифр" if code else "нужен код",
+                "passcode": "поднял бы клавиатуру (key backspace) и ввёл код",
+                "swipe": "смахнул бы вверх, затем код",
+                "biometric": "нужен Face ID или «Use Passcode», код сам не введётся",
+                "off": "разбудил бы экран, затем код",
+                "error": "дерево не снялось — нажатий не будет"}.get(state["state"], "непонятно")
+        print(f"dry-run: state={state['state']} locked={state.get('locked')} "
+              f"entered={state.get('entered')} total={state.get('total_digits')} "
+              f"попытки: осталось={state.get('attempts_left')} "
+              f"неудач={state.get('attempts_failed')} → до стирания {_attempts_left(state)} "
+              f"| {plan}")
+        print(f"  подписи: {', '.join(state.get('captions', [])[:6])}")
+        return 0 if state["state"] != "error" else 1
     if not code:
         die('нужен код разблокировки: unlock "1234" или STEAD_PASSCODE=1234')
     if not code.isdigit():
         die("код состоит только из цифр")
     reason = "no_keypad"
-    for attempt in range(1, 4):
-        reason = _unlock_once(code)
-        if reason is None:
-            print("разблокировано")
-            return 0
-        if reason in ("wrong_code", "code_length"):
-            break
-        if attempt < 3:
-            time.sleep(1.0)
+    # Неверный код не повторяется ни при каких условиях: попытки считает телефон.
+    # На прочие сбои — максимум две попытки, а не три.
+    try:
+        for attempt in range(1, 3):
+            reason = _unlock_once(code, verify=verify)
+            if reason is None:
+                print("разблокировано")
+                return 0
+            if reason in ("wrong_code", "code_length", "attempts_low"):
+                break
+            if attempt < 2 and reason != "digits_lost":
+                time.sleep(1.0)
+    except (KeyboardInterrupt, SystemExit):
+        raise  # die() уже напечатал причину словами; Ctrl-C — не наша ошибка
+    except Exception as exc:  # noqa: BLE001 — traceback человеку не помогает
+        print(f"unlock: разблокировка сорвалась — {type(exc).__name__}: {exc}", file=sys.stderr)
+        print("  повторов не делать, попытку мог сжечь только телефон", file=sys.stderr)
+        return 1
     print(f"unlock: fail, reason={reason}", file=sys.stderr)
     return 1
 
@@ -557,6 +673,7 @@ def cmd_backup(args: list[str]) -> int:
     if not script.exists():
         die(f"нет {script}")
     dest = Path(args[0]).expanduser() if args else SNAPSHOTS / time.strftime("%Y-%m-%d-%H%M%S") / "docker-data.img"
+    require_device_ok("scripts/devcheck.py", ["backup"])
     print(f"==> снимок диска данных в {dest}", flush=True)
     proc = subprocess.run([str(python), str(script), str(dest), *args[1:]])
     return proc.returncode
@@ -599,6 +716,9 @@ def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
+    # Дверь к телефону: режим из ~/.hermes/stead-device-mode (off по умолчанию).
+    # Отказ — до разбора команды, чтобы ни одна подкоманда не проскочила.
+    require_device_ok("scripts/devcheck.py", sys.argv[1:])
     command = COMMANDS.get(sys.argv[1])
     if command is None:
         die(f"неизвестная команда {sys.argv[1]}; есть: {', '.join(sorted(COMMANDS))}")

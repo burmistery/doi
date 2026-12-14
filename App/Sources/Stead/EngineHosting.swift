@@ -12,7 +12,26 @@ import SteadCore
 /// through this protocol so the rest of the app stays testable on a Mac or on
 /// Linux without a device.
 protocol EngineHosting: Sendable {
-    func start(budget: SectionBudget) async throws
+    /// Поднимает среду. `restoreFrom` — файл состояния, из которого надо
+    /// продолжить работу вместо загрузки с нуля; `nil` — обычная загрузка.
+    ///
+    /// Восстановление и загрузка — разные пути, и вызывающий обязан сказать,
+    /// какой из них нужен: решает это `SnapshotPolicy`, а не движок.
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws
+    /// Снимает паузу, в которой гость приходит из снимка, и подтверждает, что он
+    /// идёт (`query-status` → `running`).
+    ///
+    /// Обязателен сразу после `start(restoreFrom:)`: `-incoming` поднимает
+    /// машину в том состоянии, в каком её сняли, а снимок снимается с паузы —
+    /// без явного `cont` гость стоит, и `dockerd` не ответит никогда.
+    func resumeAfterRestore() async throws -> RestoreResumeReport
+    /// Снимает состояние машины в файл. Следующий запуск приложения продолжит
+    /// с этого места: контейнеры и списки на месте, загрузки с нуля нет.
+    func saveState(to url: URL) async throws
+    /// Что движок умеет с состоянием машины — по факту, а не по замыслу.
+    /// По этому диагноз отвечает «почему не восстановилось», не догадываясь,
+    /// какой формат дисков и есть ли путь загрузки состояния.
+    var snapshotCapability: SnapshotCapability { get }
     func stop() async throws
     /// Ставит гостя на паузу: VCPU стоят, память и контейнеры живы.
     /// Приложение уходит в фон — иначе эмулятор жжёт CPU, телефон троттлит,
@@ -37,11 +56,28 @@ protocol EngineHosting: Sendable {
         serviceID: String,
         imagePresent: Bool,
         replaceContainerID: String?,
+        groupNetwork: String?,
         options: ContainerOptions?
     ) async throws -> String
 
+    /// Создаёт сеть группы, если её ещё нет. Идемпотентно: вызывается при
+    /// готовности движка и перед созданием контейнера — так контейнер не может
+    /// попасть в несуществующую сеть.
+    func prepareNetwork(name: String) async throws
+
+    /// Удаляет сеть группы, когда в ней не осталось участников. Отказ не
+    /// ошибка: сеть доудалится при следующей уборке.
+    func removeNetwork(name: String) async throws
+
     /// Пробрасывает порт гостя в loopback приложения: `127.0.0.1:localPort`.
     func publish(localPort: Int, guestPort: Int) async throws
+
+    /// Снимает проброс порта с телефона.
+    ///
+    /// Без этого удалённый контейнер продолжает держать номер: слушает его
+    /// QEMU, а не Docker, и новый сервис на тот же порт получает «порт занят»
+    /// (`t_b2002cb4`).
+    func unpublish(localPort: Int) async throws
 
     /// Останавливает и удаляет контейнер вместе с его томами.
     func removeService(containerID: String, dropVolumes: Bool) async throws
@@ -49,6 +85,9 @@ protocol EngineHosting: Sendable {
     /// Останавливает контейнер, не удаляя его: данные и анонимные тома остаются.
     /// `graceSeconds` — сколько ждать после SIGTERM, прежде чем добить SIGKILL.
     func stopOnly(containerID: String, graceSeconds: Int) async throws
+    /// Посылает стоп-сигнал (`SIGTERM` по умолчанию), не добивая контейнер.
+    /// Мягкая ступень одной кнопки: дальше ждём и предлагаем принудительную.
+    func signal(containerID: String, signal: String) async throws
     /// Убивает контейнер сразу.
     func kill(containerID: String) async throws
 
@@ -66,15 +105,32 @@ protocol EngineHosting: Sendable {
 
     /// Тома гостя: именованное хранилище, переживающее контейнеры.
     func volumes() async throws -> [VolumeSummary]
-    func createVolume(name: String) async throws -> VolumeSummary
+    /// Создаёт папку с данными. `labels` — происхождение (`VolumeLabels`):
+    /// иначе потом не отличить «создал человек» от «создал образ».
+    func createVolume(name: String, labels: [String: String]) async throws -> VolumeSummary
     func removeVolume(name: String) async throws
+
+    /// Размеры папок с данными: `GET /system/df`. Отдельный запрос, потому что
+    /// обычный список размеров не отдаёт.
+    func volumeUsage() async throws -> [String: Int64]
+
+    /// Пути, которые образ объявляет как `VOLUME` (`docker image inspect`).
+    /// На них Docker заводит анонимные тома с именем-хешем, если ничего не
+    /// смонтировано, — значит, их нужно закрыть читаемыми папками заранее.
+    func imageVolumes(reference: String) async throws -> [String]
 
     /// Выполняет команду в контейнере.
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
 
-    /// Скачивает образ. `progress` получает снимок прогресса: байты, слои,
-    /// фазу. Доля в нём в рамках одной попытки не убывает.
-    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws
+    /// Импортирует образ из `docker-archive` в демон (`docker load`) и
+    /// подтверждает его `docker image inspect`.
+    ///
+    /// Нужен там, где образ уже лежит в хранилище iPhone: скачивать его заново
+    /// нельзя, а без этой операции он в Docker не попадал вовсе (`t_969daa28`).
+    func importImage(archive: URL, reference: String) async throws
+
+    /// Есть ли образ в демоне. `true` — можно запускать контейнер сразу.
+    func hasImage(reference: String) async throws -> Bool
 
     /// Архитектура образа по данным реестра — до скачивания. `nil` — спросить
     /// не удалось (старый API движка, закрытый реестр): проверять нечем.
@@ -85,6 +141,13 @@ protocol EngineHosting: Sendable {
     ///
     /// `nil` — движок ещё не запускали, судить не о чем.
     func engineLiveness() async -> EngineLiveness
+}
+
+extension EngineHosting {
+    /// Папка без меток — для мест, где происхождение не важно.
+    func createVolume(name: String) async throws -> VolumeSummary {
+        try await createVolume(name: name, labels: [:])
+    }
 }
 
 /// Что известно о процессе движка на момент пробы.
@@ -101,7 +164,20 @@ struct EngineLiveness: Equatable, Sendable {
 
 /// Pretends to boot. Used by previews and by the Linux test suite.
 struct StubEngineHost: EngineHosting {
-    func start(budget: SectionBudget) async throws {}
+    func start(budget: SectionBudget, restoreFrom stateURL: URL?) async throws {}
+    /// Восстанавливаться заглушке не из чего: честный ответ — «гость уже шёл»,
+    /// ведь снимать с паузы нечего.
+    func resumeAfterRestore() async throws -> RestoreResumeReport {
+        RestoreResumeReport(way: .running)
+    }
+    func saveState(to url: URL) async throws {}
+    /// Заглушка ничего не сохраняет и не восстанавливает: сборка с движком
+    /// сюда не попадает (её виджет — `QEMUEngineHost`), а обещать
+    /// восстановление без движка нельзя.
+    var snapshotCapability: SnapshotCapability {
+        SnapshotCapability(disks: [], saveMethod: .none, canRestore: false,
+                           restoreUnsupportedReason: "Docker не запущен")
+    }
     func stop() async throws {}
     func pause() async throws {}
     func resume() async throws {}
@@ -118,22 +194,37 @@ struct StubEngineHost: EngineHosting {
         serviceID: String,
         imagePresent: Bool,
         replaceContainerID: String?,
+        groupNetwork: String?,
         options: ContainerOptions?
     ) async throws -> String {
         "stub-\(name)"
     }
     func publish(localPort: Int, guestPort: Int) async throws {}
+    func prepareNetwork(name: String) async throws {}
+    func removeNetwork(name: String) async throws {}
+    func unpublish(localPort: Int) async throws {}
     func removeService(containerID: String, dropVolumes: Bool) async throws {}
     func stopOnly(containerID: String, graceSeconds: Int) async throws {}
+    func signal(containerID: String, signal: String) async throws {}
     func kill(containerID: String) async throws {}
     func startExisting(containerID: String) async throws {}
     func logs(containerID: String, tail: Int) async throws -> String { "" }
     func images() async throws -> [ImageSummary] { [] }
     func removeImage(id: String) async throws {}
     func volumes() async throws -> [VolumeSummary] { [] }
-    func createVolume(name: String) async throws -> VolumeSummary { VolumeSummary(name: name) }
+    func createVolume(name: String, labels: [String: String]) async throws -> VolumeSummary {
+        VolumeSummary(name: name, labels: labels)
+    }
     func removeVolume(name: String) async throws {}
-    func pullImage(reference: String, progress: (@Sendable (PullProgress) -> Void)?) async throws {}
+    /// Спрашивать не у кого: среды нет, размеров нет.
+    func volumeUsage() async throws -> [String: Int64] { [:] }
+    /// Образа в заглушке нет — объявленных путей тоже.
+    func imageVolumes(reference: String) async throws -> [String] { [] }
+    /// Заглушка ничего не импортирует: среды нет, а обещать загрузку нельзя.
+    func importImage(archive: URL, reference: String) async throws {}
+    /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:
+    /// на этом ответе приложение только решает, импортировать ли образ.
+    func hasImage(reference: String) async throws -> Bool { false }
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo? { nil }
     func engineLiveness() async -> EngineLiveness { EngineLiveness(alive: true, logSize: 0) }
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {
@@ -142,8 +233,8 @@ struct StubEngineHost: EngineHosting {
 }
 
 extension EngineHosting {
-    /// Скачивание без отчёта о прогрессе.
-    func pullImage(reference: String) async throws {
-        try await pullImage(reference: reference, progress: nil)
+    /// Обычный старт: без файла состояния.
+    func start(budget: SectionBudget) async throws {
+        try await start(budget: budget, restoreFrom: nil)
     }
 }

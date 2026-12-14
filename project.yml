@@ -68,8 +68,10 @@ targets:
         UIRequiredDeviceCapabilities:
           - arm64
         NSLocalNetworkUsageDescription: >-
-          Приложение публикует порты запущенных сервисов в локальной сети,
-          чтобы к ним можно было подключиться с других устройств.
+          Приложение публикует сервис _stead._tcp и порты запущенных сервисов в
+          локальной сети, чтобы к ним можно было подключиться с других устройств.
+        NSBonjourServices:
+          - _stead._tcp
         ITSAppUsesNonExemptEncryption: false
     entitlements:
       path: Support/Stead.entitlements

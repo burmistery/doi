@@ -36,4 +36,21 @@ final class ServiceAddressTests: XCTestCase {
         XCTAssertFalse(ServiceAddress.isLoopback(nil))
         XCTAssertFalse(ServiceAddress.isLoopback(""))
     }
+
+    /// Системный браузер внутри приложения (`SFSafariViewController`) принимает
+    /// только `http` и `https`; на любой другой схеме контроллер падает в
+    /// рантайме. Поэтому адрес проверяем до показа, а не после.
+    func testSystemBrowserAcceptsOnlyWebAddresses() throws {
+        XCTAssertTrue(
+            ServiceAddress.canOpenInSystemBrowser(try XCTUnwrap(URL(string: ServiceAddress.loopback(port: 8080))))
+        )
+        XCTAssertTrue(
+            ServiceAddress.canOpenInSystemBrowser(try XCTUnwrap(URL(string: "https://example.com/memos")))
+        )
+        XCTAssertFalse(ServiceAddress.canOpenInSystemBrowser(try XCTUnwrap(URL(string: "mailto:dev@example.com"))))
+        XCTAssertFalse(ServiceAddress.canOpenInSystemBrowser(try XCTUnwrap(URL(string: "file:///etc/hosts"))))
+        XCTAssertFalse(ServiceAddress.canOpenInSystemBrowser(try XCTUnwrap(URL(string: "javascript:alert(1)"))))
+        // Схема веб, а хоста нет: открывать нечего.
+        XCTAssertFalse(ServiceAddress.canOpenInSystemBrowser(try XCTUnwrap(URL(string: "http:///memos"))))
+    }
 }

@@ -24,6 +24,9 @@ from pathlib import Path
 from pymobiledevice3.remote.core_device.app_service import AppServiceService
 from pymobiledevice3.remote.userspace_tunnel import establish_userspace_rsd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 BUNDLE = "XTL-GNWR3RGYB2.dev.stead.app"
 UDID = "00008140-001A5C280C08801C"
 PMD = Path.home() / ".local/pymd3/bin/pymobiledevice3"
@@ -46,6 +49,7 @@ async def steady_pids(app: AppServiceService) -> list[int]:
 
 
 async def main() -> int:
+    require_device_ok("scripts/measure/guestboot.py", sys.argv[1:])
     prefix = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/guestboot")
     rsd = await establish_userspace_rsd(serial=UDID)
 

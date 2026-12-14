@@ -75,6 +75,12 @@ if [ "$IGNORE_PAUSE" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
     exit 0
 fi
 
+# --no-device — работа по доске, телефон не трогается: гейт не нужен и не мешает.
+if [ "$DO_DEVICE" -eq 1 ]; then
+    # Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+    python3 "$ROOT/scripts/device_gate.py" require scripts/watchdog.sh "$@" || exit $?
+fi
+
 now_iso() { date -u +%FT%TZ; }
 
 # Строка лога: 2026-12-13T01:20:00Z | idle | снял keep-awake pid=4242 | причина: …

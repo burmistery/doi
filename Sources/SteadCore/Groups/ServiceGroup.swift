@@ -20,16 +20,16 @@ public enum GroupColor: String, Codable, CaseIterable, Sendable {
     case olive
 
     /// Подпись для меню и озвучки: цвет — не единственный признак группы.
-    public var title: String {
+    public var title: LocalizedMessage {
         switch self {
-        case .blue: return "синий"
-        case .indigo: return "индиго"
-        case .violet: return "фиолетовый"
-        case .pink: return "розовый"
-        case .orange: return "оранжевый"
-        case .teal: return "бирюзовый"
-        case .brown: return "коричневый"
-        case .olive: return "оливковый"
+        case .blue: return .text("group.color.blue")
+        case .indigo: return .text("group.color.indigo")
+        case .violet: return .text("group.color.violet")
+        case .pink: return .text("group.color.pink")
+        case .orange: return .text("group.color.orange")
+        case .teal: return .text("group.color.teal")
+        case .brown: return .text("group.color.brown")
+        case .olive: return .text("group.color.olive")
         }
     }
 
@@ -56,41 +56,72 @@ public struct ServiceGroup: Codable, Equatable, Sendable, Identifiable {
     public var color: GroupColor
     /// Идентификаторы сервисов в порядке добавления.
     public var memberIDs: [String]
+    /// Общая сеть группы: участники видят друг друга по имени.
+    ///
+    /// По умолчанию выключено — контейнеры живут в обычных сетях, как раньше.
+    /// Включает человек: это осознанное решение, а не побочный эффект группы.
+    public var sharesNetwork: Bool
 
     public init(
         id: String,
         name: String,
         color: GroupColor,
-        memberIDs: [String] = []
+        memberIDs: [String] = [],
+        sharesNetwork: Bool = false
     ) {
         self.id = id
         self.name = name
         self.color = color
         self.memberIDs = memberIDs
+        self.sharesNetwork = sharesNetwork
+    }
+
+    /// Старые записи групп ключа не знают: читаем их как «выключено», иначе
+    /// список групп потерялся бы при первом запуске новой сборки.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        color = try container.decode(GroupColor.self, forKey: .color)
+        memberIDs = try container.decodeIfPresent([String].self, forKey: .memberIDs) ?? []
+        sharesNetwork = try container.decodeIfPresent(Bool.self, forKey: .sharesNetwork) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, color, memberIDs, sharesNetwork
     }
 
     public func contains(_ serviceID: String) -> Bool {
         memberIDs.contains(serviceID)
     }
+
+    /// Сеть, к которой подключаются участники. `nil` — общая сеть выключена.
+    public var networkName: String? {
+        GroupNetworkName.name(for: self)
+    }
 }
 
 /// Ошибки правил групп: тексты видит пользователь в форме, поэтому они короткие
 /// и называют виновника.
-public enum ServiceGroupError: Error, Equatable, CustomStringConvertible {
+public enum ServiceGroupError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case emptyName
     case nameTaken(String)
     case groupNotFound
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .emptyName:
-            return "имя группы обязательно"
+            return .text("group.error.empty.name")
         case .nameTaken(let name):
-            return "имя «\(name)» уже занято другой группой"
+            return LocalizedMessage("group.error.name.taken", .text(name))
         case .groupNotFound:
-            return "группа не найдена"
+            return .text("group.error.not.found")
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 /// Правила групп: проверка имени, цвет новой группы, состав.

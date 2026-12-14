@@ -13,8 +13,8 @@ public enum ContainerRemoval: Equatable, Sendable {
     case removed
     /// Контейнера уже нет: демон ответил 404. Это успех.
     case alreadyGone
-    /// Удалить не удалось: причина словами, которые можно показать человеку.
-    case failed(String)
+    /// Удалить не удалось: причина, которую можно показать человеку.
+    case failed(LocalizedMessage)
 
     public var isSuccess: Bool {
         switch self {
@@ -38,10 +38,10 @@ public enum ContainerRemovalRules {
             case .unexpectedStatus(let code, let message):
                 if code == 404 || isGoneText(message) { return .alreadyGone }
                 if code == 409 || isInProgressText(message) {
-                    return .failed("контейнер ещё удаляется: повтори через пару секунд")
+                    return .failed(.text("container.removal.in.progress"))
                 }
                 return .failed(reason(for: error))
-            case .decoding, .emptyResponse:
+            case .decoding, .emptyResponse, .imageNotLoaded:
                 return .failed(reason(for: error))
             }
         }
@@ -51,22 +51,26 @@ public enum ContainerRemovalRules {
 
     /// Причина словами: что случилось и что делать. Сырой текст (`NSError`,
     /// адрес демона) остаётся для экрана «Подробности», человеку он не нужен.
-    public static func reason(for error: Error) -> String {
-        if let client = error as? DockerClientError { return client.description }
+    public static func reason(for error: Error) -> LocalizedMessage {
+        if let client = error as? DockerClientError {
+            // Ответ демона — техническая подробность: остаётся текстом, а
+            // оболочка фразы переводится.
+            return LocalizedMessage("container.removal.refused", .text(client.description))
+        }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut:
-                return "среда не отвечает"
+                return .text("container.removal.no.answer")
             case NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
                  NSURLErrorNotConnectedToInternet:
-                return "связь со средой пропала"
+                return .text("container.removal.lost")
             default:
                 break
             }
         }
-        if isInProgressText("\(error)") { return "контейнер ещё удаляется: повтори через пару секунд" }
-        return "среда не смогла удалить контейнер"
+        if isInProgressText("\(error)") { return .text("container.removal.in.progress") }
+        return .text("container.removal.failed")
     }
 
     /// Отменять ли загрузку образа, которая шла ради удаляемого сервиса.
@@ -80,7 +84,10 @@ public enum ContainerRemovalRules {
         wasManual: Bool
     ) -> Bool {
         guard !wasManual else { return false }
-        return !remaining.contains(reference)
+        // «Остался ли образ нужен другим» — по канонической ссылке: `nginx` и
+        // `nginx:latest` у двух сервисов это один образ, и отменять общую
+        // загрузку нельзя (`t_322a4e89`).
+        return !remaining.contains(where: { ImageName.same($0, reference) })
     }
 
     /// Демон говорит «такого контейнера нет».

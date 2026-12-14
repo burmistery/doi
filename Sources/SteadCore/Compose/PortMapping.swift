@@ -77,24 +77,28 @@ public struct PortMapping: Equatable, Sendable, Hashable {
     }
 }
 
-public enum PortMappingError: Error, Equatable, CustomStringConvertible {
+public enum PortMappingError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case empty
     case malformed(String)
     case badProtocol(String, in: String)
     case rangesNotSupported(String)
 
-    public var description: String {
+    /// Причина словами: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .empty:
-            return "пустая запись порта"
+            return .text("port.empty")
         case .malformed(let raw):
-            return "некорректная запись порта: \(raw)"
+            return LocalizedMessage("port.malformed", .text(raw))
         case .badProtocol(let proto, let raw):
-            return "неизвестный протокол \(proto) в \(raw)"
+            return LocalizedMessage("port.protocol.unknown", .text(proto), .text(raw))
         case .rangesNotSupported(let raw):
-            return "диапазоны портов не поддерживаются: \(raw)"
+            return LocalizedMessage("port.ranges.unsupported", .text(raw))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 /// Finds two services that want the same host port.

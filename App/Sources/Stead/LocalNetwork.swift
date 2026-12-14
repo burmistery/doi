@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Stead contributors
 
 import Foundation
+import SteadCore
 
 #if canImport(Darwin)
 import Darwin
@@ -11,14 +12,16 @@ import Darwin
 ///
 /// Нужен, чтобы проверить сервис с ноутбука: приложение показывает его в
 /// настройках, а порты публикуются на все интерфейсы, не только в loopback.
+/// Wi-Fi и мобильная сеть различаются: по мобильной другой устройство до
+/// телефона не дотянется, и делать вид, что дотянется, нельзя.
 enum LocalNetwork {
-    /// IPv4-адрес Wi-Fi (`en0`), иначе первый не-loopback адрес.
-    static func address() -> String? {
+    /// Все IPv4-адреса телефона с именами интерфейсов.
+    static func routes() -> [NetworkRoute] {
         var head: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&head) == 0, let first = head else { return nil }
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
         defer { freeifaddrs(head) }
 
-        var fallback: String?
+        var routes: [NetworkRoute] = []
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let interface = cursor {
             defer { cursor = interface.pointee.ifa_next }
@@ -39,18 +42,32 @@ enum LocalNetwork {
                 NI_NUMERICHOST
             )
             guard result == 0 else { continue }
-            let address = String(cString: host)
-
             let name = String(cString: interface.pointee.ifa_name)
-            if name == "en0" { return address }
-            if fallback == nil { fallback = address }
+            routes.append(NetworkRoute(interface: name, address: String(cString: host)))
         }
-        return fallback
+        return routes
+    }
+
+    /// Как телефон виден в сети: Wi-Fi, мобильная сеть или ничего.
+    static func presence() -> DevicePresence {
+        DevicePresence(routes: routes())
+    }
+
+    /// IPv4-адрес Wi-Fi (`en0`), иначе первый не-loopback адрес.
+    static func address() -> String? {
+        let presence = presence()
+        return presence.wifiAddress ?? presence.cellularAddress
+    }
+
+    /// Адрес, по которому телефон открывается с другого устройства: только
+    /// Wi-Fi. В мобильной сети такого адреса нет.
+    static func shareableAddress() -> String? {
+        presence().shareableAddress
     }
 
     /// Ссылка на сервис с другого устройства.
     static func serviceURL(port: Int) -> String? {
-        guard let address = address() else { return nil }
+        guard let address = shareableAddress() else { return nil }
         return "http://\(address):\(port)"
     }
 }

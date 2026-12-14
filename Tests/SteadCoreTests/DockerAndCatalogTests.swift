@@ -87,6 +87,31 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(policy["Name"] as? String, "unless-stopped")
     }
 
+    /// Мягкая остановка — это сигнал, а не `docker stop`: тот добил бы
+    /// контейнер сам через `t` секунд, и принудительная ступень кнопки была бы
+    /// обманом. Тест держит оба запроса — с сигналом и без.
+    func testSoftStopSendsSignalWithoutKill() async throws {
+        let expected = DockerRequest(
+            method: "POST",
+            path: "/containers/abc/kill",
+            query: ["signal": "SIGTERM"]
+        )
+        let transport = FakeTransport(
+            responses: [expected: DockerResponse(status: 204, body: Data())]
+        )
+        let client = DockerClient(transport: transport)
+        try await client.killContainer(id: "abc", signal: "SIGTERM")
+    }
+
+    func testForceStopWithoutSignalIsSIGKILL() async throws {
+        let expected = DockerRequest(method: "POST", path: "/containers/abc/kill")
+        let transport = FakeTransport(
+            responses: [expected: DockerResponse(status: 204, body: Data())]
+        )
+        let client = DockerClient(transport: transport)
+        try await client.killContainer(id: "abc")
+    }
+
     func testCreateVolumeSendsJSONContentType() async throws {
         // Демон отвечает `400 unsupported Content-Type header ... must be
         // application/json`, если тело уходит без заголовка. Транспорт в тесте
@@ -125,6 +150,23 @@ final class DockerClientTests: XCTestCase {
         let client = DockerClient(transport: transport)
         let platforms = try await client.imagePlatform(reference: "nginx:alpine")
         XCTAssertNil(platforms)
+    }
+
+    func testPullAsksForARM64Variant() async throws {
+        // У busybox манифест-список: без `platform` демон волен взять вариант по
+        // своей сборке, и на телефоне оказывался amd64-образ — он падал с
+        // `exec format error`. Вариант выбирается из манифеста, а не «первый
+        // попавшийся», поэтому параметр обязан быть в запросе.
+        let expected = DockerRequest(
+            method: "POST",
+            path: "/images/create",
+            query: ["fromImage": "busybox", "tag": "latest", "platform": "linux/arm64"]
+        )
+        let transport = FakeTransport(
+            responses: [expected: DockerResponse(status: 200, body: Data(#"{"status":"ok"}"#.utf8))]
+        )
+        let client = DockerClient(transport: transport)
+        try await client.pullImage(reference: "busybox:latest")
     }
 
     func testPingFailureSurfacesStatus() async {
@@ -271,15 +313,53 @@ private final class FlakyTransport: DockerTransport, @unchecked Sendable {
     }
 }
 
+/// Запоминает, с какими номерами попыток клиент просил паузу: сам `Task.sleep`
+/// в проверках не нужен, а «пауза между повторами вообще была» — нужно.
+private final class PauseRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [Int] = []
+
+    func record(_ attempt: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        seen.append(attempt)
+    }
+
+    var attempts: [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return seen
+    }
+}
+
+/// Проверки повторов не спят: пауза между попытками — параметр клиента
+/// (`DockerClient(retryPause:)`), в приложении это 2 и 4 секунды, здесь ноль.
+private func fastRetryClient(_ transport: DockerTransport, pauses: PauseRecorder? = nil) -> DockerClient {
+    DockerClient(transport: transport) { attempt in
+        pauses?.record(attempt)
+        return .zero
+    }
+}
+
 final class PullRetryTests: XCTestCase {
     func testPullRetriesAfterTimeout() async throws {
         let transport = FlakyTransport(
             failures: [URLError(.timedOut), URLError(.networkConnectionLost)],
             success: DockerResponse(status: 200, body: Data("{\"status\":\"done\"}".utf8))
         )
-        let client = DockerClient(transport: transport)
+        let client = fastRetryClient(transport)
         try await client.pullImage(reference: "ubuntu:latest")
         XCTAssertEqual(transport.calls, 3, "два обрыва должны быть пережиты повтором")
+    }
+
+    func testPullPausesBeforeEveryRetry() async throws {
+        let pauses = PauseRecorder()
+        let transport = FlakyTransport(
+            failures: [URLError(.timedOut), URLError(.networkConnectionLost)],
+            success: DockerResponse(status: 200, body: Data())
+        )
+        try await fastRetryClient(transport, pauses: pauses).pullImage(reference: "ubuntu:latest")
+        XCTAssertEqual(pauses.attempts, [1, 2], "пауза растёт: номер попытки перед каждым повтором")
     }
 
     func testPullGivesUpAfterThreeAttempts() async {
@@ -287,7 +367,7 @@ final class PullRetryTests: XCTestCase {
             failures: [URLError(.timedOut), URLError(.timedOut), URLError(.timedOut)],
             success: DockerResponse(status: 200, body: Data())
         )
-        let client = DockerClient(transport: transport)
+        let client = fastRetryClient(transport)
         do {
             try await client.pullImage(reference: "ubuntu:latest")
             XCTFail("третий таймаут должен остаться ошибкой")
@@ -302,7 +382,7 @@ final class PullRetryTests: XCTestCase {
             failures: [URLError(.cancelled)],
             success: DockerResponse(status: 200, body: Data())
         )
-        let client = DockerClient(transport: transport)
+        let client = fastRetryClient(transport)
         do {
             try await client.pullImage(reference: "ubuntu:latest")
             XCTFail("отмена не должна превращаться в успех")

@@ -7,11 +7,16 @@ import SteadCore
 @main
 struct SteadApp: App {
     @State private var model = AppModel()
+    /// Язык интерфейса: смена языка меняет `generation`, дерево вьюх
+    /// пересобирается целиком — тексты берутся из каталога заново.
+    @State private var localization = Localization()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
+                .environment(localization)
+                .id(localization.generation)
         }
     }
 }
@@ -19,47 +24,53 @@ struct SteadApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selection = Tab.containers
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selection = SteadTab.containers
     /// Сырой текст ошибки для экрана «Подробности»: домен, код, адрес демона.
     @State private var detailsText: String?
-
-    enum Tab: Hashable {
-        case containers
-        case images
-        case volumes
-        case settings
-    }
 
     var body: some View {
         TabView(selection: $selection) {
             NavigationStack {
                 ContainersView()
             }
-            .tabItem { Label("Контейнеры", systemImage: "shippingbox") }
-            .tag(Tab.containers)
+            .tabItem { Label(L("tab.containers"), systemImage: "shippingbox") }
+            .tag(SteadTab.containers)
 
             NavigationStack {
                 ImagesView()
             }
-            .tabItem { Label("Образы", systemImage: "square.stack.3d.up") }
-            .tag(Tab.images)
+            .tabItem { Label(L("tab.images"), systemImage: "square.stack.3d.up") }
+            // Бейдж — число записей загрузки (идёт, ждёт данных, прервано):
+            // из той же модели, что строка списка и блок прогресса. Ноль не
+            // показывается, поэтому пустая вкладка выглядит как раньше.
+            .badge(model.downloads.records.count)
+            .tag(SteadTab.images)
 
             NavigationStack {
                 VolumesView()
             }
-            .tabItem { Label("Тома", systemImage: "externaldrive") }
-            .tag(Tab.volumes)
+            .tabItem { Label(L("tab.volumes"), systemImage: "externaldrive") }
+            .tag(SteadTab.volumes)
 
             NavigationStack {
                 SettingsView()
             }
-            .tabItem { Label("Настройки", systemImage: "gearshape") }
-            .tag(Tab.settings)
+            .tabItem { Label(L("tab.settings"), systemImage: "gearshape") }
+            .tag(SteadTab.settings)
         }
-        // Блок загрузки один на всё приложение и живёт в корне: вкладку можно
-        // менять — загрузка не потеряется. Тап ведёт туда, где образ ждут.
-        .safeAreaInset(edge: .top) {
-            DownloadStrip { selection = .images }
+        // Одна строка состояния Docker над всеми вкладками (``EngineStatus``):
+        // работает / не запущен / запускается / останавливается / ошибка. Баннер
+        // первого запуска живёт там же — он тоже общий, а не для одной вкладки.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            EngineStatusHeader()
+        }
+        // Кнопка «Войти в Docker Hub» у отказа загрузки: переключаем вкладку и
+        // обнуляем просьбу, чтобы она не сработала второй раз.
+        .onChange(of: model.requestedTab) { _, tab in
+            guard let tab else { return }
+            selection = tab
+            model.requestedTab = nil
         }
         .task {
             // Накопленный журнал запросов чистится до того, как экран «Логи»
@@ -68,10 +79,20 @@ struct RootView: View {
             await Task.detached(priority: .utility) {
                 LoggingDockerTransport.scrubAccumulated()
             }.value
+            // Сервис в сети публикуем сразу: имя телефона видно ещё до того,
+            // как поднялась среда, — порты доезжают в TXT позже.
+            model.refreshBonjour()
             // Диагностика при старте: цифры попадают в syslog, поэтому
             // проблему видно, даже если до экрана не дошли.
             await model.runDiagnostics()
-            await model.startIfNeeded()
+            // Docker не запускается сам: приложение открывается с состоянием
+            // «не запущен», а списки берутся из хранилища iPhone (`launch`).
+            await model.launch()
+            model.refreshBonjour()
+        }
+        .onChange(of: model.servicePorts) { _, _ in
+            // Порт опубликовали или сняли — состав сервиса в сети изменился.
+            model.refreshBonjour()
         }
         .overlay(alignment: .bottom) {
             // Итог действия, который не ошибка: «Запуск отменён». Тихо, внизу,
@@ -86,50 +107,56 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: model.toast)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.toast)
+        // Всплывающий итог действия виден две секунды и исчезает: беззвучный и
+        // мимолётный текст для незрячего — это тишина. Проговариваем его.
+        .onChange(of: model.toast) { _, toast in
+            guard let toast, !toast.isEmpty else { return }
+            AccessibilityNotification.Announcement(toast).post()
+        }
         .alert(
-            "Нет образа",
+            L("alert.image.title"),
             isPresented: Binding(
                 get: { model.downloadOffer != nil },
                 set: { if !$0 { model.dismissDownloadOffer() } }
             ),
             presenting: model.downloadOffer
         ) { offer in
-            Button("Скачать") {
+            Button(L("alert.image.download")) {
                 model.beginDownloadAndStart(offer)
             }
-            Button("Отмена", role: .cancel) { model.dismissDownloadOffer() }
+            Button(L("common.cancel"), role: .cancel) { model.dismissDownloadOffer() }
         } message: { offer in
-            Text("Образ \(offer.reference) не скачан в госте. Скачать его и запустить \(offer.serviceTitle)?")
+            Text(L("alert.image.message", offer.reference, offer.serviceTitle))
         }
         // Неудачное удаление: причина словами и рабочая кнопка «Повторить».
         // Красная кнопка без объяснения — то, из-за чего человек жал второй раз.
         .alert(
-            "Не удалось удалить",
+            L("alert.delete.title"),
             isPresented: Binding(
                 get: { model.deleteFailure != nil },
                 set: { if !$0 { model.dismissDeleteFailure() } }
             ),
             presenting: model.deleteFailure
         ) { failure in
-            Button("Повторить") {
+            Button(L("common.retry")) {
                 Task { await model.retryDelete(failure) }
             }
-            Button("Закрыть", role: .cancel) { model.dismissDeleteFailure() }
+            Button(L("common.close"), role: .cancel) { model.dismissDeleteFailure() }
         } message: { failure in
-            Text("\(failure.message). Как только среда ответит, удаление пройдёт с первого раза.")
+            Text(L("alert.delete.message", failure.message))
         }
         .alert(
-            "Не удалось выполнить действие",
+            L("alert.action.title"),
             isPresented: Binding(
                 get: { model.failureMessage != nil },
                 set: { if !$0 { model.failureMessage = nil } }
             )
         ) {
             if model.failureDetails != nil {
-                Button("Подробности") { detailsText = model.failureDetails }
+                Button(L("common.details")) { detailsText = model.failureDetails }
             }
-            Button("Закрыть", role: .cancel) { model.failureMessage = nil }
+            Button(L("common.close"), role: .cancel) { model.failureMessage = nil }
         } message: {
             Text(model.failureMessage ?? "")
         }
@@ -169,39 +196,49 @@ struct RootView: View {
 
 struct EngineBadge: View {
     var state: EngineState
-    /// Фаза загрузки с секундами: «загрузка · 42 с (попытка 9)».
-    var phase: String? = nil
+    /// Секундомер подъёма: пока он есть, бейдж тикает раз в секунду, как и
+    /// баннер над списком — одна подпись, одно правило.
+    var ticker: BootTicker? = nil
 
     var body: some View {
         HStack(spacing: 6) {
             Circle()
                 .fill(color)
                 .frame(width: 8, height: 8)
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if let ticker, state == .booting || state == .preparing {
+                // Пока грузится, секунды важнее слова: по ним видно, что работа
+                // идёт. Тикает только эта подпись, а не весь экран.
+                TickingText(
+                    anchor: ticker.tickAnchor,
+                    spoken: { "Docker: \(coreText(ticker.badgeText(at: $0)))" }
+                ) { coreText(ticker.badgeText(at: $0)) }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(SteadTheme.secondaryText)
+            } else {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(SteadTheme.secondaryText)
+                    .accessibilityLabel("Docker: \(title)")
+            }
         }
-        .accessibilityLabel("Среда: \(title)")
     }
 
     private var title: String {
-        // Пока грузится, секунды важнее слова: по ним видно, что работа идёт.
-        if state == .booting || state == .preparing, let phase { return phase }
         switch state {
-        case .stopped: return "остановлена"
-        case .preparing: return "подготовка"
-        case .booting: return "загрузка"
-        case .ready: return "готова"
-        case .paused: return "на паузе"
-        case .failed: return "ошибка"
+        case .stopped: return L("engine.state.stopped")
+        case .preparing: return L("engine.state.preparing")
+        case .booting: return L("engine.state.booting")
+        case .ready: return L("engine.state.ready")
+        case .paused: return L("engine.state.paused")
+        case .failed: return L("engine.state.failed")
         }
     }
 
     private var color: Color {
         switch state {
-        case .ready: return .green
-        case .preparing, .booting: return .orange
-        case .failed: return .red
+        case .ready: return SteadTheme.running
+        case .preparing, .booting: return SteadTheme.attention
+        case .failed: return SteadTheme.failed
         default: return .secondary
         }
     }

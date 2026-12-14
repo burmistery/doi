@@ -8,11 +8,16 @@ import Foundation
 /// Один образ — одна строка, даже если сервисов с ним пять: предложение
 /// отвечает на вопрос «чего не хватает в госте», а не «у кого чего нет».
 public struct ImageSuggestion: Identifiable, Equatable, Sendable {
-    /// Ссылка на образ так, как её понимает docker (`nginx:alpine`).
+    /// Ссылка на образ в одном согласованном написании (`nginx:latest`,
+    /// `ghcr.io/owner/app:latest`). По ней показываем и по ней же качаем: у
+    /// одного образа не бывает двух строк (`t_322a4e89`).
     public var reference: String
     /// Первый сервис, которому этот образ нужен: остальные — то же самое.
     public var serviceTitle: String
     public var id: String { reference }
+    /// Каноническая ссылка (`docker.io/library/nginx:latest`) — ключ сравнения:
+    /// по нему же ищут в хранилище и проверяют в docker.
+    public var canonical: String { ImageName.key(reference) }
 
     public init(reference: String, serviceTitle: String) {
         self.reference = reference
@@ -22,7 +27,8 @@ public struct ImageSuggestion: Identifiable, Equatable, Sendable {
     /// Строка опознаётся образом, а не сервисом: у двух сервисов с одним образом
     /// это одна и та же строка списка, и подпись второго не делает её другой.
     public static func == (lhs: ImageSuggestion, rhs: ImageSuggestion) -> Bool {
-        lhs.reference == rhs.reference
+        // Сравнение — по канонической ссылке: `nginx` и `nginx:latest` один образ.
+        ImageName.same(lhs.reference, rhs.reference)
     }
 }
 
@@ -63,14 +69,20 @@ public enum ImageSuggestions {
         present: Set<String>,
         downloading: Set<String> = []
     ) -> [ImageSuggestion] {
+        // «Есть» и «качается» сравниваются по канонической ссылке: `nginx` и
+        // `nginx:latest` — один образ, и предложение не должно появляться для
+        // того, что уже на диске (`t_322a4e89`).
+        let presentKeys = ImageName.keys(Array(present))
+        let downloadingKeys = ImageName.keys(Array(downloading))
         var seen = Set<String>()
         var result: [ImageSuggestion] = []
         for service in services {
-            let reference = service.reference
-            guard !reference.isEmpty, !seen.contains(reference) else { continue }
-            seen.insert(reference)
-            guard !present.contains(reference), !downloading.contains(reference) else { continue }
-            result.append(ImageSuggestion(reference: reference, serviceTitle: service.title))
+            let raw = service.reference.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { continue }
+            let key = ImageName.key(raw)
+            guard seen.insert(key).inserted else { continue }
+            guard !presentKeys.contains(key), !downloadingKeys.contains(key) else { continue }
+            result.append(ImageSuggestion(reference: ImageName.display(of: raw), serviceTitle: service.title))
         }
         return result
     }

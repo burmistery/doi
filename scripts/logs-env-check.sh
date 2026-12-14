@@ -12,6 +12,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DC="$ROOT/scripts/devcheck.py"
 MODE="${1:-before}"
 DIR="/tmp/stead-env-$MODE"
+# Режим устройства: без allow к телефону нельзя вовсе (scripts/device_gate.py).
+python3 "$ROOT/scripts/device_gate.py" require scripts/logs-env-check.sh "$@" || exit $?
 mkdir -p "$DIR"
 
 snap() {

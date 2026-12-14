@@ -27,7 +27,7 @@ enum ServiceGroupStore {
             let data = try Data(contentsOf: url)
             return try JSONDecoder().decode([ServiceGroup].self, from: data)
         } catch {
-            log.error("не удалось прочитать \(fileName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            log.error("\(L("store.read.failed", fileName, error.localizedDescription), privacy: .public)")
             return []
         }
     }
@@ -42,7 +42,7 @@ enum ServiceGroupStore {
             try data.write(to: url, options: .atomic)
             return true
         } catch {
-            log.error("не удалось записать \(fileName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            log.error("\(L("store.write.failed", fileName, error.localizedDescription), privacy: .public)")
             return false
         }
     }

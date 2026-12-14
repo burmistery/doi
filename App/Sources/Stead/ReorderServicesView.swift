@@ -4,9 +4,9 @@
 import SwiftUI
 import SteadCore
 
-/// «Изменить порядок»: штатный `List` с перетаскиванием строк и кнопкой
-/// «Изменить» — тот же жест, только за ручку, и он доступен с VoiceOver
-/// (кнопка в режиме правки двигает строку без удержания пальцем).
+/// «Изменить порядок»: штатный `List` с перетаскиванием строк и ручками правки —
+/// тот же жест, только за ручку, и он доступен с VoiceOver и с AssistiveTouch
+/// (в режиме правки строку можно двигать без удержания пальцем).
 ///
 /// Отдельный список, а не перетаскивание в самой сетке карточек: у `List` есть
 /// готовые `.onMove`, автопрокрутка и отклик, а свой drag-слой пришлось бы
@@ -49,37 +49,37 @@ struct ReorderServicesView: View {
                 }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Порядок")
+            .navigationTitle(L("containers.order.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }
+                    Button(L("common.done")) { dismiss() }
                 }
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("По имени") { sortResetOffered = true }
+                    Button(L("containers.order.sortShort")) { sortResetOffered = true }
                         .disabled(!model.isManualOrder)
                 }
             }
             .confirmationDialog(
-                "Сортировать по имени?",
+                L("containers.order.reset.title"),
                 isPresented: $sortResetOffered,
                 titleVisibility: .visible
             ) {
-                Button("Сортировать по имени", role: .destructive) {
+                Button(L("containers.order.sortByName"), role: .destructive) {
                     model.sortCardsByName()
                     dismiss()
                 }
-                Button("Отмена", role: .cancel) {}
+                Button(L("common.cancel"), role: .cancel) {}
             } message: {
-                Text("Свой порядок будет сброшен.")
+                Text(L("containers.order.reset.short"))
             }
             .overlay {
                 if cards.isEmpty {
-                    ContentUnavailableView(
-                        "Нечего переставлять",
-                        systemImage: "arrow.up.arrow.down",
-                        description: Text("Все контейнеры в группах: порядок внутри группы задаётся самой группой.")
-                    )
+                    ContentUnavailableView {
+                        Label(L("containers.order.empty.title"), systemImage: "arrow.up.arrow.down")
+                    } description: {
+                        Text(L("containers.order.empty.message"))
+                    }
                 }
             }
         }
@@ -88,35 +88,37 @@ struct ReorderServicesView: View {
     private func row(_ card: AppModel.ServiceCard) -> some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(card.isRunning ? Color.green : Color.secondary.opacity(0.35))
+                .fill(card.isRunning ? SteadTheme.running : SteadTheme.stoppedDot)
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(card.name)
                     .font(.subheadline)
                 Text(card.subtitle)
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(card.isRunning ? "\(card.name), работает" : card.name)
+        .accessibilityLabel(
+            card.isRunning ? L("containers.order.row.running", card.name) : card.name
+        )
     }
 
     @ViewBuilder
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Потяните карточку за ручку справа или нажмите «Изменить» и двигайте кнопками — порядок сохранится и сортировка выключится.")
-            if model.isManualOrder {
-                Text("Сейчас: свой порядок.")
-            } else {
-                Text("Сейчас: по имени, работающие сверху.")
-            }
+            Text(L("containers.order.footer.gesture"))
+            Text(
+                model.isManualOrder
+                    ? L("containers.order.footer.manual")
+                    : L("containers.order.footer.automatic")
+            )
             if groupedCount > 0 {
-                Text("В группах: \(groupedCount). Порядок внутри группы — в самой группе.")
+                Text(L("containers.order.footer.grouped", groupedCount))
             }
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(SteadTheme.secondaryText)
     }
 }

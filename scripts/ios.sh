@@ -24,6 +24,9 @@
 #   IOS_LAUNCH     1 — запустить приложение после установки (по умолчанию 0)
 #   XTOOL          путь к xtool
 #   PMD3           venv pymobiledevice3 (по умолчанию ~/.local/pymd3)
+#   STEAD_REFERENCE_ROOT          откуда подхватывать ресурсы гостя
+#                                 (по умолчанию ~/Projects/Stead)
+#   STEAD_NO_REFERENCE_RESOURCES  =1 — не подхватывать, только проверить
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -165,6 +168,17 @@ resources_missing() {
         done
 }
 
+# Ресурсы гостя (ядро, initramfs, образы дисков, dylib'ы движка, rom-файлы)
+# в git не входят: в чистом worktree их нет, и xtool падает уже на упаковке —
+# «Error Code=260 … App/Resources/vmlinuz: No such file or directory», без
+# указания, чего не хватает. До сборки подхватываем недостающее из эталонной
+# копии и говорим, что взяли; если брать неоткуда — внятный список и код ≠ 0.
+ensure_guest_resources() {
+    local helper="$ROOT/scripts/ensure-guest-resources.sh"
+    [ -x "$helper" ] || die "нет скрипта подхвата ресурсов гостя: $helper"
+    "$helper" "$APP"
+}
+
 # В PATH первым идёт Swift-тулчейн, а его lldb на Fedora не запускается.
 resolve_lldb() {
     local c
@@ -270,6 +284,10 @@ cmd_doctor() {
 
 cmd_build() {
     require_tool
+    ensure_guest_resources
+    # Движок — до сборки, а не «на телефоне»: сборка без QEMU не выпускается
+    # (дефект `t_23e0fe3e`, заглушка «нужен QEMU.xcframework» 14.12).
+    bash "$ROOT/scripts/check-engine.sh" "$APP"
     info "xtool dev build ($CONFIG)"
     cd "$APP"
     run "$XTOOL" dev build -c "$CONFIG" "$@"
@@ -280,6 +298,8 @@ cmd_build() {
 
 cmd_ipa() {
     require_tool
+    ensure_guest_resources
+    bash "$ROOT/scripts/check-engine.sh" "$APP"
     mkdir -p "$ROOT/dist"
     info "подписанный .ipa ($CONFIG)"
     cd "$APP"
@@ -457,6 +477,13 @@ usage() {
 main() {
     local cmd="${1:-}"
     [ $# -gt 0 ] && shift || true
+    # Сборка и .ipa устройство не трогают — разрешены всегда. Всё остальное
+    # (install, launch, doctor с «xtool devices», logs, crashes, shot, pid,
+    # uninstall, watch, deploy) требует телефона и проходит через режим.
+    case "$cmd" in
+        ''|-h|--help|help|build|ipa) : ;;
+        *) python3 "$ROOT/scripts/device_gate.py" require scripts/ios.sh "$cmd" "$@" || exit $? ;;
+    esac
     case "$cmd" in
         doctor)    cmd_doctor "$@" ;;
         build)     cmd_build "$@" ;;

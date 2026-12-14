@@ -12,6 +12,11 @@ import Foundation
 /// объекте — второго места, где можно забыть параметр, нет.
 public struct ContainerCreateSpec: Equatable, Sendable {
     public var image: String
+    /// Имя контейнера: из него получается DNS-имя внутри сети группы.
+    public var name: String?
+    /// Сеть группы, если у группы включена общая сеть и контейнер в ней.
+    /// `nil` — обычная сеть docker, как раньше.
+    public var groupNetwork: String?
     public var environment: [String: String]
     public var ports: [PortMapping]
     public var volumes: [String]
@@ -23,6 +28,8 @@ public struct ContainerCreateSpec: Equatable, Sendable {
 
     public init(
         image: String,
+        name: String? = nil,
+        groupNetwork: String? = nil,
         environment: [String: String] = [:],
         ports: [PortMapping] = [],
         volumes: [String] = [],
@@ -31,6 +38,8 @@ public struct ContainerCreateSpec: Equatable, Sendable {
         labels: [String: String] = [:]
     ) {
         self.image = image
+        self.name = name
+        self.groupNetwork = groupNetwork
         self.environment = environment
         self.ports = ports
         self.volumes = volumes
@@ -43,13 +52,24 @@ public struct ContainerCreateSpec: Equatable, Sendable {
     /// значение не прошло проверку: до демона кривое значение не доходит.
     public func request() throws -> CreateContainerRequest {
         let options = try options?.validated()
+        // Сеть решает, что вообще можно опубликовать: в режиме `host` docker
+        // отвергает порт-маппинг (`conflicting options`), поэтому привязки в
+        // тело не попадают. Человек видит предупреждение в форме, а не отказ
+        // демона через полминуты.
+        let plan = ContainerNetworkPlan(
+            network: options?.network,
+            groupNetwork: groupNetwork,
+            containerName: name
+        )
 
         var bindings: [String: [CreateContainerRequest.HostConfig.PortBinding]] = [:]
         var exposed: [String: [String: String]] = [:]
-        for mapping in ports where mapping.proto == .tcp {
-            let key = "\(mapping.containerPort)/tcp"
-            bindings[key] = [.init(hostIP: mapping.hostIP ?? "", hostPort: "\(mapping.hostPort)")]
-            exposed[key] = [:]
+        if plan.mode.publishesPorts {
+            for mapping in ports where mapping.proto == .tcp {
+                let key = "\(mapping.containerPort)/tcp"
+                bindings[key] = [.init(hostIP: mapping.hostIP ?? "", hostPort: "\(mapping.hostPort)")]
+                exposed[key] = [:]
+            }
         }
 
         var hostConfig = CreateContainerRequest.HostConfig(
@@ -58,12 +78,23 @@ public struct ContainerCreateSpec: Equatable, Sendable {
             binds: volumes,
             restartPolicy: Self.restartPolicy(options?.restart)
         )
+        // `nil` — обычная сеть docker: ключ в тело не попадает, поведение как
+        // до появления параметра.
+        hostConfig.networkMode = plan.name
+
+        var networkingConfig: NetworkingConfig?
+        if let network = plan.name, plan.resolvesNames {
+            networkingConfig = NetworkingConfig(endpoints: [
+                network: .init(aliases: plan.aliases)
+            ])
+        }
 
         var request = CreateContainerRequest(
             image: image,
             environment: environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
             exposedPorts: exposed,
             hostConfig: hostConfig,
+            networkingConfig: networkingConfig,
             labels: labels
         )
 

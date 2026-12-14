@@ -1,6 +1,7 @@
 #ifndef QEMUS_HIM_H
 #define QEMUS_HIM_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -45,8 +46,36 @@ int stead_qemu_is_alive(stead_qemu *instance);
 /// `rule` uses QEMU's hostfwd syntax, e.g. `tcp:127.0.0.1:8082-:80`.
 int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule);
 
+/// Снимает TCP-проброс с телефона (`hostfwd_remove`).
+/// `rule` — адрес на телефоне без гостевой части: `tcp:0.0.0.0:5230`.
+int stead_qemu_remove_hostfwd(stead_qemu *instance, const char *rule);
+
 /// Saves the machine state (QEMU `savevm`) and pauses.
 int stead_qemu_savevm(stead_qemu *instance);
+
+/// Снимает состояние машины в файл (QEMU `migrate` в `file:`), VCPU на время
+/// снятия стоят. После съёмки гость остаётся в том состоянии, в котором его
+/// застали: работал — продолжает, стоял на паузе в фоне — стоит до возврата на
+/// экран (`ScenePark` снимает паузу сам). Возвращает 0 при успехе, -1 с
+/// причиной в `stead_qemu_last_error`.
+///
+/// Файл состояния — единственный способ пережить перезапуск приложения:
+/// второй `qemu_init` в том же процессе QEMU не переживает, а холодная
+/// загрузка под интерпретатором идёт десятками секунд. Диски в файл не входят
+/// — они открываются те же и в том же виде, поэтому данные не подменяются.
+int stead_qemu_save_state(stead_qemu *instance, const char *path);
+
+/// Следующий `stead_qemu_start` поднимется из файла состояния (`-incoming`).
+void stead_qemu_set_restore_source(const char *path);
+
+/// Отменяет восстановление: следующий старт будет обычной загрузкой.
+void stead_qemu_clear_restore_source(void);
+
+/// Похож ли файл на состояние QEMU (первые байты `QEVM`). 1 — да.
+///
+/// `-incoming` с посторонним файлом QEMU завершает `exit()`'ом, поэтому файл
+/// проверяется до запуска движка.
+int stead_qemu_state_file_valid(const char *path);
 
 /// Перезагружает гостя, не пересоздавая движок (QMP `system_reset`).
 ///
@@ -66,6 +95,13 @@ int stead_qemu_pause(stead_qemu *instance);
 /// Снимает паузу, поставленную `stead_qemu_pause`.
 int stead_qemu_resume(stead_qemu *instance);
 
+/// Состояние гостя по QMP (`query-status`): `running`, `paused`, `inmigrate`…
+///
+/// Нужен после восстановления: `-incoming` поднимает машину в том состоянии,
+/// в каком её сняли, а снимок снимается с поставленной на паузу машины.
+/// Возвращает 0 и слово состояния в `out`, -1 — если монитор не ответил.
+int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size);
+
 /// Stops the guest and releases resources.
 ///
 /// The engine thread is waited for at most `STEAD_STOP_TIMEOUT_MS` (5 s): a
@@ -77,6 +113,19 @@ int stead_qemu_stop(stead_qemu *instance);
 
 /// Last error message for the calling thread.
 const char *stead_qemu_last_error(void);
+
+/// Машинный код последней ошибки: `timeout`, `no-space`, `engine-refused`,
+/// `engine-gone`, `write-failed`, `need-qcow2`, `monitor-gone`, `cancelled`,
+/// `unknown`.
+///
+/// `monitor-gone` — QMP-монитор не принял подключение за секунду (главный поток
+/// QEMU стоит): это не ответ движка «нельзя», а отсутствие ответа вовсе. По
+/// нему приложение делает одну быструю повторную попытку и, если её нет,
+/// честно останавливает среду с причиной.
+///
+/// Причину выбирает по нему приложение: разбирать текст движка регулярками —
+/// значит терять причину при каждом изменении формулировки в QEMU.
+const char *stead_qemu_last_error_code(void);
 
 /// True when the engine dylibs load and export qemu_init/qemu_main_loop.
 int stead_qemu_is_available(void);

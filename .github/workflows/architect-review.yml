@@ -7,7 +7,9 @@ name: Architect review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main, develop]
+    # С 13.12.2026 ревью архитектора приостановлено (docs/gitflow.md, «Временный
+    # режим»): гейт нужен только на релизной ветке main. В develop `dev` мержит сам.
+    branches: [main]
   issue_comment:
     types: [created]
 

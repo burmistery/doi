@@ -24,12 +24,28 @@ final class ContainerOptionsTests: XCTestCase {
         XCTAssertNil(ContainerOptions.nanoCPUs("-1"))
 
         XCTAssertThrowsError(try ContainerOptions(cpus: "12xx").validated()) { error in
-            guard case .badValue(let option, let value, _)? = error as? ContainerOptionError else {
+            guard case .badValue(let option, let value, let reason)? = error as? ContainerOptionError else {
                 return XCTFail("ожидали отказ по параметру, пришло: \(error)")
             }
-            XCTAssertEqual(option, "Лимит процессора")
+            XCTAssertEqual(option.key, "container.param.cpus.title")
             XCTAssertEqual(value, "12xx")
-            XCTAssertTrue("\(error)".contains("Лимит процессора"), "\(error)")
+            XCTAssertEqual(reason.key, "container.option.cpus.error.number")
+        }
+    }
+
+    /// Отказ вместе со значением — тоже сообщение: ключ и две подстановки
+    /// (значение и причина), чтобы приложение сказало это на своём языке.
+    func testErrorDetailCarriesValueAndReason() {
+        XCTAssertThrowsError(try ContainerOptions(cpus: "12xx").validated()) { error in
+            guard let option = error as? ContainerOptionError else {
+                return XCTFail("ожидали отказ параметра, пришло: \(error)")
+            }
+            XCTAssertEqual(option.detail.key, "container.option.error.value")
+            XCTAssertEqual(option.detail.values.first, .text("12xx"))
+            guard case .message(let reason)? = option.detail.values.last else {
+                return XCTFail("причина — вложенное сообщение: \(option.detail.values)")
+            }
+            XCTAssertEqual(reason.key, "container.option.cpus.error.number")
         }
     }
 
@@ -62,7 +78,11 @@ final class ContainerOptionsTests: XCTestCase {
         XCTAssertEqual(options.dns, ["1.1.1.1", "8.8.8.8"])
 
         XCTAssertThrowsError(try ContainerOptions(dns: ["localhost"]).validated()) { error in
-            XCTAssertTrue("\(error)".contains("DNS-серверы"), "\(error)")
+            guard case .badValue(let option, _, let reason)? = error as? ContainerOptionError else {
+                return XCTFail("ожидали отказ по параметру, пришло: \(error)")
+            }
+            XCTAssertEqual(option.key, "container.param.dns.title")
+            XCTAssertEqual(reason.key, "container.option.dns.error.address")
         }
         XCTAssertThrowsError(try ContainerOptions(dns: ["999.1.1.1"]).validated())
     }
@@ -140,7 +160,11 @@ final class ContainerOptionsTests: XCTestCase {
 
         // Отказ объясняет причину: среда поднимала бы контейнер сама.
         XCTAssertThrowsError(try ContainerOptions(restart: "always").validated()) { error in
-            XCTAssertTrue("\(error)".contains("always"), "\(error)")
+            guard case .badValue(_, let value, let reason)? = error as? ContainerOptionError else {
+                return XCTFail("ожидали отказ по параметру, пришло: \(error)")
+            }
+            XCTAssertEqual(value, "always")
+            XCTAssertEqual(reason.key, "container.option.restart.error.always")
         }
     }
 
@@ -227,8 +251,19 @@ final class ContainerOptionsTests: XCTestCase {
 
     func testShortLabelsDescribeOnlySetParameters() {
         let options = ContainerOptions(capAdd: ["NET_ADMIN"], dns: ["1.1.1.1"])
-        XCTAssertEqual(options.shortLabel(for: .dns), "DNS 1.1.1.1")
-        XCTAssertEqual(options.shortLabel(for: .capAdd), "cap-add NET_ADMIN")
+        // Подпись — ключ каталога и значение-аргумент: слова выберет приложение.
+        XCTAssertEqual(options.shortLabel(for: .dns)?.key, "container.option.dns.label")
+        XCTAssertEqual(options.shortLabel(for: .dns)?.placeholders, ["1.1.1.1"])
+        XCTAssertEqual(options.shortLabel(for: .capAdd)?.key, "container.option.cap-add.label")
+        XCTAssertEqual(options.shortLabel(for: .capAdd)?.placeholders, ["NET_ADMIN"])
         XCTAssertNil(options.shortLabel(for: .privileged))
+    }
+
+    /// У числа в подписи своя форма: `%d`, а не `%@`, — иначе «процессов 200»
+    /// печаталось бы строкой.
+    func testNumericLabelUsesNumberPlaceholder() {
+        let label = ContainerOptions(pidsLimit: 200).shortLabel(for: .pidsLimit)
+        XCTAssertEqual(label?.key, "container.option.pids-limit.label")
+        XCTAssertEqual(label?.values, [.number(200)])
     }
 }

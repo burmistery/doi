@@ -59,8 +59,8 @@ final class BootWatchTests: XCTestCase {
             return XCTFail("ожидался тайм-аут прогресса, получено \(failure.kind)")
         }
         XCTAssertEqual(seconds, 180)
-        XCTAssertTrue(failure.message.contains("не запустилась"))
-        XCTAssertTrue(failure.advice.contains("перезапустить"), "совет говорит, что делать")
+        XCTAssertEqual(failure.message.key, "boot.failure.message")
+        XCTAssertEqual(failure.advice.key, "boot.advice.restart", "совет говорит, что делать")
     }
 
     func testSlowButProgressingBootIsNotFailure() {
@@ -78,7 +78,7 @@ final class BootWatchTests: XCTestCase {
         guard case .failed(let failure) = watch.verdict(
             at: start.addingTimeInterval(23), engineAlive: false
         ) else {
-            return XCTFail("мёртвый движок — отказ")
+            return XCTFail("мёртвый Docker — отказ")
         }
         guard case .engineExited = failure.kind else {
             return XCTFail("причина — завершение процесса, получено \(failure.kind)")
@@ -90,8 +90,8 @@ final class BootWatchTests: XCTestCase {
         guard case .failed(let failure) = watch.verdict(
             at: start.addingTimeInterval(5), engineAlive: false, exit: .code(1)
         ) else { return XCTFail("ожидался отказ") }
-        XCTAssertEqual(failure.detail, "движок завершился: код 1")
-        XCTAssertTrue(failure.headline.contains("код 1"), "код виден в заголовке: \(failure.headline)")
+        XCTAssertEqual(failure.detail, "Docker завершился: код 1")
+        XCTAssertEqual(failure.headline, LocalizedMessage("boot.failure.process.code", .number(1)), "код виден в заголовке")
     }
 
     func testDetectedFailureStopsWaiting() {

@@ -21,6 +21,9 @@ from pymobiledevice3.remote.core_device.app_service import AppServiceService
 from pymobiledevice3.remote.core_device.screen_capture_service import ScreenCaptureService
 from pymobiledevice3.remote.userspace_tunnel import establish_userspace_rsd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 BUNDLE = "XTL-GNWR3RGYB2.dev.stead.app"
 UDID = "00008140-001A5C280C08801C"
 SIZE = (36, 78)
@@ -51,6 +54,7 @@ async def capture(svc: ScreenCaptureService, display: str | None) -> bytes:
 
 
 async def main() -> int:
+    require_device_ok("scripts/measure/coldstart.py", sys.argv[1:])
     mode = sys.argv[1] if len(sys.argv) > 1 else "run"
     runs = int(sys.argv[2]) if len(sys.argv) > 2 else 5
     out = Path(sys.argv[3]) if len(sys.argv) > 3 else Path("/tmp/coldstart.tsv")

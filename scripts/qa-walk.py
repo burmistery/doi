@@ -28,7 +28,7 @@
     key backspace 3             служебные клавиши
     expect "Тома, Button" [с]   проверка: подстрока есть в дереве доступности (ждёт до 4 с)
     expect-not "Ошибка"         проверка: подстроки нет
-    gone "среда загружается" [с] ждать, пока подстрока пропадёт (по умолчанию 120 с)
+    gone "Docker загружается" [с] ждать, пока подстрока пропадёт (по умолчанию 120 с)
     api /containers/json <имя>  запрос к dockerd внутри гостя: провал = провал
     api? /containers/json <имя> то же, но информационно: гость не поднят — не провал
     diff <кадр> <кадр>          изменился ли экран между кадрами (пиксели, без модели)
@@ -60,18 +60,22 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from device_gate import require_device_ok  # noqa: E402  — режим устройства: off/allow/auto
+
 QA_DIR = ROOT / "dist/qa"
 SHOT_SCALE = 0.5    # снимки на диске: 660×1434 вместо 1320×2868
 SHEET_SCALE = 0.25  # кадры на контактном листе
 API_TRIES = 2       # первый запрос к гостю после запуска даёт -1005: одна повторная попытка
 API_WAIT = 3.0
-GUEST_DOWN_MARKERS = ("среда загружается", "среда недоступна", "не удалось подключиться")
+GUEST_DOWN_MARKERS = ("Docker загружается", "Docker недоступен", "не удалось подключиться")
 EXPECT_WAIT = 4.0  # сколько ждать появления элемента: тап по вкладке — это анимация
 REVIEW_FILE = "index.md"
 
@@ -591,7 +595,35 @@ def main() -> int:
     if args.cmd == "demo":
         print(DEMO)
         return 0
+    # Проход трогает телефон на каждом шаге: снимки, тапы, дерево доступности.
+    require_device_ok("scripts/qa-walk.py", sys.argv[1:])
+    rc = claim_guard()
+    if rc:
+        return rc
     return run_route(args.route, args.name, not args.no_shots, args.sheet)
+
+
+def claim_guard() -> int:
+    """Право на устройство обязательно: второй прогон на том же телефоне врёт.
+
+    Аренда берётся заранее — `./scripts/device-claim.sh acquire`. Здесь только
+    проверка: `guard` отвечает кодом 2, если право у другой карточки или не взято.
+    `STEAD_DEVICE_CLAIM=off` оставлен для разбора старых прогонов без устройства.
+    """
+    if os.environ.get("STEAD_DEVICE_CLAIM", "").lower() in {"off", "0", "false"}:
+        return 0
+    claim = Path(__file__).with_name("device-claim.sh")
+    if not claim.is_file():
+        return 0
+    done = subprocess.run([str(claim), "guard"], capture_output=True, text=True)
+    if done.returncode == 0:
+        return 0
+    sys.stderr.write(done.stderr or "право на устройство не взято\n")
+    sys.stderr.write(
+        "Сначала ./scripts/device-claim.sh acquire --note \"<что гоняю>\", "
+        "в конце — release и `press lock`.\n"
+    )
+    return 2
 
 
 if __name__ == "__main__":

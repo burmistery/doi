@@ -34,7 +34,7 @@ final class ContainerRemovalTests: XCTestCase {
         guard case .failed(let reason) = outcome else {
             return XCTFail("удаление ещё идёт — это не успех, пришло: \(outcome)")
         }
-        XCTAssertTrue(reason.contains("повтори"), reason)
+        XCTAssertEqual(reason, .text("container.removal.in.progress"))
     }
 
     /// Причина — словами. Никаких `NSURLErrorDomain Code=-1001`.
@@ -44,7 +44,7 @@ final class ContainerRemovalTests: XCTestCase {
         guard case .failed(let reason) = outcome else {
             return XCTFail("таймаут — не успех, пришло: \(outcome)")
         }
-        XCTAssertEqual(reason, "среда не отвечает")
+        XCTAssertEqual(reason, .text("container.removal.no.answer"))
         XCTAssertFalse(outcome.isSuccess)
     }
 

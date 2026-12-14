@@ -15,6 +15,27 @@ public enum ContainerStatus: String, Codable, Sendable {
     public var isRunning: Bool { self == .running || self == .restarting }
 }
 
+/// Куда контейнер смонтировал папку с данными: `GET /containers/json` отдаёт
+/// это полем `Mounts`. По нему видно, чей это том (`t_68dbd0bf`).
+public struct ContainerMount: Codable, Equatable, Sendable {
+    /// `volume`, `bind` или `tmpfs`.
+    public var type: String?
+    public var name: String?
+    public var destination: String?
+
+    public init(type: String? = nil, name: String? = nil, destination: String? = nil) {
+        self.type = type
+        self.name = name
+        self.destination = destination
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type = "Type"
+        case name = "Name"
+        case destination = "Destination"
+    }
+}
+
 public struct ContainerSummary: Codable, Equatable, Sendable {
     public var id: String
     public var names: [String]
@@ -25,6 +46,8 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
     /// Порты на стороне хоста, которые занял контейнер: по ним выбирается
     /// свободный порт для нового сервиса.
     public var publicPorts: [Int]
+    /// Смонтированные папки с данными и каталоги.
+    public var mounts: [ContainerMount]
 
     public init(
         id: String,
@@ -33,7 +56,8 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         state: ContainerStatus,
         status: String? = nil,
         labels: [String: String] = [:],
-        publicPorts: [Int] = []
+        publicPorts: [Int] = [],
+        mounts: [ContainerMount] = []
     ) {
         self.id = id
         self.names = names
@@ -42,6 +66,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         self.status = status
         self.labels = labels
         self.publicPorts = publicPorts
+        self.mounts = mounts
     }
 
     public var displayName: String {
@@ -56,6 +81,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         case status = "Status"
         case labels = "Labels"
         case ports = "Ports"
+        case mounts = "Mounts"
     }
 
     /// `Ports` приходит массивом объектов вида
@@ -70,6 +96,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
         let entries = try container.decodeIfPresent([PortEntry].self, forKey: .ports) ?? []
         publicPorts = entries.compactMap { $0.publicPort }
+        mounts = try container.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
     }
 
     /// Кодируем те же поля, что и читаем: кэш списка контейнеров на диске.
@@ -83,6 +110,7 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
         try container.encode(labels, forKey: .labels)
         let entries = publicPorts.map { PortEntry(publicPort: $0) }
         try container.encode(entries, forKey: .ports)
+        try container.encode(mounts, forKey: .mounts)
     }
 
     private struct PortEntry: Codable {
@@ -94,21 +122,78 @@ public struct ContainerSummary: Codable, Equatable, Sendable {
     }
 }
 
+/// Строка списка образов.
+///
+/// Сюда же положены два признака «где образ лежит» — в хранилище iPhone и/или в
+/// Docker. Раньше список собирался из двух источников и признак был один,
+/// зашитый в id (`oci:<digest>`), поэтому образ, попавший в Docker мимо
+/// приложения (`docker build`, `docker load`, прошлые версии), в списке не
+/// появлялся вовсе (`t_7d63356c`): его строка либо терялась, либо считалась
+/// «скачанной на iPhone».
 public struct ImageSummary: Codable, Equatable, Sendable {
     public var id: String
     public var repoTags: [String]
     public var sizeBytes: Int64
+    /// Digest'ы манифестов, известные движку (`RepoDigests`): по ним строка
+    /// движка сходится со строкой хранилища. `Id` для этого не годится — это
+    /// digest конфига, а не манифеста.
+    public var repoDigests: [String]
+    /// Образ лежит в хранилище iPhone (`Store/oci`).
+    public var inStore: Bool
+    /// Образ есть в Docker (гость).
+    public var inDocker: Bool
 
-    public init(id: String, repoTags: [String], sizeBytes: Int64) {
+    public init(
+        id: String,
+        repoTags: [String],
+        sizeBytes: Int64,
+        repoDigests: [String] = [],
+        inStore: Bool = false,
+        inDocker: Bool = true
+    ) {
         self.id = id
         self.repoTags = repoTags
         self.sizeBytes = sizeBytes
+        self.repoDigests = repoDigests
+        self.inStore = inStore
+        self.inDocker = inDocker
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case repoTags = "RepoTags"
         case sizeBytes = "Size"
+        case repoDigests = "RepoDigests"
+        case inStore
+        case inDocker
+    }
+
+    /// Чтение снисходительное, и это не украшение: движок отдаёт `"RepoTags":
+    /// null` и `"RepoDigests": null` для образов без тегов (висячие слои после
+    /// `docker build`, `<none>` после прошлых версий). Строгое чтение валило
+    /// весь ответ `/images/json` целиком — и в списке не появлялось ни одного
+    /// образа движка, включая только что созданный контейнером (`memos`).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        repoTags = try container.decodeIfPresent([String].self, forKey: .repoTags) ?? []
+        sizeBytes = try container.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
+        repoDigests = try container.decodeIfPresent([String].self, forKey: .repoDigests) ?? []
+        inStore = try container.decodeIfPresent(Bool.self, forKey: .inStore) ?? false
+        inDocker = try container.decodeIfPresent(Bool.self, forKey: .inDocker) ?? true
+    }
+
+    /// Digest'ы манифестов строки: из `RepoDigests` (`nginx@sha256:…` → `sha256:…`).
+    public var manifestDigests: Set<String> {
+        Set(repoDigests.compactMap { digest in
+            guard let at = digest.lastIndex(of: "@") else { return digitDigest(digest) }
+            return digitDigest(String(digest[digest.index(after: at)...]))
+        })
+    }
+
+    private func digitDigest(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        return text.hasPrefix("sha256:") ? text : nil
     }
 }
 
@@ -256,6 +341,9 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         public var dnsSearch: [String]?
         public var dnsOptions: [String]?
         public var extraHosts: [String]?
+        /// Сеть контейнера (`NetworkMode`): `stead`, `host` или `bridge`.
+        /// `nil` — как раньше: docker выберет сеть сам.
+        public var networkMode: String?
         /// Свой init первым процессом (PID 1).
         public var initProcess: Bool?
         public var stopSignal: String?
@@ -311,6 +399,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             dnsSearch: [String]? = nil,
             dnsOptions: [String]? = nil,
             extraHosts: [String]? = nil,
+            networkMode: String? = nil,
             initProcess: Bool? = nil,
             stopSignal: String? = nil,
             tmpfs: [String: String]? = nil,
@@ -333,6 +422,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             self.dnsSearch = dnsSearch
             self.dnsOptions = dnsOptions
             self.extraHosts = extraHosts
+            self.networkMode = networkMode
             self.initProcess = initProcess
             self.stopSignal = stopSignal
             self.tmpfs = tmpfs
@@ -357,6 +447,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
             case dnsSearch = "DnsSearch"
             case dnsOptions = "DnsOptions"
             case extraHosts = "ExtraHosts"
+            case networkMode = "NetworkMode"
             case initProcess = "Init"
             case stopSignal = "StopSignal"
             case tmpfs = "Tmpfs"
@@ -376,6 +467,8 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
     public var hostname: String?
     public var healthcheck: HealthcheckSpec?
     public var hostConfig: HostConfig
+    /// Сеть и имена внутри неё; `nil` — без явной сети.
+    public var networkingConfig: NetworkingConfig?
     public var labels: [String: String]
 
     public init(
@@ -389,6 +482,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         hostname: String? = nil,
         healthcheck: HealthcheckSpec? = nil,
         hostConfig: HostConfig = .init(),
+        networkingConfig: NetworkingConfig? = nil,
         labels: [String: String] = [:]
     ) {
         self.image = image
@@ -401,6 +495,7 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         self.hostname = hostname
         self.healthcheck = healthcheck
         self.hostConfig = hostConfig
+        self.networkingConfig = networkingConfig
         self.labels = labels
     }
 
@@ -415,7 +510,38 @@ public struct CreateContainerRequest: Codable, Equatable, Sendable {
         case hostname = "Hostname"
         case healthcheck = "Healthcheck"
         case hostConfig = "HostConfig"
+        case networkingConfig = "NetworkingConfig"
         case labels = "Labels"
+    }
+}
+
+/// Куда подключить контейнер: сеть и имена, по которым его видят соседи.
+///
+/// Без этого объект `stead` был бы просто сетью без DNS-записей: docker
+/// регистрирует имя контейнера и алиасы именно из `EndpointsConfig`.
+public struct NetworkingConfig: Codable, Equatable, Sendable {
+    public struct EndpointConfig: Codable, Equatable, Sendable {
+        /// Имена внутри сети: по ним контейнер находят другие контейнеры.
+        public var aliases: [String]
+
+        public init(aliases: [String] = []) {
+            self.aliases = aliases
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case aliases = "Aliases"
+        }
+    }
+
+    /// Сеть → её настройки для этого контейнера.
+    public var endpoints: [String: EndpointConfig]
+
+    public init(endpoints: [String: EndpointConfig] = [:]) {
+        self.endpoints = endpoints
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case endpoints = "EndpointsConfig"
     }
 }
 

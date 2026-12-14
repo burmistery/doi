@@ -36,7 +36,24 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     public var origin: Origin
     /// Реестр-префикс: если задан, образ собирается как `<registry>/<image>`.
     public var registry: String?
-    /// Имя контейнера, если пользователь его задал. nil — имя по умолчанию.
+    /// Имя, которое видит пользователь: карточка, шторка, журнал.
+    ///
+    /// Это **единственное** имя, которое правится: переименование не трогает
+    /// docker, поэтому применяется мгновенно и работает при выключенном
+    /// движке. Пусто — показываем название сервиса.
+    public var displayName: String?
+    /// Имя контейнера в docker: `<основа>-<4 знака id>`, выдаётся один раз.
+    ///
+    /// Не меняется никогда: к нему привязаны контейнер, тома и ссылки. Список
+    /// на iPhone хранит соответствие «пользовательское имя → docker-имя», и это
+    /// единственный источник правды для обоих.
+    public var dockerName: String?
+    /// Поле старых записей: когда-то имя было одно — и в docker, и на экране.
+    ///
+    /// Новый код его не пишет и не читает для показа: при загрузке
+    /// `custom-services.json` запись переезжает в `displayName` + `dockerName`
+    /// (``migrated()``), и поле остаётся пустым. Здесь оно только чтобы старый
+    /// файл читался без потерь.
     public var containerName: String?
     /// Контейнер с оболочкой: для него имеет смысл окно терминала.
     public var interactive: Bool
@@ -49,12 +66,6 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
     /// Опционально и дописано в конец: старые записи `custom-services.json` без
     /// этого ключа читаются как `nil`, и список сервисов не теряется.
     public var options: ContainerOptions?
-    /// Запускать контейнер сразу после сохранения. `nil` в старых записях —
-    /// значит «да»: так ведёт себя ``startsAfterCreate``.
-    public var startAfterCreate: Bool?
-
-    /// Запускать ли контейнер сразу после создания.
-    public var startsAfterCreate: Bool { startAfterCreate ?? true }
 
     /// Оболочка терминала: по умолчанию `/bin/sh`.
     public var resolvedShell: String {
@@ -63,22 +74,100 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         return trimmed.isEmpty ? "/bin/sh" : trimmed
     }
 
+    /// Имя на экране: `displayName`, а если он пуст — имя контейнера в docker.
+    ///
+    /// Пустое имя — не ошибка: подпись тогда совпадает с фактическим именем
+    /// контейнера (`memos-e6de`), и человек видит, о каком контейнере речь.
+    /// Своё имя человек правит свободно, docker-имя приложение выдаёт само.
+    public var resolvedDisplayName: String {
+        if let displayName {
+            let trimmed = displayName.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        // Пусто (или стёрли введённое) — показываем фактическое имя контейнера.
+        return resolvedName
+    }
+
     /// Имя контейнера в docker.
     ///
-    /// Пользовательское, если задано. Иначе — из названия и короткого хвоста id
-    /// (`nginx-d2addb`): читаемо и не сталкивается с другим сервисом того же
-    /// образа. Префикса `stead-` больше нет: искать «свои» контейнеры теперь
+    /// Выданное один раз (`dockerName`), у старых записей — общее имя, иначе
+    /// `<название>-<4 знака id>`: читаемо и не сталкивается с другим сервисом
+    /// того же образа. Префикса `stead-` больше нет: искать «свои» контейнеры
     /// помогают метки, а не имя.
     public var resolvedName: String {
+        if let dockerName {
+            let trimmed = dockerName.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
         if let containerName {
             let trimmed = containerName.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty { return trimmed }
         }
-        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
-        let base = title.lowercased().filter { allowed.contains($0) }
-        let suffix = String(id.suffix(6)).lowercased()
-        let head = base.isEmpty ? "service" : base
-        return "\(head)-\(suffix)"
+        return ContainerName.dockerName(base: title, id: id, taken: [])
+    }
+
+    /// Строка для журнала и диагностики: пользовательское имя, а docker-имя —
+    /// в скобках, чтобы его можно было сопоставить с `docker ps`.
+    public var logLabel: String {
+        resolvedDisplayName == resolvedName
+            ? resolvedDisplayName
+            : "\(resolvedDisplayName) [\(resolvedName)]"
+    }
+
+    /// Переводит запись старого образца в два поля: пользовательское имя и
+    /// docker-имя.
+    ///
+    /// Одно поле раньше было обоими сразу, поэтому старое значение становится
+    /// docker-именем: контейнер в docker уже носит это имя, и менять его
+    /// нельзя — иначе приложение потеряет свой контейнер. `displayName`
+    /// остаётся пустым — пустое имя показывает docker-имя, а не дублирует его
+    /// в файле.
+    public func migrated() -> CatalogService {
+        guard displayName == nil || dockerName == nil else { return self }
+        var copy = self
+        let legacy = containerName?.trimmingCharacters(in: .whitespaces)
+        let shared = (legacy?.isEmpty == false) ? legacy : nil
+        if copy.dockerName == nil { copy.dockerName = shared ?? resolvedName }
+        copy.containerName = nil
+        return copy
+    }
+
+    /// Новое пользовательское имя. Меняет только `displayName`; docker-имя
+    /// остаётся прежним — иначе контейнер, тома и ссылки «потерялись» бы.
+    ///
+    /// Формат свободный: это подпись на экране, а не имя в docker, поэтому
+    /// кириллица, пробелы и эмодзи допустимы. Пустая строка — не ошибка: тогда
+    /// на экране показывается имя контейнера в docker. Слишком длинное имя —
+    /// отказ, иначе строка не влезет в карточку.
+    public func renamed(to name: String) throws -> CatalogService {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { try Self.validateDisplayName(trimmed) }
+        var copy = self
+        copy.displayName = trimmed.isEmpty ? nil : trimmed
+        return copy
+    }
+
+    /// Предел имени на экране: подпись карточки, а не имя docker.
+    ///
+    /// 64 символа — продуктовый предел (счётчик у поля): в карточке и списке
+    /// имя всё равно идёт одной строкой. Имя контейнера в docker ограничено
+    /// своими правилами (`ContainerName.maxLength`), но его выдаёт приложение.
+    public static let maxDisplayNameLength = 64
+
+    /// Пользовательское имя: любое печатное, до `maxDisplayNameLength`.
+    ///
+    /// Правил docker здесь нет: «только латиница, без пробелов» относится к
+    /// `dockerName`, который человек не правит. Кириллица, пробелы, эмодзи,
+    /// скобки и точки разрешены — это подпись на экране.
+    /// Ограничение на символы осталось одно — невидимые: имя попадает в журнал
+    /// и в подписи, и перевод строки там ломал бы строку.
+    public static func validateDisplayName(_ raw: String) throws {
+        guard raw.count <= maxDisplayNameLength else {
+            throw ServiceDraftError.displayNameTooLong(raw.count)
+        }
+        guard !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw ServiceDraftError.displayNameNotPrintable
+        }
     }
 
     /// Итоговая ссылка на образ с учётом реестра.
@@ -88,6 +177,17 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         }
         return "\(registry.trimmingCharacters(in: .whitespaces))/\(image)"
     }
+
+    /// Каноническая ссылка на образ (`docker.io/library/nginx:latest`) — ключ
+    /// всех сравнений: «скачан ли образ», поиск в хранилище, проверка в docker.
+    ///
+    /// Хранимое поле (`image` + `registry`) остаётся как ввёл человек, поэтому
+    /// экспорт/импорт настроек ничего не теряет и не меняет формата: сравнения
+    /// идут через эту ссылку (`t_322a4e89`).
+    public var imageCanonical: String { ImageName.key(imageReference) }
+
+    /// Ссылка на образ в одном написании для экрана (`codercom/code-server:latest`).
+    public var imageDisplay: String { ImageName.display(of: imageReference) }
 
     public init(
         id: String,
@@ -102,12 +202,13 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         architectures: [String] = ["linux/arm64"],
         origin: Origin = .catalog,
         registry: String? = nil,
+        displayName: String? = nil,
+        dockerName: String? = nil,
         containerName: String? = nil,
         interactive: Bool = false,
         hardStop: Bool = false,
         shell: String? = nil,
-        options: ContainerOptions? = nil,
-        startAfterCreate: Bool? = nil
+        options: ContainerOptions? = nil
     ) {
         self.id = id
         self.title = title
@@ -121,12 +222,13 @@ public struct CatalogService: Codable, Equatable, Sendable, Identifiable {
         self.architectures = architectures
         self.origin = origin
         self.registry = registry
+        self.displayName = displayName
+        self.dockerName = dockerName
         self.containerName = containerName
         self.interactive = interactive
         self.hardStop = hardStop
         self.shell = shell
         self.options = options
-        self.startAfterCreate = startAfterCreate
     }
 }
 
@@ -223,7 +325,7 @@ public struct Catalog: Equatable, Sendable {
     }
 }
 
-public enum CatalogError: Error, Equatable, CustomStringConvertible {
+public enum CatalogError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case malformed
     case missingField
     case duplicateID(String)
@@ -232,17 +334,26 @@ public enum CatalogError: Error, Equatable, CustomStringConvertible {
     case badPort(String, String)
     case duplicateHostPort(String, Int)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    ///
+    /// Сообщения каталога видит тот, кто правит `catalog.yaml`, — поэтому они
+    /// называют поле и идентификатор сервиса, а не «ошибка загрузки».
+    public var message: LocalizedMessage {
         switch self {
-        case .malformed: return "каталог повреждён"
-        case .missingField: return "в записи каталога не хватает обязательного поля"
-        case .duplicateID(let id): return "повторяющийся идентификатор сервиса: \(id)"
-        case .noARM64(let id): return "у сервиса \(id) нет сборки linux/arm64"
-        case .badMemory(let id): return "у сервиса \(id) некорректный лимит памяти"
-        case .badPort(let id, let raw): return "у сервиса \(id) некорректный порт: \(raw)"
-        case .duplicateHostPort(let id, let port): return "сервис \(id) повторно занимает порт \(port)"
+        case .malformed: return .text("catalog.error.malformed")
+        case .missingField: return .text("catalog.error.missing.field")
+        case .duplicateID(let id): return LocalizedMessage("catalog.error.duplicate.id", .text(id))
+        case .noARM64(let id): return LocalizedMessage("catalog.error.no.arm64", .text(id))
+        case .badMemory(let id): return LocalizedMessage("catalog.error.memory", .text(id))
+        case .badPort(let id, let raw):
+            return LocalizedMessage("catalog.error.port", .text(id), .text(raw))
+        case .duplicateHostPort(let id, let port):
+            return LocalizedMessage("catalog.error.port.taken", .text(id), .number(port))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 public extension Catalog {

@@ -43,6 +43,14 @@
 - [x] 4.2 Пройти сценарий целиком на телефоне: запустить `nginx`, открыть его внутри приложения, полистать страницы, свернуть на минуту, вернуться, убедиться, что среда на паузе и карточки это показывают, открыть сервис снова. Проверка: прогон без блокирующих дефектов, факты совпадают с `docker-api.log`
   - на устройстве 13.12.2026: 13.12.2026: сценарий пройден маршрутами `in-app-browser-a…e`, факты сверены с `docker-api.log`; восемь кейсов и дефект — `docs/qa/2026-12-12-in-app-browser.md`
 
+## 5. Только SFSafariViewController и адреса для других устройств
+
+- [x] 5.1 Заменить `WKWebView` на `SFSafariViewController`: `App/Sources/Stead/SafariView.swift` вместо `BrowserView.swift`; ни `BrowserSession`, ни `BrowserSessionStore`, ни `WebContainer` в коде не остаётся. Проверка: `grep -rn "WKWebView" App/Sources/Stead` не находит ни одного UI-сценария, `./scripts/ios.sh build` зелёный
+- [x] 5.2 Один адрес вместо двух: `AppModel.browserTarget(for:)` берёт `ServiceCard.url` (`http://<ip>:<порт>`, без сети — loopback), `externalURL` больше нет. Проверка: `./scripts/test.sh` зелёный
+- [x] 5.3 Адрес для другого устройства — существующий экран «Открыть на другом устройстве» (`OpenElsewhereView`, `SteadCore/Discovery/OpenElsewhere.swift`): копирование `http://<ip>:<порт>`, QR-код и честное «с других устройств не открыть» без Wi-Fi. Проверка: `OpenElsewhereTests`
+- [ ] 5.4 Проверить на устройстве: «Открыть» даёт системный Safari без нашей панели, «Скопировать адрес» кладёт `http://<ip>:<порт>`, адрес открывается с ноутбука в той же сети
+  - не проверено на устройстве: режим гейта `off` (`~/.hermes/stead-device-mode`), прогон за владельцем; код и сборка проверены (`./scripts/ios.sh build`, `./scripts/test.sh`)
+
 ## Workflow follow-up
 
 - Архивировать изменение после проверки на устройстве и обновления `openspec/specs`.

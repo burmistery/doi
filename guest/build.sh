@@ -37,7 +37,7 @@ if ls "$APK_CACHE"/*.apk >/dev/null 2>&1; then
 fi
 "$CLI" run --rm --privileged --arch "$GUEST_ARCH" \
     --env GUEST_DEBUG_SHELL="${GUEST_DEBUG_SHELL:-0}" \
-    -v "$OUT:/out" "${MOUNT_CACHE[@]}" \
+    -v "$OUT:/out" -v "$ROOT/guest/init:/guest-init:ro,z" "${MOUNT_CACHE[@]}" \
     "alpine:$ALPINE_VERSION" \
     /bin/sh -euc '
         if ls /apks/*.apk >/dev/null 2>&1; then
@@ -126,19 +126,12 @@ INIT
         # Целостность: после старта служб корневая ФС переводится в режим
         # только для чтения, а всё изменяемое уезжает в tmpfs. Образы и данные
         # Docker и так на отдельном диске, поэтому писать в систему незачем.
-        cat > /etc/init.d/stead-lockdown <<"INIT"
-#!/sbin/openrc-run
-description="Lock the root filesystem"
-depend() { after docker stead-data stead-agent networking; }
-
-start() {
-    mountpoint -q /var/log || mount -t tmpfs -o size=16m tmpfs /var/log
-    mountpoint -q /tmp || mount -t tmpfs -o size=64m tmpfs /tmp
-    ebegin "перевожу корневую ФС в режим только для чтения"
-    mount -o remount,ro / || eend 1
-    eend 0
-}
-INIT
+        #
+        # Текст скрипта берём из репозитория, а не из heredoc: у двух копий
+        # (heredoc и guest/init/stead-lockdown) разошлись предупреждения, и
+        # образ печатал «кто-то держит файл открытым» без виновника —
+        # фразу 13.12 приняли за причину отказа сохранения состояния.
+        cp /guest-init/stead-lockdown /etc/init.d/stead-lockdown
         chmod +x /etc/init.d/stead-lockdown
         rc-update add stead-lockdown default
 

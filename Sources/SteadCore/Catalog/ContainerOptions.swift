@@ -51,6 +51,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     /// `docs/docker-params.md` и строка «задано: …» в карточке.
     public enum Key: String, CaseIterable, Sendable {
         case hostname
+        case network
         case user
         case workdir
         case entrypoint
@@ -79,6 +80,8 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     // MARK: - Корень тела запроса
 
     public var hostname: String?
+    /// Режим сети: пусто — своя сеть `stead`, иначе `host` или `bridge`.
+    public var network: String?
     public var user: String?
     public var workdir: String?
     public var entrypoint: String?
@@ -111,6 +114,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
 
     public init(
         hostname: String? = nil,
+        network: String? = nil,
         user: String? = nil,
         workdir: String? = nil,
         entrypoint: String? = nil,
@@ -136,6 +140,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
         restart: String? = nil
     ) {
         self.hostname = hostname
+        self.network = network
         self.user = user
         self.workdir = workdir
         self.entrypoint = entrypoint
@@ -165,6 +170,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hostname, user, workdir, entrypoint, cmd, health
+        case network
         case capAdd, capDrop, privileged, securityOpt, readOnlyRootfs
         case dns, dnsSearch, dnsOptions, extraHosts, initProcess, stopSignal
         case tmpfs, ulimits, sysctls, cpus, pidsLimit, shmSize, restart
@@ -175,6 +181,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hostname = try container.decodeIfPresent(String.self, forKey: .hostname)
+        network = try container.decodeIfPresent(String.self, forKey: .network)
         user = try container.decodeIfPresent(String.self, forKey: .user)
         workdir = try container.decodeIfPresent(String.self, forKey: .workdir)
         entrypoint = try container.decodeIfPresent(String.self, forKey: .entrypoint)
@@ -203,6 +210,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(Self.text(hostname), forKey: .hostname)
+        try container.encodeIfPresent(Self.text(network)?.lowercased(), forKey: .network)
         try container.encodeIfPresent(Self.text(user), forKey: .user)
         try container.encodeIfPresent(Self.text(workdir), forKey: .workdir)
         try container.encodeIfPresent(Self.text(entrypoint), forKey: .entrypoint)
@@ -248,6 +256,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     public func isSet(_ key: Key) -> Bool {
         switch key {
         case .hostname: return Self.text(hostname) != nil
+        case .network: return Self.text(network) != nil
         case .user: return Self.text(user) != nil
         case .workdir: return Self.text(workdir) != nil
         case .entrypoint: return Self.text(entrypoint) != nil
@@ -274,6 +283,40 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
         }
     }
 
+    /// Убирает значение параметра.
+    ///
+    /// Нужно форме: пункт, который человек убрал из расширенного блока, не
+    /// должен остаться в теле `POST /containers/create` невидимым.
+    public mutating func clear(_ key: Key) {
+        switch key {
+        case .hostname: hostname = nil
+        case .network: network = nil
+        case .user: user = nil
+        case .workdir: workdir = nil
+        case .entrypoint: entrypoint = nil
+        case .cmd: cmd = nil
+        case .health: health = nil
+        case .capAdd: capAdd = []
+        case .capDrop: capDrop = []
+        case .privileged: privileged = nil
+        case .securityOpt: securityOpt = []
+        case .readOnlyRootfs: readOnlyRootfs = nil
+        case .dns: dns = []
+        case .dnsSearch: dnsSearch = []
+        case .dnsOptions: dnsOptions = []
+        case .extraHosts: extraHosts = []
+        case .initProcess: initProcess = nil
+        case .stopSignal: stopSignal = nil
+        case .tmpfs: tmpfs = []
+        case .ulimits: ulimits = []
+        case .sysctls: sysctls = []
+        case .cpus: cpus = nil
+        case .pidsLimit: pidsLimit = nil
+        case .shmSize: shmSize = nil
+        case .restart: restart = nil
+        }
+    }
+
     /// Заданные параметры в порядке каталога.
     public var assignedKeys: [Key] {
         Key.allCases.filter(isSet)
@@ -282,34 +325,43 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     /// Короткая подпись значения — для строки «задано: …» в карточке.
     ///
     /// Не задано — `nil`. Значения показываем как есть, без сырых флагов и
-    /// без служебных кавычек: «DNS 1.1.1.1», «cap-add NET_ADMIN».
-    public func shortLabel(for key: Key) -> String? {
+    /// без служебных кавычек: «DNS 1.1.1.1», «cap-add NET_ADMIN». Подпись —
+    /// ключ каталога (`container.option.<флаг>.label`) и значение-аргумент:
+    /// язык выбирает приложение, а тест держит ключ и подстановки.
+    public func shortLabel(for key: Key) -> LocalizedMessage? {
         guard isSet(key) else { return nil }
         switch key {
-        case .hostname: return "хост \(Self.text(hostname) ?? "")"
-        case .user: return "пользователь \(Self.text(user) ?? "")"
-        case .workdir: return "рабочий каталог \(Self.text(workdir) ?? "")"
-        case .entrypoint: return "точка входа \(Self.text(entrypoint) ?? "")"
-        case .cmd: return "команда \(Self.text(cmd) ?? "")"
-        case .health: return "проверка здоровья"
-        case .capAdd: return "cap-add \(Self.cleaned(capAdd).joined(separator: ", "))"
-        case .capDrop: return "cap-drop \(Self.cleaned(capDrop).joined(separator: ", "))"
-        case .privileged: return "привилегированный режим"
-        case .securityOpt: return "security-opt \(Self.cleaned(securityOpt).joined(separator: ", "))"
-        case .readOnlyRootfs: return "корень только для чтения"
-        case .dns: return "DNS \(Self.cleaned(dns).joined(separator: ", "))"
-        case .dnsSearch: return "поиск DNS \(Self.cleaned(dnsSearch).joined(separator: ", "))"
-        case .dnsOptions: return "параметры DNS \(Self.cleaned(dnsOptions).joined(separator: ", "))"
-        case .extraHosts: return "hosts \(Self.cleaned(extraHosts).joined(separator: ", "))"
-        case .initProcess: return "свой init"
-        case .stopSignal: return "сигнал \(Self.text(stopSignal) ?? "")"
-        case .tmpfs: return "tmpfs \(Self.cleaned(tmpfs).joined(separator: ", "))"
-        case .ulimits: return "ulimit \(Self.cleaned(ulimits).joined(separator: ", "))"
-        case .sysctls: return "sysctl \(Self.cleaned(sysctls).joined(separator: ", "))"
-        case .cpus: return "\(Self.text(cpus) ?? "") CPU"
-        case .pidsLimit: return "процессов \(pidsLimit ?? 0)"
-        case .shmSize: return "shm \(Self.text(shmSize) ?? "")"
-        case .restart: return "перезапуск \(Self.text(restart) ?? "")"
+        case .hostname: return LocalizedMessage("container.option.hostname.label", .text(Self.text(hostname) ?? ""))
+        case .network: return LocalizedMessage("container.option.network.label", .text(Self.text(network) ?? ""))
+        case .user: return LocalizedMessage("container.option.user.label", .text(Self.text(user) ?? ""))
+        case .workdir: return LocalizedMessage("container.option.workdir.label", .text(Self.text(workdir) ?? ""))
+        case .entrypoint: return LocalizedMessage("container.option.entrypoint.label", .text(Self.text(entrypoint) ?? ""))
+        case .cmd: return LocalizedMessage("container.option.cmd.label", .text(Self.text(cmd) ?? ""))
+        case .health: return .text("container.option.health.label")
+        case .capAdd:
+            return LocalizedMessage("container.option.cap-add.label", .text(Self.cleaned(capAdd).joined(separator: ", ")))
+        case .capDrop:
+            return LocalizedMessage("container.option.cap-drop.label", .text(Self.cleaned(capDrop).joined(separator: ", ")))
+        case .privileged: return .text("container.option.privileged.label")
+        case .securityOpt:
+            return LocalizedMessage("container.option.security-opt.label", .text(Self.cleaned(securityOpt).joined(separator: ", ")))
+        case .readOnlyRootfs: return .text("container.option.read-only.label")
+        case .dns: return LocalizedMessage("container.option.dns.label", .text(Self.cleaned(dns).joined(separator: ", ")))
+        case .dnsSearch:
+            return LocalizedMessage("container.option.dns-search.label", .text(Self.cleaned(dnsSearch).joined(separator: ", ")))
+        case .dnsOptions:
+            return LocalizedMessage("container.option.dns-option.label", .text(Self.cleaned(dnsOptions).joined(separator: ", ")))
+        case .extraHosts:
+            return LocalizedMessage("container.option.add-host.label", .text(Self.cleaned(extraHosts).joined(separator: ", ")))
+        case .initProcess: return .text("container.option.init.label")
+        case .stopSignal: return LocalizedMessage("container.option.stop-signal.label", .text(Self.text(stopSignal) ?? ""))
+        case .tmpfs: return LocalizedMessage("container.option.tmpfs.label", .text(Self.cleaned(tmpfs).joined(separator: ", ")))
+        case .ulimits: return LocalizedMessage("container.option.ulimit.label", .text(Self.cleaned(ulimits).joined(separator: ", ")))
+        case .sysctls: return LocalizedMessage("container.option.sysctl.label", .text(Self.cleaned(sysctls).joined(separator: ", ")))
+        case .cpus: return LocalizedMessage("container.option.cpus.label", .text(Self.text(cpus) ?? ""))
+        case .pidsLimit: return LocalizedMessage("container.option.pids-limit.label", .number(pidsLimit ?? 0))
+        case .shmSize: return LocalizedMessage("container.option.shm-size.label", .text(Self.text(shmSize) ?? ""))
+        case .restart: return LocalizedMessage("container.option.restart.label", .text(Self.text(restart) ?? ""))
         }
     }
 
@@ -318,88 +370,93 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     /// Проверенное и приведённое к каноничному виду значение.
     ///
     /// Проверяем до обращения к демону: иначе кривое значение всплывало бы
-    /// ответом Docker через полминуты и без имени параметра.
+    /// ответом Docker через полминуты и без имени параметра. Текст отказа —
+    /// ``LocalizedMessage``: ключ `container.option.<флаг>.error.<что>`, так что
+    /// ошибка формы тоже говорит на языке приложения.
     public func validated() throws -> ContainerOptions {
         var result = self
         let catalog = ContainerParameterCatalog.self
 
         result.hostname = try Self.check(.hostname, hostname) { value in
-            Self.isValidHostname(value)
-                ? nil
-                : "нужно имя хоста: латинские буквы, цифры, точка и дефис, до 63 символов"
+            Self.isValidHostname(value) ? nil : .text("container.option.hostname.error.format")
         }
+        result.network = try Self.check(.network, network) { value in
+            // Общую сеть группы задаёт группа, а не строка параметра: здесь
+            // только режимы, которые docker понимает как `--network`.
+            switch ContainerNetworkPlan.Mode(rawValue: value.lowercased()) {
+            case .host?, .bridge?: return nil
+            default: return .text("container.option.network.error.mode")
+            }
+        }
+        result.network = result.network?.lowercased()
         result.user = try Self.check(.user, user) { value in
-            Self.isValidUser(value)
-                ? nil
-                : "нужен пользователь вида 1000 или www-data:www-data"
+            Self.isValidUser(value) ? nil : .text("container.option.user.error.format")
         }
         result.workdir = try Self.check(.workdir, workdir) { value in
-            value.hasPrefix("/") ? nil : "нужен путь от корня, например /app"
+            value.hasPrefix("/") ? nil : .text("container.option.workdir.error.path")
         }
         result.entrypoint = try Self.check(.entrypoint, entrypoint) { value in
-            value.contains(" ") || !value.isEmpty ? nil : "нужна команда"
+            value.contains(" ") || !value.isEmpty ? nil : .text("container.option.entrypoint.error.command")
         }
         result.cmd = try Self.check(.cmd, cmd) { value in
-            value.isEmpty ? "нужна команда" : nil
+            value.isEmpty ? .text("container.option.cmd.error.command") : nil
         }
         result.health = try Self.checkHealth(health)
 
         result.capAdd = try Self.checkList(.capAdd, capAdd) { value in
-            Self.isValidCapability(value) ? nil : "право пишется заглавными, например NET_ADMIN"
+            Self.isValidCapability(value) ? nil : .text("container.option.cap-add.error.format")
         }
         result.capDrop = try Self.checkList(.capDrop, capDrop) { value in
-            Self.isValidCapability(value) ? nil : "право пишется заглавными, например SYS_ADMIN"
+            Self.isValidCapability(value) ? nil : .text("container.option.cap-drop.error.format")
         }
         result.securityOpt = try Self.checkList(.securityOpt, securityOpt) { value in
-            Self.isValidSecurityOpt(value)
-                ? nil
-                : "нужно no-new-privileges или ключ=значение, например seccomp=unconfined"
+            Self.isValidSecurityOpt(value) ? nil : .text("container.option.security-opt.error.format")
         }
         result.dns = try Self.checkList(.dns, dns) { value in
-            Self.isIPAddress(value) ? nil : "нужен IP-адрес сервера имён, например 1.1.1.1"
+            Self.isIPAddress(value) ? nil : .text("container.option.dns.error.address")
         }
         result.dnsSearch = try Self.checkList(.dnsSearch, dnsSearch) { value in
-            Self.isValidDNSName(value) ? nil : "нужен домен, например example.local"
+            Self.isValidDNSName(value) ? nil : .text("container.option.dns-search.error.domain")
         }
         result.dnsOptions = try Self.checkList(.dnsOptions, dnsOptions) { value in
-            Self.isToken(value) ? nil : "нужно значение без пробелов, например ndots:2"
+            Self.isToken(value) ? nil : .text("container.option.dns-option.error.token")
         }
         result.extraHosts = try Self.checkList(.extraHosts, extraHosts) { value in
-            Self.parseExtraHost(value) != nil ? nil : "нужен вид имя:адрес, например db:192.168.1.10"
+            Self.parseExtraHost(value) != nil ? nil : .text("container.option.add-host.error.format")
         }
         result.stopSignal = try Self.check(.stopSignal, stopSignal) { value in
-            Self.isValidStopSignal(value) ? nil : "нужен сигнал, например SIGTERM или 15"
+            Self.isValidStopSignal(value) ? nil : .text("container.option.stop-signal.error.format")
         }
         result.tmpfs = try Self.checkList(.tmpfs, tmpfs) { value in
-            Self.parseTmpfs(value) != nil ? nil : "нужен путь от корня, можно с размером: /tmp:size=64m"
+            Self.parseTmpfs(value) != nil ? nil : .text("container.option.tmpfs.error.path")
         }
         result.ulimits = try Self.checkList(.ulimits, ulimits) { value in
-            Self.parseUlimit(value) != nil ? nil : "нужен вид имя=мягкий:жёсткий, например nofile=1024:2048"
+            Self.parseUlimit(value) != nil ? nil : .text("container.option.ulimit.error.format")
         }
         result.sysctls = try Self.checkList(.sysctls, sysctls) { value in
-            Self.parseSysctl(value) != nil ? nil : "нужен вид ключ=значение, например net.ipv4.ip_forward=1"
+            Self.parseSysctl(value) != nil ? nil : .text("container.option.sysctl.error.format")
         }
         result.cpus = try Self.check(.cpus, cpus) { value in
-            Self.nanoCPUs(value) == nil ? "нужно число больше нуля, например 0.5" : nil
+            Self.nanoCPUs(value) == nil ? .text("container.option.cpus.error.number") : nil
         }
         if let pidsLimit {
             guard pidsLimit > 0 else {
                 throw ContainerOptionError.badValue(
                     option: catalog.title(for: .pidsLimit),
                     value: String(pidsLimit),
-                    reason: "нужно целое число больше нуля"
+                    reason: .text("container.option.pids-limit.error.number")
                 )
             }
         }
         result.shmSize = try Self.check(.shmSize, shmSize) { value in
-            (Self.bytes(value) ?? 0) > 0 ? nil : "нужен размер, например 64m или 1g"
+            (Self.bytes(value) ?? 0) > 0 ? nil : .text("container.option.shm-size.error.size")
         }
         result.restart = try Self.check(.restart, restart) { value in
             if Self.parseRestart(value) != nil { return nil }
             if value == "always" || value == "unless-stopped" {
-                return "перезапуск always и unless-stopped не поддерживаем: среда поднимала бы контейнер сама, а приложение об этом не знало бы"
+                return .text("container.option.restart.error.always")
             }
-            return "нужно no или on-failure, можно с числом попыток: on-failure:3"
+            return .text("container.option.restart.error.policy")
         }
 
         // Мёртвые поля не храним: `false` от снятого переключателя — это «не задано».
@@ -415,27 +472,27 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
         let title = ContainerParameterCatalog.title(for: .health)
 
         result.command = try check(.health, health.command) { value in
-            value.isEmpty ? "нужна команда проверки, например curl -f http://localhost/" : nil
+            value.isEmpty ? .text("container.option.health.error.command") : nil
         }
         guard let command = result.command, !command.isEmpty else {
             throw ContainerOptionError.badValue(
                 option: title,
                 value: "",
-                reason: "без команды интервал и число попыток нечего проверять"
+                reason: .text("container.option.health.error.noCommand")
             )
         }
         result.interval = try check(.health, health.interval) { value in
-            duration(value) == nil ? "нужна длительность, например 30s или 1m" : nil
+            duration(value) == nil ? .text("container.option.health.error.interval") : nil
         }
         result.timeout = try check(.health, health.timeout) { value in
-            duration(value) == nil ? "нужна длительность, например 5s" : nil
+            duration(value) == nil ? .text("container.option.health.error.timeout") : nil
         }
         if let retries = health.retries {
             guard retries > 0 else {
                 throw ContainerOptionError.badValue(
                     option: title,
                     value: String(retries),
-                    reason: "нужно целое число больше нуля"
+                    reason: .text("container.option.health.error.retries")
                 )
             }
         }
@@ -445,7 +502,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     private static func check(
         _ key: Key,
         _ value: String?,
-        _ rule: (String) -> String?
+        _ rule: (String) -> LocalizedMessage?
     ) throws -> String? {
         guard let text = text(value) else { return nil }
         if let reason = rule(text) {
@@ -461,7 +518,7 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
     private static func checkList(
         _ key: Key,
         _ values: [String],
-        _ rule: (String) -> String?
+        _ rule: (String) -> LocalizedMessage?
     ) throws -> [String] {
         var result: [String] = []
         for raw in cleaned(values) {
@@ -674,32 +731,32 @@ public struct ContainerOptions: Codable, Equatable, Sendable {
 }
 
 /// Параметр не прошёл проверку: имя для человека, значение и причина.
-public enum ContainerOptionError: Error, Equatable, CustomStringConvertible {
-    case badValue(option: String, value: String, reason: String)
+///
+/// Все части отказа — ``LocalizedMessage``: ядро не знает языка, поэтому текст
+/// выбирает приложение (`coreText`). Сознательно не `CustomStringConvertible`:
+/// случайная интерполяция должна быть видна на ревью, а не показывать ключ
+/// вместо перевода.
+public enum ContainerOptionError: Error, Equatable {
+    case badValue(option: LocalizedMessage, value: String, reason: LocalizedMessage)
 
     /// Название параметра по-человечески: «DNS-серверы».
-    public var optionName: String {
+    public var optionName: LocalizedMessage {
         if case .badValue(let option, _, _) = self { return option }
-        return ""
+        return .text("")
     }
 
-    public var reasonText: String {
+    public var reasonText: LocalizedMessage {
         if case .badValue(_, _, let reason) = self { return reason }
-        return ""
+        return .text("")
     }
 
     /// Причина вместе со значением: «значение «12xx» — нужно число…».
-    public var detail: String {
+    public var detail: LocalizedMessage {
         if case .badValue(_, let value, let reason) = self {
-            return value.isEmpty ? reason : "значение «\(value)» — \(reason)"
+            return value.isEmpty
+                ? reason
+                : LocalizedMessage("container.option.error.value", .text(value), .message(reason))
         }
-        return ""
-    }
-
-    public var description: String {
-        switch self {
-        case .badValue(let option, _, _):
-            return "\(option): \(detail)"
-        }
+        return .text("")
     }
 }
