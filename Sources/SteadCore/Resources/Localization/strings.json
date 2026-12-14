@@ -4252,6 +4252,106 @@
     "yaml.error.unknown.alias": {
       "ru": "ссылка на неизвестный якорь: *%@",
       "en": "reference to an unknown anchor: *%@"
+    },
+    "card.group.add": {
+      "ru": "Добавить в группу…",
+      "en": "Add to group…"
+    },
+    "card.group.remove": {
+      "ru": "Убрать из группы",
+      "en": "Remove from group"
+    },
+    "card.group.remove.named": {
+      "ru": "Убрать из группы «%@»",
+      "en": "Remove from group “%@”"
+    },
+    "card.move.down": {
+      "ru": "Переместить ниже",
+      "en": "Move down"
+    },
+    "card.move.up": {
+      "ru": "Переместить выше",
+      "en": "Move up"
+    },
+    "card.share.address": {
+      "ru": "Поделиться адресом",
+      "en": "Share address"
+    },
+    "containers.order.action": {
+      "ru": "Изменить порядок",
+      "en": "Change order"
+    },
+    "containers.order.empty.message": {
+      "ru": "Все контейнеры в группах: порядок внутри группы задаётся самой группой.",
+      "en": "All containers are in groups: the order inside a group is set by the group."
+    },
+    "containers.order.empty.title": {
+      "ru": "Нечего переставлять",
+      "en": "Nothing to reorder"
+    },
+    "containers.order.footer.automatic": {
+      "ru": "Сейчас: по имени, работающие сверху.",
+      "en": "Now: by name, running first."
+    },
+    "containers.order.footer.gesture": {
+      "ru": "Потяните карточку за ручку справа или двигайте кнопками в режиме правки — порядок сохранится и сортировка выключится.",
+      "en": "Drag a card by the handle on the right or move it with the buttons in edit mode — the order is saved and sorting is turned off."
+    },
+    "containers.order.footer.grouped": {
+      "ru": "В группах: %@. Порядок внутри группы — в самой группе.",
+      "en": "In groups: %@. Order inside a group is set in the group."
+    },
+    "containers.order.footer.manual": {
+      "ru": "Сейчас: свой порядок.",
+      "en": "Now: custom order."
+    },
+    "containers.order.hint": {
+      "ru": "Список с перетаскиванием и кнопкой «Сортировать по имени»",
+      "en": "A list with drag handles and a “Sort by name” button"
+    },
+    "containers.order.manual": {
+      "ru": "Порядок: свой",
+      "en": "Order: custom"
+    },
+    "containers.order.reset.message": {
+      "ru": "Свой порядок будет сброшен: карточки встанут по алфавиту, работающие — сверху.",
+      "en": "Your custom order will be reset: cards go alphabetically with running ones first."
+    },
+    "containers.order.reset.short": {
+      "ru": "Свой порядок будет сброшен.",
+      "en": "Your custom order will be reset."
+    },
+    "containers.order.reset.title": {
+      "ru": "Сортировать по имени?",
+      "en": "Sort by name?"
+    },
+    "containers.order.row.running": {
+      "ru": "%@, работает",
+      "en": "%@, running"
+    },
+    "containers.order.sortByName": {
+      "ru": "Сортировать по имени",
+      "en": "Sort by name"
+    },
+    "containers.order.sortShort": {
+      "ru": "По имени",
+      "en": "By name"
+    },
+    "containers.order.title": {
+      "ru": "Порядок",
+      "en": "Order"
+    },
+    "journal.group.removed": {
+      "ru": "из группы: %@",
+      "en": "removed from group: %@"
+    },
+    "journal.order.byName": {
+      "ru": "порядок: по имени",
+      "en": "order: by name"
+    },
+    "journal.order.manual": {
+      "ru": "порядок: свой, карточек %@",
+      "en": "order: custom, %@ cards"
     }
   },
   "version": 1

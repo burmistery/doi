@@ -184,6 +184,34 @@ public enum ServiceGroupRules {
         return result
     }
 
+    /// Убирает сервисы из всех групп: карточка возвращается в общий список.
+    /// Группа остаётся, даже если опустела, — как и после удаления сервиса.
+    public static func removing(_ serviceIDs: [String], in groups: [ServiceGroup]) -> [ServiceGroup] {
+        guard !serviceIDs.isEmpty else { return groups }
+        let drop = Set(serviceIDs)
+        return groups.map { group in
+            var copy = group
+            copy.memberIDs.removeAll { drop.contains($0) }
+            return copy
+        }
+    }
+
+    /// Сдвигает участника внутри группы: порядок в блоке — это порядок
+    /// `memberIDs`, отдельного хранилища у него нет.
+    public static func moving(
+        _ serviceID: String,
+        by steps: Int,
+        in groupID: String,
+        groups: [ServiceGroup]
+    ) throws -> [ServiceGroup] {
+        guard let index = groups.firstIndex(where: { $0.id == groupID }) else {
+            throw ServiceGroupError.groupNotFound
+        }
+        var result = groups
+        result[index].memberIDs = ServiceOrderRules.moved(result[index].memberIDs, id: serviceID, by: steps)
+        return result
+    }
+
     /// Убирает из групп сервисы, которых больше нет: иначе запуск группы
     /// показывал бы счётчик больше числа карточек. Пустая группа остаётся —
     /// пользователь мог удалить все сервисы и собирается добавить новые.
