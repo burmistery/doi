@@ -211,7 +211,7 @@ final class VolumeInventoryTests: XCTestCase {
           "Mounts":[{"Type":"volume","Name":"memos-data-a1b2","Destination":"/data"},
                     {"Type":"bind","Source":"/tmp/x","Destination":"/srv"}]}]
         """
-        let request = DockerRequest(method: "GET", path: "/containers/json", query: ["all": "1"])
+        let request = DockerRequest(method: "GET", path: "/containers/json", query: ["all": "1"], deadline: DockerCallLimits.list)
         let transport = VolumeFakeTransport(
             responses: [request: DockerResponse(status: 200, body: Data(json.utf8))]
         )
@@ -229,7 +229,7 @@ final class VolumeInventoryTests: XCTestCase {
          "Volumes":[{"Name":"memos-data-a1b2","Driver":"local",
                      "UsageData":{"Size":2048000,"RefCount":1}}]}
         """
-        let request = DockerRequest(method: "GET", path: "/system/df")
+        let request = DockerRequest(method: "GET", path: "/system/df", deadline: DockerCallLimits.list)
         let transport = VolumeFakeTransport(
             responses: [request: DockerResponse(status: 200, body: Data(json.utf8))]
         )
@@ -254,7 +254,7 @@ final class VolumeInventoryTests: XCTestCase {
         let json = """
         {"Id":"sha256:1","Config":{"Volumes":{"/var/opt/memos":{},"/data":{}}}}
         """
-        let request = DockerRequest(method: "GET", path: "/images/memos:stable/json")
+        let request = DockerRequest(method: "GET", path: "/images/memos:stable/json", deadline: DockerCallLimits.inspect)
         let transport = VolumeFakeTransport(
             responses: [request: DockerResponse(status: 200, body: Data(json.utf8))]
         )

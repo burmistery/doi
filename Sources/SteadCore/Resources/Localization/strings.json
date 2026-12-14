@@ -1870,8 +1870,8 @@
       "en": "Docker could not perform the action. Try again or open “Details”."
     },
     "error.docker.call.timeout": {
-      "ru": "Docker не ответил за %d с — движку нужен перезапуск",
-      "en": "Docker did not answer within %d s — the engine needs a restart"
+      "ru": "демон не отвечает (%d с)",
+      "en": "the daemon is not answering (%d s)"
     },
     "error.docker.no.answer.layers": {
       "ru": "Docker не отвечает. Крупный образ качается минутами — при повторе уже скачанные слои не качаются.",
@@ -3112,6 +3112,26 @@
     "journal.image.import.timeout": {
       "ru": "образ %@: импорт завис — нет хода %@ с",
       "en": "image %@: import stalled — no progress for %@ s"
+    },
+    "journal.create.hang.timeout": {
+      "ru": "создание контейнера прервано: демон не ответил за %d с",
+      "en": "container create timed out: the daemon did not answer within %d s"
+    },
+    "journal.create.hang.info": {
+      "ru": "зависание create, docker info: %@",
+      "en": "create hang, docker info: %@"
+    },
+    "journal.create.hang.disk": {
+      "ru": "зависание create, диск /var/lib/docker: %@",
+      "en": "create hang, /var/lib/docker disk: %@"
+    },
+    "journal.create.hang.processes": {
+      "ru": "зависание create, ps | grep -E 'dockerd|containerd': %@",
+      "en": "create hang, ps | grep -E 'dockerd|containerd': %@"
+    },
+    "journal.create.hang.kernel": {
+      "ru": "зависание create, dmesg | tail -50: %@",
+      "en": "create hang, dmesg | tail -50: %@"
     },
     "journal.image.extraction.started": {
       "ru": "образ %@: архив передан в Docker за %@ с, демон распаковывает слои",

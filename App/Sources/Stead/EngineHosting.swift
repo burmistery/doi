@@ -146,6 +146,10 @@ protocol EngineHosting: Sendable {
     /// Есть ли образ в демоне. `true` — можно запускать контейнер сразу.
     func hasImage(reference: String) async throws -> Bool
 
+    /// Что собрать в журнал, если `create` не уложился в срок (`t_d1bb4b19`):
+    /// `docker info`, диск, процессы и следы ядра гостя.
+    func createHangReport(seconds: TimeInterval) async -> CreateDiagnosticReport
+
     /// Архитектура образа по данным реестра — до скачивания. `nil` — спросить
     /// не удалось (старый API движка, закрытый реестр): проверять нечем.
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo?
@@ -247,6 +251,17 @@ struct StubEngineHost: EngineHosting {
     /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:
     /// на этом ответе приложение только решает, импортировать ли образ.
     func hasImage(reference: String) async throws -> Bool { false }
+
+    /// Спрашивать не у кого: честный отчёт — «демон не ответил».
+    func createHangReport(seconds: TimeInterval) async -> CreateDiagnosticReport {
+        CreateHangDiagnostics.report(
+            seconds: seconds,
+            info: .failure(CallTimeout(seconds: CreateHangDiagnostics.probeTimeout)),
+            disk: .failure(CallTimeout(seconds: CreateHangDiagnostics.probeTimeout)),
+            console: ""
+        )
+    }
+
     func imagePlatform(reference: String) async throws -> ImagePlatformInfo? { nil }
     func engineLiveness() async -> EngineLiveness { EngineLiveness(alive: true, logSize: 0) }
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int) {

@@ -514,7 +514,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
 
     /// Срок опроса статуса: `docker ps` под TCI отвечает секунды, а зависший
     /// демон не должен подвешивать опрос на десять минут.
-    static let statusCallTimeout: TimeInterval = 15
+    static let statusCallTimeout: TimeInterval = DockerCallLimits.list
 
     func startExisting(containerID: String) async throws {
         let client = try await connectedClient()
@@ -601,6 +601,32 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     func hasImage(reference: String) async throws -> Bool {
         let client = try await connectedClient()
         return try await client.hasImage(reference: reference)
+    }
+
+    /// Диагностика зависшего `create` (`t_d1bb4b19`): `docker info`, размер
+    /// слоёв/диска (`/system/df`) и хвост консоли гостя (dockerd/containerd и
+    /// следы ядра/диска). Каждый вопрос — с коротким сроком, чтобы не ждать
+    /// тот же зависший демон минутами.
+    func createHangReport(seconds: TimeInterval) async -> CreateDiagnosticReport {
+        guard let client = try? await connectedClient() else {
+            return await StubEngineHost().createHangReport(seconds: seconds)
+        }
+        return await CreateHangDiagnostics.collect(
+            seconds: seconds,
+            client: client,
+            console: { Self.consoleTail() }
+        )
+    }
+
+    private static func consoleTail(maxBytes: Int = 128 * 1024) -> String {
+        guard let url = consoleLogURL,
+              let handle = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        try? handle.seek(toOffset: start)
+        let data = (try? handle.readToEnd()) ?? Data()
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Архитектура образа по данным реестра — до скачивания слоёв.

@@ -34,6 +34,23 @@ public struct DockerRequest: Hashable, Sendable {
     }
 }
 
+/// Сроки коротких вызовов демона (`t_d90b115c`): зависший `create` не должен
+/// держать карточку минутами, а опрос статуса — стоять за ним в очереди.
+public enum DockerCallLimits {
+    /// `POST /containers/create`: обычно секунды; 20 с — уже зависание.
+    public static let create: TimeInterval = 20
+    /// `GET /images/{name}/json` (inspect образа и контейнера).
+    public static let inspect: TimeInterval = 10
+    /// `GET /containers/json`, `GET /images/json` и прочие списки.
+    public static let list: TimeInterval = 10
+    /// `POST /containers/{id}/start`.
+    public static let start: TimeInterval = 20
+    /// Короткая проба во время диагностики (`/info`, `/system/df`) и `/version`.
+    public static let probe: TimeInterval = 5
+    /// `GET /version` — проба готовности демона.
+    public static let version: TimeInterval = probe
+}
+
 public struct DockerResponse: Equatable, Sendable {
     public var status: Int
     public var body: Data
@@ -145,7 +162,7 @@ public struct DockerClient: Sendable {
         self.retryPause = retryPause
     }
 
-    public func ping(deadline: TimeInterval? = nil) async throws {
+    public func ping(deadline: TimeInterval? = DockerCallLimits.list) async throws {
         let request = DockerRequest(method: "GET", path: "/_ping", deadline: deadline)
         try await withDeadline(deadline) {
             let response = try await self.transport.send(request)
@@ -158,7 +175,7 @@ public struct DockerClient: Sendable {
         }
     }
 
-    public func listContainers(all: Bool = true, deadline: TimeInterval? = nil) async throws -> [ContainerSummary] {
+    public func listContainers(all: Bool = true, deadline: TimeInterval? = DockerCallLimits.list) async throws -> [ContainerSummary] {
         let request = DockerRequest(
             method: "GET",
             path: "/containers/json",
@@ -169,9 +186,22 @@ public struct DockerClient: Sendable {
         return try decode([ContainerSummary].self, from: response)
     }
 
-    public func listImages() async throws -> [ImageSummary] {
-        let response = try await transport.send(DockerRequest(method: "GET", path: "/images/json"))
+    public func listImages(deadline: TimeInterval? = DockerCallLimits.list) async throws -> [ImageSummary] {
+        let request = DockerRequest(method: "GET", path: "/images/json", deadline: deadline)
+        let response = try await withDeadline(deadline) { try await self.transport.send(request) }
         return try decode([ImageSummary].self, from: response)
+    }
+
+    /// `GET /info` (`docker info`): версия, число образов и контейнеров, память.
+    public func info(deadline: TimeInterval? = DockerCallLimits.probe) async throws -> DockerResponse {
+        let request = DockerRequest(method: "GET", path: "/info", deadline: deadline)
+        return try await withDeadline(deadline) { try await self.transport.send(request) }
+    }
+
+    /// `GET /system/df`: размеры слоёв, образов и томов на диске гостя.
+    public func systemDF(deadline: TimeInterval? = DockerCallLimits.probe) async throws -> DockerResponse {
+        let request = DockerRequest(method: "GET", path: "/system/df", deadline: deadline)
+        return try await withDeadline(deadline) { try await self.transport.send(request) }
     }
 
     /// Архитектура образа, о которой знает реестр, — без скачивания слоёв.
@@ -181,10 +211,16 @@ public struct DockerClient: Sendable {
     /// пара килобайт вместо сотен мегабайт слоёв. `nil` — спросить не удалось
     /// (старый API, закрытый реестр, нет образа): тогда проверять нечем, и
     /// скачивание не останавливаем.
-    public func imagePlatform(reference: String) async throws -> ImagePlatformInfo? {
-        let response = try await transport.send(
-            DockerRequest(method: "GET", path: "/distribution/\(reference)/json")
+    public func imagePlatform(
+        reference: String,
+        deadline: TimeInterval? = DockerCallLimits.inspect
+    ) async throws -> ImagePlatformInfo? {
+        let request = DockerRequest(
+            method: "GET",
+            path: "/distribution/\(reference)/json",
+            deadline: deadline
         )
+        let response = try await withDeadline(deadline) { try await self.transport.send(request) }
         guard response.status == 200 else { return nil }
         return ImagePlatformInfo.parse(response.body)
     }
@@ -325,10 +361,11 @@ public struct DockerClient: Sendable {
 
     /// Есть ли образ в демоне: `GET /images/{name}/json`, то же, что
     /// `docker image inspect`. `404` — нет образа, это ответ, а не ошибка.
-    public func hasImage(reference: String) async throws -> Bool {
-        let response = try await transport.send(
-            DockerRequest(method: "GET", path: "/images/\(reference)/json")
-        )
+    public func hasImage(
+        reference: String,
+        deadline: TimeInterval? = DockerCallLimits.inspect
+    ) async throws -> Bool {
+        let response = try await inspectImageRaw(reference: reference, deadline: deadline)
         switch response.status {
         case 200:
             return true
@@ -340,6 +377,27 @@ public struct DockerClient: Sendable {
                 message: String(decoding: response.body, as: UTF8.self)
             )
         }
+    }
+
+    /// Сырой ответ `GET /images/{name}/json` со сроком: по нему проверяется
+    /// полнота образа перед `create`, а не только наличие записи (`t_d90b115c`).
+    public func inspectImage(
+        reference: String,
+        deadline: TimeInterval? = DockerCallLimits.inspect
+    ) async throws -> DockerResponse {
+        try await inspectImageRaw(reference: reference, deadline: deadline)
+    }
+
+    private func inspectImageRaw(
+        reference: String,
+        deadline: TimeInterval?
+    ) async throws -> DockerResponse {
+        let request = DockerRequest(
+            method: "GET",
+            path: "/images/\(reference)/json",
+            deadline: deadline
+        )
+        return try await withDeadline(deadline) { try await self.transport.send(request) }
     }
 
     /// Текст отказа из потока `docker load`: `{"errorDetail":{"message":…}}`.
@@ -361,19 +419,25 @@ public struct DockerClient: Sendable {
         return nil
     }
 
-    public func createContainer(_ request: CreateContainerRequest, name: String? = nil) async throws -> String {
+    public func createContainer(
+        _ request: CreateContainerRequest,
+        name: String? = nil,
+        deadline: TimeInterval? = DockerCallLimits.create
+    ) async throws -> String {
         var query: [String: String] = [:]
         if let name { query["name"] = name }
         let body = try JSONEncoder().encode(request)
-        let response = try await transport.send(
-            DockerRequest(
-                method: "POST",
-                path: "/containers/create",
-                query: query,
-                body: body,
-                headers: ["Content-Type": "application/json"]
-            )
+        let dockerRequest = DockerRequest(
+            method: "POST",
+            path: "/containers/create",
+            query: query,
+            body: body,
+            headers: ["Content-Type": "application/json"],
+            deadline: deadline
         )
+        let response = try await withDeadline(deadline) {
+            try await self.transport.send(dockerRequest)
+        }
         let created = try decode(CreateContainerResponse.self, from: response)
         return created.id
     }
@@ -383,10 +447,9 @@ public struct DockerClient: Sendable {
     /// Идемпотентно по замыслу: повторный вызов после готовности движка ничего
     /// не меняет. Ответ «уже существует» (409) — не ошибка, а норма: сеть
     /// создаётся один раз на группу и переживает пересоздание контейнеров.
-    public func ensureNetwork(name: String) async throws {
-        let existing = try await transport.send(
-            DockerRequest(method: "GET", path: "/networks/\(name)")
-        )
+    public func ensureNetwork(name: String, deadline: TimeInterval? = DockerCallLimits.list) async throws {
+        let lookup = DockerRequest(method: "GET", path: "/networks/\(name)", deadline: deadline)
+        let existing = try await withDeadline(deadline) { try await self.transport.send(lookup) }
         if existing.status == 200 { return }
         guard existing.status == 404 else {
             throw DockerClientError.unexpectedStatus(
@@ -396,14 +459,16 @@ public struct DockerClient: Sendable {
         }
 
         let body = try JSONEncoder().encode(["Name": name, "Driver": "bridge"])
-        let created = try await transport.send(
-            DockerRequest(
-                method: "POST",
-                path: "/networks/create",
-                body: body,
-                headers: ["Content-Type": "application/json"]
-            )
+        let create = DockerRequest(
+            method: "POST",
+            path: "/networks/create",
+            body: body,
+            headers: ["Content-Type": "application/json"],
+            deadline: DockerCallLimits.create
         )
+        let created = try await withDeadline(DockerCallLimits.create) {
+            try await self.transport.send(create)
+        }
         // 409 — «сеть с таким именем уже есть»: её создали параллельно.
         guard created.status == 201 || created.status == 200 || created.status == 409 else {
             throw DockerClientError.unexpectedStatus(
@@ -431,8 +496,9 @@ public struct DockerClient: Sendable {
         }
     }
 
-    public func startContainer(id: String) async throws {
-        try await expectNoContent(DockerRequest(method: "POST", path: "/containers/\(id)/start"))
+    public func startContainer(id: String, deadline: TimeInterval? = DockerCallLimits.start) async throws {
+        let request = DockerRequest(method: "POST", path: "/containers/\(id)/start", deadline: deadline)
+        try await withDeadline(deadline) { try await self.expectNoContent(request) }
     }
 
     public func stopContainer(id: String, timeoutSeconds: Int = 10, deadline: TimeInterval? = nil) async throws {
@@ -446,8 +512,9 @@ public struct DockerClient: Sendable {
     }
 
     /// Список томов демона.
-    public func listVolumes() async throws -> [VolumeSummary] {
-        let response = try await transport.send(DockerRequest(method: "GET", path: "/volumes"))
+    public func listVolumes(deadline: TimeInterval? = DockerCallLimits.list) async throws -> [VolumeSummary] {
+        let request = DockerRequest(method: "GET", path: "/volumes", deadline: deadline)
+        let response = try await withDeadline(deadline) { try await self.transport.send(request) }
         return try decode(VolumeListResponse.self, from: response).volumes
     }
 
@@ -473,8 +540,9 @@ public struct DockerClient: Sendable {
     /// Обычный `/volumes` размеров не отдаёт, а показывать «0 Б» вместо
     /// настоящего размера — врать. Отдельный запрос дороже, поэтому его
     /// спрашивают только на экране «Данные», а не в каждом обновлении списка.
-    public func volumeUsage() async throws -> [String: Int64] {
-        let response = try await transport.send(DockerRequest(method: "GET", path: "/system/df"))
+    public func volumeUsage(deadline: TimeInterval? = DockerCallLimits.list) async throws -> [String: Int64] {
+        let request = DockerRequest(method: "GET", path: "/system/df", deadline: deadline)
+        let response = try await withDeadline(deadline) { try await self.transport.send(request) }
         let volumes = try decode(VolumeListResponse.self, from: response).volumes
         return volumes.reduce(into: [String: Int64]()) { result, volume in
             if let size = volume.sizeBytes { result[volume.name] = size }
@@ -486,10 +554,12 @@ public struct DockerClient: Sendable {
     /// Docker создаёт на них анонимные тома с именем-хешем, если контейнер
     /// запущен без явного монтирования. Список нужен, чтобы завести вместо них
     /// папки с понятными именами.
-    public func imageVolumes(reference: String) async throws -> [String] {
-        let response = try await transport.send(
-            DockerRequest(method: "GET", path: "/images/\(reference)/json")
-        )
+    public func imageVolumes(
+        reference: String,
+        deadline: TimeInterval? = DockerCallLimits.inspect
+    ) async throws -> [String] {
+        let request = DockerRequest(method: "GET", path: "/images/\(reference)/json", deadline: deadline)
+        let response = try await withDeadline(deadline) { try await self.transport.send(request) }
         switch response.status {
         case 200:
             return ImageInspect.volumes(from: response.body)

@@ -2021,7 +2021,7 @@ final class AppModel {
         // Короткий предел: это запрос к 127.0.0.1 через проброс QEMU, а не в
         // сеть. При 15 с первый же проба висела дольше, чем шёл цикл, и
         // счётчик на экране двадцать секунд показывал «загрузка · 0 с».
-        request.timeoutInterval = 4
+        request.timeoutInterval = DockerCallLimits.version
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             let text = String(decoding: data, as: UTF8.self)
@@ -2635,6 +2635,18 @@ final class AppModel {
         var lines = activity[serviceID] ?? []
         lines.append("\(stamp) \(line)")
         activity[serviceID] = Array(lines.suffix(300))
+    }
+
+    /// При таймауте вызова демона собирает диагност-пакет в журнал запуска и
+    /// в активности сервиса (`t_cf0c9d8e`): иначе по экрану не понять, почему
+    /// «создаю контейнер» сменилось на «демон не отвечает».
+    private func noteDaemonHang(_ error: Error, for serviceID: String) async {
+        guard let timeout = error as? CallTimeout else { return }
+        let report = await host.createHangReport(seconds: timeout.seconds)
+        for message in report.journalMessages {
+            note(message)
+            record(message.logText, for: serviceID)
+        }
     }
 
     /// Демон ответил, что образа нет: только тогда имеет смысл его качать.
@@ -4281,7 +4293,13 @@ final class AppModel {
                 startOperations.advance(serviceID: service.id, to: .starting)
                 record(L("journal.container.existing", String(binding.containerID.prefix(12))), for: service.id)
                 try Task.checkCancellation()
-                try await host.startExisting(containerID: binding.containerID)
+                do {
+                    try await host.startExisting(containerID: binding.containerID)
+                } catch {
+                    // Таймаут `start` — тот же диагност-пакет, что и для `create`.
+                    await noteDaemonHang(error, for: service.id)
+                    throw error
+                }
                 markGuestChanged(.containers)
                 if let mapping = ports.first, networkPlan.mode.publishesPorts {
                     // Порт берём из подобранных выше — там уже учтён порог 1024.
@@ -4360,6 +4378,10 @@ final class AppModel {
                     options: service.options
                 )
             } catch {
+                // Демон не ответил на `create` за 20 с: собираем причину сразу
+                // в журнал (`docker info`, df, dmesg/ps гостя), чтобы следующий
+                // раз не гадать по скриншотам (`t_d1bb4b19`).
+                await noteDaemonHang(error, for: service.id)
                 guard Self.isMissingImage(error) else { throw error }
                 // Демон сказал «нет образа» — но это не значит «нет нигде».
                 // Скачанный на iPhone образ импортируется, и контейнер

@@ -21,7 +21,7 @@ final class DockerClientTests: XCTestCase {
         let json = """
         [{"Id":"abc123","Names":["/web"],"Image":"nginx:alpine","State":"running","Status":"Up 5 minutes","Labels":{"stead.project":"shop"}}]
         """
-        let request = DockerRequest(method: "GET", path: "/containers/json", query: ["all": "1"])
+        let request = DockerRequest(method: "GET", path: "/containers/json", query: ["all": "1"], deadline: DockerCallLimits.list)
         let transport = FakeTransport(
             responses: [request: DockerResponse(status: 200, body: Data(json.utf8))]
         )
@@ -133,7 +133,7 @@ final class DockerClientTests: XCTestCase {
 
     func testImagePlatformIsAskedBeforeDownload() async throws {
         // Реестр отвечает списком вариантов: спрашиваем манифест, а не слои.
-        let expected = DockerRequest(method: "GET", path: "/distribution/hello-world:latest/json")
+        let expected = DockerRequest(method: "GET", path: "/distribution/hello-world:latest/json", deadline: DockerCallLimits.inspect)
         let body = Data(
             #"{"Platforms":[{"architecture":"amd64","os":"linux"},{"architecture":"arm64","os":"linux"}]}"#.utf8
         )
