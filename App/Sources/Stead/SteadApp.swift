@@ -11,6 +11,13 @@ struct SteadApp: App {
     /// пересобирается целиком — тексты берутся из каталога заново.
     @State private var localization = Localization()
 
+    init() {
+        // Обработчик показа уведомлений — до первого ухода в фон: запрос
+        // ставится за секунду до него, и без обработчика iOS выбрасывает
+        // сообщение, пришедшее на переходе `.inactive` → `.background`.
+        PauseNotifier.install()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

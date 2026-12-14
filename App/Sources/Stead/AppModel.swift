@@ -3922,9 +3922,17 @@ final class AppModel {
     /// «Настройках» iOS, пока приложение было свёрнуто.
     func refreshNotifyExplanation() async {
         let permission = await PauseNotifier.permission()
-        notifyExplanation = NotifySwitch
+        let outcome = NotifySwitch
             .apply(enabled: notifyOnPause, permission: permission)
-            .explanation
+        // Разрешение могли и отобрать. Тумблер, который обещает уведомления, а
+        // сам включён при системном запрете, — это ложь на экране: возвращаем
+        // его в «выкл» и говорим, где чинить.
+        if outcome.isEnabled != notifyOnPause {
+            notifyOnPause = outcome.isEnabled
+            PauseNotifier.isEnabled = outcome.isEnabled
+            if !outcome.isEnabled { PauseNotifier.clear() }
+        }
+        notifyExplanation = outcome.explanation
     }
 
     /// Что уже сделали с гостем при уходе с экрана — в терминах правила
@@ -3968,18 +3976,29 @@ final class AppModel {
         saveCachedContainers()
         saveCachedImages()
         let working = cards.filter { $0.isRunning }.count
-        PauseNotifier.notifyPaused(serviceCount: working)
         note(L("journal.background.paused.services", working))
+        // Уведомление ставим **до** паузы, а не после: в фоне у приложения
+        // считанные секунды, и запрос, поставленный по итогу паузы, система
+        // может уже не принять. Тексты и правило повторов — в ``PauseNotice``.
+        PauseNotifier.schedulePaused(serviceCount: working)
         // Фоновое время просим сразу и одно на весь уход в фон: под ним идут и
         // пауза гостя, и запись состояния. Иначе система усыпляет процесс
         // между ними — и в каталоге остаётся недописанный `vmstate.bin.part`.
         let backgroundTime = beginSnapshotBackgroundTask()
         let action = ScenePark.action(phase: .background, guest: engineState, parked: scenePark)
+        // Обещание «Docker приостановлен» верно не всегда. Пауза уже стоит
+        // (её сделал `.inactive`) — верно; паузы не будет вовсе (гостя нет,
+        // Docker гасится по простою) — обещание снимаем, чтобы не сообщать о
+        // том, чего не было.
+        if case .none = action, scenePark != .paused {
+            PauseNotifier.cancelPaused()
+        }
         // Порядок важен: пока гигабайт памяти пишется в файл, гость не должен
         // её менять. Пауза — это один запрос в QMP, так что съёмка идёт следом.
         Task {
             if case .pause(let unloadIfPauseFails) = action {
-                await parkGuest(unloadIfPauseFails: unloadIfPauseFails)
+                let outcome = await parkGuest(unloadIfPauseFails: unloadIfPauseFails)
+                reportPauseOutcome(outcome, running: working)
             }
             // Docker уже выключается по простою: пауза и снимок — его работа.
             // Вторая съёмка в тот же файл испортила бы `.part` (`busy`), а
@@ -4013,11 +4032,16 @@ final class AppModel {
     /// - Parameter unloadIfPauseFails: выгружать ли гостя, когда пауза не
     ///   удалась. В фоне — да (жечь CPU хуже, чем потерять контейнеры), в
     ///   `.inactive` — нет: пауза там обратима, а выгрузка нет.
-    private func parkGuest(unloadIfPauseFails: Bool) async {
+    /// - Returns: чем кончилась пауза — по этому решается, что писать на экран
+    ///   блокировки (успех объявлен заранее, провал объявляется здесь).
+    @discardableResult
+    private func parkGuest(unloadIfPauseFails: Bool) async -> PauseResult {
         // Ожидание демона в фоне не двигается, и строка «среда загружается ·
         // N с» замирает на числе, на котором приложение ушло в фон.
         stopDockerWait()
-        guard engineState.canPark else { return }
+        // Останавливать нечего (Docker уже не поднят) — и паузой это не назвать,
+        // но и провалом тоже: обещание снимется выше.
+        guard engineState.canPark else { return .paused }
         // Один отбитый `connect()` к QMP — ещё не гибель гостя: на переходе к
         // локскрину первое подключение к монитору отбивается, хотя гость жив
         // (замер 13.12, 12:02:57.088), а выгрузка в ответ стоила всего
@@ -4043,7 +4067,7 @@ final class AppModel {
                 // отменён: возврат на экран его не перезапускает, потому что
                 // паузы не было (`parkedInBackground == .none`).
                 restartDockerWaitIfBooting()
-                return
+                return .paused
             }
             parkedInBackground = .paused
             // «Готова» в фоне — неправда: VCPU стоят, и демон не отвечает.
@@ -4060,6 +4084,7 @@ final class AppModel {
             // Гость, который не встал на паузу, мог уйти в `soft lockup`: это
             // следствие, и оно обязано быть в журнале рядом с причиной.
             noteGuestStalls()
+            return .keptRunning(reason: outcome.lastError)
         case .unload:
             logFailedPauses(outcome, limit: retry.attempts)
             noteGuestStalls()
@@ -4073,6 +4098,37 @@ final class AppModel {
             bootTicker = nil
             enginePhase = nil
             note(L("journal.background.pause.failed", outcome.attempts, outcome.lastError ?? L("engine.unknown.error")))
+            return .unloaded(reason: outcome.lastError)
+        }
+        return .paused
+    }
+
+    /// Чем кончилась пауза при уходе в фон — в терминах, которых хватает
+    /// уведомлению на экране блокировки.
+    enum PauseResult: Equatable {
+        case paused
+        /// Гость так и работает: пауза не встала, но контейнеры целы.
+        case keptRunning(reason: String?)
+        /// Пауза не встала и гостя пришлось выгрузить: контейнеры потеряны.
+        case unloaded(reason: String?)
+    }
+
+    /// Сказать уведомлением, что пауза не встала.
+    ///
+    /// Успех объявлен заранее (``PauseNotifier/schedulePaused(serviceCount:)``),
+    /// а провал — нет, и молчать о нём нельзя: без паузы контейнеры либо жгут
+    /// батарею в фоне, либо уже потеряны. Экран вернулся, пока шла пауза, или
+    /// пауза была отменена — сообщать не о чем, обещание снимаем.
+    private func reportPauseOutcome(_ result: PauseResult, running: Int) {
+        guard isSuspended, !isOnScreen, running > 0 else {
+            PauseNotifier.cancelPaused()
+            return
+        }
+        switch result {
+        case .paused:
+            return
+        case .keptRunning(let reason), .unloaded(let reason):
+            PauseNotifier.notifyPauseFailed(reason: reason)
         }
     }
 
