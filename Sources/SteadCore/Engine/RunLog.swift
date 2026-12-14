@@ -310,8 +310,11 @@ public final class RunLogStore {
     // MARK: - Жизненный цикл запуска
 
     /// Начинает новый запуск. Открытый считался заменённым новым.
+    ///
+    /// - Parameter banner: первая строка журнала — версия приложения
+    ///   (`Stead 0.5 (214) @ abc1234`). `nil` — строка не пишется.
     @discardableResult
-    public func begin(at date: Date = Date(), note: LocalizedMessage? = nil) -> RunLogEntry {
+    public func begin(at date: Date = Date(), note: LocalizedMessage? = nil, banner: String? = nil) -> RunLogEntry {
         if openRun != nil {
             end(.replaced, at: date)
         }
@@ -322,6 +325,9 @@ public final class RunLogStore {
         let entry = RunLogEntry(id: id, startedAt: date, file: file)
         entries.append(entry)
         openRun = id
+        if let banner, !banner.isEmpty {
+            append(banner, at: date)
+        }
         let notes = pendingPruneNotes
         pendingPruneNotes = []
         for line in notes {

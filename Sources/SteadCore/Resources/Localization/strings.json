@@ -5916,6 +5916,46 @@
     "start.title.cancelling": {
       "ru": "Отменяется…",
       "en": "Cancelling…"
+    },
+    "about.alpine": {
+      "ru": "Alpine",
+      "en": "Alpine"
+    },
+    "about.copied": {
+      "ru": "Сведения скопированы",
+      "en": "Build info copied"
+    },
+    "about.copy": {
+      "ru": "Скопировать сведения",
+      "en": "Copy build info"
+    },
+    "about.docker": {
+      "ru": "Docker",
+      "en": "Docker"
+    },
+    "about.not.running": {
+      "ru": "не запущен",
+      "en": "not running"
+    },
+    "about.program": {
+      "ru": "Программа",
+      "en": "App"
+    },
+    "about.program.value": {
+      "ru": "%@ (сборка %@)",
+      "en": "%@ (build %@)"
+    },
+    "about.qemu": {
+      "ru": "QEMU",
+      "en": "QEMU"
+    },
+    "about.title": {
+      "ru": "О программе",
+      "en": "About"
+    },
+    "settings.about": {
+      "ru": "О программе",
+      "en": "About"
     }
   },
   "version": 1

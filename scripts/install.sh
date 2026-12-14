@@ -163,4 +163,8 @@ if [ "$rc" != 0 ]; then
     die "не удалось установить по транспорту $TRANSPORT (код $rc). Что сделать: проверьте, что iPhone разблокирован, включён режим разработчика, кабель или Wi-Fi-сеть доступны, и повторите ./scripts/install.sh."
 fi
 
+BANNER="$("$ROOT/scripts/gen-build-info.sh" --banner "$WT/App/Resources/build-info.json" 2>/dev/null || true)"
+if [ -n "$BANNER" ]; then
+    printf '==> %s\n' "$BANNER"
+fi
 printf '==> Stead установлен, develop @ %s — откройте его на телефоне сами\n' "$DEV_SHA"

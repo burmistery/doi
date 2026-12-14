@@ -45,6 +45,8 @@ if printf '%s' "$STATUS" | grep -qi "not installed"; then
     exit 1
 fi
 
+cd "$ROOT"
+"$ROOT/scripts/gen-build-info.sh"
 cd "$ROOT/App"
 echo "==> xtool dev build"
 "$ROOT/scripts/filter-noise.sh" "$XTOOL" dev build "$@"

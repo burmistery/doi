@@ -109,6 +109,18 @@ static void *load_engine(void)
     return g_handle;
 }
 
+/// Версия QEMU, с которой собран движок (`libqemu-aarch64-softmmu.dylib`).
+///
+/// Константа прослойки, а не вызов в библиотеке: версия нужна экрану «О
+/// программе» при выключенной среде, то есть без dlopen и запуска ВМ. При
+/// обновлении движка строку обновить здесь (docs/qemu.md).
+#define STEAD_QEMU_VERSION "10.0.12"
+
+const char *stead_qemu_version(void)
+{
+    return STEAD_QEMU_VERSION;
+}
+
 int stead_qemu_is_available(void)
 {
     void *handle = load_engine();

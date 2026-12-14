@@ -3041,6 +3041,11 @@ struct SettingsView: View {
                     .foregroundStyle(SteadTheme.secondaryText)
             }
 
+            Section {
+                NavigationLink(L("settings.about")) { AboutView() }
+                    .accessibilityIdentifier("settings-about")
+            }
+
         }
         .navigationTitle(L("settings.title"))
         // Разрешение могли поменять в «Настройках» iOS, пока Stead был свёрнут:

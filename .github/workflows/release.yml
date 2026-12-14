@@ -51,6 +51,9 @@ jobs:
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
           echo "$PROFILE" | base64 -d > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
 
+      - name: Сгенерировать сведения о сборке
+        run: ./scripts/gen-build-info.sh
+
       - name: Сгенерировать проект
         run: xcodegen generate
 

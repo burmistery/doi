@@ -12,6 +12,9 @@ skipLSP: true
 # Гостевые артефакты: ядро и сжатый образ диска.
 # Их готовит scripts/prepare-guest.sh, в git они не попадают.
 resources:
+# Сведения о сборке: генерируются перед сборкой (scripts/gen-build-info.sh),
+# в git лежит только шаблон Info.template.plist.
+- Resources/build-info.json
 - Resources/vmlinuz
 - Resources/initramfs-virt
 - Resources/guest.img.zlib

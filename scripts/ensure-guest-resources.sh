@@ -43,6 +43,11 @@ missing() {
     awk '/^resources:/{f=1;next} f&&/^[^ -]/{f=0} f&&/^- /{sub(/^- /,"");print}' "$YML" |
         while read -r rel; do
             [ -n "$rel" ] || continue
+            # Сведения о сборке генерирует gen-build-info.sh перед сборкой —
+            # это не ресурсы гостя.
+            case "$rel" in
+                Resources/build-info.json) continue ;;
+            esac
             [ -e "$APP/$rel" ] || printf '%s\n' "$rel"
         done
 }
@@ -84,7 +89,8 @@ guest_image_state() {
     done
     while read -r hash name; do
         [ -n "$name" ] || continue
-        [ "$hash" = "собрано:" ] && continue
+        # Строки-метаданные («собрано: …», «alpine: …») — не init-скрипты.
+        case "$hash" in *[!0-9a-f]*) continue ;; esac
         case "$seen" in
             *" $name "*) ;;
             *) stale+=("$name: нет в guest/init") ;;

@@ -57,6 +57,12 @@ if [ "$machine" != "183" ]; then
     exit 1
 fi
 
+# Версия Alpine из самого образа: попадает в отметку и в build-info.json,
+# чтобы экран «О программе» показывал её без запуска ВМ.
+ALPINE_RELEASE="$(tr -d '[:space:]' < "$ROOTFS/etc/alpine-release" 2>/dev/null || true)"
+[ -n "$ALPINE_RELEASE" ] || { echo "ОШИБКА: в rootfs нет /etc/alpine-release" >&2; exit 1; }
+echo "==> версия Alpine в образе: $ALPINE_RELEASE"
+
 echo "==> добавляю init-скрипты"
 # Скрипты лежат в репозитории, а не внутри контейнерной сборки: так их можно
 # менять и проверять без пересборки rootfs.
@@ -144,6 +150,7 @@ zcat "$TMP_OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
 # «Service 'hwdrivers' needs non existent service 'dev'» (запуск #118, 14.12).
 {
     echo "собрано: $(date -Iseconds)"
+    echo "alpine: $ALPINE_RELEASE"
     for script in "$ROOT"/guest/init/*; do
         [ -f "$script" ] || continue
         printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"

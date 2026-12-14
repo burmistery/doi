@@ -127,6 +127,10 @@ const char *stead_qemu_last_error(void);
 /// значит терять причину при каждом изменении формулировки в QEMU.
 const char *stead_qemu_last_error_code(void);
 
+/// Версия QEMU, с которой собран движок: константа из QEMU-прослойки, не
+/// требует dlopen и запуска ВМ.
+const char *stead_qemu_version(void);
+
 /// True when the engine dylibs load and export qemu_init/qemu_main_loop.
 int stead_qemu_is_available(void);
 

@@ -60,6 +60,8 @@ final class AppModel {
     /// Каталог — рядом с образами среды, поэтому `resetGuest` их не касается, а
     /// кнопка «Очистить все логи» не касается образов.
     let runLog: RunLogStore
+    /// Сведения о сборке: версия, номер сборки, коммит, дата, ветка, Alpine.
+    let buildInfo: BuildInfo
     /// Маркер незавершённого подъёма: переживает jetsam и по нему следующий
     /// запуск понимает, что прошлый завершила система, а не человек.
     private let bootAttempts: BootAttemptStore
@@ -192,6 +194,8 @@ final class AppModel {
         let guestDirectory = GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory
         let logsDirectory = guestDirectory.appendingPathComponent("logs", isDirectory: true)
         self.runLog = RunLogStore(directory: logsDirectory, render: coreText)
+        self.buildInfo = BuildInfoLoader.load()
+        self.lastKnownDockerVersion = UserDefaults.standard.string(forKey: Self.lastDockerVersionDefaultsKey)
         let attemptStore = BootAttemptStore(
             fileURL: guestDirectory.appendingPathComponent("boot-attempt.json")
         )
@@ -1291,6 +1295,18 @@ final class AppModel {
 
     /// Версия Docker API, которую отдал демон. nil — он ещё не ответил.
     private(set) var dockerVersion: String?
+    /// Последняя известная версия Docker: переживает остановку движка и
+    /// перезапуск приложения (`UserDefaults`). По ней экран «О программе»
+    /// показывает версию, даже когда среда выключена.
+    private(set) var lastKnownDockerVersion: String?
+    private static let lastDockerVersionDefaultsKey = "steadLastDockerVersion"
+
+    /// Запомнить версию Docker, которую назвал демон.
+    private func rememberDockerVersion(_ version: String) {
+        guard !version.isEmpty else { return }
+        lastKnownDockerVersion = version
+        UserDefaults.standard.set(version, forKey: Self.lastDockerVersionDefaultsKey)
+    }
 
     /// Строка баннера над списком, пока среда не готова к работе. В карточках
     /// контейнеров её нет: среда одна на приложение (`t_c2846e49`).
@@ -1648,6 +1664,7 @@ final class AppModel {
                 engineRestartNote = nil
                 bootFailure = nil
                 dockerVersion = version
+                rememberDockerVersion(version)
                 dockerLastOKAt = now
                 // Гость из снимка: его работающие контейнеры останавливаются
                 // сразу после готовности. Флаг держит подъём по требованию, пока
@@ -1726,6 +1743,7 @@ final class AppModel {
                 // Ответ демона — единственный факт, который делает среду
                 // готовой; запоминаем его до любых решений о состоянии.
                 readiness.answered(version: version ?? L("journal.readiness.no.version"))
+                if let version { rememberDockerVersion(version) }
                 daemonHealth.answered()
                 return version
             }
@@ -2203,7 +2221,10 @@ final class AppModel {
         // Строка приходит готовым текстом (шаг запуска вызывающему известен
         // по-своему): переводить её нечего, но и ключом ей не стать — ключ
         // записи ставит ядро (`RunRecord.start`).
-        runLog.begin(note: .untranslated(line))
+        runLog.begin(
+            note: .untranslated(line),
+            banner: buildInfo.isKnown ? buildInfo.banner : nil
+        )
         let early = pendingRunLines
         pendingRunLines.removeAll()
         for text in early { runLog.append(text) }
@@ -4759,6 +4780,7 @@ final class AppModel {
                     if let version = await probeDocker() {
                         engineState = .ready
                         dockerVersion = version
+                        rememberDockerVersion(version)
                         dockerLastOKAt = Date()
                         note(L("journal.return.resumed.ready"))
                         await refreshEngineState()

@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only OR MIT
+# Copyright (C) 2026 Stead contributors
+"""Валидатор журнала изменений и правило Conventional Commits.
+
+Источник истины — JSON со строгой схемой: `changelog/<версия>.json`
+(и `changelog/next.json` для незавершённых правок). `CHANGELOG.md`
+генерируется из них скриптом `scripts/changelog-render`.
+
+    ./scripts/check-changelog                         проверить JSON, next.json и CHANGELOG.md
+    ./scripts/check-changelog --changed BASE HEAD     правило CI для коммитов
+    ./scripts/changelog-render --write                пересобрать CHANGELOG.md
+
+Схема файла версии: только поля `schema` (=1), `version` (MAJOR.MINOR),
+`date` (ISO YYYY-MM-DD), `entries` (не пустой). У записи только поля
+`id` (`<версия>.<номер>`), `type` (`added|fixed|changed|removed|security`),
+`text` (одна строка до 160 символов, с заглавной буквы, без точки в конце).
+`next.json` — та же схема без `version`/`date`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TYPES = ["added", "fixed", "changed", "removed", "security"]
+HEADINGS = {
+    "added": "Добавлено",
+    "fixed": "Исправлено",
+    "changed": "Изменено",
+    "removed": "Удалено",
+    "security": "Безопасность",
+}
+VERSION_RE = re.compile(r"^\d+\.\d+$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+COMMIT_RE = re.compile(
+    r"^(feat|fix|perf|refactor|docs|test|chore|build)(\([a-z0-9][a-z0-9._-]*\))?!?: .+$"
+)
+USER_TYPES = {"feat", "fix", "perf"}
+
+
+class ChangelogError(Exception):
+    """Нарушение схемы или формата."""
+
+
+@dataclass
+class VersionFile:
+    path: Path
+    version: str
+    date: str
+    entries: list[dict]
+
+
+def _exact_keys(obj: dict, expected: set[str], where: str) -> None:
+    actual = set(obj.keys())
+    missing = expected - actual
+    extra = actual - expected
+    if missing:
+        raise ChangelogError(f"{where}: нет обязательных полей: {', '.join(sorted(missing))}")
+    if extra:
+        raise ChangelogError(f"{where}: лишние поля: {', '.join(sorted(extra))}")
+
+
+def _check_schema(value: object, where: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value != 1:
+        raise ChangelogError(f"{where}: schema должен быть целым числом 1")
+
+
+def _check_text(value: object, where: str) -> None:
+    if not isinstance(value, str) or not value:
+        raise ChangelogError(f"{where}: text должен быть непустой строкой")
+    if "\n" in value or "\r" in value:
+        raise ChangelogError(f"{where}: text должен быть одной строкой")
+    if value != value.strip():
+        raise ChangelogError(f"{where}: text не должен начинаться или кончаться пробелом")
+    if len(value) > 160:
+        raise ChangelogError(f"{where}: text длиннее 160 символов ({len(value)})")
+    if not value[0].isupper():
+        raise ChangelogError(f"{where}: text должен начинаться с заглавной буквы")
+    if value.endswith("."):
+        raise ChangelogError(f"{where}: text не должен кончаться точкой")
+
+
+def _check_entries(
+    entries: object,
+    where: str,
+    version: str | None,
+) -> list[dict]:
+    if not isinstance(entries, list):
+        raise ChangelogError(f"{where}: entries должен быть массивом")
+    if version is not None and not entries:
+        raise ChangelogError(f"{where}: entries не может быть пустым")
+    seen: set[str] = set()
+    result: list[dict] = []
+    for index, item in enumerate(entries):
+        item_where = f"{where}.entries[{index}]"
+        if not isinstance(item, dict):
+            raise ChangelogError(f"{item_where}: запись должна быть объектом")
+        _exact_keys(item, {"id", "type", "text"}, item_where)
+        entry_id = item["id"]
+        if not isinstance(entry_id, str) or not entry_id or not ID_RE.match(entry_id):
+            raise ChangelogError(f"{item_where}: id должен быть строкой из букв, цифр, _. -")
+        if version is not None:
+            if not (entry_id.startswith(f"{version}.") and entry_id[len(version) + 1 :].isdigit()):
+                raise ChangelogError(f"{item_where}: id должен быть вида «{version}.<номер>», получено {entry_id!r}")
+        if entry_id in seen:
+            raise ChangelogError(f"{item_where}: id {entry_id!r} повторяется")
+        seen.add(entry_id)
+        entry_type = item["type"]
+        if entry_type not in TYPES:
+            raise ChangelogError(f"{item_where}: неизвестный type {entry_type!r}; допустимы: {', '.join(TYPES)}")
+        _check_text(item["text"], item_where)
+        result.append(item)
+    return result
+
+
+def _check_date(value: object, where: str) -> str:
+    if not isinstance(value, str) or not DATE_RE.match(value):
+        raise ChangelogError(f"{where}: date должен быть ISO YYYY-MM-DD, получено {value!r}")
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError as error:
+        raise ChangelogError(f"{where}: date не существует: {value!r}") from error
+    return value
+
+
+def validate_version_doc(doc: object, filename: str, expected_version: str | None = None) -> VersionFile:
+    where = f"changelog/{filename}"
+    if not isinstance(doc, dict):
+        raise ChangelogError(f"{where}: корень должен быть объектом")
+    _exact_keys(doc, {"schema", "version", "date", "entries"}, where)
+    _check_schema(doc["schema"], where)
+    version = doc["version"]
+    if not isinstance(version, str) or not VERSION_RE.match(version):
+        raise ChangelogError(f"{where}: version должен быть MAJOR.MINOR, получено {version!r}")
+    if filename != f"{version}.json":
+        raise ChangelogError(f"{where}: имя файла не совпадает с version {version!r}")
+    date = _check_date(doc["date"], where)
+    entries = _check_entries(doc["entries"], where, version)
+    return VersionFile(Path(f"changelog/{filename}"), version, date, entries)
+
+
+def validate_next_doc(doc: object, filename: str = "next.json") -> list[dict]:
+    where = f"changelog/{filename}"
+    if not isinstance(doc, dict):
+        raise ChangelogError(f"{where}: корень должен быть объектом")
+    _exact_keys(doc, {"schema", "entries"}, where)
+    _check_schema(doc["schema"], where)
+    return _check_entries(doc["entries"], where, None)
+
+
+def version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def validate_directory(root: Path, expected_version: str | None = None) -> list[VersionFile]:
+    directory = root / "changelog"
+    if not directory.is_dir():
+        raise ChangelogError(f"нет каталога {directory}")
+    files: list[VersionFile] = []
+    seen_versions: dict[str, str] = {}
+    for path in sorted(directory.glob("*.json")):
+        if path.name == "next.json":
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise ChangelogError(f"changelog/{path.name}: не JSON: {error}") from error
+        parsed = validate_version_doc(doc, path.name)
+        if parsed.version in seen_versions:
+            raise ChangelogError(f"changelog/{path.name}: версия {parsed.version} уже есть в {seen_versions[parsed.version]}")
+        seen_versions[parsed.version] = path.name
+        files.append(parsed)
+    if not files:
+        raise ChangelogError("в changelog/ нет ни одного файла версии")
+    files.sort(key=lambda item: version_tuple(item.version), reverse=True)
+    if expected_version is not None and files[0].version != expected_version:
+        raise ChangelogError(
+            f"верхняя версия {files[0].version!r} не совпадает с MARKETING_VERSION "
+            f"из project.yml ({expected_version!r})"
+        )
+    next_path = directory / "next.json"
+    if next_path.is_file():
+        try:
+            next_doc = json.loads(next_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise ChangelogError(f"changelog/next.json: не JSON: {error}") from error
+        validate_next_doc(next_doc)
+    elif not (directory / "next.json").exists():
+        raise ChangelogError("нет changelog/next.json — файл незавершённых правок обязателен")
+    return files
+
+
+def project_version(project_yml: Path) -> str | None:
+    if not project_yml.is_file():
+        return None
+    match = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', project_yml.read_text(encoding="utf-8"))
+    return match.group(1) if match else None
+
+
+def render_markdown(files: list[VersionFile]) -> str:
+    """Сгенерировать CHANGELOG.md из проверенных файлов (новые версии сверху)."""
+    lines = [
+        "<!-- Сгенерировано из changelog/*.json скриптом scripts/changelog-render. Правьте JSON, не этот файл. -->",
+        "",
+        "# Журнал изменений",
+    ]
+    for item in sorted(files, key=lambda value: version_tuple(value.version), reverse=True):
+        lines.extend(["", f"## {item.version} — {item.date}"])
+        for entry_type in TYPES:
+            group = [entry["text"] for entry in item.entries if entry["type"] == entry_type]
+            if not group:
+                continue
+            lines.extend(["", f"### {HEADINGS[entry_type]}"])
+            lines.extend(f"- {text}" for text in group)
+    return "\n".join(lines) + "\n"
+
+
+def check_render(root: Path, files: list[VersionFile]) -> None:
+    target = root / "CHANGELOG.md"
+    expected = render_markdown(files)
+    if not target.is_file():
+        raise ChangelogError("нет CHANGELOG.md — соберите: ./scripts/changelog-render --write")
+    actual = target.read_text(encoding="utf-8")
+    if actual != expected:
+        raise ChangelogError("CHANGELOG.md разошёлся с changelog/*.json — соберите: ./scripts/changelog-render --write")
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
+def _next_entries_at(root: Path, revision: str) -> list[dict]:
+    try:
+        text = _git(root, "show", f"{revision}:changelog/next.json").stdout
+        doc = json.loads(text)
+        entries = doc.get("entries", [])
+        return entries if isinstance(entries, list) else []
+    except (subprocess.CalledProcessError, FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def check_commits(root: Path, base: str, head: str = "HEAD") -> list[str]:
+    """Проверить коммиты диапазона. Возвращает предупреждения; ошибки бросает."""
+    base = (base or "").strip()
+    if not base or set(base) == {"0"}:
+        return []
+    try:
+        log = _git(root, "log", "--no-merges", "--format=%s", f"{base}..{head}").stdout
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return []
+    subjects = [line for line in log.splitlines() if line.strip()]
+    bad = [subject for subject in subjects if not COMMIT_RE.match(subject)]
+    if bad:
+        raise ChangelogError(
+            "заголовок коммита не в формате Conventional Commits "
+            "(feat|fix|perf|refactor|docs|test|chore|build)(scope)?!?: описание:\n  "
+            + "\n  ".join(bad)
+        )
+    user_changes = [subject for subject in subjects if subject.split(":", 1)[0].split("(")[0].rstrip("!") in USER_TYPES]
+    if not user_changes:
+        return []
+    current_path = root / "changelog" / "next.json"
+    if not current_path.is_file():
+        return ["::warning::изменён пользовательский код, но нет changelog/next.json"]
+    try:
+        current_doc = json.loads(current_path.read_text(encoding="utf-8"))
+        current_entries = current_doc.get("entries", [])
+    except (json.JSONDecodeError, AttributeError):
+        current_entries = []
+    previous_ids = {entry.get("id") for entry in _next_entries_at(root, base) if isinstance(entry, dict)}
+    added = [entry for entry in current_entries if isinstance(entry, dict) and entry.get("id") not in previous_ids]
+    if added:
+        return []
+    return [
+        "::warning::коммиты feat/fix/perf меняют пользовательский код, но в changelog/next.json "
+        "нет новой строки — добавьте запись перед выпуском"
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Валидатор JSON-журнала изменений")
+    parser.add_argument("--root", type=Path, default=ROOT, help="корень репозитория")
+    parser.add_argument("--changed", nargs=2, metavar=("BASE", "HEAD"), help="правило CI для диапазона коммитов")
+    parser.add_argument("--no-render-check", action="store_true", help="не сверять CHANGELOG.md")
+    args = parser.parse_args(argv)
+    root: Path = args.root
+    if args.changed:
+        try:
+            warnings = check_commits(root, args.changed[0], args.changed[1])
+        except ChangelogError as error:
+            print(f"::error::CHANGELOG: {error}", file=sys.stderr)
+            return 1
+        for warning in warnings:
+            print(warning)
+        return 0
+    try:
+        files = validate_directory(root, project_version(root / "project.yml"))
+        if not args.no_render_check:
+            check_render(root, files)
+    except ChangelogError as error:
+        print(f"ОШИБКА CHANGELOG: {error}", file=sys.stderr)
+        return 1
+    print(f"changelog: OK ({len(files)} версий, верхняя {files[0].version})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

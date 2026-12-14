@@ -52,6 +52,10 @@ App/Resources/guest.img.stamp
 # артефакты сборки приложения (xtool кладёт .app сюда)
 App/xtool/
 
+# Сведения о сборке: генерируются scripts/gen-build-info.sh перед компиляцией
+App/Support/Info.plist
+App/Resources/build-info.json
+
 # Движок: dylib'ы QEMU из sysroot UTM и rom-файлы (готовит scripts/fetch-engine.sh)
 App/Frameworks/
 App/Resources/bios/

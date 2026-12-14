@@ -38,6 +38,8 @@ ensure_guest_resources() {
 
 cmd_build() {
     require_tool
+    # Версия, номер сборки, sha, дата и Info.plist — до компиляции.
+    "$ROOT/scripts/gen-build-info.sh"
     ensure_guest_resources
     # Движок — до сборки, а не «на телефоне»: без QEMU сборка не выпускается.
     bash "$ROOT/scripts/check-engine.sh" "$APP"
@@ -51,6 +53,7 @@ cmd_build() {
 
 cmd_ipa() {
     require_tool
+    "$ROOT/scripts/gen-build-info.sh"
     ensure_guest_resources
     bash "$ROOT/scripts/check-engine.sh" "$APP"
     mkdir -p "$ROOT/dist"

@@ -129,6 +129,28 @@ jobs:
       - name: Подписи у иконочных кнопок
         run: ./scripts/a11y-labels.py
 
+  changelog:
+    # Журнал изменений: JSON-схема в changelog/, CHANGELOG.md генерируется из
+    # неё. Плюс правило Conventional Commits: заголовки feat/fix/perf меняют
+    # поведение и требуют строку в changelog/next.json (предупреждение, не гейт).
+    name: Журнал изменений и Conventional Commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Схема журнала и CHANGELOG.md
+        run: |
+          ./scripts/check-changelog
+          python3 scripts/test-changelog.py
+
+      - name: Заголовки коммитов и changelog/next.json
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./scripts/check-changelog --changed "$BASE_SHA" HEAD
+
   l10n:
     # Строки интерфейса: русские литералы мимо каталога. Тот же счёт, что и в
     # страж-тесте (`LocalizationLeakTests`), но без Swift: провал виден
@@ -220,6 +242,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Выбрать Xcode
         # macos-26 приносит несколько Xcode; берём закреплённый, а не «какой
@@ -251,6 +275,9 @@ jobs:
           key: app-${{ env.XCODE_VERSION }}-${{ hashFiles('Package.swift', 'App/Package.swift') }}
           restore-keys: |
             app-${{ env.XCODE_VERSION }}-
+
+      - name: Сгенерировать сведения о сборке
+        run: ./scripts/gen-build-info.sh
 
       - name: Сгенерировать проект
         run: xcodegen generate --spec project.yml
@@ -340,7 +367,7 @@ jobs:
       - name: Версия из project.yml
         id: v
         run: |
-          version=$(grep -Eo 'MARKETING_VERSION:[[:space:]]*"[^"]+"' project.yml | head -1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')
+          version=$(grep -Eo 'MARKETING_VERSION:[[:space:]]*"[^"]+"' project.yml | head -1 | grep -Eo '[0-9]+\.[0-9]+(\.[0-9]+)?')
           test -n "$version" || { echo "::error::в project.yml нет MARKETING_VERSION"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"

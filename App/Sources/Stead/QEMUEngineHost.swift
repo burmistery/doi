@@ -713,6 +713,12 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         )
     }
 
+    /// Версия QEMU, с которой собран движок: константа QEMU-прослойки,
+    /// доступна без запуска ВМ (экран «О программе» при выключенной среде).
+    static var qemuVersion: String {
+        String(cString: stead_qemu_version())
+    }
+
     /// Отпечаток движка: размер его dylib'а. Подменили QEMU — размер другой,
     /// а снимок от прежнего движка всё равно не загрузится.
     static var engineVersion: String {

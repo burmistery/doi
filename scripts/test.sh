@@ -63,6 +63,13 @@ LOG="$(mktemp -t stead-test-XXXXXX.log)"
 trap 'rm -f "$LOG"' EXIT
 
 cd "$ROOT"
+
+# 0. Журнал изменений и правило Conventional Commits — быстро, до Swift.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$ROOT/scripts/check-changelog"
+    python3 "$ROOT/scripts/test-changelog.py"
+fi
+
 START="$(now_ms)"
 
 # 1. Сборка тестового бинаря. Инкрементально: неизменённые модули не
