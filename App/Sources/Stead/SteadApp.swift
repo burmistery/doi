@@ -6,7 +6,7 @@ import SteadCore
 
 @main
 struct SteadApp: App {
-    @State private var model = AppModel()
+    @State private var model = AppModel.shared
     /// Язык интерфейса: смена языка меняет `generation`, дерево вьюх
     /// пересобирается целиком — тексты берутся из каталога заново.
     @State private var localization = Localization()
@@ -172,7 +172,28 @@ struct RootView: View {
             // Среда догрузилась уже после открытия вкладок: без этого списки
             // оставались пустыми до ручного потягивания вниз.
             guard state == .ready else { return }
+            // Запуск по ярлыку, отложенный на время загрузки, выполняется здесь:
+            // намерение человека не теряется и второго тапа не требует.
+            model.runPendingShortcutStarts()
             Task { await model.refreshEngineState() }
+        }
+        // Ярлык, App Intent и ссылка из мессенджера приходят одним путём.
+        .onOpenURL { url in
+            model.handle(url)
+        }
+        // Итог запуска группы по ярлыку, когда поднялись не все: «2 из 3» с
+        // именами, а не «группа запущена».
+        .alert(
+            L("alert.action.title"),
+            isPresented: Binding(
+                get: { model.groupReport != nil },
+                set: { if !$0 { model.groupReport = nil } }
+            ),
+            presenting: model.groupReport
+        ) { _ in
+            Button(L("common.close"), role: .cancel) { model.groupReport = nil }
+        } message: { report in
+            Text(coreText(report.message))
         }
         .onChange(of: scenePhase) { _, phase in
             // Уход в фон — это остановка для пользователя: iOS приостановит и

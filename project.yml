@@ -73,6 +73,12 @@ targets:
         NSBonjourServices:
           - _stead._tcp
         ITSAppUsesNonExemptEncryption: false
+        # Схема ссылок для ярлыков и App Intents: `stead://container/<id>/start`.
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.stead.app.shortcut
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes:
+              - stead
     entitlements:
       path: Support/Stead.entitlements
       properties:

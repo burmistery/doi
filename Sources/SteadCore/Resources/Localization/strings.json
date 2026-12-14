@@ -4588,6 +4588,54 @@
     "group.import.note.skipped": {
       "ru": "Не созданы: %@.",
       "en": "Not created: %@."
+    },
+    "shortcut.toast.unparsed": {
+      "ru": "Ссылка ярлыка не распознана — откройте приложение и создайте ярлык заново.",
+      "en": "The shortcut link was not recognised — open the app and create the shortcut again."
+    },
+    "journal.shortcut.missing": {
+      "ru": "Ярлык ведёт на удалённую запись: %@",
+      "en": "Shortcut points to a deleted entry: %@"
+    },
+    "journal.shortcut.group.start": {
+      "ru": "Запуск группы «%@» по ярлыку: %d из %d",
+      "en": "Group “%@” started from a shortcut: %d of %d"
+    },
+    "group.import.skipped": {
+      "ru": "Импорт группы отменён: имя «%@» занято.",
+      "en": "Group import cancelled: the name “%@” is taken."
+    },
+    "config.import.file.failed": {
+      "ru": "Файл не открылся: доступ к нему не получен.",
+      "en": "The file could not be opened: access was not granted."
+    },
+    "config.import.unknown.field": {
+      "ru": "Поле «%@» этой версией не понято.",
+      "en": "Field “%@” is not understood by this version."
+    },
+    "config.import.missing.env": {
+      "ru": "Заполните переменные: %@",
+      "en": "Fill in the variables: %@"
+    },
+    "group.import.created": {
+      "ru": "Группа «%@» создана: %d.",
+      "en": "Group “%@” created: %d."
+    },
+    "group.import.paste": {
+      "ru": "Вставить из буфера обмена",
+      "en": "Paste from the clipboard"
+    },
+    "group.import.paste.empty": {
+      "ru": "В буфере обмена нет файла группы.",
+      "en": "The clipboard has no group file."
+    },
+    "group.import.preview.title": {
+      "ru": "Что приедет",
+      "en": "What will arrive"
+    },
+    "group.share.qr.note": {
+      "ru": "В QR-коде — сам файл группы. Сканируйте любым приложением и вставьте текст в «Импорт группы».",
+      "en": "The QR code holds the group file itself. Scan it with any app and paste the text into “Import group”."
     }
   },
   "version": 1

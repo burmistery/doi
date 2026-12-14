@@ -26,8 +26,24 @@ public struct GroupImportReport: Equatable, Sendable {
     /// Отказы: файл не наш, из будущего, битый.
     public var rejected: [LocalizedMessage] = []
 
-    public init(group: ServiceGroup? = nil) {
+    public init(
+        group: ServiceGroup? = nil,
+        services: [CatalogService] = [],
+        renamedFrom: String? = nil,
+        skippedMembers: [String] = [],
+        missingEnvironment: [String] = [],
+        unknownFields: [String] = [],
+        notes: [LocalizedMessage] = [],
+        rejected: [LocalizedMessage] = []
+    ) {
         self.group = group
+        self.services = services
+        self.renamedFrom = renamedFrom
+        self.skippedMembers = skippedMembers
+        self.missingEnvironment = missingEnvironment
+        self.unknownFields = unknownFields
+        self.notes = notes
+        self.rejected = rejected
     }
 
     /// Импорт удался: группа есть.

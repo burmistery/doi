@@ -31,6 +31,13 @@ enum SteadTab: Hashable, Sendable {
 @MainActor
 @Observable
 final class AppModel {
+    /// Один экземпляр на процесс.
+    ///
+    /// Нужен App Intents: интент приходит не из иерархии вьюх, а из «Команд», и
+    /// дотянуться до модели он может только так. Второго состояния при этом не
+    /// появляется — `SteadApp` берёт тот же объект.
+    static let shared = AppModel()
+
     /// Вкладка, которую просит открыть нажатие кнопки в интерфейсе. Корневой
     /// экран переключается и обнуляет поле.
     var requestedTab: SteadTab?
@@ -5721,8 +5728,271 @@ final class AppModel {
         startBatch(services)
     }
 
+    // MARK: - Ярлыки на домашнем экране
+
+    /// Итог запуска группы по ярлыку, когда поднялись не все: показывается
+    /// алертом. Отчёт — не отладка: без него «группа запущена» при двух упавших
+    /// участниках заставляет искать виноватого глазами.
+    var groupReport: GroupStartReport?
+
+    /// Запуск по ярлыку, ждущий готовности среды: намерение человека не теряется,
+    /// пока `dockerd` не ответил.
+    private var pendingShortcutStarts: [(services: [CatalogService], groupName: String?)] = []
+
+    /// Группа, запущенная по ярлыку: по её завершении собирается отчёт.
+    private var shortcutGroupStart: (name: String, services: [CatalogService])?
+
+    /// Вход из App Intents, Quick Actions и `onOpenURL`: всё сводится к ссылке.
+    func handle(_ url: URL) {
+        guard let link = SteadDeepLink.parse(url) else {
+            // Ссылка не по форме: сказать словами, а не проглотить молча.
+            failureMessage = L("shortcut.toast.unparsed")
+            failureDetails = nil
+            return
+        }
+        handle(link)
+    }
+
+    /// Что делать по ссылке: найти, решить по состоянию среды, выполнить.
+    func handle(_ link: SteadDeepLink) {
+        let resolution = ShortcutResolver.resolve(link, services: allServices, groups: groups)
+        if let reason = resolution.failure {
+            // Удалённая запись: причина словами и предложение выбрать другую —
+            // тишина здесь читалась бы как «ярлык испорчен».
+            failureMessage = coreText(reason)
+            failureDetails = link.url.absoluteString
+            note(L("journal.shortcut.missing", link.url.absoluteString))
+            return
+        }
+        // «Открыть» — только показать: запуск остаётся отдельным намерением.
+        if link.action == .open {
+            let name = resolution.service?.resolvedDisplayName
+                ?? resolution.group?.name
+                ?? ""
+            flash(L("shortcut.toast.opened", name))
+            return
+        }
+
+        switch resolution {
+        case .container(let service):
+            let plan = ShortcutLaunch.plan(
+                isRunning: isContainerLive(serviceID: service.id),
+                engineState: engineState
+            )
+            run(plan, services: [service], groupName: nil)
+        case .group(let group, let members):
+            let allRunning = members.allSatisfy { isContainerLive(serviceID: $0.id) }
+            let plan = ShortcutLaunch.plan(isRunning: allRunning, engineState: engineState)
+            run(plan, services: members, groupName: group.name)
+        case .missing, .emptyGroup:
+            break
+        }
+    }
+
+    /// Выполняет план: сразу, в очередь или через обычный подъём среды.
+    ///
+    /// Среда поднимается тем же путём, что и по кнопке (`ensureEngineReady`), —
+    /// ярлык не заводит второй способ старта.
+    private func run(_ plan: LaunchPlan, services: [CatalogService], groupName: String?) {
+        switch plan {
+        case .alreadyRunning:
+            flash(L("shortcut.toast.already"))
+        case .startNow:
+            performShortcutStart(services, groupName: groupName)
+        case .queueUntilReady:
+            pendingShortcutStarts.append((services, groupName))
+            flash(L("shortcut.toast.queued"))
+        case .waitForEngine:
+            flash(L("shortcut.toast.waiting.engine"))
+            Task { [weak self] in
+                guard let self else { return }
+                let ready = await self.ensureEngineReady()
+                await MainActor.run {
+                    guard ready else { return }
+                    self.performShortcutStart(services, groupName: groupName)
+                }
+            }
+        }
+    }
+
+    /// Отложенные запуски выполняются, как только среда стала готовой.
+    func runPendingShortcutStarts() {
+        guard engineState == .ready, !pendingShortcutStarts.isEmpty else { return }
+        let pending = pendingShortcutStarts
+        pendingShortcutStarts = []
+        for item in pending {
+            performShortcutStart(item.services, groupName: item.groupName)
+        }
+    }
+
+    private func performShortcutStart(_ services: [CatalogService], groupName: String?) {
+        guard let groupName else {
+            for service in services { start(service) }
+            return
+        }
+        // Группа идёт обычной очередью (`startBatch`), но с записью «чей это
+        // запуск»: по её завершении собирается отчёт.
+        shortcutGroupStart = (groupName, services)
+        startBatch(services)
+    }
+
+    /// Отчёт по запуску группы по ярлыку: собирается, когда очередь опустела.
+    private func finishShortcutGroupStart() {
+        guard batchQueue.isEmpty, batchRunning == 0,
+              let pending = shortcutGroupStart else { return }
+        shortcutGroupStart = nil
+        let report = GroupStartReportBuilder.make(
+            groupName: pending.name,
+            requested: pending.services,
+            isLive: { [weak self] service in
+                self?.isContainerLive(serviceID: service.id) ?? false
+            }
+        )
+        note(L("journal.shortcut.group.start", pending.name, report.started.count, report.total))
+        if report.isComplete {
+            flash(coreText(report.message))
+        } else {
+            groupReport = report
+        }
+    }
+
     private func saveGroups() {
         _ = ServiceGroupStore.save(groups)
+    }
+
+    // MARK: - Поделиться группой и импорт группы
+
+    /// Файл группы: тот же путь, что у файла сервиса, но с порядком участников.
+    func groupConfigFile(for group: ServiceGroup, includeSecrets: Bool) -> GroupConfigFile {
+        GroupConfigExporter.file(
+            for: group,
+            services: allServices,
+            includeSecrets: includeSecrets,
+            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        )
+    }
+
+    /// Записать файл группы в каталог обмена и отдать `ShareLink`.
+    func writeGroupConfigFile(for group: ServiceGroup, includeSecrets: Bool) -> URL? {
+        do {
+            let file = groupConfigFile(for: group, includeSecrets: includeSecrets)
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("stead-share", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent(file.suggestedFileName)
+            try file.data().write(to: url, options: .atomic)
+            return url
+        } catch {
+            note(L("config.export.failed", "\(error)"))
+            return nil
+        }
+    }
+
+    /// Разбор выбранного файла группы: состояние приложения не меняется.
+    func readGroupConfigFile(at url: URL) -> Result<GroupConfigImporter.Parsed, ServiceConfigError> {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            return .failure(.malformedJSON(url.lastPathComponent))
+        }
+        return GroupConfigImporter.parse(data)
+    }
+
+    /// Импорт группы: создаёт участников и саму группу.
+    ///
+    /// Участники идут обычным путём (`ConfigImporter.service`): второго способа
+    /// попасть в модель сервисов нет. Имя группы по решению о конфликте:
+    /// переименовать (по умолчанию), заменить или пропустить.
+    func importGroupConfig(
+        _ parsed: GroupConfigImporter.Parsed,
+        conflict: ImportConflict
+    ) -> GroupImportReport {
+        let file = parsed.file
+        guard let name = GroupConfigImporter.groupName(
+            for: file.group.name,
+            existing: groups,
+            conflict: conflict
+        ) else {
+            return GroupImportReport(
+                group: nil,
+                rejected: [LocalizedMessage("group.import.skipped", .text(file.group.name))]
+            )
+        }
+
+        // Замена: та же запись группы, новый состав. Идентификаторы сервисов
+        // всё равно выдаются заново — чужие id на этом устройстве не значат
+        // ничего.
+        let replaced = conflict == .replace
+            ? groups.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }
+            : nil
+
+        let names = GroupConfigImporter.memberNames(
+            for: file,
+            taken: Set(customServices.map { $0.resolvedDisplayName })
+        )
+        var created: [CatalogService] = []
+        var skipped: [String] = []
+        for (index, recipe) in file.group.members.enumerated() {
+            let single = ServiceConfigFile(
+                exportedAt: file.exportedAt,
+                appVersion: file.appVersion,
+                secrets: file.secrets,
+                service: recipe
+            )
+            let id = "custom-\(UUID().uuidString.prefix(8).lowercased())"
+            switch ConfigImporter.service(from: single, id: id, taken: dockerNames()) {
+            case .success(var service):
+                if let renamed = try? service.renamed(to: names[index]) {
+                    service = renamed
+                }
+                created.append(service)
+            case .failure:
+                skipped.append(recipe.displayName)
+            }
+        }
+        guard !created.isEmpty else {
+            return GroupImportReport(
+                group: nil,
+                skippedMembers: skipped,
+                rejected: [.text("config.error.name")]
+            )
+        }
+
+        let previousServices = customServices
+        customServices.append(contentsOf: created)
+        guard CustomServiceStore.save(customServices) else {
+            customServices = previousServices
+            return GroupImportReport(group: nil, rejected: [
+                LocalizedMessage("core.text.as.is", .text(L("error.save.services"))),
+            ])
+        }
+
+        let previousGroups = groups
+        let group = ServiceGroup(
+            id: replaced?.id ?? "group-\(UUID().uuidString.prefix(8).lowercased())",
+            name: name,
+            color: replaced?.color ?? GroupColor.next(taken: groups.map { $0.color }),
+            memberIDs: created.map { $0.id },
+            sharesNetwork: file.group.sharesNetwork
+        )
+        groups.removeAll { $0.id == group.id }
+        groups.append(group)
+        guard ServiceGroupStore.save(groups) else {
+            groups = previousGroups
+            customServices = previousServices
+            _ = CustomServiceStore.save(customServices)
+            return GroupImportReport(group: nil, rejected: [
+                LocalizedMessage("core.text.as.is", .text(L("error.save.services"))),
+            ])
+        }
+        note(L("journal.group.imported", name, created.count))
+        return GroupConfigImporter.report(
+            for: parsed,
+            group: group,
+            services: created,
+            skippedMembers: skipped,
+            renamedFrom: name == file.group.name ? nil : file.group.name
+        )
     }
 
     /// Убирает из групп удалённые сервисы: счётчик не должен врать, а пустая
@@ -5779,6 +6049,9 @@ final class AppModel {
                     self.batchRunning = max(0, self.batchRunning - 1)
                     self.startTasks[service.id] = nil
                     self.pumpBatch()
+                    // Очередь опустела — самое время честно отчитаться о
+                    // запуске группы по ярлыку.
+                    self.finishShortcutGroupStart()
                 }
             }
         }
