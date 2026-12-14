@@ -38,6 +38,11 @@ final class DockerArchiveTests: XCTestCase {
 
         let entries = try readTar(archive)
         let manifest = try XCTUnwrap(entries["manifest.json"])
+        // Архив уже tar: на нашем этапе повторного gzip нет, и это видно по
+        // началу файла — сразу заголовок tar с manifest.json, а не 1f 8b.
+        let raw = try Data(contentsOf: archive)
+        XCTAssertFalse(raw.starts(with: [0x1F, 0x8B]), "архив не должен сжиматься gzip повторно")
+        XCTAssertEqual(String(decoding: raw.prefix(13), as: UTF8.self), "manifest.json")
         let array = try JSONSerialization.jsonObject(with: manifest) as? [[String: Any]]
         let object = try XCTUnwrap(array?.first)
         XCTAssertEqual(object["RepoTags"] as? [String], ["nginx:alpine"])
@@ -131,6 +136,27 @@ final class DockerArchiveTests: XCTestCase {
             ]
         )
         try await DockerClient(transport: transport).loadImage(fileAt: archive, quiet: true)
+    }
+
+    /// По умолчанию `loadImage` просит `--quiet` (`quiet=1`): дамп прогресса
+    /// распаковки демона не нужен, живость видна по байтам архива и пробе.
+    func testLoadIsQuietByDefault() async throws {
+        let fixture = try makeStoredImage(reference: "nginx:alpine", layers: 1)
+        let archive = root.appendingPathComponent("load-quiet.tar")
+        try DockerArchive.write(layout: fixture.layout, reference: "nginx:alpine", to: archive)
+
+        let transport = RecordingTransport(
+            responses: [
+                DockerRequest(
+                    method: "POST",
+                    path: "/images/load",
+                    query: ["quiet": "1"],
+                    body: try Data(contentsOf: archive),
+                    headers: ["Content-Type": "application/x-tar"]
+                ): DockerResponse(status: 200, body: Data())
+            ]
+        )
+        try await DockerClient(transport: transport).loadImage(fileAt: archive)
     }
 
     func testLoadThrowsOnErrorInSuccessfulResponse() async throws {

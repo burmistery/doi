@@ -583,8 +583,10 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// «статус загружен» при отсутствующем образе — это снова «запустить и
     /// получить предложение скачать».
     ///
-    /// `quiet: false` — чтобы демон присылал строки прогресса распаковки: по ним
-    /// видно, что `docker load` жив, а не завис на семь минут.
+    /// `quiet: true` — демон не присылает строки прогресса распаковки: не
+    /// тратит время на их сборку и передачу через loopback. Живость `docker
+    /// load` видна по байтам архива (`onUpload`) и пробе демона
+    /// (`importLivenessProbe`), а полноту подтверждает `hasImage`.
     func importImage(
         archive: URL,
         reference: String,
@@ -592,7 +594,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     ) async throws -> ImageImportLoadTimings {
         let client = try await connectedClient()
         let transferMark = TransferMark()
-        try await client.loadImage(fileAt: archive, quiet: false, onProgress: { event in
+        try await client.loadImage(fileAt: archive, quiet: true, onProgress: { event in
             if case .uploading(let sent, let total) = event, total > 0, sent >= total {
                 transferMark.markIfNeeded()
             }
