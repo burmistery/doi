@@ -39,7 +39,12 @@ struct ContainersView: View {
     @State private var cloneError: String?
     @State private var searchText = ""
     @State private var filter: CardFilter = .all
-    @State private var showingGroupPicker = false
+    /// Запрос на добавление в группу: из панели выбора — отмеченные, из меню
+    /// карточки — одна. Тип с `id` вместо `Bool` позволяет держать оба случая в
+    /// одной шторке и не плодить второй `.sheet` на том же экране.
+    @State private var groupPicker: GroupPickerRequest?
+    @State private var showingReorder = false
+    @State private var pendingSortReset = false
     @State private var showingFailureLogs = false
     @State private var failureDetail: String?
     @State private var renamingGroup: ServiceGroup?
@@ -58,8 +63,9 @@ struct ContainersView: View {
     }
 
     /// Что показываем: поиск по имени и образу плюс фильтр по состоянию.
-    /// Порядок фиксирован: работающие сверху, внутри — по имени. Меню
-    /// сортировки у контейнеров нет: у карточки важнее состояние, чем алфавит.
+    /// Порядок задаёт модель: пока сортировка включена — работающие сверху,
+    /// внутри по имени; после ручного перетаскивания — пользовательский порядок,
+    /// и пересортировка здесь его бы сломала.
     private var visibleCards: [AppModel.ServiceCard] {
         let needle = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         var cards = model.cards
@@ -75,6 +81,7 @@ struct ContainersView: View {
         case .running: cards = cards.filter { $0.isRunning }
         case .stopped: cards = cards.filter { !$0.isRunning }
         }
+        if model.isManualOrder { return cards }
         return cards.sorted { lhs, rhs in
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
@@ -164,8 +171,31 @@ struct ContainersView: View {
             selectionTick: selecting ? selected.contains(card.id) : nil,
             onToggleSelect: {
                 if selected.contains(card.id) { selected.remove(card.id) } else { selected.insert(card.id) }
-            }
+            },
+            groupTitle: card.groupID.flatMap { id in model.groups.first { $0.id == id }?.name },
+            moveUp: canMove(card, by: -1) ? { model.moveCard(id: card.id, by: -1) } : nil,
+            moveDown: canMove(card, by: 1) ? { model.moveCard(id: card.id, by: 1) } : nil,
+            onAddToGroup: card.service == nil ? nil : {
+                groupPicker = GroupPickerRequest(serviceIDs: [card.id], skippedCount: 0, finishesSelection: false)
+            },
+            onRemoveFromGroup: card.groupID == nil ? nil : {
+                model.removeFromGroups([card.id])
+            },
+            shareText: model.shareAddress(for: card)
         )
+    }
+
+    /// Есть ли куда двигать карточку вверх/вниз: на границе списка пункт меню
+    /// надо не показывать, а не жать в пустоту.
+    private func canMove(_ card: AppModel.ServiceCard, by steps: Int) -> Bool {
+        let ids: [String] = if let groupID = card.groupID {
+            model.groups.first { $0.id == groupID }?.memberIDs ?? []
+        } else {
+            ungroupedCards.map(\.id)
+        }
+        guard let index = ids.firstIndex(of: card.id) else { return false }
+        let target = index + steps
+        return target >= 0 && target < ids.count
     }
 
     var body: some View {
@@ -200,14 +230,31 @@ struct ContainersView: View {
     /// Шторки, диалоги и алерты экрана.
     private func presentations<Base: View>(_ base: Base) -> some View {
         base
-        .sheet(isPresented: $showingGroupPicker) {
+        .sheet(item: $groupPicker) { request in
             GroupPickerView(
-                serviceIDs: selectedServices.map { $0.id },
-                skippedCount: selectedCards.count - selectedServices.count
+                serviceIDs: request.serviceIDs,
+                skippedCount: request.skippedCount
             ) {
-                selected.removeAll()
-                selecting = false
+                if request.finishesSelection {
+                    selected.removeAll()
+                    selecting = false
+                }
             }
+        }
+        .sheet(isPresented: $showingReorder) {
+            ReorderServicesView()
+        }
+        // Сброс ручного порядка — с предупреждением: отменить его потом нечем,
+        // а работа была ручной.
+        .confirmationDialog(
+            "Сортировать по имени?",
+            isPresented: $pendingSortReset,
+            titleVisibility: .visible
+        ) {
+            Button("Сортировать по имени", role: .destructive) { model.sortCardsByName() }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Свой порядок будет сброшен: карточки встанут по алфавиту, работающие — сверху.")
         }
         .alert(
             "Переименовать группу",
@@ -391,6 +438,12 @@ struct ContainersView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 16) {
+                    // Сортировка выключена: это состояние видно и его можно
+                    // вернуть одной кнопкой — иначе ручной порядок читается как
+                    // «сломанный алфавит».
+                    if model.isManualOrder {
+                        orderStatusRow
+                    }
                     // Группы — облачка над общим списком: у набора своя рамка,
                     // поэтому состояние участников видно и без заголовков зон.
                     ForEach(visibleGroups) { group in
@@ -423,6 +476,22 @@ struct ContainersView: View {
                 .padding(12)
             }
         }
+    }
+
+    /// Строка «Порядок: свой» над списком: состояние сортировки видно словами, а
+    /// не угадывается по расположению карточек. Рядом — откат к алфавиту.
+    private var orderStatusRow: some View {
+        HStack(spacing: 8) {
+            Label("Порядок: свой", systemImage: "arrow.up.arrow.down")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button("Сортировать по имени") {
+                pendingSortReset = true
+            }
+            .font(.caption)
+        }
+        .padding(.horizontal, 4)
     }
 
     /// Среда поднимается: экран живой, и это надо сказать словами.
@@ -535,6 +604,19 @@ struct ContainersView: View {
                 }
                 .accessibilityLabel("Добавить сервис")
             }
+            // Порядок меняется штатным списком с перетаскиванием: свой drag-слой
+            // на сетке давал бы жест, недоступный с VoiceOver.
+            if model.cards.count > 1 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingReorder = true
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                    .accessibilityLabel("Изменить порядок")
+                    .accessibilityHint("Список с перетаскиванием и кнопкой «Сортировать по имени»")
+                }
+            }
         }
         if selecting {
             ToolbarItem(placement: .topBarLeading) {
@@ -600,7 +682,11 @@ struct ContainersView: View {
                 .accessibilityLabel("Запустить выбранное")
 
                 Button {
-                    showingGroupPicker = true
+                    groupPicker = GroupPickerRequest(
+                        serviceIDs: selectedServices.map { $0.id },
+                        skippedCount: selectedCards.count - selectedServices.count,
+                        finishesSelection: true
+                    )
                 } label: {
                     Label("В группу", systemImage: "rectangle.3.group")
                 }
@@ -663,6 +749,21 @@ struct ServiceCardView: View {
     /// nil — обычный режим; true/false — режим выбора и признак выбранности.
     let selectionTick: Bool?
     let onToggleSelect: () -> Void
+
+    /// Группа, в которой карточка: пункт меню говорит, из чего убираем.
+    var groupTitle: String? = nil
+    /// Сдвиг карточки без перетаскивания. nil — двигать некуда (граница списка).
+    /// Пункты меню есть всегда: жест не может быть единственным способом, а
+    /// «выше некуда» честно показано неактивным пунктом.
+    var moveUp: (() -> Void)? = nil
+    var moveDown: (() -> Void)? = nil
+    /// «Добавить в группу…» — только для карточек с сервисом: у контейнера без
+    /// записи сервиса нет стабильного id, и участник пропадал бы при пересоздании.
+    var onAddToGroup: (() -> Void)? = nil
+    var onRemoveFromGroup: (() -> Void)? = nil
+    /// Адрес для перетаскивания в другое приложение (``NSItemProvider``) и для
+    /// «Поделиться». nil — порта нет или телефон вне сети: тянуть нечего.
+    var shareText: String? = nil
 
     /// Адрес, который пользователь попросил открыть в Safari: пока он есть,
     /// показано предупреждение. `Link` открывал браузер сразу — одно касание в
@@ -845,12 +946,55 @@ struct ServiceCardView: View {
                     }
                 }
             }
+
+            // Перетаскивание недоступно с VoiceOver и не всем удобно моторикой,
+            // поэтому все три действия (порядок, группа, «поделиться») живут и
+            // здесь. Без этих пунктов фича не принимается.
+            Divider()
+            Button {
+                moveUp?()
+            } label: {
+                Label("Переместить выше", systemImage: "arrow.up")
+            }
+            .disabled(moveUp == nil)
+            Button {
+                moveDown?()
+            } label: {
+                Label("Переместить ниже", systemImage: "arrow.down")
+            }
+            .disabled(moveDown == nil)
+
+            if let onAddToGroup {
+                Button {
+                    onAddToGroup()
+                } label: {
+                    Label("Добавить в группу…", systemImage: "rectangle.3.group")
+                }
+            }
+            if let onRemoveFromGroup {
+                Button {
+                    onRemoveFromGroup()
+                } label: {
+                    Label(groupTitle.map { "Убрать из группы «\($0)»" } ?? "Убрать из группы",
+                          systemImage: "rectangle.badge.minus")
+                }
+            }
+            if let shareText {
+                ShareLink(item: shareText) {
+                    Label("Поделиться адресом", systemImage: "square.and.arrow.up")
+                }
+            }
+
             Button(role: .destructive) {
                 onDelete()
             } label: {
                 Label("Удалить", systemImage: "trash")
             }
         }
+        // Перетаскивание карточки в другое приложение: адрес уходит как обычный
+        // текст (`NSItemProvider`), поэтому вставляется в «Заметки» и поле ввода.
+        // Свой слой для этого не нужен — iOS рисует перетаскивание сам.
+        .modifier(ServiceDragSource(text: shareText))
         // Тот же диалог, что в окне просмотра: одно поведение, один текст.
         .confirmationDialog(
             SafariExit.title,
@@ -2147,5 +2291,26 @@ struct SearchEmptyView: View {
             return "По запросу «\(trimmed)» ничего нет."
         }
         return "В фильтре «\(filter)» пусто."
+    }
+}
+
+/// Перетаскивание карточки в другое приложение.
+///
+/// Нагрузка — обычный текст адреса (`NSItemProvider` с `NSString` даёт тип
+/// `public.plain-text`, он же `ServiceShare.textTypeIdentifier`). Своего слоя
+/// перетаскивания нет: iOS рисует его сам, и это единственный способ получить
+/// жест, который работает и в «Заметках», и в мессенджере, и в почте.
+private struct ServiceDragSource: ViewModifier {
+    let text: String?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let text {
+            content.onDrag {
+                NSItemProvider(object: text as NSString)
+            }
+        } else {
+            content
+        }
     }
 }

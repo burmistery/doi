@@ -26,6 +26,9 @@ final class AppModel {
     /// Группы контейнеров: имя, цвет и состав. Хранятся на диске рядом с
     /// пользовательскими сервисами и переживают перезапуск.
     var groups: [ServiceGroup] = []
+    /// Пользовательский порядок карточек. `manual == false` — сортировка по
+    /// имени и состоянию, как было; `manual == true` — список идёт по `ids`.
+    private(set) var order: ServiceOrder = .automatic
     /// Состояние подготовки гостевой среды (распаковка образа).
     var guestStatus: String = "не подготовлена"
     var isPreparingGuest = false
@@ -74,6 +77,7 @@ final class AppModel {
         self.runLog = RunLogStore(directory: logsDirectory)
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
+        self.order = ServiceOrderStore.load()
         loadCachedImages()
         loadCachedContainers()
         loadPorts()
@@ -1058,10 +1062,25 @@ final class AppModel {
                 )
             )
         }
-        return result.sorted { lhs, rhs in
-            if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
-            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        return sorted(result)
+    }
+
+    /// Порядок карточек. Пока пользователь не переставлял их вручную — работающие
+    /// сверху, внутри по имени. После первого перетаскивания сортировка
+    /// выключается (`order.manual`), и список идёт ровно в сохранённом порядке:
+    /// иначе карточка «отскакивала» бы на место состояния, и перетаскивание
+    /// выглядело бы сломанным. Новые карточки — в конец, ручной порядок живых не
+    /// сдвигается.
+    private func sorted(_ cards: [ServiceCard]) -> [ServiceCard] {
+        guard order.manual, !order.ids.isEmpty else {
+            return cards.sorted { lhs, rhs in
+                if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
         }
+        let arranged = ServiceOrderRules.arranging(cards.map(\.id), by: order.ids)
+        let byID = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return arranged.compactMap { byID[$0] }
     }
 
     /// Снимок списка образов на диске: пока гость грузится, вкладка показывает
@@ -2845,6 +2864,65 @@ final class AppModel {
         dockerAPILog = LoggingDockerTransport.tail(lines: 60)
     }
 
+    // MARK: - Порядок карточек
+
+    /// Сортировка выключена: список живёт в пользовательском порядке.
+    var isManualOrder: Bool { order.manual }
+
+    /// Сохраняет порядок, собранный перетаскиванием в списке «Изменить порядок».
+    /// С этого момента сортировка выключена — иначе карточка вернулась бы на
+    /// место, которое ей назначили состояние и алфавит.
+    func applyManualOrder(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        order = ServiceOrder(ids: ids, manual: true)
+        saveOrder()
+        note("порядок: свой, карточек \(ids.count)")
+    }
+
+    /// «Переместить вверх/вниз» из меню карточки: альтернатива перетаскиванию,
+    /// без которой фича недоступна с VoiceOver.
+    ///
+    /// Внутри группы двигаем `memberIDs` — порядок в блоке это он и есть.
+    /// В общем списке двигаем пользовательский порядок; на границе это не
+    /// ошибка, а «уже выше некуда».
+    func moveCard(id: String, by steps: Int) {
+        guard let card = cards.first(where: { $0.id == id }) else { return }
+        if let groupID = card.groupID {
+            guard let moved = try? ServiceGroupRules.moving(id, by: steps, in: groupID, groups: groups),
+                  moved != groups else { return }
+            groups = moved
+            saveGroups()
+            return
+        }
+        // Порядок верхнего уровня: участники групп идут следом как есть — их
+        // место в списке задаёт группа, а не этот массив.
+        let top = cards.filter { $0.groupID == nil }.map(\.id)
+        let moved = ServiceOrderRules.moved(top, id: id, by: steps)
+        guard moved != top else { return }
+        let grouped = cards.filter { $0.groupID != nil }.map(\.id)
+        order = ServiceOrder(ids: moved + grouped, manual: true)
+        saveOrder()
+    }
+
+    /// «Сортировать по имени»: ручной порядок сбрасывается целиком. Сброс
+    /// пишется на диск, иначе после перезапуска он вернулся бы.
+    func sortCardsByName() {
+        guard order != .automatic else { return }
+        order = .automatic
+        saveOrder()
+        note("порядок: по имени")
+    }
+
+    private func saveOrder() {
+        _ = ServiceOrderStore.save(order)
+    }
+
+    /// Что отдаём наружу при перетаскивании карточки в другое приложение.
+    /// `nil` — отдавать нечего: порт не опубликован или телефона нет в сети.
+    func shareAddress(for card: ServiceCard) -> String? {
+        ServiceShare.address(port: card.hostPort, host: LocalNetwork.address())
+    }
+
     // MARK: - Группы
 
     /// Группа, в которой состоит сервис. nil — карточка в общем списке.
@@ -2870,6 +2948,17 @@ final class AppModel {
     func add(_ serviceIDs: [String], toGroup groupID: String) throws {
         groups = try ServiceGroupRules.adding(serviceIDs, to: groupID, in: groups)
         saveGroups()
+    }
+
+    /// «Убрать из группы» из меню карточки: сервис возвращается в общий список,
+    /// группа остаётся (даже если опустела).
+    func removeFromGroups(_ serviceIDs: [String]) {
+        guard !serviceIDs.isEmpty else { return }
+        let updated = ServiceGroupRules.removing(serviceIDs, in: groups)
+        guard updated != groups else { return }
+        groups = updated
+        saveGroups()
+        note("из группы: \(serviceIDs.count)")
     }
 
     func renameGroup(_ groupID: String, to name: String) throws {

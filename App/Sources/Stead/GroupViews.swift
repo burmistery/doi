@@ -136,6 +136,20 @@ struct GroupBlockView<Card: View>: View {
     }
 }
 
+/// Запрос «добавить в группу»: одна карточка из меню или пачка из панели выбора.
+///
+/// Отдельный тип с `id`, а не `Bool`-флаг: у экрана уже есть шторка на `.sheet`,
+/// и второй `.sheet` в той же цепочке молча не открывается. Один `item`-биндинг
+/// держит оба входа.
+struct GroupPickerRequest: Identifiable {
+    let id = UUID()
+    let serviceIDs: [String]
+    let skippedCount: Int
+    /// Закрыть режим выбора после добавления: панель «В группу» остаётся только
+    /// для отмеченных карточек, меню карточки ничего не выделяло.
+    let finishesSelection: Bool
+}
+
 /// Окно «В группу»: выбрать существующую группу или создать новую.
 struct GroupPickerView: View {
     @Environment(AppModel.self) private var model
