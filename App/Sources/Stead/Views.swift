@@ -3061,7 +3061,8 @@ struct SettingsView: View {
                 LabeledContent("Docker") {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
-                NavigationLink(L("settings.resources")) { ResourcesView() }
+                // Память и ядра ВМ фиксированные — настраивать их пользователю
+                // нечего; справочно они показаны в «О программе».
                 // Вход в реестр: без него Docker Hub ограничивает анонимные
                 // загрузки, и «нужны учётные данные» не вылечить на месте.
                 NavigationLink {
@@ -3135,104 +3136,6 @@ struct SettingsView: View {
         // Разрешение могли поменять в «Настройках» iOS, пока Stead был свёрнут:
         // текст под тумблером обязан это учитывать.
         .task { await model.refreshNotifyExplanation() }
-    }
-}
-
-struct ResourcesView: View {
-    @Environment(AppModel.self) private var model
-    @State private var memoryMB: Double = 768
-    @State private var cpus: Double = 2
-
-    /// Границы ползунка — бюджет устройства, а не «на глаз»: открытый экран
-    /// раньше показывал 2048 МБ при фактических 1024 и при применении отдавал
-    /// гостю больше, чем помещается под jetsam.
-    private var lowerMB: Double { Double(min(model.minGuestMemoryMB, model.maxGuestMemoryMB)) }
-    private var upperMB: Double { Double(max(model.maxGuestMemoryMB, model.minGuestMemoryMB)) }
-
-    var body: some View {
-        Form {
-            Section(L("resources.memory.section")) {
-                Slider(
-                    value: $memoryMB,
-                    in: lowerMB...max(upperMB, lowerMB + 1),
-                    step: Double(MemoryBudget.memoryStepMB)
-                ) {
-                    Text(L("resources.memory.label"))
-                } minimumValueLabel: {
-                    Text(L("resources.memory.value", Int(lowerMB))).font(.caption2)
-                } maximumValueLabel: {
-                    Text(L("resources.memory.value", Int(upperMB))).font(.caption2)
-                }
-                LabeledContent(
-                    L("resources.memory.selected"),
-                    value: L("resources.memory.value", Int(memoryMB))
-                )
-                Text(L("resources.memory.max", model.maxGuestMemoryMB))
-                    .font(.footnote)
-                    .foregroundStyle(SteadTheme.secondaryText)
-                if ResourcePolicy.highMemoryWarning(memoryMB: Int(memoryMB)) != nil {
-                    Text(L("resources.memory.warning"))
-                        .font(.footnote)
-                        .foregroundStyle(SteadTheme.attentionText)
-                }
-            }
-
-            Section(L("resources.cores.section")) {
-                // Число и слово склоняются по языку: «1 ядро / 3 ядра / 3 cores».
-                Stepper(
-                    LP("resources.cores", count: Int(cpus)),
-                    value: $cpus,
-                    in: Double(GuestResources.minimumCPUCount)...Double(GuestResources.maximumCPUCount)
-                )
-            }
-
-            Section {
-                if let running = model.runningResources {
-                    Text(L(
-                        "resources.current",
-                        GuestResources.gigabytes(running.memoryMB),
-                        running.cpuCount
-                    ))
-                    .font(.footnote)
-                }
-                if let error = model.resourceError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(SteadTheme.failedText)
-                }
-                if let notice = model.resourceNotice {
-                    Text(notice)
-                        .font(.footnote)
-                        .foregroundStyle(SteadTheme.secondaryText)
-                }
-                if let proposal = model.memoryProposal {
-                    Text(L("resources.memory.proposal", proposal.failedMB, proposal.proposedMB))
-                        .font(.footnote)
-                        .foregroundStyle(SteadTheme.attentionText)
-                    Button(L("resources.memory.proposal.accept", proposal.proposedMB)) {
-                        model.acceptMemoryProposal()
-                    }
-                }
-                Text(L("resources.hint"))
-                    .font(.footnote)
-                    .foregroundStyle(SteadTheme.secondaryText)
-                Button(L("resources.apply")) {
-                    model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
-                }
-            }
-        }
-        .navigationTitle(L("resources.title"))
-        .onAppear {
-            memoryMB = Double(
-                min(max(model.budget.guestMemoryMB, Int(lowerMB)), Int(upperMB))
-            )
-            cpus = Double(
-                min(
-                    max(model.budget.cpuCount, GuestResources.minimumCPUCount),
-                    GuestResources.maximumCPUCount
-                )
-            )
-        }
     }
 }
 

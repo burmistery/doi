@@ -3,14 +3,23 @@
 
 import Foundation
 
-/// Ресурсы виртуальной машины, выбранные человеком: RAM гостя и число ядер.
+/// Ресурсы виртуальной машины: RAM гостя и число ядер.
 ///
-/// Это **желаемая** конфигурация из настроек. Она переживает перезапуск
-/// приложения (`GuestResourceStore`) и никогда не переписывается молча: значение
-/// либо принято и сохранено, либо отклонено с причиной, а прежнее остаётся.
+/// Пользователь их не выбирает — ресурсы фиксированные: 2048 МБ и 2 vCPU.
+/// Прежние сохранённые значения (`GuestResourceStore`) игнорируются при старте.
 public struct GuestResources: Equatable, Sendable, Codable {
+    /// Фиксированная память гостя для любого запуска движка.
+    public static let fixedMemoryMB = 2048
+    /// Фиксированное число vCPU гостя для любого запуска движка.
+    public static let fixedCPUCount = 2
+    /// Единственная конфигурация ВМ, которую использует приложение.
+    public static let fixed = GuestResources(
+        memoryMB: fixedMemoryMB,
+        cpuCount: fixedCPUCount
+    )
+
     /// Два ядра — прежнее значение по умолчанию: его же писал снимок.
-    public static let defaultCPUCount = 2
+    public static let defaultCPUCount = fixedCPUCount
     /// Меньше одного ядра гостя не бывает.
     public static let minimumCPUCount = 1
     /// Больше четырёх ядер под TCI гостю не даём: прежний ползунок кончался
@@ -224,19 +233,17 @@ public struct GuestResourceStore {
         self.defaults = defaults
     }
 
-    /// Сохранённый выбор человека. Значение возвращается как есть, без
-    /// подрезки под бюджет: недопустимое значение должно отказаться на старте
-    /// словами, а не превратиться тихо в другое.
+    /// Ресурсы движка теперь фиксированные. Старый выбор человека и прежние
+    /// ключи миграции больше не читаются: при первом обращении молча заменяем
+    /// их на фиксированную конфигурацию, без вопросов и без подрезки.
     public func load(budget: MemoryBudget) -> GuestResources {
-        if let data = defaults.data(forKey: Self.resourcesKey),
-           let saved = try? JSONDecoder().decode(GuestResources.self, from: data) {
-            return saved
-        }
-        let legacy = defaults.integer(forKey: Self.legacyMemoryKey)
-        let memory = legacy > 0 ? legacy : budget.recommendedGuestMemoryMB
-        let legacyCPU = defaults.integer(forKey: Self.legacyCPUKey)
-        let cpu = legacyCPU > 0 ? legacyCPU : GuestResources.defaultCPUCount
-        return GuestResources(memoryMB: memory, cpuCount: cpu)
+        let fixed = GuestResources.fixed
+        save(fixed)
+        defaults.removeObject(forKey: Self.legacyMemoryKey)
+        defaults.removeObject(forKey: Self.legacyCPUKey)
+        defaults.removeObject(forKey: Self.proposalKey)
+        defaults.removeObject(forKey: Self.workingKey)
+        return fixed
     }
 
     public func save(_ resources: GuestResources) {

@@ -284,8 +284,8 @@ struct StubEngineHost: EngineHosting {
 }
 
 extension EngineHosting {
-    /// Обычный старт: без файла состояния и с двумя ядрами по умолчанию.
-    func start(budget: SectionBudget, cpus: Int = 2) async throws {
+    /// Обычный старт: без файла состояния и с фиксированным числом ядер.
+    func start(budget: SectionBudget, cpus: Int = GuestResources.fixedCPUCount) async throws {
         try await start(budget: budget, cpus: cpus, restoreFrom: nil)
     }
 }

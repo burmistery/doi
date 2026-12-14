@@ -65,6 +65,13 @@ struct AboutView: View {
                     }
                 }
                 LabeledContent(L("about.docker"), value: dockerText)
+                Text(L(
+                    "about.docker.resources",
+                    GuestResources.gigabytes(GuestResources.fixedMemoryMB),
+                    GuestResources.fixedCPUCount
+                ))
+                .font(.footnote)
+                .foregroundStyle(SteadTheme.secondaryText)
                 LabeledContent(L("about.alpine"), value: alpineText)
                 LabeledContent(L("about.qemu"), value: qemuText)
                 Button {

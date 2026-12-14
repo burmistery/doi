@@ -189,7 +189,7 @@ final class GuestResourcesTests: XCTestCase {
         )
     }
 
-    func testMemoryProposalIsRecordedSeparatelyWithoutRewritingChoice() {
+    func testMemoryProposalDoesNotOverrideFixedResources() {
         let defaults = makeDefaults()
         let store = GuestResourceStore(defaults: defaults)
         store.save(GuestResources(memoryMB: 1536, cpuCount: 2))
@@ -199,15 +199,14 @@ final class GuestResourcesTests: XCTestCase {
         XCTAssertEqual(GuestResourceStore(defaults: defaults).loadProposal(), proposal)
         XCTAssertEqual(
             store.load(budget: budget3GB),
-            GuestResources(memoryMB: 1536, cpuCount: 2),
-            "предложение не переписывает выбор человека до согласия"
+            GuestResources.fixed,
+            "старое предложение и сохранённый выбор не подменяют фиксированные ресурсы"
         )
+        XCTAssertNil(store.loadProposal(), "миграция молча убирает прежнее предложение")
         XCTAssertEqual(
             proposal.notice,
             LocalizedMessage("boot.memory.reduced", .number(1536), .number(1024))
         )
-        store.clearProposal()
-        XCTAssertNil(store.loadProposal())
     }
 
     func testRollbackNoticeNamesBothConfigurations() {
@@ -221,7 +220,7 @@ final class GuestResourcesTests: XCTestCase {
         )
     }
 
-    // MARK: - Персистентность
+    // MARK: - Фиксированные ресурсы и игнорирование старого выбора
 
     private func makeDefaults(_ name: String = #function) -> UserDefaults {
         let suite = "GuestResourcesTests.\(name).\(UUID().uuidString)"
@@ -230,64 +229,41 @@ final class GuestResourcesTests: XCTestCase {
         return defaults
     }
 
-    func testSaveAndLoadRoundtripKeepsMemoryAndCPUs() {
+    private var root: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()  // SteadCoreTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // корень пакета
+    }
+
+    func testFixedVMResourcesAre2048MBAndTwoCores() {
+        XCTAssertEqual(GuestResources.fixedMemoryMB, 2048)
+        XCTAssertEqual(GuestResources.fixedCPUCount, 2)
+        XCTAssertEqual(GuestResources.fixed, GuestResources(memoryMB: 2048, cpuCount: 2))
+        let config = SectionBudget(
+            guestMemoryMB: GuestResources.fixed.memoryMB,
+            cpuCount: GuestResources.fixed.cpuCount
+        )
+        XCTAssertEqual(config.guestMemoryMB, 2048, "конфиг ВМ — фиксированные 2048 МБ")
+        XCTAssertEqual(config.cpuCount, 2, "конфиг ВМ — фиксированные 2 vCPU")
+    }
+
+    func testSavedOldValuesAreIgnoredAndMigratedToFixed() {
         let defaults = makeDefaults()
         let store = GuestResourceStore(defaults: defaults)
         store.save(GuestResources(memoryMB: 3072, cpuCount: 4))
-        XCTAssertEqual(
-            GuestResourceStore(defaults: defaults).load(budget: budget3GB),
-            GuestResources(memoryMB: 3072, cpuCount: 4)
-        )
-    }
-
-    func testLegacyMemoryKeyIsReadOnceAndNotWrittenAgain() {
-        let defaults = makeDefaults()
-        defaults.set(1024, forKey: GuestResourceStore.legacyMemoryKey)
-        let store = GuestResourceStore(defaults: defaults)
-        XCTAssertEqual(
-            store.load(budget: budget3GB),
-            GuestResources(memoryMB: 1024, cpuCount: 2),
-            "прежний ключ памяти читается и получает два ядра по умолчанию"
-        )
-        store.save(GuestResources(memoryMB: 2048, cpuCount: 1))
-        XCTAssertEqual(defaults.integer(forKey: GuestResourceStore.legacyMemoryKey), 1024)
-        XCTAssertEqual(store.load(budget: budget3GB), GuestResources(memoryMB: 2048, cpuCount: 1))
-    }
-
-    func testLegacyCPUKeyIsMigrated() {
-        let defaults = makeDefaults()
         defaults.set(1024, forKey: GuestResourceStore.legacyMemoryKey)
         defaults.set(4, forKey: GuestResourceStore.legacyCPUKey)
-        let store = GuestResourceStore(defaults: defaults)
         XCTAssertEqual(
-            store.load(budget: budget3GB),
-            GuestResources(memoryMB: 1024, cpuCount: 4),
-            "прежние ключи памяти и ядер читаются оба"
+            GuestResourceStore(defaults: defaults).load(budget: budget3GB),
+            GuestResources.fixed,
+            "сохранённые старые значения пользователя игнорируются"
         )
-        store.save(GuestResources(memoryMB: 2048, cpuCount: 2))
-        XCTAssertEqual(defaults.integer(forKey: GuestResourceStore.legacyCPUKey), 4)
-        XCTAssertEqual(store.load(budget: budget3GB), GuestResources(memoryMB: 2048, cpuCount: 2))
-    }
-
-    func testStoredValueIsNotClampedOnLoad() {
-        let defaults = makeDefaults()
-        let store = GuestResourceStore(defaults: defaults)
-        store.save(GuestResources(memoryMB: 3072, cpuCount: 4))
-        XCTAssertEqual(
-            store.load(budget: budget1GB),
-            GuestResources(memoryMB: 3072, cpuCount: 4),
-            "недопустимое значение отказывается словами, а не превращается тихо в другое"
-        )
-    }
-
-    func testRejectedValueIsNotSaved() {
-        let defaults = makeDefaults()
-        let store = GuestResourceStore(defaults: defaults)
-        store.save(GuestResources(memoryMB: 1024, cpuCount: 2))
-        let decision = ResourcePolicy.evaluate(memoryMB: 3072, cpuCount: 2, budget: budget1GB)
-        XCTAssertNotNil(decision.rejection)
-        // Приложение не вызывает save для отклонённого значения: прежнее цело.
-        XCTAssertEqual(store.load(budget: budget1GB), GuestResources(memoryMB: 1024, cpuCount: 2))
+        let migrated = defaults.data(forKey: GuestResourceStore.resourcesKey)
+            .flatMap { try? JSONDecoder().decode(GuestResources.self, from: $0) }
+        XCTAssertEqual(migrated, GuestResources.fixed, "миграция без запроса пишет фиксированную конфигурацию")
+        XCTAssertNil(defaults.object(forKey: GuestResourceStore.legacyMemoryKey))
+        XCTAssertNil(defaults.object(forKey: GuestResourceStore.legacyCPUKey))
     }
 
     func testWorkingConfigurationRoundtrip() {
@@ -299,6 +275,35 @@ final class GuestResourcesTests: XCTestCase {
             GuestResourceStore(defaults: defaults).loadWorking(),
             GuestResources(memoryMB: 1024, cpuCount: 2)
         )
+    }
+
+    func testStoredValueIsIgnoredEvenIfItDidNotFitOldBudget() {
+        let defaults = makeDefaults()
+        let store = GuestResourceStore(defaults: defaults)
+        store.save(GuestResources(memoryMB: 3072, cpuCount: 4))
+        XCTAssertEqual(
+            store.load(budget: budget1GB),
+            GuestResources.fixed,
+            "старое значение отклонённого размера тоже заменяется фиксированным"
+        )
+    }
+
+    func testResourceSelectionFieldsAreAbsentFromUI() throws {
+        let views = try String(
+            contentsOf: root.appendingPathComponent("App/Sources/Stead/Views.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(views.contains("ResourcesView"), "экрана выбора ресурсов больше нет")
+        XCTAssertFalse(views.contains("settings.resources"), "входа «Ресурсы» в настройках больше нет")
+        XCTAssertFalse(views.contains("resources.memory.label"), "ползунка памяти в UI нет")
+        XCTAssertFalse(views.contains("resources.cores.section"), "выбора ядер в UI нет")
+        let about = try String(
+            contentsOf: root.appendingPathComponent("App/Sources/Stead/AboutView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(about.contains("about.docker.resources"))
+        XCTAssertTrue(about.contains("GuestResources.fixedMemoryMB"))
+        XCTAssertTrue(about.contains("GuestResources.fixedCPUCount"))
     }
 
     // MARK: - Снимки несовместимы при смене ресурсов
