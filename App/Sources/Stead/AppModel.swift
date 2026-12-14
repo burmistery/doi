@@ -3420,7 +3420,8 @@ final class AppModel {
         // Папки, которые Docker завёл сам, запоминаем под читаемыми именами:
         // иначе они навсегда останутся хешами (`t_68dbd0bf`).
         adoptAutomaticVolumes()
-        if let fetchedImages = try? await host.images() {
+        let pollImages = ImageImport.shouldPollImages(states: importStates)
+        if pollImages, let fetchedImages = try? await host.images() {
             imagesFetchNoteSent = false
             let fromEngine = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)
@@ -3438,6 +3439,11 @@ final class AppModel {
             engineImageTags = Set(fromEngine.flatMap { $0.repoTags }.map(ImageName.key))
             knownImages = engineImageTags.union(storedImages.map(\.canonical))
             saveCachedImages()
+        } else if !pollImages {
+            // Пока идёт импорт, список образов Docker не опрашиваем: запросы к
+            // демону конкурируют с `docker load`, а ответ «только хранилище»
+            // каждые 15 секунд давал спам «список образов Docker не прочитался»
+            // (`t_b821febb`). Состояние импорта уже показывает `imageStatus`.
         } else if let retry = try? await host.images() {
             imagesFetchNoteSent = false
             images = ImageCatalog.merge(stored: storedImages, engine: retry)
@@ -4014,7 +4020,10 @@ final class AppModel {
                    ) {
                     record(L("journal.image.import.from.phone", reference), for: service.id)
                     note(L("journal.service.importing.image", service.resolvedDisplayName, reference))
-                    servicePhases[service.id] = L("status.importing.image")
+                    // Фазу не пишем в `servicePhases`: карточка показывает тот же
+                    // статус импорта, что и раздел «Образы» (`imageStatus`), без
+                    // второго источника истины.
+                    servicePhases[service.id] = nil
                     startOperations.advance(serviceID: service.id, to: .importing)
                     importStoredImage(stored, thenStart: service.id)
                     return .importing
@@ -4546,6 +4555,9 @@ final class AppModel {
     /// но без выгрузки: заглянуть в Пункт управления не значит потерять
     /// запущенные контейнеры.
     func didBecomeInactive() {
+        // Импорт не переживает паузу/снимок: обрываем и пометим «прерван
+        // снимком», вернёмся — повторим (`t_b821febb`).
+        interruptImportsForSnapshot()
         // Загрузка на паузу не ставится (``EngineState/canPark``): возврат из
         // паузы посреди подъёма перезапускал гостя (запуск #118). Это решение,
         // а не пропуск — в журнале ему место.
@@ -4569,6 +4581,9 @@ final class AppModel {
     /// ухода в фон, а не надежда на систему.
     func didEnterBackground() {
         guard !isSuspended else { return }
+        // Если `.inactive` пропустили, импорт всё равно не должен пережить
+        // паузу гостя: обрываем и повторим при возврате.
+        interruptImportsForSnapshot()
         isSuspended = true
         isOnScreen = false
         saveCachedContainers()
@@ -4784,6 +4799,7 @@ final class AppModel {
                         dockerLastOKAt = Date()
                         note(L("journal.return.resumed.ready"))
                         await refreshEngineState()
+                        resumeInterruptedImports()
                         // Окно простоя не переживает фон: пока приложение спало,
                         // гость стоял на паузе, и отсчёт («остановлю через N с»)
                         // гас вместе с ним. Работающих контейнеров нет — отсчёт
@@ -4840,6 +4856,7 @@ final class AppModel {
             return
         }
         await refreshEngineState()
+        resumeInterruptedImports()
         // Вернулись к готовому Docker: если работающих контейнеров нет, отсчёт
         // до выключения начинается заново — в фоне он не мог дойти до конца.
         await scheduleIdleStop()
@@ -5388,10 +5405,14 @@ final class AppModel {
 
     // MARK: - Импорт образа из хранилища в Docker
 
-    /// Что происходит с импортом по каждому образу. `docker load` — операция
-    /// длинная (сотни мегабайт идут через hostfwd), и её состояние должно быть
-    /// видно в интерфейсе, а не угадываться по молчанию.
-    private(set) var importStates: [String: ImageImportState] = [:]
+    /// Импорты по каждому образу: этап, секундомер, байты и отметка последнего
+    /// движения. Один источник истины для раздела «Образы» и карточки
+    /// контейнера (`t_b821febb`).
+    private(set) var importJobs: [String: ImageImportJob] = [:]
+    /// Состояния импорта для правил очереди: производная от `importJobs`.
+    private var importStates: [String: ImageImportState] {
+        importJobs.mapValues(\.state)
+    }
     /// Очередь импорта: грузим по одному образу — параллельные загрузки в гостя
     /// под TCI только мешают друг другу, а прогресс перестаёт быть понятным.
     private var importQueue: [String] = []
@@ -5400,6 +5421,13 @@ final class AppModel {
     private var importRunningReference: String?
     /// Чей запуск ждёт импорта: после `docker load` этот сервис запускается сам.
     private var importThenStart: [String: String] = [:]
+    /// Человек нажал «Отменить импорт»: отмену нельзя перепутать с отказом.
+    private var importCancelRequested: Set<String> = []
+    /// Импорт прерван уходом в фон/снимком: повторим при возврате.
+    private var importInterruptedByBackground: Set<String> = []
+    /// Зависание `docker load`: причина, с которой импорт погашен сторожевым
+    /// таймером (`ImageImportJob.stallLimit`).
+    private var importTimeoutReasons: [String: String] = [:]
 
     /// Образы, которые лежат в хранилище iPhone.
     var storedReferences: Set<String> {
@@ -5412,35 +5440,64 @@ final class AppModel {
         engineImageTags
     }
 
+    /// Импорт конкретного образа: с любым написанием той же ссылки.
+    func importJob(for reference: String) -> ImageImportJob? {
+        if let job = importJobs[reference] { return job }
+        return importJobs.first { ImageName.same($0.key, reference) }?.value
+    }
+
+    private func importJobKey(for reference: String) -> String? {
+        if importJobs[reference] != nil { return reference }
+        return importJobs.first { ImageName.same($0.key, reference) }?.key
+    }
+
+    /// Фаза карточки импорта: та же подпись, что в разделе «Образы»
+    /// (`ImageStatus`), а не второй текст из `servicePhases`.
+    func importPhaseTitle(for reference: String, at now: Date = Date()) -> LocalizedMessage? {
+        guard importJob(for: reference) != nil else { return nil }
+        let status = imageStatus(for: reference, at: now)
+        switch status.phase {
+        case .importing, .importCancelled, .importInterrupted, .importFailed:
+            return status.title(at: now)
+        default:
+            return nil
+        }
+    }
+
+    /// Идёт ли импорт этого образа прямо сейчас (для тикающей подписи).
+    func isImportingImage(_ reference: String) -> Bool {
+        importJob(for: reference)?.isActive ?? false
+    }
+
     /// Честный статус образа: где он и что с ним происходит прямо сейчас.
-    func imageStatus(for reference: String) -> ImageStatus {
-        ImageImport.status(
+    func imageStatus(for reference: String, at now: Date = Date()) -> ImageStatus {
+        let job = importJob(for: reference)
+        return ImageImport.status(
             reference: reference,
             engine: engineReferences,
             stored: storedReferences,
-            // Состояние импорта могло быть записано под другим написанием того
-            // же образа (`nginx` против `nginx:latest`) — ищем по канонической
-            // ссылке (`t_322a4e89`).
-            importState: importStates[reference]
-                ?? importStates.first { ImageName.same($0.key, reference) }?.value
-                ?? .idle
+            importState: job?.state ?? .idle,
+            job: job,
+            now: now
         )
     }
 
     /// То же для строки списка: признаки места берутся у самой строки — они
     /// уже сведены по digest в `ImageCatalog.merge`, и тег переименованного
     /// образа не должен решать, есть ли образ в хранилище.
-    func imageStatus(for image: ImageSummary) -> ImageStatus {
+    func imageStatus(for image: ImageSummary, at now: Date = Date()) -> ImageStatus {
         let reference = image.repoTags.first ?? image.id
         // Импорт помнят по имени, которым образ лежит в хранилище: у строки,
         // сведённой по digest, тег движка может быть другим.
         let storedRef = storedReference(for: image) ?? reference
-        let state = importStates[reference] ?? importStates[storedRef] ?? .idle
+        let job = importJob(for: reference) ?? importJob(for: storedRef)
         return ImageImport.status(
             reference: reference,
             inStore: image.inStore,
             inDocker: image.inDocker,
-            importState: state
+            importState: job?.state ?? .idle,
+            job: job,
+            now: now
         )
     }
 
@@ -5449,24 +5506,111 @@ final class AppModel {
     func importStoredImage(_ reference: String, thenStart serviceID: String? = nil) {
         guard !reference.isEmpty else { return }
         if let serviceID { importThenStart[reference] = serviceID }
-        if importStates[reference] == .importing || importQueue.contains(reference) { return }
-        importStates[reference] = .importing
+        if importQueue.contains(reference) { return }
+        if let job = importJobs[reference], job.isActive { return }
+        if importJobs[reference]?.state != .queued {
+            importJobs[reference] = ImageImportJob(reference: reference, at: Date())
+        }
         importQueue.append(reference)
         pumpImportQueue()
     }
 
     /// «Повторить импорт»: тот же путь, но начатый человеком.
     func retryImport(_ reference: String) {
-        importStates[reference] = .idle
-        importStoredImage(reference)
+        let key = importJobKey(for: reference) ?? reference
+        importJobs[key] = nil
+        importCancelRequested.remove(key)
+        importTimeoutReasons.removeValue(forKey: key)
+        importStoredImage(key)
+    }
+
+    /// Отмена импорта человеком: обрываем загрузку, демон получает обрыв
+    /// соединения (то же, что Ctrl+C у `docker load`), статус — «отменён».
+    func cancelImport(_ reference: String) {
+        let key = importJobKey(for: reference) ?? reference
+        guard let job = importJobs[key], job.canCancel else { return }
+        importCancelRequested.insert(key)
+        if let index = importQueue.firstIndex(of: key) {
+            importQueue.remove(at: index)
+            var cancelled = job
+            cancelled.cancel(at: Date())
+            importJobs[key] = cancelled
+            let serviceID = importThenStart[key]
+            clearImportServicePhase(key)
+            importThenStart[key] = nil
+            note(L("journal.image.import.cancelled", key))
+            if let serviceID { finishCancelledImportStart(serviceID) }
+            return
+        }
+        if importRunningReference == key {
+            importTask?.cancel()
+        } else {
+            var cancelled = job
+            cancelled.cancel(at: Date())
+            importJobs[key] = cancelled
+            let serviceID = importThenStart[key]
+            clearImportServicePhase(key)
+            importThenStart[key] = nil
+            note(L("journal.image.import.cancelled", key))
+            if let serviceID { finishCancelledImportStart(serviceID) }
+        }
+    }
+
+    /// Уход в фон/снимок: импорт не должен переживать паузу гостя. Обрываем
+    /// активный и помечаем «прерван снимком» — при возврате повторим.
+    func interruptImportsForSnapshot() {
+        let now = Date()
+        let reason = L("images.import.interrupted")
+        for (key, job) in importJobs where job.isActive || job.state == .queued {
+            var interrupted = job
+            interrupted.interrupt(reason: reason, at: now)
+            importJobs[key] = interrupted
+            importQueue.removeAll { $0 == key }
+            note(L("journal.image.import.interrupted", key))
+            if importRunningReference == key {
+                importInterruptedByBackground.insert(key)
+            }
+        }
+        if let current = importRunningReference, importInterruptedByBackground.contains(current) {
+            importTask?.cancel()
+        }
+    }
+
+    /// Вернулись на экран: прерванные снимком импорты повторяются сами.
+    func resumeInterruptedImports() {
+        let interrupted = importJobs
+            .filter { key, job in
+                if case .interrupted = job.state { return true }
+                return false
+            }
+            .map(\.key)
+            .sorted()
+        guard !interrupted.isEmpty else { return }
+        for key in interrupted {
+            importJobs[key] = nil
+            importStoredImage(key)
+        }
+    }
+
+    private func clearImportServicePhase(_ reference: String) {
+        if let serviceID = importThenStart[reference] {
+            servicePhases[serviceID] = nil
+        }
+    }
+
+    /// Закрыть операцию запуска, которая ждала отменённый импорт.
+    private func finishCancelledImportStart(_ serviceID: String) {
+        if startOperations.isRunning(serviceID: serviceID)
+            || startOperations.isCancelling(serviceID: serviceID) {
+            completeCancelledStart(serviceID)
+        }
     }
 
     /// Отмена импорта, который ждёт запуск сервиса.
     ///
     /// Сигнал — отмена задачи импорта (``importTask``) и пропуск в очереди;
-    /// уборку архива и честный статус «не загружен» доводит `runImport`.
-    /// Прерывание самого `docker load` в госте и подчистка слоёв — механизм
-    /// движка (`t_b821febb`), здесь только проводка сигнала.
+    /// уборку архива и честный статус «отменён» доводит `runImport`.
+    /// Прерывание самого `docker load` в гостях — обрыв HTTP-соединения.
     private func cancelImportWaiting(on serviceID: String) {
         let references = importThenStart.filter { $0.value == serviceID }.map(\.key)
         guard !references.isEmpty else {
@@ -5478,14 +5622,19 @@ final class AppModel {
         var waitsForTask = false
         for reference in references {
             if importRunningReference == reference {
+                importCancelRequested.insert(reference)
                 importTask?.cancel()
                 waitsForTask = true
-            } else if let index = importQueue.firstIndex(of: reference) {
-                importQueue.remove(at: index)
-                importStates[reference] = .idle
-                importThenStart[reference] = nil
             } else {
+                if let index = importQueue.firstIndex(of: reference) {
+                    importQueue.remove(at: index)
+                }
+                if var job = importJobs[reference], job.canCancel {
+                    job.cancel(at: Date())
+                    importJobs[reference] = job
+                }
                 importThenStart[reference] = nil
+                note(L("journal.image.import.cancelled", reference))
             }
         }
         if !waitsForTask && !importThenStart.values.contains(serviceID) {
@@ -5506,6 +5655,24 @@ final class AppModel {
         }
     }
 
+    /// Событие импорта от транспорта: байты архива или строка прогресса
+    /// распаковки. Обновляет тот же `importJobs`, из которого считается статус.
+    private func applyImportProgress(_ event: ImageLoadProgressEvent, reference: String) {
+        guard var job = importJobs[reference] else { return }
+        let now = Date()
+        switch event {
+        case .uploading(let sent, let total):
+            if total > 0, sent >= total {
+                job.beginExtracting(at: now)
+            } else {
+                job.transferred(sentBytes: sent, totalBytes: total, at: now)
+            }
+        case .daemon(let percent):
+            job.daemonProgress(percent: percent, at: now)
+        }
+        importJobs[reference] = job
+    }
+
     /// `docker load` одного образа из хранилища iPhone и проверка, что демон его
     /// увидел. Отказ остаётся статусом с причиной — «загружен» вслепую не
     /// ставится, иначе следующий запуск снова упрётся в «нет образа».
@@ -5515,7 +5682,6 @@ final class AppModel {
             // Грузить некому: образ остаётся в хранилище и уедет в Docker при
             // старте среды — очередь там и сработает. Чей запуск ждал образ, не
             // забываем: иначе контейнер не поднимется сам после старта Docker.
-            importStates[reference] = .idle
             if let serviceID {
                 servicePhases[serviceID] = nil
                 // Операция ждёт движка, а не идёт: карточка не должна показывать
@@ -5529,6 +5695,10 @@ final class AppModel {
         let started = Date()
         var archive: URL?
         do {
+            if var job = importJobs[reference] {
+                job.beginBuilding(at: started)
+                importJobs[reference] = job
+            }
             guard let layout = ImageStore.layout() else {
                 throw DockerArchiveError.io(.text("error.phone.storage.unavailable"))
             }
@@ -5537,10 +5707,22 @@ final class AppModel {
             let file = try await Task.detached(priority: .utility) {
                 try Self.makeImportArchive(layout: layout, reference: reference)
             }.value
+            if Task.isCancelled || importInterruptedByBackground.contains(reference)
+                || importCancelRequested.contains(reference) {
+                try? FileManager.default.removeItem(at: file)
+                throw CancellationError()
+            }
             archive = file
+            let archiveBytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                .map { Int64($0) } ?? 0
+            if var job = importJobs[reference] {
+                job.archiveBuilt(sizeBytes: archiveBytes, at: Date())
+                importJobs[reference] = job
+            }
             // Отмену могли нажать, пока собирался архив: не грузим его в Docker.
             try Task.checkCancellation()
             if let serviceID, startOperations.isCancelling(serviceID: serviceID) {
+                importCancelRequested.insert(reference)
                 throw CancellationError()
             }
             note(L(
@@ -5549,26 +5731,54 @@ final class AppModel {
                 String(format: "%.1f", Date().timeIntervalSince(started))
             ))
             note(L("journal.image.importing", reference))
-            // `docker load` сотен мегабайт молчит десятки секунд: говорим, что
-            // он идёт, а не оставляем экран без новостей (`t_ba54b60d`).
-            let ticker = Task { [weak self] in
-                var elapsed = 0
+            let loadStarted = Date()
+            // Сторож импорта: раз в секунду смотрит на этап/байты/слои.
+            // Тишина дольше `ImageImportJob.stallLimit` — импорт завис:
+            // предлагаем отмену/повтор, а не ждём семь минут. Раз в 15 с
+            // пишем в журнал, что импорт жив.
+            let watch = Task { [weak self] in
+                var lastLog = Date()
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(15))
+                    try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled else { return }
-                    elapsed += 15
-                    self?.note(L("journal.image.load.progress", reference, elapsed))
+                    guard let self else { return }
+                    let now = Date()
+                    guard let job = self.importJobs[reference], job.isActive else { return }
+                    if job.isStalled(at: now) {
+                        let seconds = Int(ImageImportJob.stallLimit)
+                        let reason = L("images.import.timeout", seconds)
+                        self.importTimeoutReasons[reference] = reason
+                        self.note(L("journal.image.import.timeout", reference, seconds))
+                        self.importTask?.cancel()
+                        return
+                    }
+                    if now.timeIntervalSince(lastLog) >= 15 {
+                        lastLog = now
+                        self.note(L(
+                            "journal.image.load.progress",
+                            reference,
+                            job.elapsedSeconds(at: now)
+                        ))
+                    }
                 }
             }
-            defer { ticker.cancel() }
-            let loadStarted = Date()
-            try await host.importImage(archive: file, reference: reference)
+            defer { watch.cancel() }
+            try await host.importImage(archive: file, reference: reference) { [weak self] event in
+                Task { @MainActor [weak self] in
+                    self?.applyImportProgress(event, reference: reference)
+                }
+            }
+            if var job = importJobs[reference] {
+                job.complete(at: Date())
+                importJobs[reference] = job
+            }
             // `docker load` успел до отмены: образ в Docker, но контейнер не
             // запускаем — человек нажал «Отменить».
             let cancelled = Task.isCancelled
+                || importCancelRequested.remove(reference) != nil
                 || (serviceID.map { startOperations.isCancelling(serviceID: $0) } ?? false)
             if cancelled {
-                importStates[reference] = .loaded
+                importInterruptedByBackground.remove(reference)
                 knownImages.insert(ImageName.key(reference))
                 engineImageTags.insert(ImageName.key(reference))
                 markGuestChanged(.images)
@@ -5584,7 +5794,7 @@ final class AppModel {
                 }
                 return
             }
-            importStates[reference] = .loaded
+            importThenStart[reference] = nil
             knownImages.insert(ImageName.key(reference))
             engineImageTags.insert(ImageName.key(reference))
             // `docker load` меняет состояние машины: снимок до него образом не
@@ -5615,22 +5825,58 @@ final class AppModel {
             }
         } catch {
             if let archive { try? FileManager.default.removeItem(at: archive) }
-            if Self.isCancellation(error) || Task.isCancelled {
+            if importInterruptedByBackground.remove(reference) != nil {
+                // Уход в фон: статус уже «импорт прерван снимком», службу
+                // отпускаем, чей запуск ждал — запомнен, повторится при возврате.
+                if var job = importJobs[reference], job.isActive {
+                    job.interrupt(reason: L("images.import.interrupted"), at: Date())
+                    importJobs[reference] = job
+                }
+                clearImportServicePhase(reference)
+                return
+            }
+            importThenStart[reference] = nil
+            // Таймаут тоже приходит отменой задачи — причину проверяем раньше
+            // пользовательской отмены, иначе зависание стало бы «отменён».
+            if let timeout = importTimeoutReasons.removeValue(forKey: reference) {
+                if var job = importJobs[reference] {
+                    job.fail(reason: timeout, at: Date())
+                    importJobs[reference] = job
+                }
+                note(L("journal.image.import.failed", reference, timeout))
+                if let serviceID {
+                    servicePhases[serviceID] = nil
+                    record(L("journal.import.failed", timeout), for: serviceID)
+                }
+                return
+            }
+            if importCancelRequested.remove(reference) != nil
+                || Self.isCancellation(error) || Task.isCancelled {
                 // Импорт прерван: недоимпортированный образ не числится
                 // загруженным, его снова можно импортировать. Прерывание
                 // `docker load` в госте и уборку слоёв доводит механизм
                 // движка (`t_b821febb`).
-                importStates[reference] = .idle
-                importThenStart[reference] = nil
+                if var job = importJobs[reference] {
+                    job.cancel(at: Date())
+                    importJobs[reference] = job
+                }
                 note(L("journal.image.import.cancelled", reference))
                 if let serviceID {
                     servicePhases[serviceID] = nil
-                    completeCancelledStart(serviceID)
+                    if startOperations.isCancelling(serviceID: serviceID)
+                        || startOperations.isRunning(serviceID: serviceID) {
+                        completeCancelledStart(serviceID)
+                    } else {
+                        record(L("journal.import.failed", L("images.import.cancelled")), for: serviceID)
+                    }
                 }
                 return
             }
             let reason = Self.reason(for: error)
-            importStates[reference] = .failed(reason: reason)
+            if var job = importJobs[reference] {
+                job.fail(reason: reason, at: Date())
+                importJobs[reference] = job
+            }
             note(L("journal.image.import.failed", reference, reason))
             importThenStart[reference] = nil
             if let serviceID {
@@ -5660,8 +5906,8 @@ final class AppModel {
     func importQueuedImagesAtEngineStart() {
         // Новая среда — новая попытка: прошлый отказ не приговор, но и
         // повторять его бесконечно нельзя — импорт идёт ровно один раз за старт.
-        for (reference, state) in importStates {
-            if case .failed = state { importStates[reference] = .idle }
+        for (reference, job) in importJobs {
+            if case .failed = job.state { importJobs[reference] = nil }
         }
         let queue = ImageImport.queuedForEngineStart(
             references: storedImages.map(\.reference),
@@ -6566,10 +6812,16 @@ final class AppModel {
         // Импорт, который ждал этот запуск: гасим сигнал и убираем из очереди,
         // чтобы `docker load` не шёл ради удалённого сервиса.
         for reference in importThenStart.filter({ $0.value == serviceID }).map(\.key) {
-            if importRunningReference == reference { importTask?.cancel() }
+            if importRunningReference == reference {
+                importCancelRequested.insert(reference)
+                importTask?.cancel()
+            }
             if let index = importQueue.firstIndex(of: reference) { importQueue.remove(at: index) }
             importThenStart[reference] = nil
-            importStates[reference] = .idle
+            if var job = importJobs[reference], job.canCancel {
+                job.cancel(at: Date())
+                importJobs[reference] = job
+            }
         }
         // Предложение скачать образ для этого сервиса больше не нужно.
         downloadOffers.removeAll { $0.serviceID == serviceID }

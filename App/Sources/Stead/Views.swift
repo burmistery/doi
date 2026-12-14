@@ -171,9 +171,13 @@ struct ContainersView: View {
             busy: model.isBusy(serviceID: card.id),
             recovering: model.isRecovering(serviceID: card.id),
             phase: model.phase(for: card.id)
+                ?? model.importPhaseTitle(for: card.subtitle).map(coreText)
                 ?? downloadPhase(for: card)
                 ?? (model.isBusy(serviceID: card.id) ? L("containers.phase.starting") : nil),
             start: model.startButton(serviceID: card.id),
+            importStatus: model.isImportingImage(card.subtitle)
+                ? model.imageStatus(for: card.subtitle)
+                : nil,
             stop: model.stopButton(serviceID: card.id),
             onStart: {
                 if let service = liveCard(cardID)?.service { model.start(service) }
@@ -819,6 +823,9 @@ struct ServiceCardView: View {
     /// Идёт операция запуска: та же кнопка — «Отменить» с секундомером, рядом
     /// этап. `nil` — операции нет.
     let start: StartButton?
+    /// Живой импорт образа этой карточки — для тикающего секундомера той же
+    /// подписи, что в разделе «Образы» (`ImageStatus`).
+    let importStatus: ImageStatus?
     /// Идёт остановка: одна кнопка превращается из «Остановить» в
     /// «Остановить принудительно». `nil` — остановки нет.
     let stop: StopButton?
@@ -921,10 +928,7 @@ struct ServiceCardView: View {
             // Статус — словами: что с контейнером сейчас. Под ним одна строка
             // подсказки: причина отказа, лечение или предупреждение о данных.
             VStack(alignment: .leading, spacing: 1) {
-                Text(statusText)
-                    .font(.footnote)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                statusLine
                 if let hint = statusHint {
                     Text(hint)
                         .font(.caption2)
@@ -1397,6 +1401,31 @@ struct ServiceCardView: View {
     /// Слова состояния живут в ``ContainerStatusSpeech``: их проверяет тест, а
     /// не глаз на телефоне. Здесь только то, что знает экран, — подпись ступени
     /// остановки («не остановился за 10 с»).
+    /// Строка статуса карточки: во время импорта тикает тем же секундомером,
+    /// что и раздел «Образы» (`ImageStatus`).
+    @ViewBuilder
+    private var statusLine: some View {
+        if let importStatus, importStatus.isImporting, let anchor = importStatus.timerAnchor {
+            TickingText(anchor: anchor) { date in
+                liveImportStatusText(importStatus, at: date)
+            }
+            .font(.footnote)
+            .foregroundStyle(.primary)
+            .lineLimit(2)
+        } else {
+            Text(statusText)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+        }
+    }
+
+    private func liveImportStatusText(_ status: ImageStatus, at date: Date) -> String {
+        let live = model.imageStatus(for: card.subtitle, at: date)
+        guard let title = live.title(at: date) ?? status.title else { return "" }
+        return coreText(title)
+    }
+
     private var statusText: String {
         if let startPhase { return startPhase }
         if let stopPhase { return stopPhase }
@@ -2333,11 +2362,29 @@ struct ImagesView: View {
             // не рисуются двумя разными строками.
             if let title = status.title {
                 HStack(spacing: 8) {
-                    Text(coreText(title))
+                    if status.isImporting, let anchor = status.timerAnchor {
+                        TickingText(anchor: anchor) { date in
+                            coreText(model.imageStatus(for: image, at: date).title(at: date) ?? title)
+                        }
                         .font(.caption2)
-                        .foregroundStyle(status.canRetryImport ? AnyShapeStyle(SteadTheme.attention) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(SteadTheme.secondaryText)
                         .lineLimit(2)
                         .accessibilityIdentifier("image-status-\(image.id)")
+                    } else {
+                        Text(coreText(title))
+                            .font(.caption2)
+                            .foregroundStyle(status.canRetryImport ? AnyShapeStyle(SteadTheme.attention) : AnyShapeStyle(.secondary))
+                            .lineLimit(2)
+                            .accessibilityIdentifier("image-status-\(image.id)")
+                    }
+                    if status.canCancel {
+                        Button(L("images.import.cancel")) {
+                            model.cancelImport(reference)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .accessibilityIdentifier("image-import-cancel-\(image.id)")
+                    }
                     if status.canRetryImport {
                         Button(L("images.import.retry")) {
                             model.retryImport(reference)

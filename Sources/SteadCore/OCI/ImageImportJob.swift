@@ -51,7 +51,7 @@ public struct ImageImportJob: Equatable, Sendable {
     /// Импорт начался: собираем docker-archive.
     public mutating func beginBuilding(at now: Date) {
         switch state {
-        case .queued, .interrupted:
+        case .queued, .interrupted(_):
             break
         default:
             return
@@ -73,8 +73,8 @@ public struct ImageImportJob: Equatable, Sendable {
         let clampedTotal = max(totalBytes, 0)
         let clampedSent = max(0, sentBytes)
         switch state {
-        case .transferring(let previous, _):
-            if previous == clampedSent { return }
+        case .transferring(let previous, let previousTotal):
+            if previous == clampedSent && previousTotal == clampedTotal { return }
             state = .transferring(sentBytes: clampedSent, totalBytes: clampedTotal)
         case .extracting:
             return

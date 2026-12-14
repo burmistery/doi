@@ -136,7 +136,13 @@ protocol EngineHosting: Sendable {
     ///
     /// Нужен там, где образ уже лежит в хранилище iPhone: скачивать его заново
     /// нельзя, а без этой операции он в Docker не попадал вовсе (`t_969daa28`).
-    func importImage(archive: URL, reference: String) async throws
+    /// `onProgress` сообщает, сколько архива ушло и что ответил демон; отмена
+    /// задачи обрывает загрузку и соединение с демоном.
+    func importImage(
+        archive: URL,
+        reference: String,
+        onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
+    ) async throws
 
     /// Есть ли образ в демоне. `true` — можно запускать контейнер сразу.
     func hasImage(reference: String) async throws -> Bool
@@ -235,7 +241,11 @@ struct StubEngineHost: EngineHosting {
     /// Образа в заглушке нет — объявленных путей тоже.
     func imageVolumes(reference: String) async throws -> [String] { [] }
     /// Заглушка ничего не импортирует: среды нет, а обещать загрузку нельзя.
-    func importImage(archive: URL, reference: String) async throws {}
+    func importImage(
+        archive: URL,
+        reference: String,
+        onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
+    ) async throws {}
     /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:
     /// на этом ответе приложение только решает, импортировать ли образ.
     func hasImage(reference: String) async throws -> Bool { false }

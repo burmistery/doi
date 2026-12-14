@@ -70,6 +70,40 @@ final class LoggingDockerTransport: DockerTransport {
         }
     }
 
+    /// Отправка файла идёт через внутренний транспорт **потоком с диска**:
+    /// раньше этот метод не был переопределён, и протокольная заглушка читала
+    /// весь архив (сотни мегабайт) в `Data` на телефоне — память и время
+    /// уходили в никуда, а прогресса не было. Здесь только запись итога в лог.
+    func sendFile(_ request: DockerRequest, from url: URL) async throws -> DockerResponse {
+        try await sendFile(request, from: url, onUpload: { _, _ in }, onResponseChunk: { _ in })
+    }
+
+    func sendFile(
+        _ request: DockerRequest,
+        from url: URL,
+        onUpload: @escaping @Sendable (Int64, Int64) -> Void,
+        onResponseChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
+        let query = request.query.isEmpty
+            ? ""
+            : "?" + request.query.sorted { $0.key < $1.key }
+                .map { "\($0.key)=\($0.value)" }.joined(separator: "&")
+        record("→ \(request.method) \(request.path)\(query) (file \(url.lastPathComponent))")
+        let started = Date()
+        do {
+            let response = try await inner.sendFile(
+                request, from: url, onUpload: onUpload, onResponseChunk: onResponseChunk
+            )
+            let seconds = Date().timeIntervalSince(started)
+            let text = Self.oneLine(String(decoding: response.body, as: UTF8.self), limit: 800)
+            record(String(format: "← %d in %.1f s (file) %@", response.status, seconds, text))
+            return response
+        } catch {
+            record("✗ \(request.method) \(request.path): \(error)")
+            throw error
+        }
+    }
+
     /// Файл лога рядом с гостевыми образами: его видно на экране диагностики
     /// и можно забрать через `pymobiledevice3 apps pull`.
     static func logURL() -> URL? {

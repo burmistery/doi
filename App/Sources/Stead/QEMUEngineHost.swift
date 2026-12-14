@@ -586,9 +586,16 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// Проверка обязательна: демон отвечает 200 и на неудачную загрузку, а
     /// «статус загружен» при отсутствующем образе — это снова «запустить и
     /// получить предложение скачать».
-    func importImage(archive: URL, reference: String) async throws {
+    ///
+    /// `quiet: false` — чтобы демон присылал строки прогресса распаковки: по ним
+    /// видно, что `docker load` жив, а не завис на семь минут.
+    func importImage(
+        archive: URL,
+        reference: String,
+        onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
+    ) async throws {
         let client = try await connectedClient()
-        try await client.loadImage(fileAt: archive)
+        try await client.loadImage(fileAt: archive, quiet: false, onProgress: onProgress)
         guard try await client.hasImage(reference: reference) else {
             throw DockerClientError.imageNotLoaded(reference: reference)
         }

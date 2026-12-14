@@ -880,7 +880,11 @@ private final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, @unche
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.lock()
-        body.append(data)
+        // Поток прогресса `docker load` длинный: храним только начало тела
+        // (там ошибка или итог), чтобы не копить мегабайты строк прогресса.
+        if body.count < 4 * 1024 * 1024 {
+            body.append(data)
+        }
         lock.unlock()
         onChunk(data)
     }
