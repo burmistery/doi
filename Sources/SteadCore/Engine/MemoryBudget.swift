@@ -124,10 +124,14 @@ public struct MemoryBudget: Equatable, Sendable {
         return max(rounded, Self.minimumGuestMemoryMB)
     }
 
-    /// Значение по умолчанию: с запасом, не больше 768 МБ.
+    /// Значение по умолчанию: 1024 МБ, если бюджет позволяет; максимум
+    /// устройства автоматически не выбирается никогда — он упирается в jetsam.
     public var recommendedGuestMemoryMB: Int {
-        min(maxGuestMemoryMB, 768)
+        min(maxGuestMemoryMB, Self.defaultGuestMemoryMB)
     }
+
+    /// Размер RAM гостя по умолчанию, если человек не задавал своё значение.
+    public static let defaultGuestMemoryMB = 1024
 
     /// Помещается ли гость с такой RAM в бюджет приложения.
     public func fits(guestMemoryMB: Int) -> Bool {

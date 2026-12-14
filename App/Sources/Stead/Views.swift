@@ -3170,6 +3170,11 @@ struct ResourcesView: View {
                 Text(L("resources.memory.max", model.maxGuestMemoryMB))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
+                if ResourcePolicy.highMemoryWarning(memoryMB: Int(memoryMB)) != nil {
+                    Text(L("resources.memory.warning"))
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.attentionText)
+                }
             }
 
             Section(L("resources.cores.section")) {

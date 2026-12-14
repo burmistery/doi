@@ -84,6 +84,17 @@ public enum ResourceDecision: Equatable, Sendable {
 
 /// Правила выбора RAM и ядер: честный предел и применение без сброса настройки.
 public enum ResourcePolicy {
+    /// Порог предупреждения: с 2560 МБ приложение подходит вплотную к пределу
+    /// iOS и может быть закрыто системой.
+    public static let highMemoryWarningThresholdMB = 2560
+
+    /// Предупреждение о близости к пределу iOS для выбранного размера RAM.
+    /// `nil` — значение с запасом.
+    public static func highMemoryWarning(memoryMB: Int) -> LocalizedMessage? {
+        guard memoryMB >= highMemoryWarningThresholdMB else { return nil }
+        return LocalizedMessage("resources.memory.warning")
+    }
+
     /// Проверяет запрос против бюджета устройства. Ничего не подрезает:
     /// недопустимое значение отклоняется с причиной.
     public static func evaluate(

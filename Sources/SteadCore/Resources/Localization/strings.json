@@ -4357,6 +4357,10 @@
       "ru": "Память задаётся шагом %d МБ",
       "en": "Memory is set in %d MB steps"
     },
+    "resources.memory.warning": {
+      "ru": "Близко к пределу iOS: приложение может быть закрыто системой",
+      "en": "Close to the iOS limit: the app may be closed by the system"
+    },
     "resources.pending.both": {
       "ru": "Память %@ ГБ и число ядер %d применятся при следующем запуске движка (сейчас %@ ГБ, %d)",
       "en": "Memory %@ GB and %d cores will apply on the next engine start (now %@ GB, %d)"

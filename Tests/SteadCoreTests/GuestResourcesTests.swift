@@ -87,6 +87,42 @@ final class GuestResourcesTests: XCTestCase {
         )
     }
 
+    func testDefaultGuestMemoryIs1024NotMaximum() {
+        // Предел iOS 3456 МБ: гость может до 2816 МБ, но по умолчанию берём
+        // 1024 МБ, а не максимум — при 2816 приложение у стенки jetsam.
+        let budget = MemoryBudget(appLimitMB: 3456)
+        XCTAssertEqual(budget.maxGuestMemoryMB, 2816)
+        XCTAssertEqual(budget.recommendedGuestMemoryMB, 1024)
+        XCTAssertEqual(
+            DeviceProfile(
+                totalRAMBytes: 8_000_000_000,
+                osMajorVersion: 26,
+                modelIdentifier: "test",
+                appMemoryLimitBytes: 3_456_000_000
+            ).memoryBudget.recommendedGuestMemoryMB,
+            1024
+        )
+    }
+
+    func testHighMemoryWarningAt2560AndAbove() {
+        XCTAssertNil(ResourcePolicy.highMemoryWarning(memoryMB: 2304))
+        XCTAssertNil(ResourcePolicy.highMemoryWarning(memoryMB: MemoryBudget.minimumGuestMemoryMB))
+        XCTAssertEqual(
+            ResourcePolicy.highMemoryWarning(memoryMB: 2560),
+            LocalizedMessage("resources.memory.warning")
+        )
+        XCTAssertEqual(
+            ResourcePolicy.highMemoryWarning(memoryMB: 2816),
+            LocalizedMessage("resources.memory.warning"),
+            "выбор 2816 МБ предупреждает о близости к пределу iOS"
+        )
+        XCTAssertEqual(
+            ResourcePolicy.evaluate(memoryMB: 2816, cpuCount: 2, budget: MemoryBudget(appLimitMB: 3456)),
+            .accepted(GuestResources(memoryMB: 2816, cpuCount: 2)),
+            "пользовательское значение в пределах лимита применяется как есть"
+        )
+    }
+
     func testGigabyteLabel() {
         XCTAssertEqual(GuestResources.gigabytes(2048), "2")
         XCTAssertEqual(GuestResources.gigabytes(3072), "3")
