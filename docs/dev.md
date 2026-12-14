@@ -179,8 +179,13 @@ worktree упала «ресурсов нет, подхватывать неот
 
 - недостающее из гостя → `scripts/prepare-guest.sh`;
 - недостающее из движка → `scripts/fetch-engine.sh`;
-- образ на месте, но `guest.img.stamp` не совпадает с `guest/init/*` →
-  `prepare-guest.sh` пересобирает образ из `guest/`.
+- образ на месте, но `guest.img.stamp` не совпадает с `guest/init/*` или
+  файл `guest/init` новее образа → `prepare-guest.sh` пересобирает образ из
+  `guest/`; образ из кэша перед укладкой в `App/Resources` проходит распаковку
+  (`scripts/verify-guest-image.py`: `dev`, runlevel, `dockerd`);
+- `install.sh` после подготовки ещё раз проверяет образ распаковкой, сверяет
+  `guest.img.zlib` внутри собранного `.ipa` с собранным (`verify-ipa-guest.sh`)
+  и печатает `образ гостя: <stamp> (init совпадает)` и `develop @ <sha>`.
 
 Тёплый кэш: `prepare-guest.sh` — доли секунды (reflink/копия), `fetch-engine.sh`
 — ~1,5 с, сборка образа не запускается. Сборка из чистого клона работает без

@@ -84,13 +84,35 @@ DATA_IMG="$TMP/data.img"
 TMP_OUT="$TMP/out"
 mkdir -p "$ROOTFS" "$TMP_OUT"
 
+# Та же проверка, что в CI: образ обязан быть собран из guest/init (dev,
+# runlevel, порядок containerd→dockerd). Иначе сборка падает здесь, а не на
+# телефоне после установки. Проверяются и собранный образ, и взятый из кэша.
+verify_guest_image() {
+    local image="$1"
+    local verify="${STEAD_VERIFY_GUEST:-$ROOT/scripts/verify-guest-image.py}"
+    [ -n "$verify" ] || return 0
+    [ "$verify" != "true" ] || return 0
+    if ! python3 "$verify" --root "$ROOT" "$image"; then
+        echo "ОШИБКА: образ гостя не прошёл проверку (dev / runlevel / dockerd) — сборка остановлена" >&2
+        exit 1
+    fi
+}
+
 # Готовый образ в кэше и он из текущих guest/init — пересобирать нечего.
+# Копируем в TMP_OUT, проверяем распаковкой и только потом кладём в OUT:
+# подменённый старый образ не должен попасть в App/Resources и в бандл.
 if [ "${FORCE:-0}" != "1" ] && cache_guest_ready; then
     echo "==> гостевые артефакты беру из кэша $CACHE_SRC"
     for name in guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt; do
         stead_cp "$CACHE_SRC/$name" "$TMP_OUT/$name"
+    done
+    verify_guest_image "$TMP_OUT/guest.img.zlib"
+    for name in guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt; do
         mv -f "$TMP_OUT/$name" "$OUT/$name"
     done
+    # Отметка времени образа — после установки: свежая рабочая копия
+    # (guest/init из checkout) не должна выглядеть «новее образа».
+    touch "$OUT/guest.img.zlib" "$OUT/guest.img.stamp"
     echo "==> готово (из кэша):"
     ls -lh "$OUT" "$OUT/guest.img.stamp"
     exit 0
@@ -208,7 +230,7 @@ PY
 # Та же проверка, что в CI: образ обязан быть собран из guest/init (dev,
 # runlevel, порядок containerd→dockerd). Иначе сборка падает здесь, а не на
 # телефоне после установки.
-python3 "$ROOT/scripts/verify-guest-image.py" --root "$ROOT" "$TMP_OUT/guest.img.zlib"
+verify_guest_image "$TMP_OUT/guest.img.zlib"
 
 echo "==> создаю диск данных $DATA_SIZE и упаковываю занятые участки"
 truncate -s "$DATA_SIZE" "$DATA_IMG"
@@ -253,6 +275,9 @@ echo "==> устанавливаю артефакты в $OUT"
 for name in guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt; do
     mv -f "$TMP_OUT/$name" "$OUT/$name"
 done
+# Отметка времени образа — после исходников: свежий checkout (guest/init с
+# временем текущего момента) не должен каждый раз считаться «новее образа».
+touch "$OUT/guest.img.zlib" "$OUT/guest.img.stamp"
 
 echo "==> готово:"
 ls -lh "$OUT" "$OUT/guest.img.stamp"

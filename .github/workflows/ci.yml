@@ -74,6 +74,9 @@ jobs:
       - name: Подхват и пересборка образа гостя (устаревшая отметка)
         run: ./scripts/test-ensure-guest-resources.sh
 
+      - name: В .ipa лежит свежий guest.img.zlib
+        run: ./scripts/test-ipa-guest.sh
+
       - name: Нет вызовов запуска, нажатий, снимков и разблокировки
         run: |
           if grep -RInE '(devicectl|simctl|pymobiledevice3|xtool)[[:space:]].*[[:space:]]launch([[:space:]]|$)|apps[[:space:]]+launch|process[[:space:]]+launch|dvt[[:space:]]+launch|open[[:space:]].*(\.app|dev\.stead\.app|XTL-)' scripts/ guest/ App/Sources Sources Tests; then

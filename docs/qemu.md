@@ -117,10 +117,16 @@ Unable to mount root fs on "/dev/vda"` ещё до `init`. Оба файла с�
 `stead-docker` в runlevel default, штатного `docker` нет, а внутри
 `stead-docker` `containerd` запускается и дожидается сокета до `dockerd`.
 `scripts/ensure-guest-resources.sh` перед сборкой сверяет `guest.img.stamp` с
-`guest/init/*` и **пересобирает** образ, если отметки нет или она не совпала:
-иначе фикс в git есть, а в бандле старый rootfs. CI это проверяет job'ом
-`guest-image` (сборка из `guest/` + `scripts/test-guest-image.sh`, который
-падает, если в образе нет `dev`).
+`guest/init/*` (и время: файл из `guest/init` не должен быть новее образа) и
+**пересобирает** образ, если отметки нет, она не совпала или исходник новее:
+иначе фикс в git есть, а в бандле старый rootfs. Если отметка есть, а образ
+из кэша подменён старым, распаковка (`scripts/verify-guest-image.py`)
+останавливает сборку. `install.sh` дополнительно проверяет образ до упаковки
+`.ipa` и сверяет sha256 `guest.img.zlib` внутри `.app` с собранным
+(`scripts/verify-ipa-guest.sh`); в конце печатает отметку образа
+(`образ гостя: … (init совпадает)`) и `develop @ <sha>`.
+CI это проверяет job'ом `guest-image` (сборка из `guest/` +
+`scripts/test-guest-image.sh`, который падает, если в образе нет `dev`).
 
 ## Аргументы QEMU
 

@@ -248,7 +248,7 @@ printf 'data-img\n' >"$cache/guest/data.img.zlib"
 printf '{}\n' >"$cache/guest/data.img.map.json"
 make_stamp "$cache/guest/guest.img.stamp"
 set +e
-OUT="$(env STEAD_CACHE="$cache" GUEST_OUT_DIR="$out" "$PREPARE" 2>&1)"
+OUT="$(env STEAD_CACHE="$cache" GUEST_OUT_DIR="$out" STEAD_VERIFY_GUEST=true "$PREPARE" 2>&1)"
 CODE=$?
 set -e
 if [ "$CODE" -eq 0 ] && grep -q 'беру из кэша' <<< "$OUT" &&
@@ -282,6 +282,47 @@ if [ "$CODE" -eq 0 ] && grep -q 'беру из кэша\|движок в кэш�
     ok "fetch-engine: тёплый кэш — движок скопирован без sysroot и сети"
 else
     bad "fetch-engine из кэша: код $CODE, вывод: $OUT"
+fi
+
+# 13. Файл guest/init новее образа (хеш тот же) — образ пересобирается, а не
+#     считается свежим по одной отметке.
+app="$TMP/case13/App"; make_app "$app"
+put_app "$app" Resources/vmlinuz Resources/guest.img.zlib Resources/bios/bios.bin Frameworks/libzstd.1.dylib
+make_stamp "$app/Resources/guest.img.stamp"
+touch -d '2020-01-01 00:00:00' "$app/Resources/guest.img.zlib"
+make_prepare_hook "$TMP/case13/prep.sh" "$app" "$TMP/case13/prep.log" 0 full
+make_engine_hook "$TMP/case13/eng.sh" "$app" "$TMP/case13/eng.log" 9
+run "$app" STEAD_CACHE="$TMP/case13/cache" STEAD_PREPARE_GUEST="$TMP/case13/prep.sh" STEAD_FETCH_ENGINE="$TMP/case13/eng.sh"
+if [ "$CODE" -eq 0 ] && [ -f "$TMP/case13/prep.log" ] &&
+   grep -q 'пересобираю из guest/' <<< "$OUT" && grep -q 'новее образа' <<< "$OUT"; then
+    ok "файл guest/init новее образа: образ пересобран"
+else
+    bad "файл новее образа: код $CODE, вывод: $OUT"
+fi
+
+# 14. Образ из кэша не прошёл распаковку (нет dev) — prepare падает и НЕ
+#     кладёт плохой образ в App/Resources, значит .ipa не соберётся.
+cache="$TMP/case14/cache"; out="$TMP/case14/out"; mkdir -p "$cache/guest" "$out"
+printf 'vmlinuz\n' >"$cache/guest/vmlinuz"
+printf 'initramfs\n' >"$cache/guest/initramfs-virt"
+printf 'old-image-without-dev\n' >"$cache/guest/guest.img.zlib"
+printf 'data-img\n' >"$cache/guest/data.img.zlib"
+printf '{}\n' >"$cache/guest/data.img.map.json"
+make_stamp "$cache/guest/guest.img.stamp"
+cat >"$TMP/case14/verify.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "FAIL — в образе нет /etc/init.d/dev" >&2
+exit 1
+EOF
+chmod +x "$TMP/case14/verify.sh"
+set +e
+OUT="$(env STEAD_CACHE="$cache" GUEST_OUT_DIR="$out" STEAD_VERIFY_GUEST="$TMP/case14/verify.sh" "$PREPARE" 2>&1)"
+CODE=$?
+set -e
+if [ "$CODE" -ne 0 ] && grep -q 'не прошёл проверку' <<< "$OUT" && [ ! -e "$out/guest.img.zlib" ]; then
+    ok "старый образ из кэша (без dev) валит prepare и не попадает в App/Resources"
+else
+    bad "старый образ из кэша: код $CODE, вывод: $OUT, файлы: $(ls "$out" 2>/dev/null)"
 fi
 
 if [ "$fails" -ne 0 ]; then

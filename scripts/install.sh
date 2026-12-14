@@ -98,6 +98,12 @@ trap cleanup EXIT
 # пуст или устарел — сам готовит (prepare-guest.sh / fetch-engine.sh).
 "$WT/scripts/ensure-guest-resources.sh" "$WT/App"
 
+# Убеждаемся, что в бандл пойдёт образ из guest/init с dev и dockerd в
+# default runlevel, а не подменённый старый (проверка распаковкой образа).
+info "проверяю образ гостя (распаковка: dev, runlevel, dockerd)"
+python3 "$WT/scripts/verify-guest-image.py" --root "$WT" "$WT/App/Resources/guest.img.zlib" \
+    || die "образ гостя не прошёл проверку: нет службы dev или dockerd не в default runlevel (scripts/verify-guest-image.py). Сборка остановлена, .ipa не создан."
+
 info "сборка и подпись develop @ $DEV_SHA (в отдельной рабочей копии)"
 if ! "$WT/scripts/ios.sh" ipa; then
     die "не удалось собрать или подписать сборку. Что сделать: проверьте, что выполнен «xtool auth login» и установлен iOS SDK (docs/ios-device.md), и повторите ./scripts/install.sh."
@@ -108,6 +114,11 @@ if [ -z "$BUILT_IPA" ]; then
     BUILT_IPA="$(find "$WT/App" "$WT/dist" -maxdepth 4 -name '*.ipa' 2>/dev/null | head -1 || true)"
 fi
 [ -n "$BUILT_IPA" ] && [ -f "$BUILT_IPA" ] || die "сборка не дала .ipa в $WT/dist. Повторите ./scripts/install.sh."
+
+# Внутри .app должен лежать ровно тот guest.img.zlib, который мы собрали и
+# проверили: иначе в бандл мог попасть старый образ из кэша xtool.
+"$WT/scripts/verify-ipa-guest.sh" "$BUILT_IPA" "$WT/App/Resources/guest.img.zlib" \
+    || die "в .ipa попал не тот guest.img.zlib (см. ошибку выше). Сборка остановлена, установка не выполнена."
 
 mkdir -p "$ROOT/dist"
 rm -f "$IPA"
@@ -157,4 +168,7 @@ BANNER="$("$ROOT/scripts/gen-build-info.sh" --banner "$WT/App/Resources/build-in
 if [ -n "$BANNER" ]; then
     printf '==> %s\n' "$BANNER"
 fi
+STAMP_DATE="$(sed -n 's/^собрано:[[:space:]]*//p' "$WT/App/Resources/guest.img.stamp" 2>/dev/null | head -1 || true)"
+printf '==> образ гостя: %s (init совпадает)\n' "${STAMP_DATE:-нет отметки}"
+printf '==> develop @ %s\n' "$DEV_SHA"
 printf '==> Stead установлен, develop @ %s — откройте его на телефоне сами\n' "$DEV_SHA"
