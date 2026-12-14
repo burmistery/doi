@@ -6,14 +6,14 @@
 #
 # Ни флагов, ни вопросов. Сборка идёт в отдельной временной рабочей копии
 # origin/develop (текущая ветка и занятые worktree не важны), после сборки она
-# удаляется. Транспорт выбирается сам: USB, иначе Wi-Fi.
+# удаляется. Подпись делает сам xtool (нужен один раз выполненный xtool auth login).
+# Транспорт выбирается сам: USB, иначе Wi-Fi.
 #
 # Приложение после установки НЕ открывается, экран не трогается. В конце —
 # строка «Stead установлен, develop @ <sha> — откройте его на телефоне сами».
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/App"
 IPA="$ROOT/dist/Stead.ipa"
 INSTALL_TIMEOUT=1200
 
@@ -36,27 +36,23 @@ find_tool() {
 }
 
 XTOOL="$(find_tool xtool "$HOME/.local/bin/xtool")"
-RC="$(find_tool rcodesign "$HOME/.local/bin/rcodesign")"
 PMD3="$(find_tool pymobiledevice3 "$HOME/.local/pymd3/bin/pymobiledevice3")"
 
-SIGN_DIR="$HOME/xtool-identity"
-IDENTITY="$SIGN_DIR/identity.pem"
-PROFILE="$SIGN_DIR/embedded.mobileprovision"
-ENTITLEMENTS="$SIGN_DIR/entitlements.plist"
-
 [ -n "$XTOOL" ] || die "не найден xtool. Что сделать: установите xtool по шагам из docs/ios-device.md."
-[ -n "$RC" ] || die "не найден rcodesign. Что сделать: установите rcodesign рядом с xtool (docs/ios-device.md)."
-
 command -v git >/dev/null 2>&1 || die "не найден git. Что сделать: установите git и повторите ./scripts/install.sh."
 git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || die "скрипт запущен не из git-копии Stead. Что сделать: запустите ./scripts/install.sh из клона репозитория."
 
-missing_sign=()
-[ -f "$IDENTITY" ] || missing_sign+=("identity.pem")
-[ -f "$PROFILE" ] || missing_sign+=("embedded.mobileprovision")
-[ -f "$ENTITLEMENTS" ] || missing_sign+=("entitlements.plist")
-if [ "${#missing_sign[@]}" -gt 0 ]; then
-    die "нет подписи для установки: не хватает файлов в ~/xtool-identity (${missing_sign[*]}). Что сделать: один раз выполните «xtool auth login» и положите туда identity.pem, embedded.mobileprovision и entitlements.plist — подробно в docs/ios-device.md."
-fi
+# Подпись делает xtool через Apple ID. Без входа установка не подпишет приложение.
+AUTH="$(timeout 20 "$XTOOL" auth status 2>&1 || true)"
+case "$AUTH" in
+    *"Logged in"*) ;;
+    *) die "нет подписи: не выполнен вход в Apple ID для xtool. Что сделать: один раз выполните «xtool auth login» и повторите ./scripts/install.sh (подробно в docs/ios-device.md)." ;;
+esac
+SDK="$(timeout 20 "$XTOOL" sdk status 2>&1 | head -1 || true)"
+case "$SDK" in
+    *installed*) ;;
+    *) die "не установлен iOS SDK для xtool. Что сделать: один раз выполните «xtool sdk install <путь к Xcode.xip>» и повторите ./scripts/install.sh (подробно в docs/ios-device.md)." ;;
+esac
 
 # Свежий origin/develop. Никогда не собираем из main или текущей ветки.
 if ! git -C "$ROOT" fetch origin develop --quiet 2>/dev/null; then
@@ -129,25 +125,20 @@ for f in "$ROOT"/App/Resources/*.zlib "$ROOT"/App/Resources/*.map.json \
     cp -al "$f" "$WT/$rel" 2>/dev/null || cp -a "$f" "$WT/$rel"
 done
 
-info "сборка develop @ $DEV_SHA (в отдельной рабочей копии)"
-"$WT/scripts/ios.sh" build
-
-BUNDLE_DIR="$(ls -d "$WT"/App/xtool/*.app 2>/dev/null | head -1)"
-[ -n "$BUNDLE_DIR" ] || die "сборка не дала .app: нет $WT/App/xtool/*.app"
-
-cp "$PROFILE" "$BUNDLE_DIR/embedded.mobileprovision"
-info "подпись (вместе с библиотеками движка)"
-if ! "$RC" sign --pem-file "$IDENTITY" -e "$ENTITLEMENTS" "$BUNDLE_DIR" >/dev/null; then
-    die "не удалось подписать сборку. Что сделать: проверьте файлы в ~/xtool-identity (identity.pem, embedded.mobileprovision, entitlements.plist) и доступ к серверу меток Apple."
+info "сборка и подпись develop @ $DEV_SHA (в отдельной рабочей копии)"
+if ! "$WT/scripts/ios.sh" ipa; then
+    die "не удалось собрать или подписать сборку. Что сделать: проверьте, что выполнен «xtool auth login» и установлен iOS SDK (docs/ios-device.md), и повторите ./scripts/install.sh."
 fi
 
-info "упаковка .ipa"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/stead-pkg-XXXXXX")"
-trap 'rm -rf "$TMP" 2>/dev/null || true; cleanup' EXIT
-mkdir -p "$TMP/Payload" "$ROOT/dist"
-cp -R "$BUNDLE_DIR" "$TMP/Payload/"
+BUILT_IPA="$(ls -t "$WT"/dist/*.ipa 2>/dev/null | head -1 || true)"
+if [ -z "$BUILT_IPA" ]; then
+    BUILT_IPA="$(find "$WT/App" "$WT/dist" -maxdepth 4 -name '*.ipa' 2>/dev/null | head -1 || true)"
+fi
+[ -n "$BUILT_IPA" ] && [ -f "$BUILT_IPA" ] || die "сборка не дала .ipa в $WT/dist. Повторите ./scripts/install.sh."
+
+mkdir -p "$ROOT/dist"
 rm -f "$IPA"
-(cd "$TMP" && zip -qry "$IPA" Payload)
+cp "$BUILT_IPA" "$IPA"
 
 info "установка (транспорт: $TRANSPORT)"
 echo "    $IPA"

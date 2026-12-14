@@ -27,10 +27,10 @@
 | Apple ID | `xtool auth login` | сертификат и provisioning profile |
 | iOS SDK | `xtool sdk install <Xcode.xip>` | без SDK xtool не соберёт под iOS (~13 ГБ) |
 | канал до iPhone | `sudo systemctl start usbmuxd` | по USB устройство видно только через него |
-| подпись | `~/xtool-identity/identity.pem`, `embedded.mobileprovision`, `entitlements.plist` | рекурсивная подпись `.app` вместе с dylib'ами движка (`rcodesign`) |
+| подпись | `xtool auth login` | xtool сам подписывает `.ipa` (id `XTL-<TEAM>.dev.stead.app`) |
 | режим разработчика | Настройки → Конфиденциальность и безопасность → Режим разработчика | без него устройство отказывает установке |
 
-`rcodesign` ищется в `PATH` или в `~/.local/bin`; `xtool` — так же.
+`xtool` ищется в `PATH` или в `~/.local/bin`.
 
 ## Установка по Wi-Fi
 
@@ -53,9 +53,8 @@
 
 - **Нет устройства.** «iPhone не найден: подключите iPhone по кабелю или
   включите Wi-Fi-установку…» — проверьте кабель/сеть и `systemctl start usbmuxd`.
-- **Нет подписи.** «нет подписи для установки: не хватает файлов в
-  `~/xtool-identity`…» — выполните `xtool auth login` и положите туда
-  `identity.pem`, `embedded.mobileprovision` и `entitlements.plist`.
+- **Нет подписи.** «нет подписи: не выполнен вход в Apple ID для xtool…» —
+  выполните один раз `xtool auth login` и повторите `./scripts/install.sh`.
 - **Не удалось установить.** Проверьте, что телефон разблокирован, включён режим
   разработчика, кабель или Wi-Fi доступны, и повторите `./scripts/install.sh`.
 

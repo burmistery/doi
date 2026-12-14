@@ -143,7 +143,7 @@ shasum -a 256 -c /tmp/ci-art/Stead-unsigned.ipa.sha256
 Установленное приложение называется `XTL-GNWR3RGYB2.dev.stead.app` (xtool
 приписывает префикс команды).
 
-Для установки нужны: `xtool`, подпись в `~/xtool-identity`, телефон
+Для установки нужны: `xtool` с выполненным `xtool auth login`, телефон
 разблокирован, режим разработчика включён, `usbmuxd` запущен (USB) или
 телефон в той же сети (Wi-Fi). Подробно — `docs/ios-device.md`.
 

@@ -58,8 +58,8 @@ open Stead.xcodeproj
 приложение **не открывает**. В конце печатает «Stead установлен, откройте его на
 телефоне сами».
 
-Один раз на машине нужны `xtool`, Apple ID, iOS SDK, запущенный `usbmuxd` и
-файлы подписи в `~/xtool-identity` — пошагово в `docs/ios-device.md`.
+Один раз на машине нужны `xtool`, Apple ID (`xtool auth login`), iOS SDK,
+запущенный `usbmuxd` — пошагово в `docs/ios-device.md`.
 
 Подробный чек-лист для чужого Mac — `docs/build.md`. Сборка QEMU и подпись для
 App Store идут в macOS-раннере CI (`.github/workflows/release.yml`), локальный Mac
