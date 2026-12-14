@@ -3501,6 +3501,18 @@
       "ru": "Распаковка Docker",
       "en": "Docker unpacking"
     },
+    "notify.pauseFailed.body": {
+      "ru": "Docker не встал на паузу при уходе в фон. Открой приложение, чтобы проверить контейнеры.",
+      "en": "Docker did not pause when the app went to the background. Open the app to check the containers."
+    },
+    "notify.pauseFailed.body.reason": {
+      "ru": "Docker не встал на паузу: %@. Открой приложение, чтобы проверить контейнеры.",
+      "en": "Docker did not pause: %@. Open the app to check the containers."
+    },
+    "notify.pauseFailed.title": {
+      "ru": "Не удалось приостановить Docker",
+      "en": "Couldn't pause Docker"
+    },
     "notify.paused.many": {
       "ru": "Остановилось сервисов: %@. Вернись в приложение, чтобы они заработали.",
       "en": "Services stopped: %@. Return to the app to get them running again."
