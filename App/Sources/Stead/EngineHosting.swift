@@ -141,7 +141,7 @@ protocol EngineHosting: Sendable {
         archive: URL,
         reference: String,
         onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
-    ) async throws
+    ) async throws -> ImageImportLoadTimings
 
     /// Короткая проба жизни демона во время импорта (`docker load`):
     /// успешный ответ (`/system/df`, размер `/var/lib/docker`) — признак жизни,
@@ -252,7 +252,14 @@ struct StubEngineHost: EngineHosting {
         archive: URL,
         reference: String,
         onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
-    ) async throws {}
+    ) async throws -> ImageImportLoadTimings {
+        let now = Date()
+        return ImageImportLoadTimings(
+            transferFinishedAt: nil,
+            loadFinishedAt: now,
+            verifyFinishedAt: now
+        )
+    }
     /// Демона у заглушки нет: честный ответ — «не ответил».
     func importLivenessProbe() async -> Bool { false }
     /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:

@@ -6477,6 +6477,7 @@ final class AppModel {
         defer { endCriticalSection(.imageImport) }
         let started = Date()
         var archive: URL?
+        var archiveBuiltAt: Date?
         do {
             if var job = importJobs[reference] {
                 job.beginBuilding(at: started)
@@ -6496,10 +6497,12 @@ final class AppModel {
                 throw CancellationError()
             }
             archive = file
+            let builtAt = Date()
+            archiveBuiltAt = builtAt
             let archiveBytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize)
                 .map { Int64($0) } ?? 0
             if var job = importJobs[reference] {
-                job.archiveBuilt(sizeBytes: archiveBytes, at: Date())
+                job.archiveBuilt(sizeBytes: archiveBytes, at: builtAt)
                 importJobs[reference] = job
             }
             // Отмену могли нажать, пока собирался архив: не грузим его в Docker.
@@ -6511,7 +6514,7 @@ final class AppModel {
             note(L(
                 "journal.image.archive.built",
                 reference,
-                String(format: "%.1f", Date().timeIntervalSince(started))
+                String(format: "%.1f", builtAt.timeIntervalSince(started))
             ))
             note(L("journal.image.importing", reference))
             let loadStarted = Date()
@@ -6558,7 +6561,7 @@ final class AppModel {
                 }
             }
             defer { watch.cancel() }
-            try await host.importImage(archive: file, reference: reference) { [weak self] event in
+            let loadTimings = try await host.importImage(archive: file, reference: reference) { [weak self] event in
                 Task { @MainActor [weak self] in
                     self?.applyImportProgress(event, reference: reference)
                 }
@@ -6566,6 +6569,16 @@ final class AppModel {
             if var job = importJobs[reference] {
                 job.complete(at: Date())
                 importJobs[reference] = job
+            }
+            if let archiveBuiltAt {
+                let stages = ImageImportTimings(
+                    buildStartedAt: started,
+                    archiveBuiltAt: archiveBuiltAt,
+                    transferFinishedAt: loadTimings.transferFinishedAt,
+                    loadFinishedAt: loadTimings.loadFinishedAt,
+                    verifyFinishedAt: loadTimings.verifyFinishedAt
+                )
+                note(stages.journalMessage(reference: reference))
             }
             // `docker load` успел до отмены: образ в Docker, но контейнер не
             // запускаем — человек нажал «Отменить».

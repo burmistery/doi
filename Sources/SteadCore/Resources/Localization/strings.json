@@ -3121,6 +3121,10 @@
       "ru": "образ %@: импорт завис — нет хода %@ с",
       "en": "image %@: import stalled — no progress for %@ s"
     },
+    "journal.image.import.timings": {
+      "ru": "образ %@: архив %@ с, передача %@ с, load %@ с, проверка %@ с",
+      "en": "image %@: archive %@ s, transfer %@ s, load %@ s, verify %@ s"
+    },
     "journal.create.hang.timeout": {
       "ru": "создание контейнера прервано: демон не ответил за %d с",
       "en": "container create timed out: the daemon did not answer within %d s"

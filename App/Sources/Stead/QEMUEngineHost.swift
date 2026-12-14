@@ -589,12 +589,24 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         archive: URL,
         reference: String,
         onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
-    ) async throws {
+    ) async throws -> ImageImportLoadTimings {
         let client = try await connectedClient()
-        try await client.loadImage(fileAt: archive, quiet: false, onProgress: onProgress)
+        let transferMark = TransferMark()
+        try await client.loadImage(fileAt: archive, quiet: false, onProgress: { event in
+            if case .uploading(let sent, let total) = event, total > 0, sent >= total {
+                transferMark.markIfNeeded()
+            }
+            onProgress(event)
+        })
+        let loadFinishedAt = Date()
         guard try await client.hasImage(reference: reference) else {
             throw DockerClientError.imageNotLoaded(reference: reference)
         }
+        return ImageImportLoadTimings(
+            transferFinishedAt: transferMark.date,
+            loadFinishedAt: loadFinishedAt,
+            verifyFinishedAt: Date()
+        )
     }
 
     /// Короткая проба жизни демона во время `docker load`: `/system/df` со
@@ -809,5 +821,27 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 }
             }
         }
+    }
+}
+
+/// Отметка конца передачи архива из потокового колбэка транспорта.
+///
+/// Замыкание `onProgress` — `@Sendable` и вызывается с сетевой очереди,
+/// поэтому писать в локальную переменную нельзя. Нужна одна дата под замком:
+/// первая, когда транспорт сообщил «все байты ушли».
+private final class TransferMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date?
+
+    func markIfNeeded(at date: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        if value == nil { value = date }
+    }
+
+    var date: Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }
