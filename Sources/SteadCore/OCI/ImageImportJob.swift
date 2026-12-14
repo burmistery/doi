@@ -34,11 +34,11 @@ public struct ImageImportJob: Equatable, Sendable {
         self.lastProgressAt = now
     }
 
-    /// Импорт в работе прямо сейчас: собирается архив, идут байты или
-    /// демон распаковывает слои.
+    /// Импорт в работе прямо сейчас: подключается с 9p-шары, собирается
+    /// архив, идут байты или демон распаковывает слои.
     public var isActive: Bool {
         switch state {
-        case .buildingArchive, .transferring, .extracting, .importing:
+        case .attaching, .buildingArchive, .transferring, .extracting, .importing:
             return true
         case .idle, .queued, .loaded, .failed, .cancelled, .interrupted:
             return false
@@ -48,10 +48,24 @@ public struct ImageImportJob: Equatable, Sendable {
     /// Ещё не закончился и не терминален: можно отменить.
     public var canCancel: Bool { isActive || state == .queued }
 
+    /// Гость подключает образ с 9p-шары: `docker load` не нужен, но секундомер
+    /// и отмена работают как у обычного импорта.
+    public mutating func beginAttaching(at now: Date) {
+        switch state {
+        case .queued, .interrupted(_):
+            break
+        default:
+            return
+        }
+        state = .attaching
+        timer.resume(at: now)
+        lastProgressAt = now
+    }
+
     /// Импорт начался: собираем docker-archive.
     public mutating func beginBuilding(at now: Date) {
         switch state {
-        case .queued, .interrupted(_):
+        case .queued, .attaching, .interrupted(_):
             break
         default:
             return
@@ -176,7 +190,7 @@ public struct ImageImportJob: Equatable, Sendable {
         switch state {
         case .transferring, .extracting, .importing:
             break
-        case .idle, .queued, .buildingArchive, .loaded, .failed, .cancelled, .interrupted:
+        case .attaching, .idle, .queued, .buildingArchive, .loaded, .failed, .cancelled, .interrupted:
             return false
         }
         let last = lastProgressAt ?? timer.runningSince ?? timer.startedAt
@@ -209,7 +223,7 @@ public struct ImageImportLiveness: Equatable, Sendable {
         switch job.state {
         case .transferring, .extracting, .importing:
             break
-        case .idle, .queued, .buildingArchive, .loaded, .failed, .cancelled, .interrupted:
+        case .attaching, .idle, .queued, .buildingArchive, .loaded, .failed, .cancelled, .interrupted:
             return false
         }
         if let last = job.lastProgressAt, now.timeIntervalSince(last) < Self.probeInterval {

@@ -3916,7 +3916,7 @@ final class AppModel {
         adoptAutomaticVolumes()
         let importsActive = importStates.values.contains { state in
             switch state {
-            case .buildingArchive, .transferring, .extracting, .importing: return true
+            case .attaching, .buildingArchive, .transferring, .extracting, .importing: return true
             case .idle, .queued, .loaded, .failed, .cancelled, .interrupted: return false
             }
         }
@@ -6212,9 +6212,13 @@ final class AppModel {
         guard !reference.isEmpty else { return }
         if let serviceID { importThenStart[reference] = serviceID }
         if importQueue.contains(reference) { return }
-        if let job = importJobs[reference], job.isActive { return }
-        if importJobs[reference]?.state != .queued {
-            importJobs[reference] = ImageImportJob(reference: reference, at: Date())
+        // `.attaching` — образ уже подключается с 9p-шары: его можно поставить
+        // в очередь фолбэка (runImport переведёт в сборку архива), но секундомер
+        // и отмену не сбрасываем.
+        if let job = importJobs[reference], job.isActive, job.state != .attaching { return }
+        switch importJobs[reference]?.state {
+        case .queued?, .attaching?: break
+        default: importJobs[reference] = ImageImportJob(reference: reference, at: Date())
         }
         importQueue.append(reference)
         pumpImportQueue()
@@ -6656,6 +6660,22 @@ final class AppModel {
         for (reference, job) in importJobs {
             if case .failed = job.state { importJobs[reference] = nil }
         }
+        // Образы на 9p-шаре гость подключает сам до старта dockerd. Пока
+        // сверяемся с демоном, показываем «подключаю образ»: дальше либо
+        // подтверждаем (docker load не нужен), либо ставим прежний фолбэк.
+        let layout = ImageStore.layout()
+        let shared = layout.map { ImageImport.sharedKeys(in: $0) } ?? []
+        let attachStartedAt = Date()
+        if !shared.isEmpty {
+            for image in storedImages where shared.contains(image.canonical) {
+                guard !engineReferences.contains(image.canonical) else { continue }
+                if let job = importJobs[image.reference],
+                   job.isActive || job.state == .cancelled { continue }
+                var job = ImageImportJob(reference: image.reference, at: attachStartedAt)
+                job.beginAttaching(at: attachStartedAt)
+                importJobs[image.reference] = job
+            }
+        }
         // Список демона — правда; одна повторная попытка на случай, если демон
         // ещё не отошёл сразу после restore.
         var live: [ImageSummary]?
@@ -6723,6 +6743,18 @@ final class AppModel {
                 incomplete.insert(ImageName.key(image.reference))
             }
         }
+        let sharedKeys = shared
+        let truth = liveEngine ?? engineReferences
+        let truthKeys = Set(truth.map(ImageName.key))
+        let now = Date()
+        for image in storedImages where sharedKeys.contains(image.canonical) {
+            guard var job = importJobs[image.reference], job.state == .attaching else { continue }
+            let isIncomplete = incomplete.contains { ImageName.key($0) == image.canonical }
+            if truthKeys.contains(image.canonical), !isIncomplete {
+                job.alreadyLoaded(at: now)
+                importJobs[image.reference] = job
+            }
+        }
         let queue = ImageImport.queuedForEngineStart(
             references: storedImages.map(\.reference),
             engine: engineReferences,
@@ -6730,7 +6762,8 @@ final class AppModel {
             states: importStates,
             liveDigests: liveDigests,
             storedDigests: storedDigests,
-            incomplete: incomplete
+            incomplete: incomplete,
+            shared: sharedKeys
         )
         guard !queue.isEmpty else { return }
         note(L("journal.images.import.queue", queue.count, queue.joined(separator: ", ")))

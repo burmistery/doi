@@ -2677,6 +2677,10 @@
       "ru": "Нужны контейнерам",
       "en": "Needed by containers"
     },
+    "images.import.attaching": {
+      "ru": "подключаю образ · прошло %@",
+      "en": "connecting the image · %@ elapsed"
+    },
     "images.import.building": {
       "ru": "собираю архив… прошло %@",
       "en": "building the archive… %@ elapsed"

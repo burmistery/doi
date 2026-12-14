@@ -20,6 +20,9 @@ public enum ImageImportPlan: Equatable, Sendable {
 
 /// Что происходит с импортом конкретного образа прямо сейчас.
 public enum ImageImportState: Equatable, Sendable {
+    /// Видимый этап подключения образа с 9p-шары: гость подхватывает расклад
+    /// сам, `docker load` не нужен (быстро, секунды).
+    case attaching
     /// Импорт не начинался (или ждёт старта среды).
     case idle
     /// В очереди: ждёт, пока закончится предыдущий импорт или поднимется среда.
@@ -239,7 +242,7 @@ public enum ImageImport {
                 inStore: inStore,
                 inDocker: false
             )
-        case .queued, .buildingArchive, .transferring, .extracting, .importing:
+        case .attaching, .queued, .buildingArchive, .transferring, .extracting, .importing:
             let title: LocalizedMessage
             if let job {
                 title = ImageImport.title(for: job, at: now)
@@ -275,6 +278,8 @@ public enum ImageImport {
     public static func title(for job: ImageImportJob, at now: Date) -> LocalizedMessage {
         let elapsed = Elapsed.message(job.elapsedSeconds(at: now))
         switch job.state {
+        case .attaching:
+            return LocalizedMessage("images.import.attaching", .message(elapsed))
         case .queued:
             return .text("images.import.queued")
         case .buildingArchive:
@@ -327,7 +332,7 @@ public enum ImageImport {
             switch state {
             case .buildingArchive, .transferring, .extracting, .importing:
                 return true
-            case .idle, .queued, .loaded, .failed, .cancelled, .interrupted:
+            case .idle, .queued, .attaching, .loaded, .failed, .cancelled, .interrupted:
                 return false
             }
         }
@@ -358,6 +363,22 @@ public enum ImageImport {
         }
     }
 
+    /// Канонические имена образов, которые гость подхватывает с 9p-шары:
+    /// запись есть в `index.json` и на месте все её блобы (манифест, конфиг,
+    /// слои) — тот же набор, который проверяет гостевой скрипт. Неполный образ
+    /// гость пропустит, и он останется в очереди `docker load`.
+    public static func sharedKeys(in layout: ImageLayout) -> Set<String> {
+        guard let descriptors = try? layout.images() else { return [] }
+        var keys = Set<String>()
+        for descriptor in descriptors {
+            guard let reference = descriptor.reference else { continue }
+            let digests = layout.reachableDigests(from: descriptor)
+            guard !digests.isEmpty, digests.allSatisfy({ layout.hasBlob($0) }) else { continue }
+            keys.insert(ImageName.key(reference))
+        }
+        return keys
+    }
+
     /// Что импортировать сразу после готовности среды.
     ///
     /// Берём всё, что лежит в хранилище и чего нет в демоне. Отказ прошлой
@@ -372,7 +393,8 @@ public enum ImageImport {
         states: [String: ImageImportState] = [:],
         liveDigests: [String: Set<String>] = [:],
         storedDigests: [String: String] = [:],
-        incomplete: Set<String> = []
+        incomplete: Set<String> = [],
+        shared: Set<String> = []
     ) -> [String] {
         // Сверка с фактическим списком демона: если он ответил, правда — его
         // список, а не кэш. После восстановления снимка кэш мог не знать об
@@ -380,6 +402,12 @@ public enum ImageImport {
         // (`t_cacac10e`). Сверяем по каноническому имени и digest: одинаковое
         // имя с другим digest — не тот образ, а неполный образ доимпортируется.
         let truth = liveEngine ?? engine
+        // Образы на 9p-шаре гость подключает сам до старта dockerd. Если демон
+        // уже видит каноническое имя, `docker load` не нужен даже при другом
+        // digest (его пишет containerd, а не загрузка архива). Нет имени в
+        // живом списке — гость не подхватил, очередь работает как прежняя.
+        let sharedKeys = Set(shared.map(ImageName.key))
+        let truthKeys = Set(truth.map(ImageName.key))
         var seen = Set<String>()
         var result: [String] = []
         for reference in references {
@@ -395,10 +423,14 @@ public enum ImageImport {
                 liveDigests: liveDigests,
                 incomplete: incomplete
             ) else { continue }
+            let isIncomplete = incomplete.contains { ImageName.key($0) == key }
+            if sharedKeys.contains(key), truthKeys.contains(key), !isIncomplete {
+                continue
+            }
             switch states[reference] {
             case .importing?, .buildingArchive?, .transferring?, .extracting?, .failed?, .cancelled?:
                 continue
-            case .idle?, .queued?, .interrupted?, .loaded?, nil:
+            case .idle?, .queued?, .attaching?, .interrupted?, .loaded?, nil:
                 result.append(reference)
             }
         }

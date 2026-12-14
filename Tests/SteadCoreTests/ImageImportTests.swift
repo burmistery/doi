@@ -239,6 +239,74 @@ final class ImageImportTests: XCTestCase {
         XCTAssertEqual(queue, [reference, "redis:7"])
     }
 
+    // MARK: - Образы на 9p-шаре (`t_fca9c337`)
+
+    /// Образ лежит на 9p-шаре и гость его подключил: демон уже видит
+    /// каноническое имя (пусть даже другое написание и без совпадения digest) —
+    /// `docker load` в очередь не ставим.
+    func testSharedImageAttachedByGuestIsNotQueuedForDockerLoad() {
+        let canonical = ImageName.key(reference)
+        let storedDigest = "sha256:" + String(repeating: "a", count: 64)
+        let guestDigest = "sha256:" + String(repeating: "b", count: 64)
+        let queue = ImageImport.queuedForEngineStart(
+            references: [reference],
+            engine: [],
+            liveEngine: ["docker.io/library/nginx:alpine"],
+            liveDigests: [canonical: [guestDigest]],
+            storedDigests: [canonical: storedDigest],
+            shared: [canonical]
+        )
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    /// Шара пуста (или образа на ней нет) — прежняя очередь `docker load`.
+    func testImageNotOnShareIsQueuedForDockerLoad() {
+        let queue = ImageImport.queuedForEngineStart(
+            references: [reference],
+            engine: [],
+            liveEngine: [],
+            shared: []
+        )
+        XCTAssertEqual(queue, [reference])
+    }
+
+    /// На шаре образ есть, но гость его не подхватил (в `docker images` нет) —
+    /// фолбэк: очередь `docker load` отрабатывает как раньше.
+    func testSharedImageMissingFromGuestFallsBackToDockerLoad() {
+        let queue = ImageImport.queuedForEngineStart(
+            references: [reference],
+            engine: [],
+            liveEngine: [],
+            shared: [ImageName.key(reference)]
+        )
+        XCTAssertEqual(queue, [reference])
+    }
+
+    /// Подключение с шары: статус «подключаю образ», секундомер идёт, отмена
+    /// доступна; затем обычный импорт продолжает с `beginBuilding`.
+    func testAttachingStatusHasTitleTimerAndCancel() {
+        let t0 = Date(timeIntervalSince1970: 1_500)
+        var job = ImageImportJob(reference: reference, at: t0)
+        job.beginAttaching(at: t0)
+        XCTAssertEqual(job.state, .attaching)
+        XCTAssertTrue(job.canCancel)
+        XCTAssertEqual(job.elapsedSeconds(at: t0.addingTimeInterval(3)), 3)
+        XCTAssertEqual(
+            ru(ImageImport.title(for: job, at: t0.addingTimeInterval(3))),
+            "подключаю образ · прошло 3 с"
+        )
+        let status = ImageImport.status(
+            reference: reference, inStore: true, inDocker: false,
+            importState: .attaching, job: job, now: t0.addingTimeInterval(3)
+        )
+        XCTAssertEqual(status.phase, .importing)
+        XCTAssertEqual(status.title(at: t0.addingTimeInterval(3)), ImageImport.title(for: job, at: t0.addingTimeInterval(3)))
+        XCTAssertTrue(status.canCancel)
+
+        job.beginBuilding(at: t0.addingTimeInterval(4))
+        XCTAssertEqual(job.state, .buildingArchive)
+    }
+
     // MARK: - Машина состояний импорта (`t_b821febb`)
 
     /// Полный путь: ожидает → собираю архив → передаю байты → демон

@@ -210,6 +210,68 @@ final class ImageLayoutTests: XCTestCase {
         XCTAssertTrue(layout.hasBlob(digestB))
     }
 
+    // MARK: - Образы на 9p-шаре (`t_fca9c337`)
+
+    /// Полный образ в раскладке (шаре) → каноническое имя в `sharedKeys`,
+    /// и если демон его уже видит после старта, `docker load` не ставится.
+    func testSharedImageOnLayoutIsNotQueuedForDockerLoad() throws {
+        let layout = makeLayout()
+        let config = try layout.storeBlob(Self.configJSON(architecture: "arm64"))
+        let layer = try layout.storeBlob(Data(repeating: 7, count: 512))
+        let manifest = Self.manifestJSON(config: (config, 40), layers: [(layer, 512)])
+        let digest = try layout.storeBlob(manifest)
+        try layout.addImage(Self.descriptor(reference: "nginx:alpine", digest: digest, size: Int64(manifest.count)))
+
+        let shared = ImageImport.sharedKeys(in: layout)
+        XCTAssertEqual(shared, [ImageName.key("nginx:alpine")])
+
+        let queue = ImageImport.queuedForEngineStart(
+            references: ["nginx:alpine"],
+            engine: [],
+            liveEngine: ["nginx:alpine"],
+            shared: shared
+        )
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    /// Шара пуста (образа на раскладке нет) → прежняя очередь `docker load`.
+    func testEmptyLayoutQueuesDockerLoad() throws {
+        let layout = makeLayout()
+        let shared = ImageImport.sharedKeys(in: layout)
+        XCTAssertTrue(shared.isEmpty)
+
+        let queue = ImageImport.queuedForEngineStart(
+            references: ["nginx:alpine"],
+            engine: [],
+            liveEngine: [],
+            shared: shared
+        )
+        XCTAssertEqual(queue, ["nginx:alpine"])
+    }
+
+    /// Образ на шаре неполный (нет слоя) → гость его не подхватит, очередь
+    /// `docker load` остаётся фолбэком.
+    func testIncompleteSharedImageFallsBackToDockerLoad() throws {
+        let layout = makeLayout()
+        let config = try layout.storeBlob(Self.configJSON(architecture: "arm64"))
+        let layer = Data(repeating: 8, count: 512)
+        let layerDigest = SHA256.digest(of: layer)
+        let manifest = Self.manifestJSON(config: (config, 40), layers: [(layerDigest, 512)])
+        let digest = try layout.storeBlob(manifest)
+        try layout.addImage(Self.descriptor(reference: "nginx:alpine", digest: digest, size: Int64(manifest.count)))
+
+        let shared = ImageImport.sharedKeys(in: layout)
+        XCTAssertTrue(shared.isEmpty)
+
+        let queue = ImageImport.queuedForEngineStart(
+            references: ["nginx:alpine"],
+            engine: [],
+            liveEngine: [],
+            shared: shared
+        )
+        XCTAssertEqual(queue, ["nginx:alpine"])
+    }
+
     private func rootishStore(for layout: ImageLayout) -> URL {
         // ImageCatalog ждёт Store/oci; здесь раскладка уже в root, поэтому
         // кладём рядом временный Store с симлинком на oci.
