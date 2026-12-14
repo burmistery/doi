@@ -77,20 +77,20 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
     }
 
     /// Для экрана: что произошло, без внутренних слов.
-    public var human: String {
+    public var human: LocalizedMessage {
         switch self {
-        case .timeout: return "не успели сохранить состояние"
-        case .noSpace: return "не хватило места, чтобы сохранить состояние"
-        case .engineRefused: return "Docker отказался сохранить состояние"
-        case .engineGone: return "Docker уже остановился — сохранять нечего"
-        case .writeFailed: return "сохранение состояния оборвалось"
-        case .needsQcow2: return "этот способ сохранения не поддерживается"
-        case .backgroundExpired: return "система не дала времени дописать состояние"
-        case .busy: return "сохранение уже идёт — попробуем ещё раз"
-        case .engineStale: return "прошлая загрузка ещё останавливается — попробуем ещё раз"
-        case .cancelled: return "сохранение отменено"
-        case .monitorGone: return "управление сейчас недоступно"
-        case .unknown: return "причина не названа"
+        case .timeout: return .text("snapshot.save.human.timeout")
+        case .noSpace: return .text("snapshot.save.human.no.space")
+        case .engineRefused: return .text("snapshot.save.human.refused")
+        case .engineGone: return .text("snapshot.save.human.engine.gone")
+        case .writeFailed: return .text("snapshot.save.human.write.failed")
+        case .needsQcow2: return .text("snapshot.save.human.needs.qcow2")
+        case .backgroundExpired: return .text("snapshot.save.human.background")
+        case .busy: return .text("snapshot.save.human.busy")
+        case .engineStale: return .text("snapshot.save.human.engine.stale")
+        case .cancelled: return .text("snapshot.save.human.cancelled")
+        case .monitorGone: return .text("snapshot.save.human.monitor.gone")
+        case .unknown: return .text("snapshot.save.human.unknown")
         }
     }
 }

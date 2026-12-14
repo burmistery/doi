@@ -72,30 +72,30 @@ public struct BootTicker: Equatable, Sendable {
     /// Во время восстановления слова другие: человек видит, что приложение
     /// продолжает сохранённое состояние и ждёт именно Docker, а не молчаливое
     /// «загружается» — иначе 50 секунд ожидания демона выглядят зависанием.
-    public func bannerText(at now: Date) -> String {
+    public func bannerText(at now: Date) -> LocalizedMessage {
         switch (mode, kind(at: now)) {
         case (.loading, .loading):
-            return "Docker загружается · \(Elapsed.text(waited(at: now)))"
+            return LocalizedMessage("boot.ticker.loading", .text(Elapsed.text(waited(at: now))))
         case (.loading, .stalled):
-            return "нет ответа \(Elapsed.text(silent(at: now)))…"
+            return LocalizedMessage("boot.ticker.stalled", .text(Elapsed.text(silent(at: now))))
         case (.restoring, .loading):
-            return "восстановление из сохранённого состояния: жду Docker, прошло \(Elapsed.text(waited(at: now)))"
+            return LocalizedMessage("boot.ticker.restoring.loading", .text(Elapsed.text(waited(at: now))))
         case (.restoring, .stalled):
-            return "восстановление: Docker не ответил за \(Elapsed.text(silent(at: now)))…"
+            return LocalizedMessage("boot.ticker.restoring.stalled", .text(Elapsed.text(silent(at: now))))
         }
     }
 
     /// Подпись бейджа среды: те же секунды, другая шапка.
-    public func badgeText(at now: Date) -> String {
+    public func badgeText(at now: Date) -> LocalizedMessage {
         switch (mode, kind(at: now)) {
         case (.loading, .loading):
-            return "загрузка · \(Elapsed.text(waited(at: now))) (попытка \(attempt))"
+            return LocalizedMessage("boot.badge.loading", .text(Elapsed.text(waited(at: now))), .number(attempt))
         case (.loading, .stalled):
-            return "нет ответа \(Elapsed.text(silent(at: now)))…"
+            return LocalizedMessage("boot.badge.stalled", .text(Elapsed.text(silent(at: now))))
         case (.restoring, .loading):
-            return "восстановление · \(Elapsed.text(waited(at: now)))"
+            return LocalizedMessage("boot.badge.restoring.loading", .text(Elapsed.text(waited(at: now))))
         case (.restoring, .stalled):
-            return "восстановление: нет ответа \(Elapsed.text(silent(at: now)))…"
+            return LocalizedMessage("boot.badge.restoring.stalled", .text(Elapsed.text(silent(at: now))))
         }
     }
 

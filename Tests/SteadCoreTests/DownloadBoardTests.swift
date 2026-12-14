@@ -167,9 +167,16 @@ final class DownloadBoardTests: XCTestCase {
     func testFailureKeepsReasonUntilDismissed() {
         var board = DownloadBoard()
         board.start(reference: "old:amd64", at: base)
-        board.fail("old:amd64", message: "образ не для arm64", at: base)
+        board.fail(
+            "old:amd64",
+            message: LocalizedMessage("core.text.as.is", .text("образ не для arm64")),
+            at: base
+        )
 
-        XCTAssertEqual(board.record("old:amd64")?.failure, "образ не для arm64")
+        XCTAssertEqual(
+            board.record("old:amd64")?.failure,
+            LocalizedMessage("core.text.as.is", .text("образ не для arm64"))
+        )
         XCTAssertTrue(board.rows(present: []).isEmpty, "недокачанный образ не занимает место в списке")
         XCTAssertEqual(board.active.count, 0)
 
@@ -237,7 +244,11 @@ final class DownloadBoardTests: XCTestCase {
         XCTAssertEqual(board.record("nginx:alpine")?.progress?.fraction, 0.4)
 
         // Обрыв и продолжение: старая скорость к новой попытке не относится.
-        board.interrupt("nginx:alpine", message: "нет данных 60 с", at: base.addingTimeInterval(13))
+        board.interrupt(
+            "nginx:alpine",
+            message: LocalizedMessage("core.text.as.is", .text("нет данных 60 с")),
+            at: base.addingTimeInterval(13)
+        )
         XCTAssertNotNil(board.resume("nginx:alpine", at: base.addingTimeInterval(14)))
         XCTAssertEqual(board.record("nginx:alpine")?.progress?.bytesPerSecond, 0)
         XCTAssertNil(board.record("nginx:alpine")?.progress?.secondsRemaining)

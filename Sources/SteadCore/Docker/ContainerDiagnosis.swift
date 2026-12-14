@@ -29,11 +29,12 @@ public enum ContainerDiagnosis {
 
     /// Объяснение вместо сырой строки. `nil` — в логе нет признаков чужой
     /// архитектуры, объяснять нечего.
-    public static func explain(log: String, image: String) -> String? {
+    public static func explain(log: String, image: String) -> LocalizedMessage? {
         guard isForeignArchitecture(log: log) else { return nil }
-        let reference = image.isEmpty ? "образ" : "образ «\(image)»"
-        return "\(reference) собран для другой архитектуры (обычно amd64), а устройство — arm64. "
-            + "Такой образ здесь не запустится: нужна arm64-сборка (другой тег образа)."
+        let reference = image.isEmpty
+            ? LocalizedMessage.text("container.architecture.subject")
+            : LocalizedMessage("container.architecture.subject.image", .text(image))
+        return LocalizedMessage("container.architecture.explain", .message(reference))
     }
 
     /// Код выхода из поля `Status` докера: `Exited (137) 5 minutes ago`.
@@ -52,16 +53,36 @@ public enum ContainerDiagnosis {
     ///
     /// Для busybox без команды «завершился, код 0» — нормальный ответ: он
     /// отработал и вышел, а не сломался.
-    public static func stoppedReason(state: ContainerStatus?, status: String?) -> String? {
+    public static func stoppedReason(state: ContainerStatus?, status: String?) -> LocalizedMessage? {
         guard let state else { return nil }
         switch state {
         case .exited:
-            guard let code = exitCode(fromStatus: status) else { return "завершился" }
-            return code == 0 ? "завершился, код 0" : "упал, код \(code)"
+            guard let code = exitCode(fromStatus: status) else { return .text("container.state.exited") }
+            return code == 0
+                ? LocalizedMessage("container.state.exited.code", .number(0))
+                : LocalizedMessage("container.state.crashed.code", .number(code))
         case .dead:
-            return "упал: демон не смог остановить процессы"
+            return .text("container.state.dead")
         case .running, .restarting, .paused, .created, .removing:
             return nil
+        }
+    }
+
+    /// Разбор завершения контейнера: причина словами (сообщение ядра),
+    /// объяснение архитектуры (если в логе есть признак) и хвост лога.
+    ///
+    /// Части остаются частями: слова выбирает приложение, лог приходит как есть —
+    /// склеивать их в ядре значило бы решать за экран, где стоит перевод, а где
+    /// техническая строка.
+    public struct FailureDetail: Equatable, Sendable {
+        public let reason: LocalizedMessage
+        public let explanation: LocalizedMessage?
+        public let log: String
+
+        public init(reason: LocalizedMessage, explanation: LocalizedMessage?, log: String) {
+            self.reason = reason
+            self.explanation = explanation
+            self.log = log
         }
     }
 
@@ -75,26 +96,24 @@ public enum ContainerDiagnosis {
         log: String,
         image: String = "",
         lastLines: Int = 3
-    ) -> String? {
+    ) -> FailureDetail? {
         guard let state, state == .exited || state == .dead else { return nil }
-        let head = stoppedReason(state: state, status: status) ?? "завершился"
+        let head = stoppedReason(state: state, status: status) ?? .text("container.state.exited")
         guard let code = exitCode(fromStatus: status), code != 0 || state == .dead else {
             // Код 0 — штатное завершение: лог не «причина», а просто вывод.
-            return head
-        }
-        var parts = [head]
-        if let explanation = explain(log: log, image: image) {
-            parts.append(explanation)
+            return FailureDetail(reason: head, explanation: nil, log: "")
         }
         let tail = log
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .suffix(lastLines)
-        if !tail.isEmpty {
-            parts.append(tail.joined(separator: "\n"))
-        }
-        return parts.joined(separator: "\n")
+            .joined(separator: "\n")
+        return FailureDetail(
+            reason: head,
+            explanation: explain(log: log, image: image),
+            log: tail
+        )
     }
 
     /// Почему «Открыть в браузере» недоступно. `nil` — контейнер работает и
@@ -102,9 +121,9 @@ public enum ContainerDiagnosis {
     ///
     /// Иконка появлялась у работающего контейнера без опубликованного порта:
     /// нажать её было можно, а открывать — нечего.
-    public static func browserUnavailability(state: ContainerStatus?, hostPort: Int?) -> String? {
-        guard state?.isRunning == true else { return "контейнер не работает" }
-        guard hostPort != nil else { return "порт не опубликован" }
+    public static func browserUnavailability(state: ContainerStatus?, hostPort: Int?) -> LocalizedMessage? {
+        guard state?.isRunning == true else { return .text("container.browser.not.running") }
+        guard hostPort != nil else { return .text("container.browser.no.port") }
         return nil
     }
 }

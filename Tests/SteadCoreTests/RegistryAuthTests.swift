@@ -368,6 +368,10 @@ final class RegistryAuthTests: XCTestCase {
             progress: PullProgress(totalBytes: 1024 * 1024 * 1024, layersKnown: 3, phase: .starting)
         )
         let text = DownloadStatus.estimate(known, at: started.addingTimeInterval(1))
-        XCTAssertEqual(text, "≈ 4 мин", "1 ГиБ при 5 МБ/с")
+        XCTAssertEqual(
+            text,
+            LocalizedMessage("download.estimate.minutes", .number(4)),
+            "1 ГиБ при 5 МБ/с"
+        )
     }
 }

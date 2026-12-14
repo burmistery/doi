@@ -48,33 +48,35 @@ public struct VolumeRow: Identifiable, Equatable, Sendable {
 
     /// Безымянную папку показываем словами: имени у неё нет. Если известен
     /// контейнер — называем по нему, иначе «без имени».
-    public var title: String {
-        guard isAnonymous else { return volume.name }
-        if case .automatic(let owner) = origin, let owner { return "Папка контейнера \(owner)" }
-        return "Папка без имени"
+    public var title: LocalizedMessage {
+        guard isAnonymous else { return LocalizedMessage("core.text.as.is", .text(volume.name)) }
+        if case .automatic(let owner) = origin, let owner {
+            return LocalizedMessage("volume.title.container", .text(owner))
+        }
+        return .text("volume.title.unnamed")
     }
 
     /// Строка «откуда взялась» — ответ на «я её не создавал».
-    public var originText: String {
+    public var originText: LocalizedMessage {
         switch origin {
         case .user:
             return owners.isEmpty
-                ? "создана вами"
-                : "создана вами · используется в \(owners.joined(separator: ", "))"
+                ? .text("volume.origin.user")
+                : LocalizedMessage("volume.origin.user.used", .text(owners.joined(separator: ", ")))
         case .automatic(let owner):
-            guard let owner else { return "создана автоматически для контейнера" }
-            return "создана автоматически для \(owner)"
+            guard let owner else { return .text("volume.origin.automatic") }
+            return LocalizedMessage("volume.origin.automatic.owner", .text(owner))
         case .leftover(let owner):
-            guard let owner else { return "осталась после удаления контейнера" }
-            return "осталась после удаления контейнера \(owner)"
+            guard let owner else { return .text("volume.origin.leftover") }
+            return LocalizedMessage("volume.origin.leftover.owner", .text(owner))
         case .anonymous(let container):
-            guard let container else { return "создана Docker без имени" }
-            return "создана Docker без имени · нужна контейнеру \(container)"
+            guard let container else { return .text("volume.origin.anonymous") }
+            return LocalizedMessage("volume.origin.anonymous.container", .text(container))
         }
     }
 
     /// Размер словами. `nil` — размер ещё не спросили, и врать про него нельзя.
-    public var sizeText: String { VolumeSizeText.format(sizeBytes) }
+    public var sizeText: LocalizedMessage { VolumeSizeText.format(sizeBytes) }
 
     /// Строка не в основном списке, а в группе «без владельца».
     public var isUnnamed: Bool {
@@ -87,14 +89,19 @@ public struct VolumeRow: Identifiable, Equatable, Sendable {
 
 /// Размер папки с данными словами: «пусто», «12 МБ», «1,4 ГБ».
 public enum VolumeSizeText {
-    public static func format(_ bytes: Int64?) -> String {
-        guard let bytes else { return "размер неизвестен" }
-        guard bytes > 0 else { return "пусто" }
+    public static func format(_ bytes: Int64?) -> LocalizedMessage {
+        guard let bytes else { return .text("volume.size.unknown") }
+        guard bytes > 0 else { return .text("volume.size.empty") }
         let megabytes = Double(bytes) / 1_000_000
-        if megabytes < 1 { return "меньше 1 МБ" }
-        if megabytes < 1000 { return "\(Int(megabytes.rounded())) МБ" }
+        if megabytes < 1 { return .text("volume.size.tiny") }
+        if megabytes < 1000 {
+            return LocalizedMessage("volume.size.megabytes", .number(Int(megabytes.rounded())))
+        }
         let gigabytes = megabytes / 1000
-        return String(format: "%.1f ГБ", gigabytes)
+        // Десятая доля — не число из каталога, а готовый формат: подставляется
+        // текстом, чтобы запятая и точка были местные.
+        let text = String(format: "%.1f", gigabytes)
+        return LocalizedMessage("volume.size.gigabytes", .text(text))
     }
 }
 
@@ -259,7 +266,10 @@ public struct VolumeInventory: Equatable, Sendable {
                 named.append(row)
             }
         }
-        named.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        // Сортировка по имени тома: подписью строки для именованных папок и
+        // служит само имя (`volume.title` = имя), а сообщение ядра строкой для
+        // сравнения больше не является.
+        named.sort { $0.volume.name.localizedCaseInsensitiveCompare($1.volume.name) == .orderedAscending }
         unnamed.sort { $0.volume.name < $1.volume.name }
         return VolumeInventory(named: named, unnamed: unnamed)
     }

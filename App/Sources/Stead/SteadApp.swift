@@ -210,8 +210,8 @@ struct EngineBadge: View {
                 // идёт. Тикает только эта подпись, а не весь экран.
                 TickingText(
                     anchor: ticker.tickAnchor,
-                    spoken: { "Docker: \(ticker.badgeText(at: $0))" }
-                ) { ticker.badgeText(at: $0) }
+                    spoken: { "Docker: \(coreText(ticker.badgeText(at: $0)))" }
+                ) { coreText(ticker.badgeText(at: $0)) }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(SteadTheme.secondaryText)
             } else {

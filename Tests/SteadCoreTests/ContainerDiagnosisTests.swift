@@ -6,6 +6,12 @@ import XCTest
 
 /// Что человек читает вместо сырого вывода Docker.
 final class ContainerDiagnosisTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение (`coreText` в App).
+    private func ru(_ message: LocalizedMessage) -> String {
+        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     // MARK: - Чужая архитектура
 
     func testExecFormatErrorIsRecognised() {
@@ -21,12 +27,18 @@ final class ContainerDiagnosisTests: XCTestCase {
     }
 
     func testExecFormatErrorGetsHumanExplanation() {
-        let text = ContainerDiagnosis.explain(
+        let message = ContainerDiagnosis.explain(
             log: "exec /bin/sh: exec format error",
             image: "busybox:latest"
         )
-        let explanation = try? XCTUnwrap(text)
-        guard let explanation else { return XCTFail("ожидали объяснение") }
+        guard let message else { return XCTFail("ожидали объяснение") }
+        // Ключ и аргументы — то, что ядро обещает; текст проверяем по каталогу.
+        XCTAssertEqual(message.key, "container.architecture.explain")
+        XCTAssertEqual(
+            message.values,
+            [.message(LocalizedMessage("container.architecture.subject.image", .text("busybox:latest")))]
+        )
+        let explanation = ru(message)
         XCTAssertTrue(explanation.contains("busybox:latest"), explanation)
         XCTAssertTrue(explanation.contains("arm64"), explanation)
         XCTAssertTrue(explanation.contains("amd64"), explanation)
@@ -52,12 +64,14 @@ final class ContainerDiagnosisTests: XCTestCase {
     func testFinishedContainerSaysSoWithZeroCode() {
         // `busybox` без команды завершается сразу — это норма, а не поломка.
         let reason = ContainerDiagnosis.stoppedReason(state: .exited, status: "Exited (0) 1 second ago")
-        XCTAssertEqual(reason, "завершился, код 0")
+        XCTAssertEqual(reason, LocalizedMessage("container.state.exited.code", .number(0)))
+        XCTAssertEqual(ru(try XCTUnwrap(reason)), "завершился, код 0")
     }
 
     func testCrashedContainerNamesExitCode() {
         let reason = ContainerDiagnosis.stoppedReason(state: .exited, status: "Exited (1) 1 second ago")
-        XCTAssertEqual(reason, "упал, код 1")
+        XCTAssertEqual(reason, LocalizedMessage("container.state.crashed.code", .number(1)))
+        XCTAssertEqual(ru(try XCTUnwrap(reason)), "упал, код 1")
     }
 
     func testRunningContainerHasNoReason() {
@@ -75,10 +89,13 @@ final class ContainerDiagnosisTests: XCTestCase {
             log: log,
             image: "busybox:latest"
         )
-        let text = try? XCTUnwrap(details)
-        guard let text else { return XCTFail("ожидали подробности") }
-        XCTAssertTrue(text.contains("упал, код 1"), text)
-        XCTAssertTrue(text.contains("arm64"), text)
+        guard let text = details else { return XCTFail("ожидали подробности") }
+        // Части остаются частями: причина — сообщением, лог — сырым текстом.
+        XCTAssertEqual(text.reason, LocalizedMessage("container.state.crashed.code", .number(1)))
+        XCTAssertEqual(ru(text.reason), "упал, код 1")
+        guard let explanation = text.explanation else { return XCTFail("ожидали объяснение архитектуры") }
+        XCTAssertTrue(ru(explanation).contains("arm64"), ru(explanation))
+        XCTAssertEqual(text.log, "exec /bin/sh: exec format error")
     }
 
     func testFailureDetailsForCleanExitDoNotBlameAnything() {
@@ -88,7 +105,9 @@ final class ContainerDiagnosisTests: XCTestCase {
             log: "",
             image: "busybox:latest"
         )
-        XCTAssertEqual(details, "завершился, код 0")
+        XCTAssertEqual(details?.reason, LocalizedMessage("container.state.exited.code", .number(0)))
+        XCTAssertNil(details?.explanation)
+        XCTAssertEqual(details?.log, "")
     }
 
     // MARK: - Иконка браузера
@@ -101,14 +120,15 @@ final class ContainerDiagnosisTests: XCTestCase {
         // Busybox: порт не публиковался — иконка раньше появлялась, а нажатие
         // не открывало ничего.
         XCTAssertEqual(
-            ContainerDiagnosis.browserUnavailability(state: .running, hostPort: nil),
-            "порт не опубликован"
+            ContainerDiagnosis.browserUnavailability(state: .running, hostPort: nil)?.key,
+            "container.browser.no.port"
         )
     }
 
     func testBrowserIsUnavailableForStoppedContainer() {
         let reason = ContainerDiagnosis.browserUnavailability(state: .exited, hostPort: 8080)
-        XCTAssertEqual(reason, "контейнер не работает")
+        XCTAssertEqual(reason?.key, "container.browser.not.running")
+        XCTAssertEqual(ru(try XCTUnwrap(reason)), "контейнер не работает")
     }
 
     func testBrowserIsUnavailableBeforeStart() {

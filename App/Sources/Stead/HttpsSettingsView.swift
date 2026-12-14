@@ -23,7 +23,7 @@ struct HttpsSettingsView: View {
                         https.setEnabled(value, containers: model.httpsContainers)
                     }
                 ))
-                Text(HttpsMode.honestyText)
+                Text(coreText(HttpsMode.honestyText))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
                 if let error = https.error {
@@ -41,7 +41,7 @@ struct HttpsSettingsView: View {
                         }
                     }
                     ForEach(Array(HttpsMode.installSteps.enumerated()), id: \.offset) { index, step in
-                        Text("\(index + 1). \(step)")
+                        Text("\(index + 1). \(coreText(step))")
                             .font(.footnote)
                             .foregroundStyle(SteadTheme.secondaryText)
                     }
@@ -60,7 +60,7 @@ struct HttpsSettingsView: View {
                 }
 
                 Section("Другие устройства") {
-                    Text(HttpsMode.otherDeviceText)
+                    Text(coreText(HttpsMode.otherDeviceText))
                         .font(.footnote)
                         .foregroundStyle(SteadTheme.secondaryText)
                 }
@@ -93,7 +93,7 @@ struct HttpsSettingsView: View {
             }
             if let probe = probeResult(for: container),
                let guidance = HttpsMode.guidance(probe) {
-                Text(guidance)
+                Text(coreText(guidance))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
             }

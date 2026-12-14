@@ -532,7 +532,7 @@ struct ServiceFormView: View {
             serviceID: editing?.id,
             avoiding: otherHostPorts(in: values, except: index)
         ) {
-            return L("service.form.port.taken.by", pair, entry.host, holder.culprit, hostPort)
+            return L("service.form.port.taken.by", pair, entry.host, coreText(holder.culprit), hostPort)
         }
         return L("service.form.port.taken", pair, entry.host, hostPort)
     }

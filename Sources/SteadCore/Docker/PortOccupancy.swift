@@ -16,27 +16,31 @@ public enum PortHolder: Equatable, Sendable {
     case service(id: String, title: String)
     /// Служба самого приложения на телефоне: Docker API, QMP-монитор движка,
     /// проброс порта в гостя. Контейнера за ней нет, но порт занят.
-    case appService(name: String)
+    case appService(name: LocalizedMessage)
     /// Другой порт той же формы: держатель — добавляемый сервис.
     case formRow
 
     /// Имя держателя без склонения: `nginx`, `Мой сайт`, `Docker API приложения`.
-    public var title: String {
+    public var title: LocalizedMessage {
         switch self {
-        case .container(_, let name): return name
-        case .service(_, let title): return title
+        case .container(_, let name): return LocalizedMessage("core.text.as.is", .text(name))
+        case .service(_, let title): return LocalizedMessage("core.text.as.is", .text(title))
         case .appService(let name): return name
-        case .formRow: return "другой порт сервиса"
+        case .formRow: return .text("port.holder.other.row.title")
         }
     }
 
     /// «контейнером «nginx»» — подставляется в сообщение как есть.
-    public var culprit: String {
+    public var culprit: LocalizedMessage {
         switch self {
-        case .container(_, let name): return "контейнером «\(name)»"
-        case .service(_, let title): return "сервисом «\(title)»"
-        case .appService(let name): return "службой «\(name)»"
-        case .formRow: return "другим портом этого сервиса"
+        case .container(_, let name):
+            return LocalizedMessage("port.holder.container.culprit", .text(name))
+        case .service(_, let title):
+            return LocalizedMessage("port.holder.service.culprit", .text(title))
+        case .appService(let name):
+            return LocalizedMessage("port.holder.app.service.culprit", .message(name))
+        case .formRow:
+            return .text("port.holder.other.row.culprit")
         }
     }
 }
@@ -70,11 +74,17 @@ public struct PortOccupancy: Equatable, Sendable {
     /// Локальный слушатель телефона: порт держит не контейнер, а наш процесс.
     public struct Listener: Equatable, Sendable {
         public var port: Int
-        public var name: String
+        /// Имя службы: у своих — из каталога, у проброса — как назвал вызывающий.
+        public var name: LocalizedMessage
 
-        public init(port: Int, name: String) {
+        public init(port: Int, name: LocalizedMessage) {
             self.port = port
             self.name = name
+        }
+
+        /// Слушатель с именем-строкой: так приходит проброс порта из приложения.
+        public init(port: Int, name: String) {
+            self.init(port: port, name: LocalizedMessage("core.text.as.is", .text(name)))
         }
     }
 
@@ -82,9 +92,9 @@ public struct PortOccupancy: Equatable, Sendable {
     /// `PortPicker.appReservedPorts`, но с человеческими именами — их и читает
     /// сообщение о занятости.
     public static let appListeners: [Listener] = [
-        Listener(port: PortPicker.guestDockerAPI, name: "Docker API в госте"),
-        Listener(port: PortPicker.appDockerAPI, name: "Docker API приложения"),
-        Listener(port: PortPicker.qmpMonitor, name: "QMP-монитор Docker"),
+        Listener(port: PortPicker.guestDockerAPI, name: .text("port.listener.docker.api.guest")),
+        Listener(port: PortPicker.appDockerAPI, name: .text("port.listener.docker.api.app")),
+        Listener(port: PortPicker.qmpMonitor, name: .text("port.listener.qmp")),
     ]
 
     /// Номер → кто держит.
@@ -130,11 +140,17 @@ public struct PortOccupancy: Equatable, Sendable {
     /// показывает, какой номер достанется сервису вместо занятого.
     ///
     /// `nil` — порт свободен, говорить нечего.
-    public func busyMessage(port: Int, offered: Int) -> String? {
+    public func busyMessage(port: Int, offered: Int) -> LocalizedMessage? {
         guard let holder = holders[port] else { return nil }
         if offered == port {
-            return "порт \(port) занят \(holder.culprit)"
+            return LocalizedMessage("port.busy", .number(port), .message(holder.culprit))
         }
-        return "порт \(port) занят \(holder.culprit) — снаружи будет \(offered):\(port)"
+        return LocalizedMessage(
+            "port.busy.offered",
+            .number(port),
+            .message(holder.culprit),
+            .number(offered),
+            .number(port)
+        )
     }
 }

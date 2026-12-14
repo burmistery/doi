@@ -200,6 +200,12 @@ public struct SnapshotAttempt: Equatable, Sendable, Codable {
 public enum SnapshotPolicy {
     /// Что сказать человеку, когда снимок есть, но он от другой сборки:
     /// молчаливая холодная загрузка выглядит как сброс среды.
+    ///
+    /// ``incompatibleMessage`` — та же правда для журнала запусков (машинная
+    /// запись, карточка `t_16fb7504`); на экран идёт сообщение с ключом.
+    public static let incompatible = LocalizedMessage.text("snapshot.incompatible")
+
+    /// Текст записи журнала: формат журнала живёт отдельной карточкой.
     public static let incompatibleMessage = "состояние несовместимо, Docker загружена заново"
 
     /// Решение с учётом того, что манифест без файла состояния — не снимок:

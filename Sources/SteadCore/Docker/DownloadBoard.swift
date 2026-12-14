@@ -49,7 +49,7 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
     /// Последний снимок прогресса: байты, слои, фаза. Проценты не убывают.
     public var progress: PullProgress?
     /// Причина отказа или обрыва словами.
-    public var message: String?
+    public var message: LocalizedMessage?
     /// Номер попытки, с единицы. Продолжение после обрыва — новая попытка, но
     /// уже скачанное не теряется.
     public var attempt: Int
@@ -76,7 +76,7 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
         lastDataAt: Date? = nil,
         state: State = .running,
         progress: PullProgress? = nil,
-        message: String? = nil,
+        message: LocalizedMessage? = nil,
         attempt: Int = 1,
         slowSince: Date? = nil,
         finishedAt: Date? = nil
@@ -103,7 +103,7 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
     /// Загрузка остановлена, но её можно продолжить с сохранённого места.
     public var canResume: Bool { state == .interrupted || state == .failed }
     /// Почему загрузка не удалась. nil — отказа не было.
-    public var failure: String? { state == .failed ? message : nil }
+    public var failure: LocalizedMessage? { state == .failed ? message : nil }
 
     /// Кто начал скачивание: словами, а не служебным «вручную».
     public var sourceLabel: String {
@@ -299,8 +299,10 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
                 record.state = .interrupted
                 // Причина называет этап: «застряло на проверке целостности»
                 // человеку говорит больше, чем «нет данных».
-                record.message = DownloadStatus.stallText(record, silence: silence)
-                    + " — загрузка прервана"
+                record.message = LocalizedMessage(
+                    "download.interrupted.stall",
+                    .message(DownloadStatus.stallText(record, silence: silence))
+                )
                 records[index] = record
                 interrupted.append(record)
             } else if silence >= stallAfter, record.state != .stalled {
@@ -335,7 +337,7 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     }
 
     /// Отказ с причиной: запись остаётся, чтобы причина была видна.
-    public mutating func fail(_ reference: String, message: String, at date: Date) {
+    public mutating func fail(_ reference: String, message: LocalizedMessage, at date: Date) {
         guard var existing = record(reference) else { return }
         existing.state = .failed
         existing.message = message
@@ -344,7 +346,7 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
     }
 
     /// Обрыв: прогресс сохранён, загрузку можно продолжить.
-    public mutating func interrupt(_ reference: String, message: String, at date: Date) {
+    public mutating func interrupt(_ reference: String, message: LocalizedMessage, at date: Date) {
         guard var existing = record(reference) else { return }
         existing.state = .interrupted
         existing.message = message
@@ -372,7 +374,7 @@ public struct DownloadBoard: Equatable, Sendable, Codable {
         records.removeAll { $0.state == .done }
         for index in records.indices where records[index].isRunning {
             records[index].state = .interrupted
-            records[index].message = "приложение перезапускалось — загрузка прервана"
+            records[index].message = .text("download.interrupted.relaunch")
         }
     }
 

@@ -20,14 +20,16 @@ public enum DownloadStatus {
     ///
     /// Пишет, где загрузка стоит прямо сейчас, с первого же мига: до ответа
     /// реестра это `получаю манифест…`, а не пустая строка.
-    public static func short(_ download: ImageDownload) -> String {
+    public static func short(_ download: ImageDownload) -> LocalizedMessage {
         switch download.state {
         case .done:
-            return "готов"
+            return .text("download.state.done")
         case .failed:
-            return "ошибка"
+            return .text("download.state.failed")
         case .interrupted:
-            return percent(download).map { "прервано на \($0)" } ?? "прервано"
+            return percent(download).map {
+                LocalizedMessage("download.state.interrupted.percent", .text($0))
+            } ?? .text("download.state.interrupted")
         case .stalled:
             return waitingForManifest(download) ? manifestWait : stallWait
         case .running:
@@ -39,28 +41,37 @@ public enum DownloadStatus {
             return manifest
         case .downloading:
             guard snapshot.layersKnown > 0 else { return manifest }
-            let layer = "скачивается слой \(currentLayer(snapshot)) из \(snapshot.layersKnown)"
+            let layer = LocalizedMessage(
+                "download.short.layer",
+                .number(currentLayer(snapshot)),
+                .number(snapshot.layersKnown)
+            )
             guard snapshot.hasBytes else { return layer }
-            return "\(layer) — \(megabytes(snapshot.downloadedBytes)) из \(megabytes(snapshot.totalBytes))"
+            return LocalizedMessage(
+                "download.short.layer.bytes",
+                .message(layer),
+                .text(megabytes(snapshot.downloadedBytes)),
+                .text(megabytes(snapshot.totalBytes))
+            )
         case .extracting:
-            return "распаковка"
+            return .text("download.state.extracting")
         case .verifying:
-            return "проверка целостности"
+            return .text("download.state.verifying")
         case .registering:
-            return "сохранение"
+            return .text("download.state.registering")
         }
     }
 
     /// Что происходит словами для блока прогресса: та же правда, но короче —
     /// байты и слои блок показывает отдельной строкой (`facts`).
-    public static func detail(_ download: ImageDownload) -> String {
+    public static func detail(_ download: ImageDownload) -> LocalizedMessage {
         switch download.state {
         case .done:
-            return "готов"
+            return .text("download.state.done")
         case .failed:
-            return "ошибка"
+            return .text("download.state.failed")
         case .interrupted:
-            return "прервано, можно продолжить"
+            return .text("download.state.interrupted.resumable")
         case .stalled:
             return waitingForManifest(download) ? manifestWait : stallWait
         case .running:
@@ -72,64 +83,90 @@ public enum DownloadStatus {
             return manifest
         case .downloading:
             guard snapshot.layersKnown > 0 else { return manifest }
-            return "скачивается слой \(currentLayer(snapshot)) из \(snapshot.layersKnown)"
+            return LocalizedMessage(
+                "download.short.layer",
+                .number(currentLayer(snapshot)),
+                .number(snapshot.layersKnown)
+            )
         case .extracting:
-            guard snapshot.layersKnown > 0 else { return "распаковка" }
-            return "распаковка слоя \(currentLayer(snapshot)) из \(snapshot.layersKnown)"
+            guard snapshot.layersKnown > 0 else { return .text("download.state.extracting") }
+            return LocalizedMessage(
+                "download.detail.extracting.layer",
+                .number(currentLayer(snapshot)),
+                .number(snapshot.layersKnown)
+            )
         case .verifying:
             // Байты получены — это 100 %, а не 99: дальше названный этап
             // проверки, а не застывшая полоса.
-            return "100 % скачано — проверяю целостность (\(min(snapshot.layersDone, snapshot.layersKnown)) из \(max(snapshot.layersKnown, 1)))"
+            return LocalizedMessage(
+                "download.detail.verifying",
+                .number(min(snapshot.layersDone, snapshot.layersKnown)),
+                .number(max(snapshot.layersKnown, 1))
+            )
         case .registering:
-            return "сохранение образа"
+            return .text("download.state.registering.image")
         }
     }
 
     /// Опора на реальность: байты, слои, скорость и остаток — а не только
     /// проценты. Остаток показывается только пока данные идут: на паузе честнее
     /// «нет данных, ждём», чем вчерашняя скорость (`t_6d0e7bb4`).
-    public static func facts(_ download: ImageDownload) -> String {
-        guard let snapshot = download.snapshot else { return "ждём ответ реестра" }
-        var parts: [String] = []
+    /// Части строки идут списком: разделитель — знак препинания, а не слова,
+    /// поэтому склейка остаётся у приложения.
+    public static func facts(_ download: ImageDownload) -> [LocalizedMessage] {
+        guard let snapshot = download.snapshot else { return [manifestWait] }
+        var parts: [LocalizedMessage] = []
         if snapshot.hasBytes {
             // Байты и знаменатель — одна и та же сумма слоёв: когда качать
             // нечего, числа совпадают (28 из 28), а не «27 из 28 при 96 %».
-            parts.append("скачано \(megabytes(snapshot.downloadedBytes)) из \(megabytes(snapshot.totalBytes))")
+            parts.append(LocalizedMessage(
+                "download.fact.downloaded",
+                .text(megabytes(snapshot.downloadedBytes)),
+                .text(megabytes(snapshot.totalBytes))
+            ))
         }
         if snapshot.layersKnown > 0 {
-            parts.append("слоёв \(min(snapshot.layersDone, snapshot.layersKnown)) из \(snapshot.layersKnown)")
+            parts.append(LocalizedMessage(
+                "download.fact.layers",
+                .number(min(snapshot.layersDone, snapshot.layersKnown)),
+                .number(snapshot.layersKnown)
+            ))
         }
         // Параллельная загрузка видна словами: «качается 3 слоя» — это ответ на
         // «почему сеть занята», а не служебная подробность.
         if snapshot.phase == .downloading, snapshot.activeLayers > 1 {
-            parts.append("качается \(snapshot.activeLayers) слоя одновременно")
+            parts.append(LocalizedMessage(
+                key: "download.fact.parallel",
+                values: [],
+                plural: snapshot.activeLayers
+            ))
         }
         if download.state == .running, snapshot.hasEstimate {
-            parts.append(speed(snapshot.bytesPerSecond))
+            parts.append(.text(speed(snapshot.bytesPerSecond)))
             if let seconds = snapshot.secondsRemaining {
-                parts.append("осталось \(remaining(seconds))")
+                parts.append(LocalizedMessage("download.fact.remaining", .message(remaining(seconds))))
             }
         }
         if snapshot.sizeRefined {
-            parts.append("размер уточняется")
+            parts.append(.text("download.fact.size.refined"))
         }
         if download.attempt > 1 {
-            parts.append("попытка \(download.attempt)")
+            parts.append(LocalizedMessage("download.fact.attempt", .number(download.attempt)))
         }
-        return parts.isEmpty ? "ждём ответ реестра" : parts.joined(separator: " · ")
+        return parts.isEmpty ? [manifestWait] : parts
     }
 
     /// Итог загрузки: фактическое время и средняя скорость.
     ///
     /// Нужен, чтобы «15 минут на 372 МБ» было видно сразу, а не выяснялось
     /// опросом владельца: числа остаются в блоке после «готов».
-    public static func summary(_ download: ImageDownload) -> String? {
+    public static func summary(_ download: ImageDownload) -> LocalizedMessage? {
         let seconds = Int(download.elapsed().rounded())
         guard seconds > 0 else { return nil }
-        var text = "за \(clock(seconds))"
+        var text = LocalizedMessage("download.summary.elapsed", .text(clock(seconds)))
         let average = download.averageBytesPerSecond()
         if average > 0 {
-            text += " · в среднем \(speed(average))"
+            text = LocalizedMessage("download.summary.average", .message(text), .text(speed(average)))
         }
         return text
     }
@@ -138,29 +175,32 @@ public enum DownloadStatus {
     ///
     /// Говорим один раз и словами, а не держим человека перед «висит 15 минут»:
     /// на мобильной сети это норма, и её надо назвать, а не чинить.
-    public static func hint(_ download: ImageDownload, at now: Date = Date()) -> String? {
+    public static func hint(_ download: ImageDownload, at now: Date = Date()) -> LocalizedMessage? {
         guard download.isRunning, let slow = download.slowFor(at: now) else { return nil }
         guard slow >= TransferTuning.slowSpeedAfter else { return nil }
-        return "медленное соединение — возможно, мобильная сеть"
+        return .text("download.hint.slow")
     }
 
     /// «застряло на проверке целостности, прошло 34 с» — с названием этапа.
     ///
     /// Молчание после байтов и есть та самая «99 % навсегда»: этап надо назвать
     /// и посчитать, сколько он уже длится.
-    public static func stallText(_ download: ImageDownload, silence: TimeInterval) -> String {
-        let stage = stageName(download.snapshot?.phase ?? .starting)
-        return "застряло на этапе «\(stage)», прошло \(Int(silence.rounded(.down))) с"
+    public static func stallText(_ download: ImageDownload, silence: TimeInterval) -> LocalizedMessage {
+        LocalizedMessage(
+            "download.stall",
+            .message(stageName(download.snapshot?.phase ?? .starting)),
+            .number(Int(silence.rounded(.down)))
+        )
     }
 
     /// Название этапа в винительном падеже — для «застряло на …».
-    public static func stageName(_ phase: PullProgress.Phase) -> String {
+    public static func stageName(_ phase: PullProgress.Phase) -> LocalizedMessage {
         switch phase {
-        case .starting: return "получение манифеста"
-        case .downloading: return "скачивание"
-        case .extracting: return "распаковка"
-        case .verifying: return "проверка целостности"
-        case .registering: return "сохранение образа"
+        case .starting: return .text("download.stage.manifest")
+        case .downloading: return .text("download.stage.downloading")
+        case .extracting: return .text("download.stage.extracting")
+        case .verifying: return .text("download.stage.verifying")
+        case .registering: return .text("download.stage.registering")
         }
     }
 
@@ -177,12 +217,14 @@ public enum DownloadStatus {
     }
 
     /// «~12 с», «~2 мин», «~1 ч 5 мин».
-    public static func remaining(_ seconds: Int) -> String {
+    public static func remaining(_ seconds: Int) -> LocalizedMessage {
         let value = max(0, seconds)
-        if value < 60 { return "~\(value) с" }
-        if value < 3600 { return "~\(value / 60) мин" }
+        if value < 60 { return LocalizedMessage("download.remaining.seconds", .number(value)) }
+        if value < 3600 { return LocalizedMessage("download.remaining.minutes", .number(value / 60)) }
         let minutes = (value % 3600) / 60
-        return minutes > 0 ? "~\(value / 3600) ч \(minutes) мин" : "~\(value / 3600) ч"
+        return minutes > 0
+            ? LocalizedMessage("download.remaining.hours.minutes", .number(value / 3600), .number(minutes))
+            : LocalizedMessage("download.remaining.hours", .number(value / 3600))
     }
 
     /// Проценты по записи: только когда есть за что зацепиться и это честно
@@ -218,7 +260,7 @@ public enum DownloadStatus {
     /// Сколько ждать до первых байтов: объём уже известен из манифеста, а
     /// скорости ещё нет — считаем по осторожным 5 МБ/с. Дальше скорость и
     /// остаток показывает `facts` по факту (`t_0a098f2a`).
-    public static func estimate(_ download: ImageDownload, at now: Date = Date()) -> String? {
+    public static func estimate(_ download: ImageDownload, at now: Date = Date()) -> LocalizedMessage? {
         guard let snapshot = download.snapshot, snapshot.totalBytes > 0 else { return nil }
         guard snapshot.phase == .starting else { return nil }
         let remaining = snapshot.totalBytes - snapshot.downloadedBytes
@@ -229,11 +271,14 @@ public enum DownloadStatus {
             : 5 * 1024 * 1024
         guard speed > 0 else { return nil }
         let seconds = Int((Double(remaining) / speed).rounded())
-        if seconds < 60 { return "≈ \(max(seconds, 5)) с" }
-        return "≈ \(Int((Double(seconds) / 60).rounded(.up))) мин"
+        if seconds < 60 { return LocalizedMessage("download.estimate.seconds", .number(max(seconds, 5))) }
+        return LocalizedMessage(
+            "download.estimate.minutes",
+            .number(Int((Double(seconds) / 60).rounded(.up)))
+        )
     }
 
-    static let manifest = "получаю манифест…"
-    static let manifestWait = "нет ответа от registry, ждём"
-    static let stallWait = "нет данных, ждём"
+    static let manifest = LocalizedMessage.text("download.state.manifest")
+    static let manifestWait = LocalizedMessage.text("download.state.waiting.registry")
+    static let stallWait = LocalizedMessage.text("download.state.waiting.data")
 }

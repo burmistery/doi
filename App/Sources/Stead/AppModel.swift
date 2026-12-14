@@ -623,7 +623,7 @@ final class AppModel {
     /// «Восстановление недоступно: <причина>». `nil` — восстановление возможно.
     var snapshotNotice: String? {
         guard let diagnosis = snapshotDiagnosis, !diagnosis.isRestorable else { return nil }
-        return diagnosis.notice
+        return diagnosis.notice.map(coreText)
     }
 
     /// Показывать ли причину на главном экране.
@@ -751,7 +751,7 @@ final class AppModel {
             // Тост — про несовместимость сборки; испорченный файл про сборку не
             // говорит, и пугать «состояние несовместимо» там незачем.
             if case .stale = primary {
-                toast = SnapshotPolicy.incompatibleMessage
+                toast = coreText(SnapshotPolicy.incompatible)
             }
         }
         return nil
@@ -1121,7 +1121,7 @@ final class AppModel {
         // объясняют: человек должен видеть, что происходит и сколько ждать.
         if let restart = engineRestartNote { return restart }
         guard let ticker = bootTicker else { return L("engine.loading") }
-        return ticker.bannerText(at: now)
+        return coreText(ticker.bannerText(at: now))
     }
 
     /// Сколько ждём `dockerd`. Гость идёт под интерпретатором TCI: загрузка
@@ -2004,7 +2004,7 @@ final class AppModel {
         var isServing: Bool { isRunning && reachable && !suspended }
         /// Почему контейнер не работает: «завершился, код 0», «упал, код 1».
         /// nil — работает (или ещё не создан).
-        var stoppedReason: String? {
+        var stoppedReason: LocalizedMessage? {
             ContainerDiagnosis.stoppedReason(state: state, status: status)
         }
         /// Есть что открывать в браузере: контейнер работает и порт опубликован.
@@ -2384,7 +2384,7 @@ final class AppModel {
         }
         for row in victims {
             try? await host.removeVolume(name: row.volume.name)
-            note(L("journal.unused.volume.removed", row.title))
+            note(L("journal.unused.volume.removed", coreText(row.title)))
             markGuestChanged(.volumes)
         }
         let removed = Set(victims.map(\.volume.name))
@@ -3426,7 +3426,7 @@ final class AppModel {
                 failure.reason = LocalizedMessage(
                     "start.failure.reason.port.holder",
                     .number(port),
-                    .text(holder.culprit)
+                    .message(holder.culprit)
                 )
             }
             startFailures[service.id] = failure
@@ -3632,7 +3632,7 @@ final class AppModel {
     /// Размер папки для подписи в настройках.
     func volumeSizeText(_ dockerName: String) -> String {
         let volume = volumes.first { $0.name == dockerName }
-        return VolumeSizeText.format(volume?.sizeBytes ?? volumeSizes[dockerName])
+        return coreText(VolumeSizeText.format(volume?.sizeBytes ?? volumeSizes[dockerName]))
     }
 
     /// Переименовывает усыновлённую папку. Меняется только то, что видит
@@ -4167,7 +4167,7 @@ final class AppModel {
                 for record in self.downloads.tick(now: Date()) {
                     self.downloadTasks[record.reference]?.cancel()
                     self.downloadTasks[record.reference] = nil
-                    self.note(L("journal.image.interrupted", record.reference, record.message ?? L("journal.no.data")))
+                    self.note(L("journal.image.interrupted", record.reference, record.message.map(coreText) ?? L("journal.no.data")))
                 }
                 self.saveDownloads()
                 try? await Task.sleep(for: .seconds(1))
@@ -4427,7 +4427,7 @@ final class AppModel {
                 note(L(
                     "journal.image.stage",
                     reference,
-                    DownloadStatus.stageName(previous),
+                    coreText(DownloadStatus.stageName(previous)),
                     String(format: "%.1f", now.timeIntervalSince(since))
                 ))
             }
@@ -4451,7 +4451,7 @@ final class AppModel {
         guard let record = downloads.record(reference) else { return }
         var parts: [String] = []
         if let summary = DownloadStatus.summary(record) {
-            parts.append(summary)
+            parts.append(coreText(summary))
         }
         if let snapshot = record.snapshot {
             parts.append(L("journal.downloaded", DownloadStatus.megabytes(snapshot.downloadedBytes)))
@@ -4473,7 +4473,13 @@ final class AppModel {
     /// `signIn` — надпись на кнопке входа в реестр: у отказа «лимит или закрытый
     /// образ» человек сразу видит, куда идти, а не ищет раздел настроек.
     private func failDownload(_ reference: String, message: String, signIn: String? = nil) {
-        downloads.fail(reference, message: message, at: Date())
+        // Причина — ответ Docker как есть: он не переводится, а показывается
+        // под словом «ошибка» (`core.text.as.is` — подстановка без слов).
+        downloads.fail(
+            reference,
+            message: LocalizedMessage("core.text.as.is", .text(message)),
+            at: Date()
+        )
         downloadSignInTitles[reference] = signIn
         downloadTasks[reference] = nil
         saveDownloads()

@@ -12,6 +12,13 @@ import XCTest
 /// (снимок гостя и его кэш), `PortOccupancy` (расчёт занятости) и `PortPicker`
 /// (подбор). Device-прогон делает `qa`/владелец — здесь проверяется расчёт.
 final class PortReleaseScenarioTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage?) -> String? {
+        guard let message else { return nil }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     private func container(_ name: String, port: Int) -> ContainerSummary {
         ContainerSummary(
             id: "id-\(name)",
@@ -57,7 +64,7 @@ final class PortReleaseScenarioTests: XCTestCase {
         // Пока контейнер жив, номер занят и держатель назван.
         let busy = occupancy(containers: containers, book: book)
         XCTAssertEqual(
-            busy.busyMessage(port: 5230, offered: 5231),
+            ru(busy.busyMessage(port: 5230, offered: 5231)),
             "порт 5230 занят контейнером «web» — снаружи будет 5231:5230"
         )
 
@@ -80,7 +87,7 @@ final class PortReleaseScenarioTests: XCTestCase {
         // Docker выключен: снимок пуст, номера знает только `ports.json`.
         let offline = occupancy(containers: [], book: book)
         XCTAssertEqual(
-            offline.busyMessage(port: 5230, offered: 5231),
+            ru(offline.busyMessage(port: 5230, offered: 5231)),
             "порт 5230 занят сервисом «web» — снаружи будет 5231:5230"
         )
         XCTAssertEqual(freePort(5230, offline), 5231)
@@ -118,7 +125,7 @@ final class PortReleaseScenarioTests: XCTestCase {
             listeners: PortOccupancy.appListeners + [forwarded]
         )
         XCTAssertEqual(
-            busy.busyMessage(port: 5230, offered: 5231),
+            ru(busy.busyMessage(port: 5230, offered: 5231)),
             "порт 5230 занят службой «проброс порта в гость» — снаружи будет 5231:5230"
         )
         XCTAssertEqual(freePort(5230, busy), 5231)

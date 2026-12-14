@@ -8,6 +8,13 @@ import XCTest
 /// Карточка `t_68dbd0bf`: в «Данных» появился том `d1fe33…`, которого человек не
 /// создавал, и по списку нельзя было понять, откуда он взялся.
 final class VolumeInventoryTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение. Тест держит формулировку — здесь, а не в коде.
+    private func ru(_ message: LocalizedMessage?) -> String? {
+        guard let message else { return nil }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     private let anonymousName = String(repeating: "d1fe33", count: 10) + "abcd"
 
     // MARK: - Анонимные имена
@@ -66,8 +73,8 @@ final class VolumeInventoryTests: XCTestCase {
         )
         XCTAssertEqual(inventory.named.map(\.volume.name), ["data"])
         XCTAssertEqual(inventory.unnamed.map(\.volume.name), [anonymousName])
-        XCTAssertEqual(inventory.unnamed.first?.title, "Папка без имени")
-        XCTAssertEqual(inventory.unnamed.first?.originText, "создана Docker без имени")
+        XCTAssertEqual(ru(inventory.unnamed.first?.title), "Папка без имени")
+        XCTAssertEqual(ru(inventory.unnamed.first?.originText), "создана Docker без имени")
     }
 
     func testAutomaticVolumeNamesItsContainer() {
@@ -85,7 +92,7 @@ final class VolumeInventoryTests: XCTestCase {
         let inventory = VolumeInventory.build(volumes: [volume], containers: [container])
         XCTAssertEqual(inventory.named.count, 1)
         XCTAssertEqual(inventory.named.first?.origin, .automatic(owner: "memos"))
-        XCTAssertEqual(inventory.named.first?.originText, "создана автоматически для memos")
+        XCTAssertEqual(ru(inventory.named.first?.originText), "создана автоматически для memos")
         XCTAssertTrue(inventory.unnamed.isEmpty)
     }
 
@@ -112,7 +119,7 @@ final class VolumeInventoryTests: XCTestCase {
         XCTAssertTrue(inventory.named.isEmpty)
         XCTAssertEqual(inventory.unnamed.count, 1)
         XCTAssertEqual(
-            inventory.unnamed.first?.originText,
+            ru(inventory.unnamed.first?.originText),
             "осталась после удаления контейнера memos"
         )
     }
@@ -131,7 +138,7 @@ final class VolumeInventoryTests: XCTestCase {
         )
         let inventory = VolumeInventory.build(volumes: [volume], containers: [container])
         XCTAssertEqual(inventory.named.first?.origin, .user)
-        XCTAssertEqual(inventory.named.first?.originText, "создана вами · используется в web")
+        XCTAssertEqual(ru(inventory.named.first?.originText), "создана вами · используется в web")
     }
 
     func testUnlabelledReadableVolumeCountsAsUserVolume() {
@@ -139,7 +146,7 @@ final class VolumeInventoryTests: XCTestCase {
         // «мусор»: имя у них читаемое, хозяин — человек.
         let inventory = VolumeInventory.build(volumes: [VolumeSummary(name: "shop-data")], containers: [])
         XCTAssertEqual(inventory.named.first?.origin, .user)
-        XCTAssertEqual(inventory.named.first?.originText, "создана вами")
+        XCTAssertEqual(ru(inventory.named.first?.originText), "создана вами")
     }
 
     func testBindMountsDoNotClaimVolumes() {
@@ -160,14 +167,14 @@ final class VolumeInventoryTests: XCTestCase {
             containers: [],
             sizes: ["mine": 12_400_000]
         )
-        XCTAssertEqual(inventory.named.first?.sizeText, "12 МБ")
+        XCTAssertEqual(ru(inventory.named.first?.sizeText), "12 МБ")
     }
 
     func testSizeTextSpeaksInUnits() {
-        XCTAssertEqual(VolumeSizeText.format(nil), "размер неизвестен")
-        XCTAssertEqual(VolumeSizeText.format(0), "пусто")
-        XCTAssertEqual(VolumeSizeText.format(400_000), "меньше 1 МБ")
-        XCTAssertEqual(VolumeSizeText.format(1_500_000_000), "1.5 ГБ")
+        XCTAssertEqual(ru(VolumeSizeText.format(nil)), "размер неизвестен")
+        XCTAssertEqual(ru(VolumeSizeText.format(0)), "пусто")
+        XCTAssertEqual(ru(VolumeSizeText.format(400_000)), "меньше 1 МБ")
+        XCTAssertEqual(ru(VolumeSizeText.format(1_500_000_000)), "1.5 ГБ")
     }
 
     // MARK: - План автоматических папок
@@ -289,6 +296,11 @@ private final class VolumeFakeTransport: DockerTransport, @unchecked Sendable {
 /// Усыновление папок, которые Docker создал сам: у них остаётся хеш, но
 /// человек видит читаемое имя, а контейнер при пересоздании mounts тот же том.
 final class VolumeAdoptionTests: XCTestCase {
+    /// Текст сообщения ядра по-русски — как в соседнем классе файла.
+    private func ru(_ message: LocalizedMessage?) -> String? {
+        guard let message else { return nil }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
     private let anon = String(repeating: "ab12cd", count: 10) + "ffff"
 
     func testDisplayNameIsReadable() {
@@ -317,9 +329,9 @@ final class VolumeAdoptionTests: XCTestCase {
         )
         let inventory = VolumeInventory.build(volumes: [VolumeSummary(name: anon)], containers: [container])
         XCTAssertEqual(inventory.named.count, 1)
-        XCTAssertEqual(inventory.named.first?.title, "Папка контейнера memos")
-        XCTAssertEqual(inventory.named.first?.originText, "создана автоматически для memos")
-        XCTAssertFalse(inventory.named.first?.title.contains("ab12cd") ?? true)
+        XCTAssertEqual(ru(inventory.named.first?.title), "Папка контейнера memos")
+        XCTAssertEqual(inventory.named.first?.originText, LocalizedMessage("volume.origin.automatic.owner", .text("memos")))
+        XCTAssertFalse(ru(inventory.named.first?.title)?.contains("ab12cd") ?? true)
     }
 
     func testAnonymousVolumeIsAdopted() {

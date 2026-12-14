@@ -134,7 +134,7 @@ final class HttpsController {
         } catch let error as URLError {
             probe = HttpsMode.probe(errorCode: (error as NSError).code)
         } catch {
-            probe = .failed(error.localizedDescription)
+            probe = .failed(code: (error as NSError).code)
         }
     }
 

@@ -18,10 +18,10 @@ public struct OpenElsewhere: Equatable, Sendable {
 
     /// Шаг инструкции «Как открыть с ноутбука».
     public struct Step: Equatable, Sendable {
-        public let title: String
-        public let detail: String
+        public let title: LocalizedMessage
+        public let detail: LocalizedMessage
 
-        public init(title: String, detail: String) {
+        public init(title: LocalizedMessage, detail: LocalizedMessage) {
             self.title = title
             self.detail = detail
         }
@@ -56,17 +56,14 @@ public struct OpenElsewhere: Equatable, Sendable {
     }
 
     /// Честный текст для мобильной сети: обещать доступ с ноутбука нельзя.
-    public static let noWifiMessage = """
-    Телефон в мобильной сети — Wi-Fi нет. С других устройств сервис не \
-    открыть: подключите телефон и ноутбук к одной Wi-Fi-сети.
-    """
+    public static let noWifiMessage = LocalizedMessage.text("open.elsewhere.no.wifi")
 
     /// Подсказка про Bonjour: имя, по которому сервис виден в сети.
-    public static func hint(deviceName: String) -> String {
-        """
-        В этой сети: «\(BonjourRecord.instanceName(deviceName: deviceName))» — \
-        найдётся в любом Bonjour-браузере.
-        """
+    public static func hint(deviceName: String) -> LocalizedMessage {
+        LocalizedMessage(
+            "open.elsewhere.hint",
+            .text(BonjourRecord.instanceName(deviceName: deviceName))
+        )
     }
 
     /// Имя, под которым iPhone обычно публикует себя в mDNS:
@@ -91,16 +88,19 @@ public struct OpenElsewhere: Equatable, Sendable {
     public static func steps(address: String, deviceName: String) -> [Step] {
         [
             Step(
-                title: "Одна сеть",
-                detail: "Подключите ноутбук к той же Wi-Fi-сети, что и телефон."
+                title: .text("open.elsewhere.step.network.title"),
+                detail: .text("open.elsewhere.step.network.detail")
             ),
             Step(
-                title: "Адрес",
-                detail: "Отсканируйте QR-код камерой ноутбука — или введите адрес \(address) в браузере."
+                title: .text("open.elsewhere.step.address.title"),
+                detail: LocalizedMessage("open.elsewhere.step.address.detail", .text(address))
             ),
             Step(
-                title: "Открыть",
-                detail: "Сервис откроется в браузере ноутбука. В этой сети он виден как «\(BonjourRecord.instanceName(deviceName: deviceName))»."
+                title: .text("open.elsewhere.step.open.title"),
+                detail: LocalizedMessage(
+                    "open.elsewhere.step.open.detail",
+                    .text(BonjourRecord.instanceName(deviceName: deviceName))
+                )
             ),
         ]
     }

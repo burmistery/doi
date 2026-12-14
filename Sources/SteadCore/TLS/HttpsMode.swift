@@ -55,8 +55,8 @@ public enum HttpsMode {
         case certificateUntrusted
         /// Прокси не слушает: HTTPS выключен или контейнер не запущен.
         case proxyDown
-        /// Что-то другое; текст ошибки — для журнала, не для экрана.
-        case failed(String)
+        /// Что-то другое; код ошибки — для журнала, не для экрана.
+        case failed(code: Int)
     }
 
     /// Разбор кода ошибки `URLSession`.
@@ -68,48 +68,34 @@ public enum HttpsMode {
         case -1001, -1004, -1005, -1009:
             return .proxyDown
         default:
-            return .failed("код \(errorCode)")
+            return .failed(code: errorCode)
         }
     }
 
     /// Что сказать под кнопкой «Проверить». `nil` — всё хорошо, объяснять нечего.
-    public static func guidance(_ probe: Probe) -> String? {
+    public static func guidance(_ probe: Probe) -> LocalizedMessage? {
         switch probe {
         case .trusted:
             return nil
         case .certificateUntrusted:
-            return """
-            Сертификату не доверяют. Установите профиль Stead и включите \
-            «Полное доверие»: Настройки → Основные → VPN и управление устройством → \
-            профиль Stead → Сертификат → «Полное доверие».
-            """
+            return .text("https.probe.untrusted")
         case .proxyDown:
-            return """
-            HTTPS-прокси не отвечает: проверьте, что переключатель включён и \
-            контейнер запущен. Контейнеры работают, только пока Stead открыт.
-            """
+            return .text("https.probe.proxy.down")
         case .failed:
-            return "Проверка не удалась. Подробности — в журнале Stead."
+            return .text("https.probe.failed")
         }
     }
 
     /// Честный текст на экране: что это за сертификат и для чего он.
-    public static let honestyText = """
-    Сертификат подписан вашим локальным CA. Он действует только для ваших \
-    контейнеров: ни один браузер за пределами этих устройств ему не поверит.
-    """
+    public static let honestyText = LocalizedMessage.text("https.honesty")
 
     /// Три шага установки. Ровно три: больше на экране не читают.
-    public static let installSteps = [
-        "Нажмите «Установить профиль» и разрешите загрузку.",
-        "Настройки → Основные → VPN и управление устройством → профиль Stead → Установить.",
-        "Откройте тот же профиль ещё раз и включите «Полное доверие» для сертификата.",
+    public static let installSteps: [LocalizedMessage] = [
+        .text("https.install.step.one"),
+        .text("https.install.step.two"),
+        .text("https.install.step.three"),
     ]
 
     /// Инструкция для второго устройства.
-    public static let otherDeviceText = """
-    Чтобы открыть контейнер с другого устройства, установите на нём этот же \
-    профиль и включите «Полное доверие». Профиль можно передать через AirDrop \
-    или сохранить в Файлы.
-    """
+    public static let otherDeviceText = LocalizedMessage.text("https.other.device")
 }

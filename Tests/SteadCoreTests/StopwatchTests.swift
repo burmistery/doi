@@ -11,6 +11,11 @@ import XCTest
 /// лечат: редкие «замеры» не задерживают счёт, а пауза в фоне не съедает
 /// накопленное время.
 final class StopwatchTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage) -> String {
+        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
     private func at(_ seconds: TimeInterval) -> Date {
@@ -140,12 +145,12 @@ final class StopwatchTests: XCTestCase {
 
     func testBannerShowsElapsedNotPollCount() {
         let ticker = self.ticker()
-        XCTAssertEqual(ticker.bannerText(at: at(0)), "Docker загружается · 0 с")
-        XCTAssertEqual(ticker.bannerText(at: at(1)), "Docker загружается · 1 с")
-        XCTAssertEqual(ticker.bannerText(at: at(2)), "Docker загружается · 2 с")
-        XCTAssertEqual(ticker.bannerText(at: at(3)), "Docker загружается · 3 с")
-        XCTAssertEqual(ticker.bannerText(at: at(40)), "Docker загружается · 40 с")
-        XCTAssertEqual(ticker.bannerText(at: at(59)), "Docker загружается · 59 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(0))), "Docker загружается · 0 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(1))), "Docker загружается · 1 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(2))), "Docker загружается · 2 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(3))), "Docker загружается · 3 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(40))), "Docker загружается · 40 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(59))), "Docker загружается · 59 с")
     }
 
     func testBannerKeepsGrowingPastMinuteWhileProgressGoesOn() {
@@ -153,8 +158,8 @@ final class StopwatchTests: XCTestCase {
         // Прогресс есть на исходе минуты: слово остаётся «загружается», а
         // цифра переходит в минуты без рывка.
         ticker.progressAt = at(60)
-        XCTAssertEqual(ticker.bannerText(at: at(61)), "Docker загружается · 1 мин 01 с")
-        XCTAssertEqual(ticker.bannerText(at: at(65)), "Docker загружается · 1 мин 05 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(61))), "Docker загружается · 1 мин 01 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(65))), "Docker загружается · 1 мин 05 с")
     }
 
     func testStallSwitchesTheWordNotTheNumber() {
@@ -162,16 +167,16 @@ final class StopwatchTests: XCTestCase {
         // Прогресс был на 30-й секунде: тишина считается от него.
         ticker.progressAt = at(30)
         XCTAssertEqual(ticker.kind(at: at(89)), .loading)
-        XCTAssertEqual(ticker.bannerText(at: at(89)), "Docker загружается · 1 мин 29 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(89))), "Docker загружается · 1 мин 29 с")
         XCTAssertEqual(ticker.kind(at: at(90)), .stalled)
-        XCTAssertEqual(ticker.bannerText(at: at(90)), "нет ответа 1 мин 00 с…")
-        XCTAssertEqual(ticker.bannerText(at: at(95)), "нет ответа 1 мин 05 с…")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(90))), "нет ответа 1 мин 00 с…")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(95))), "нет ответа 1 мин 05 с…")
     }
 
     func testBadgeNamesAttemptAndTicks() {
         let ticker = self.ticker(attempt: 3)
-        XCTAssertEqual(ticker.badgeText(at: at(42)), "загрузка · 42 с (попытка 3)")
-        XCTAssertEqual(ticker.badgeText(at: at(43)), "загрузка · 43 с (попытка 3)")
+        XCTAssertEqual(ru(ticker.badgeText(at: at(42))), "загрузка · 42 с (попытка 3)")
+        XCTAssertEqual(ru(ticker.badgeText(at: at(43))), "загрузка · 43 с (попытка 3)")
     }
 
     /// Восстановление из сохранённого состояния — не «загружается». Владелец
@@ -186,15 +191,15 @@ final class StopwatchTests: XCTestCase {
             mode: .restoring
         )
         XCTAssertTrue(
-            restoring.bannerText(at: at(5))
+            ru(restoring.bannerText(at: at(5)))
                 .hasPrefix("восстановление из сохранённого состояния: жду Docker, прошло 5 с")
         )
-        XCTAssertEqual(restoring.badgeText(at: at(5)), "восстановление · 5 с")
+        XCTAssertEqual(ru(restoring.badgeText(at: at(5))), "восстановление · 5 с")
         // Тишина до 90 с — ещё не «нет ответа»: демон разбирает своё состояние.
         XCTAssertEqual(restoring.kind(at: at(89)), .loading)
         XCTAssertEqual(restoring.kind(at: at(90)), .stalled)
         XCTAssertEqual(
-            restoring.bannerText(at: at(90)),
+            ru(restoring.bannerText(at: at(90))),
             "восстановление: Docker не ответил за 1 мин 30 с…"
         )
     }
@@ -203,9 +208,9 @@ final class StopwatchTests: XCTestCase {
         var ticker = self.ticker()
         ticker.timer.pause(at: at(20))
         XCTAssertEqual(ticker.waited(at: at(40)), 20)
-        XCTAssertEqual(ticker.bannerText(at: at(40)), "Docker загружается · 20 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(40))), "Docker загружается · 20 с")
         ticker.timer.resume(at: at(40))
-        XCTAssertEqual(ticker.bannerText(at: at(41)), "Docker загружается · 21 с")
+        XCTAssertEqual(ru(ticker.bannerText(at: at(41))), "Docker загружается · 21 с")
     }
 
     func testTickerAnchorIsTheStopwatchAnchor() {

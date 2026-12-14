@@ -84,7 +84,7 @@ struct DownloadBlock: View {
                 .tapTarget()
                 .accessibilityLabel(L("download.close.a11y"))
                 .accessibilityIdentifier("download-close-\(reference)")
-                .accessibilityHint(download.message ?? "")
+                .accessibilityHint(download.message.map(coreText) ?? "")
             } else {
                 // Отмена доступна всё время загрузки, включая «нет данных, ждём»:
                 // реестр может не ответить вовсе, и ждать этого бесконечно нельзя.
@@ -135,14 +135,14 @@ struct DownloadBlock: View {
                     .accessibilityIdentifier("download-percent-\(reference)")
             } else if download.isRunning {
                 ProgressView()
-                Text(verbatim: DownloadStatus.detail(download))
+                Text(verbatim: coreText(DownloadStatus.detail(download)))
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-phase-\(reference)")
             } else {
                 // Остановленная загрузка без честного процента: спиннер здесь
                 // врал бы «работаю», вместо него — что делать дальше.
-                Text(verbatim: DownloadStatus.detail(download))
+                Text(verbatim: coreText(DownloadStatus.detail(download)))
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-phase-\(reference)")
@@ -150,12 +150,12 @@ struct DownloadBlock: View {
             if download.state == .stalled {
                 // Байтов или манифеста нет дольше десяти секунд: говорим об этом
                 // прямо, но загрузку не трогаем — связь может вернуться.
-                Text(verbatim: DownloadStatus.short(download))
+                Text(verbatim: coreText(DownloadStatus.short(download)))
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-stall-\(reference)")
             }
-            Text(verbatim: DownloadStatus.facts(download))
+            Text(verbatim: DownloadStatus.facts(download).map(coreText).joined(separator: " · "))
                 .font(.caption2)
                 .foregroundStyle(SteadTheme.secondaryText)
                 .accessibilityIdentifier("download-fact-\(reference)")
@@ -164,13 +164,13 @@ struct DownloadBlock: View {
             // должен видеть, что именно (`t_ba54b60d`).
             TimelineView(.periodic(from: download.started, by: 1)) { context in
                 if let hint = DownloadStatus.hint(download, at: context.date) {
-                    Text(verbatim: hint)
+                    Text(verbatim: coreText(hint))
                         .font(.caption2)
                         .foregroundStyle(SteadTheme.attention)
                         .accessibilityIdentifier("download-slow-\(reference)")
                 }
                 if let summary = DownloadStatus.summary(download) {
-                    Text(verbatim: summary)
+                    Text(verbatim: coreText(summary))
                         .font(.caption2.monospaced())
                         .foregroundStyle(SteadTheme.secondaryText)
                         .accessibilityIdentifier("download-summary-\(reference)")
@@ -180,7 +180,7 @@ struct DownloadBlock: View {
             // для двухгигабайтного образа это важнее процентов. Дальше скорость
             // и остаток приходят из `facts` по факту.
             if let estimate = DownloadStatus.estimate(download) {
-                Text(verbatim: estimate)
+                Text(verbatim: coreText(estimate))
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-estimate-\(reference)")
@@ -208,11 +208,11 @@ struct DownloadBlock: View {
         }
     }
 
-    private func failureDetails(_ failure: String) -> some View {
+    private func failureDetails(_ failure: LocalizedMessage) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             // Слово «ошибка» и причина — одной строкой: отказ, случившийся мгновенно,
             // иначе выглядел бы просто куском текста без статуса (`t_7d63356c`).
-            Text(verbatim: "\(DownloadStatus.short(download)): \(failure)")
+            Text(verbatim: "\(coreText(DownloadStatus.short(download))): \(coreText(failure))")
                 .font(.caption2)
                 .foregroundStyle(SteadTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

@@ -215,53 +215,53 @@ public enum SnapshotBlocker: Equatable, Sendable {
     }
 
     /// Для экрана: что произошло и без внутренних слов.
-    public var human: String {
+    public var human: LocalizedMessage {
         switch self {
         case .engineCannotRestore:
-            return "восстановление ещё не включено в этой сборке"
+            return .text("snapshot.blocker.engine.cannot.restore")
         case .savevmNeedsQcow2:
-            return "Docker хранит состояние только на дисках особого формата, а сейчас диски обычные"
+            return .text("snapshot.blocker.savevm.needs.qcow2")
         case .engineCannotSave:
-            return "Docker пока не умеет сохранять своё состояние"
+            return .text("snapshot.blocker.engine.cannot.save")
         case .noStateFile(let last):
             return last == nil
-                ? "сохранённого состояния ещё нет"
-                : "прошлая попытка сохранить состояние не удалась"
+                ? .text("snapshot.blocker.no.state")
+                : .text("snapshot.blocker.last.save.failed")
         case .partialStateOnly:
-            return "прошлое сохранение оборвалось на середине"
+            return .text("snapshot.blocker.partial")
         case .emptyStateFile:
-            return "сохранённое состояние пустое"
+            return .text("snapshot.blocker.empty")
         case .corruptState:
-            return "сохранённое состояние испорчено"
+            return .text("snapshot.blocker.corrupt")
         case .sizeMismatch:
-            return "сохранённое состояние неполное"
+            return .text("snapshot.blocker.incomplete")
         case .stateWithoutManifest:
-            return "сохранённое состояние неполное"
+            return .text("snapshot.blocker.incomplete")
         case .unreadableManifest:
-            return "сохранённое состояние испорчено"
+            return .text("snapshot.blocker.corrupt")
         case .stale(let reason):
             // Тексты `ColdBootReason` написаны для журнала и содержат «среда»,
             // «движок»: на экране эти слова запрещены
             // (`openspec/specs/ui-terminology/spec.md`).
             switch reason {
-            case .noSnapshot: return "сохранённого состояния ещё нет"
-            case .appUpdated: return "приложение обновилось"
-            case .qemuChanged: return "обновился Docker"
-            case .guestImageChanged: return "обновился образ Docker"
-            case .resourcesChanged: return "изменились память или процессоры"
-            case .snapshotInvalid: return "сохранённое состояние снято до готовности"
-            case .disksChanged: return "изменился набор дисков"
+            case .noSnapshot: return .text("snapshot.blocker.no.state")
+            case .appUpdated: return .text("snapshot.blocker.app.updated")
+            case .qemuChanged: return .text("snapshot.blocker.engine.updated")
+            case .guestImageChanged: return .text("snapshot.blocker.image.updated")
+            case .resourcesChanged: return .text("snapshot.blocker.resources.changed")
+            case .snapshotInvalid: return .text("snapshot.blocker.not.valid")
+            case .disksChanged: return .text("snapshot.blocker.disks.changed")
             }
         case .snapshotNotValid:
-            return "сохранённое состояние снято до готовности"
+            return .text("snapshot.blocker.not.valid")
         case .disksMismatch:
-            return "изменился набор дисков"
+            return .text("snapshot.blocker.disks.changed")
         case .noSpace(let freeMB, let neededMB):
-            return "не хватает места: нужно \(neededMB) МБ, свободно \(freeMB) МБ"
+            return LocalizedMessage("snapshot.blocker.no.space", .number(neededMB), .number(freeMB))
         case .saveFailed:
-            return "прошлая попытка сохранить состояние не удалась"
+            return .text("snapshot.blocker.last.save.failed")
         case .engineRefused:
-            return "Docker не смог продолжить с сохранённого места"
+            return .text("snapshot.blocker.engine.refused")
         }
     }
 }
@@ -288,8 +288,8 @@ public struct SnapshotDiagnosis: Equatable, Sendable {
     public var primary: SnapshotBlocker? { restoreBlockers.first }
 
     /// Строка на экран ровно в том виде, который просил владелец.
-    public var notice: String? {
-        primary.map { "Восстановление недоступно: \($0.human)" }
+    public var notice: LocalizedMessage? {
+        primary.map { LocalizedMessage("snapshot.notice", .message($0.human)) }
     }
 
     /// Техническая причина для журнала и «Подробностей».

@@ -105,6 +105,11 @@ final class BonjourRecordTests: XCTestCase {
 }
 
 final class OpenElsewhereTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage) -> String {
+        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
     private let wifi = DevicePresence(routes: [NetworkRoute(interface: "en0", address: "192.168.1.7")])
     private let cellular = DevicePresence(routes: [NetworkRoute(interface: "pdp_ip0", address: "100.94.115.183")])
 
@@ -137,12 +142,12 @@ final class OpenElsewhereTests: XCTestCase {
         let model = OpenElsewhere(port: 1024, presence: cellular, deviceName: "iPhone vburmistrov")
         XCTAssertEqual(model.access, .noWifi)
         XCTAssertEqual(model.address, "http://127.0.0.1:1024")
-        XCTAssertTrue(OpenElsewhere.noWifiMessage.contains("не"))
-        XCTAssertTrue(OpenElsewhere.noWifiMessage.contains("Wi-Fi"))
+        XCTAssertTrue(ru(OpenElsewhere.noWifiMessage).contains("не"))
+        XCTAssertTrue(ru(OpenElsewhere.noWifiMessage).contains("Wi-Fi"))
     }
 
     func testHintNamesBonjourInstance() {
-        let hint = OpenElsewhere.hint(deviceName: "iPhone vburmistrov")
+        let hint = ru(OpenElsewhere.hint(deviceName: "iPhone vburmistrov"))
         XCTAssertTrue(hint.contains("Stead — iPhone vburmistrov"))
         XCTAssertTrue(hint.contains("Bonjour"))
     }
@@ -162,8 +167,8 @@ final class OpenElsewhereTests: XCTestCase {
             deviceName: "iPhone vburmistrov"
         )
         XCTAssertEqual(steps.count, 3)
-        XCTAssertEqual(steps[0].title, "Одна сеть")
-        XCTAssertTrue(steps[1].detail.contains("http://192.168.1.7:1024"))
-        XCTAssertTrue(steps[2].detail.contains("Stead — iPhone vburmistrov"))
+        XCTAssertEqual(ru(steps[0].title), "Одна сеть")
+        XCTAssertTrue(ru(steps[1].detail).contains("http://192.168.1.7:1024"))
+        XCTAssertTrue(ru(steps[2].detail).contains("Stead — iPhone vburmistrov"))
     }
 }

@@ -7,6 +7,13 @@ import XCTest
 /// Занятость портов с именем держателя: `t_b2002cb4` — «порт 5230 занят» после
 /// удаления контейнера и сообщение, которое не называет виновника.
 final class PortOccupancyTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage?) -> String? {
+        guard let message else { return nil }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     private func container(_ name: String, ports: [Int]) -> ContainerSummary {
         ContainerSummary(
             id: "id-\(name)",
@@ -46,7 +53,7 @@ final class PortOccupancyTests: XCTestCase {
     func testBusyMessageNamesTheContainer() {
         let occupancy = PortOccupancy(containers: [container("web", ports: [5230])])
         XCTAssertEqual(
-            occupancy.busyMessage(port: 5230, offered: 5231),
+            ru(occupancy.busyMessage(port: 5230, offered: 5231)),
             "порт 5230 занят контейнером «web» — снаружи будет 5231:5230"
         )
     }
@@ -57,7 +64,7 @@ final class PortOccupancyTests: XCTestCase {
             claims: [.init(serviceID: "s1", title: "Мой сайт", port: 8080)]
         )
         XCTAssertEqual(
-            occupancy.busyMessage(port: 8080, offered: 8081),
+            ru(occupancy.busyMessage(port: 8080, offered: 8081)),
             "порт 8080 занят сервисом «Мой сайт» — снаружи будет 8081:8080"
         )
     }
@@ -67,9 +74,9 @@ final class PortOccupancyTests: XCTestCase {
     func testBusyMessageNamesOurOwnListener() {
         let occupancy = PortOccupancy()
         XCTAssertEqual(occupancy.holder(of: PortPicker.appDockerAPI),
-                       .appService(name: "Docker API приложения"))
+                       .appService(name: .text("port.listener.docker.api.app")))
         let message = occupancy.busyMessage(port: PortPicker.appDockerAPI, offered: 23_752)
-        XCTAssertEqual(message, "порт 23750 занят службой «Docker API приложения» — снаружи будет 23752:23750")
+        XCTAssertEqual(ru(message), "порт 23750 занят службой «Docker API приложения» — снаружи будет 23752:23750")
     }
 
     /// Проброс порта в гость — тоже служба приложения, а не «что-то внешнее».
@@ -79,7 +86,7 @@ final class PortOccupancyTests: XCTestCase {
                 + [.init(port: 5230, name: "проброс порта в гость")]
         )
         XCTAssertEqual(
-            occupancy.busyMessage(port: 5230, offered: 5231),
+            ru(occupancy.busyMessage(port: 5230, offered: 5231)),
             "порт 5230 занят службой «проброс порта в гость» — снаружи будет 5231:5230"
         )
     }
@@ -88,7 +95,7 @@ final class PortOccupancyTests: XCTestCase {
     func testOtherFormRowIsNamed() {
         let occupancy = PortOccupancy(extra: [8080])
         XCTAssertEqual(
-            occupancy.busyMessage(port: 8080, offered: 8081),
+            ru(occupancy.busyMessage(port: 8080, offered: 8081)),
             "порт 8080 занят другим портом этого сервиса — снаружи будет 8081:8080"
         )
     }

@@ -7,6 +7,12 @@ import XCTest
 /// Ответ на вопрос владельца «почему не восстанавливается» должен быть
 /// проверяемым без телефона: это чистая функция над фактами.
 final class SnapshotDiagnosisTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage?) -> String? {
+        guard let message else { return nil }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
     private let fingerprint = RuntimeFingerprint(
         appVersion: "1.0",
         qemuVersion: "qemu-189421488",
@@ -99,7 +105,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         let diagnosis = diagnose(fileMigrationEngine, stateBytes: nil, manifest: nil)
         XCTAssertEqual(diagnosis.primary, .noStateFile(lastSaveFailure: nil))
         XCTAssertEqual(
-            diagnosis.notice,
+            ru(diagnosis.notice),
             "Восстановление недоступно: сохранённого состояния ещё нет"
         )
     }
@@ -118,7 +124,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         )
         XCTAssertTrue(diagnosis.technical?.contains("512 МБ") == true)
         XCTAssertEqual(
-            diagnosis.notice,
+            ru(diagnosis.notice),
             "Восстановление недоступно: прошлое сохранение оборвалось на середине"
         )
     }
@@ -167,7 +173,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         let diagnosis = diagnose(fileMigrationEngine, stateBytes: 1_024_000_000, manifest: manifest())
         XCTAssertTrue(diagnosis.isRestorable)
         XCTAssertTrue(diagnosis.saveBlockers.isEmpty)
-        XCTAssertNil(diagnosis.notice)
+        XCTAssertNil(ru(diagnosis.notice))
     }
 
     /// `savevm` пишет в образ — там raw действительно отказ, и причина названа.
@@ -204,7 +210,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             manifest: manifest(fingerprint: other)
         )
         XCTAssertEqual(diagnosis.primary, .stale(.appUpdated))
-        XCTAssertEqual(diagnosis.notice, "Восстановление недоступно: приложение обновилось")
+        XCTAssertEqual(ru(diagnosis.notice), "Восстановление недоступно: приложение обновилось")
     }
 
     // MARK: - Снимок, снятый посреди загрузки
@@ -221,7 +227,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         XCTAssertEqual(diagnosis.primary, .snapshotNotValid)
         XCTAssertEqual(diagnosis.primary?.code, "invalid-mark")
         XCTAssertEqual(
-            diagnosis.notice,
+            ru(diagnosis.notice),
             "Восстановление недоступно: сохранённое состояние снято до готовности"
         )
         XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true, "такой файл обязан удаляться")
@@ -257,7 +263,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         XCTAssertEqual(diagnosis.primary, .corruptState(bytes: 4096))
         XCTAssertEqual(diagnosis.primary?.code, "corrupt-state")
         XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true)
-        XCTAssertEqual(diagnosis.notice, "Восстановление недоступно: сохранённое состояние испорчено")
+        XCTAssertEqual(ru(diagnosis.notice), "Восстановление недоступно: сохранённое состояние испорчено")
     }
 
     /// Обрезанный или подменённый файл: размер не тот, что записан при снятии.
@@ -336,11 +342,11 @@ final class SnapshotDiagnosisTests: XCTestCase {
             "abort", "raw", "qcow2", "vmstate",
         ]
         for blocker in everyBlocker {
-            let human = blocker.human.lowercased()
+            let human = ru(blocker.human)?.lowercased() ?? ""
             for word in forbidden {
                 XCTAssertFalse(
                     human.contains(word),
-                    "«\(blocker.human)» содержит внутреннее слово «\(word)»"
+                    "«\(human)» содержит внутреннее слово «\(word)»"
                 )
             }
         }
@@ -350,8 +356,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
         for blocker in everyBlocker {
             let diagnosis = SnapshotDiagnosis(restoreBlockers: [blocker])
             XCTAssertEqual(
-                diagnosis.notice,
-                "Восстановление недоступно: \(blocker.human)"
+                ru(diagnosis.notice),
+                "Восстановление недоступно: \(ru(blocker.human) ?? "")"
             )
         }
     }

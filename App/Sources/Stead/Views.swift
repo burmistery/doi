@@ -239,7 +239,7 @@ struct ContainersView: View {
     /// показывает вкладка «Образы» — из одной модели загрузок.
     private func downloadPhase(for card: AppModel.ServiceCard) -> String? {
         guard let download = model.download(for: card.subtitle) else { return nil }
-        return DownloadStatus.short(download)
+        return coreText(DownloadStatus.short(download))
     }
 
     var body: some View {
@@ -1264,7 +1264,7 @@ struct ServiceCardView: View {
         if let failure = card.failure { return failure }
         if let blockedHint { return blockedHint }
         if let hint = stop?.hint { return coreText(hint) }
-        if let reason = card.stoppedReason { return reason }
+        if let reason = card.stoppedReason { return coreText(reason) }
         return nil
     }
 
@@ -1711,23 +1711,30 @@ struct ContainerDetailView: View {
     /// Почему контейнер не работает: код выхода, объяснение архитектуры и
     /// последние строки лога. nil — работает.
     private var failureText: String? {
-        ContainerDiagnosis.failureDetails(
+        guard let detail = ContainerDiagnosis.failureDetails(
             state: liveState,
             status: liveStatus,
             log: output,
             image: card.subtitle
-        )
+        ) else { return nil }
+        // Причина — словами ядра, объяснение и лог — как есть: «Подробности»
+        // показывают и техническую строку, её не переводят.
+        var lines = [coreText(detail.reason)]
+        if let explanation = detail.explanation { lines.append(coreText(explanation)) }
+        if !detail.log.isEmpty { lines.append(detail.log) }
+        return lines.joined(separator: "\n")
     }
 
     /// Объяснение сырого `exec format error`: контейнер может перезапускаться,
     /// и тогда «завершился» ещё не наступило, а причина уже известна.
     private var architectureNote: String? {
-        ContainerDiagnosis.explain(log: output, image: card.subtitle)
+        ContainerDiagnosis.explain(log: output, image: card.subtitle).map(coreText)
     }
 
     /// Строка о контейнере, которого нет среди живых: причина вместо «не запущен».
     private var stopReasonText: String {
         ContainerDiagnosis.stoppedReason(state: liveState, status: liveStatus)
+            .map(coreText)
             ?? L("detail.notRunning")
     }
 }
@@ -2098,7 +2105,7 @@ struct ImagesView: View {
             if let download = model.download(rowID: image.id) {
                 // Проценты и состояние — из общей модели загрузок: та же
                 // правда, что в блоке прогресса и на карточке контейнера.
-                Text(verbatim: DownloadStatus.short(download))
+                Text(verbatim: coreText(DownloadStatus.short(download)))
                     .font(.caption2)
                     .foregroundStyle(download.state == .running ? AnyShapeStyle(.tint) : AnyShapeStyle(SteadTheme.attention))
                     .accessibilityIdentifier("image-download-\(download.reference)")
@@ -2326,7 +2333,7 @@ struct VolumesView: View {
         guard !needle.isEmpty else { return inventory.unnamed }
         return inventory.unnamed.filter { row in
             row.volume.name.lowercased().contains(needle)
-                || row.originText.lowercased().contains(needle)
+                || coreText(row.originText).lowercased().contains(needle)
         }
     }
 
@@ -2608,14 +2615,14 @@ struct VolumesView: View {
 
     private func volumeCard(_ row: VolumeRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(row.title)
+            Text(coreText(row.title))
                 .font(.caption.monospaced())
                 .lineLimit(2)
-            Text(row.originText)
+            Text(coreText(row.originText))
                 .font(.caption2)
                 .foregroundStyle(SteadTheme.secondaryText)
                 .lineLimit(3)
-            Text(row.sizeText)
+            Text(coreText(row.sizeText))
                 .font(.caption2)
                 .foregroundStyle(SteadTheme.secondaryText)
             Spacer(minLength: 0)
@@ -2645,7 +2652,7 @@ struct VolumesView: View {
                 .buttonStyle(.plain)
                             .foregroundStyle(SteadTheme.secondaryText)
                             .tapTarget()
-                            .accessibilityLabel(L("volumes.delete.a11y", row.title))
+                            .accessibilityLabel(L("volumes.delete.a11y", coreText(row.title)))
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))

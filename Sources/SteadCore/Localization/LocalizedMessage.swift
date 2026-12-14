@@ -20,13 +20,13 @@ import Foundation
 /// Что сообщением **не** становится: сырые ответы Docker API, коды (`errno`,
 /// HTTP-статусы), имена сервисов и путей. Они остаются текстом как есть и
 /// попадают в «Подробности» — переводить их нечего и незачем.
-public struct LocalizedMessage: Equatable, Hashable, Sendable {
+public struct LocalizedMessage: Equatable, Hashable, Sendable, Codable {
     /// Значение подстановки: `%@` — текст, `%d` — число.
     ///
     /// Вложенное сообщение (`case message`) нужно для составных текстов вроде
     /// «Docker не запустился: <причина>. <совет>»: перевод решает, где стоят
     /// части, а собирает их один и тот же механизм подстановки.
-    public indirect enum Value: Equatable, Hashable, Sendable {
+    public indirect enum Value: Equatable, Hashable, Sendable, Codable {
         case text(String)
         case number(Int)
         case message(LocalizedMessage)

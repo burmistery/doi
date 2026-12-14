@@ -238,21 +238,27 @@ final class HttpsModeTests: XCTestCase {
         XCTAssertEqual(HttpsMode.probe(errorCode: nil), .trusted)
         XCTAssertEqual(HttpsMode.probe(errorCode: -1202), .certificateUntrusted)
         XCTAssertEqual(HttpsMode.probe(errorCode: -1004), .proxyDown)
-        XCTAssertEqual(HttpsMode.probe(errorCode: -42), .failed("код -42"))
+        XCTAssertEqual(HttpsMode.probe(errorCode: -42), .failed(code: -42))
+    }
+
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage) -> String {
+        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
     }
 
     func testGuidanceExplainsWhatToDo() throws {
         XCTAssertNil(HttpsMode.guidance(.trusted))
-        let untrusted = try XCTUnwrap(HttpsMode.guidance(.certificateUntrusted))
+        let untrusted = ru(try XCTUnwrap(HttpsMode.guidance(.certificateUntrusted)))
         XCTAssertTrue(untrusted.contains("Полное доверие"))
         XCTAssertTrue(untrusted.contains("профиль"))
-        let down = try XCTUnwrap(HttpsMode.guidance(.proxyDown))
+        let down = ru(try XCTUnwrap(HttpsMode.guidance(.proxyDown)))
         XCTAssertTrue(down.contains("контейнер запущен"))
     }
 
     func testHonestTextAndSteps() {
-        XCTAssertTrue(HttpsMode.honestyText.contains("только для ваших контейнеров"))
+        XCTAssertTrue(ru(HttpsMode.honestyText).contains("только для ваших контейнеров"))
         XCTAssertEqual(HttpsMode.installSteps.count, 3)
-        XCTAssertTrue(HttpsMode.otherDeviceText.contains("этот же профиль"))
+        XCTAssertTrue(ru(HttpsMode.otherDeviceText).contains("этот же профиль"))
     }
 }

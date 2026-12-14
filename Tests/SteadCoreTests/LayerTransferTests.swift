@@ -10,6 +10,12 @@ import XCTest
 /// Замеры на телефоне делает владелец, а здесь проверяется механика: если она
 /// неверна, никакая сеть не поможет.
 final class LayerTransferTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage?) -> String? {
+        guard let message else { return nil }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
     private var root: URL!
 
     override func setUpWithError() throws {
@@ -193,7 +199,7 @@ final class LayerTransferTests: XCTestCase {
         let record = try XCTUnwrap(board.record("app:1"))
         XCTAssertNil(DownloadStatus.hint(record, at: start.addingTimeInterval(5)))
         XCTAssertEqual(
-            DownloadStatus.hint(record, at: start.addingTimeInterval(31)),
+            ru(DownloadStatus.hint(record, at: start.addingTimeInterval(31))),
             "медленное соединение — возможно, мобильная сеть"
         )
         // Быстрое соединение снимает подсказку.
@@ -223,10 +229,11 @@ final class LayerTransferTests: XCTestCase {
         board.complete("app:1", at: start.addingTimeInterval(100))
         let record = try XCTUnwrap(board.record("app:1"))
         let summary = try XCTUnwrap(DownloadStatus.summary(record))
-        XCTAssertTrue(summary.contains("за 1:40"), summary)
+        let text = try XCTUnwrap(ru(summary))
+        XCTAssertTrue(text.contains("за 1:40"), text)
         // 300 МБ за 100 с — это 2,9 МБ/с; цифра берётся из объёма и времени,
         // а не из последнего отсчёта скорости.
-        XCTAssertTrue(summary.contains("2.9 МБ/с"), summary)
+        XCTAssertTrue(text.contains("2.9 МБ/с"), text)
     }
 
     /// Застой называет этап: «застряло на этапе «проверка целостности»».
@@ -237,7 +244,7 @@ final class LayerTransferTests: XCTestCase {
             at: Date(timeIntervalSince1970: 1)
         )
         let text = DownloadStatus.stallText(record, silence: 34)
-        XCTAssertEqual(text, "застряло на этапе «проверка целостности», прошло 34 с")
+        XCTAssertEqual(ru(text), "застряло на этапе «проверка целостности», прошло 34 с")
     }
 }
 

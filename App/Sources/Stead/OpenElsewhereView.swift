@@ -99,7 +99,7 @@ struct OpenElsewhereView: View {
             }
             .buttonStyle(.borderedProminent)
         }
-        Text(OpenElsewhere.hint(deviceName: deviceName))
+        Text(coreText(OpenElsewhere.hint(deviceName: deviceName)))
             .font(.footnote)
             .foregroundStyle(SteadTheme.secondaryText)
         if let local {
@@ -113,7 +113,7 @@ struct OpenElsewhereView: View {
             Label("С других устройств не открыть", systemImage: "wifi.slash")
                 .font(.headline)
                 .foregroundStyle(SteadTheme.attention)
-            Text(OpenElsewhere.noWifiMessage)
+            Text(coreText(OpenElsewhere.noWifiMessage))
                 .font(.footnote)
                 .foregroundStyle(SteadTheme.secondaryText)
             LabeledContent("На этом телефоне", value: model.address)
@@ -149,9 +149,9 @@ struct OpenFromLaptopView: View {
                 Section("Три шага") {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\(index + 1). \(step.title)")
+                            Text("\(index + 1). \(coreText(step.title))")
                                 .font(.headline)
-                            Text(step.detail)
+                            Text(coreText(step.detail))
                                 .font(.footnote)
                                 .foregroundStyle(SteadTheme.secondaryText)
                         }

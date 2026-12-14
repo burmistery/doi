@@ -14,6 +14,13 @@ import Darwin
 /// требует один понятный код на каждый случай (нет места, оборвано, нет qcow2,
 /// таймаут). Эти тесты держат набор кодов и то, что они доезжают до журнала.
 final class SnapshotSaveFailureTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: ядро отдаёт ключ и аргументы, слова
+    /// выбирает приложение.
+    private func ru(_ message: LocalizedMessage) -> String {
+        let text = message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+        XCTAssertNotEqual(text, message.key, "у ключа «\(message.key)» нет строки в каталоге")
+        return text
+    }
     /// Все причины, какие бывают. Новый случай в движке обязан попасть сюда:
     /// без этого он молча станет `unknown` и «причина не названа».
     private let everyFailure: [SnapshotSaveFailure] = [
@@ -26,7 +33,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
         for failure in everyFailure {
             XCTAssertFalse(failure.rawValue.isEmpty, "у \(failure) нет кода")
             XCTAssertFalse(failure.technical.isEmpty, "у \(failure) нет текста для журнала")
-            XCTAssertFalse(failure.human.isEmpty, "у \(failure) нет текста для экрана")
+            XCTAssertFalse(ru(failure.human).isEmpty, "у \(failure) нет текста для экрана")
         }
     }
 
@@ -44,11 +51,11 @@ final class SnapshotSaveFailureTests: XCTestCase {
             "abort", "raw", "qcow2", "vmstate", "qmp",
         ]
         for failure in everyFailure {
-            let human = failure.human.lowercased()
+            let human = ru(failure.human).lowercased()
             for word in forbidden {
                 XCTAssertFalse(
                     human.contains(word),
-                    "«\(failure.human)» содержит внутреннее слово «\(word)»"
+                    "«\(human)» содержит внутреннее слово «\(word)»"
                 )
             }
         }

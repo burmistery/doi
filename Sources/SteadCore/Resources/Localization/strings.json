@@ -49,6 +49,22 @@
       "ru": "Попробуйте перезапустить Docker. Если не поможет — откройте логи и пришлите хвост запуска.",
       "en": "Try restarting Docker. If that does not help, open the logs and send the tail of the startup log."
     },
+    "boot.badge.loading": {
+      "ru": "загрузка · %@ (попытка %d)",
+      "en": "loading · %@ (attempt %d)"
+    },
+    "boot.badge.restoring.loading": {
+      "ru": "восстановление · %@",
+      "en": "restoring · %@"
+    },
+    "boot.badge.restoring.stalled": {
+      "ru": "восстановление: нет ответа %@…",
+      "en": "restoring: no response for %@…"
+    },
+    "boot.badge.stalled": {
+      "ru": "нет ответа %@…",
+      "en": "no response for %@…"
+    },
     "boot.duration.minutes.few": {
       "ru": "%d минуты",
       "en": "%d minutes"
@@ -124,6 +140,22 @@
     "boot.failure.unknown": {
       "ru": "причина неизвестна",
       "en": "the cause is unknown"
+    },
+    "boot.ticker.loading": {
+      "ru": "Docker загружается · %@",
+      "en": "Docker is loading · %@"
+    },
+    "boot.ticker.restoring.loading": {
+      "ru": "восстановление из сохранённого состояния: жду Docker, прошло %@",
+      "en": "restoring the saved state: waiting for Docker, %@ elapsed"
+    },
+    "boot.ticker.restoring.stalled": {
+      "ru": "восстановление: Docker не ответил за %@…",
+      "en": "restoring: Docker has not answered for %@…"
+    },
+    "boot.ticker.stalled": {
+      "ru": "нет ответа %@…",
+      "en": "no response for %@…"
     },
     "bootLogs.empty": {
       "ru": "Журнал запуска пуст",
@@ -985,6 +1017,26 @@
       "ru": "незакрытая подстановка в «%@»",
       "en": "unterminated substitution in “%@”"
     },
+    "container.architecture.explain": {
+      "ru": "%@ собран для другой архитектуры (обычно amd64), а устройство — arm64. Такой образ здесь не запустится: нужна arm64-сборка (другой тег образа).",
+      "en": "%@ was built for another architecture (usually amd64), and this device is arm64. It will not run here: an arm64 build (another image tag) is required."
+    },
+    "container.architecture.subject": {
+      "ru": "образ",
+      "en": "the image"
+    },
+    "container.architecture.subject.image": {
+      "ru": "образ «%@»",
+      "en": "image “%@”"
+    },
+    "container.browser.no.port": {
+      "ru": "порт не опубликован",
+      "en": "no port is published"
+    },
+    "container.browser.not.running": {
+      "ru": "контейнер не работает",
+      "en": "the container is not running"
+    },
     "container.removal.failed": {
       "ru": "Docker не смог удалить контейнер",
       "en": "Docker could not remove the container"
@@ -1004,6 +1056,22 @@
     "container.removal.refused": {
       "ru": "Docker не смог удалить контейнер: %@",
       "en": "Docker could not remove the container: %@"
+    },
+    "container.state.crashed.code": {
+      "ru": "упал, код %d",
+      "en": "crashed, code %d"
+    },
+    "container.state.dead": {
+      "ru": "упал: демон не смог остановить процессы",
+      "en": "crashed: the daemon could not stop its processes"
+    },
+    "container.state.exited": {
+      "ru": "завершился",
+      "en": "exited"
+    },
+    "container.state.exited.code": {
+      "ru": "завершился, код %d",
+      "en": "exited, code %d"
     },
     "containers.add": {
       "ru": "Добавить сервис",
@@ -1332,6 +1400,62 @@
     "download.close.a11y": {
       "ru": "Закрыть сообщение о загрузке",
       "en": "Dismiss download message"
+    },
+    "download.detail.extracting.layer": {
+      "ru": "распаковка слоя %d из %d",
+      "en": "extracting layer %d of %d"
+    },
+    "download.detail.verifying": {
+      "ru": "100 %% скачано — проверяю целостность (%d из %d)",
+      "en": "100%% downloaded — verifying integrity (%d of %d)"
+    },
+    "download.estimate.minutes": {
+      "ru": "≈ %d мин",
+      "en": "≈ %d min"
+    },
+    "download.estimate.seconds": {
+      "ru": "≈ %d с",
+      "en": "≈ %d s"
+    },
+    "download.fact.attempt": {
+      "ru": "попытка %d",
+      "en": "attempt %d"
+    },
+    "download.fact.downloaded": {
+      "ru": "скачано %@ из %@",
+      "en": "downloaded %@ of %@"
+    },
+    "download.fact.layers": {
+      "ru": "слоёв %d из %d",
+      "en": "layers %d of %d"
+    },
+    "download.fact.parallel.few": {
+      "ru": "качается %d слоя одновременно",
+      "en": "downloading %d layers at once"
+    },
+    "download.fact.parallel.many": {
+      "ru": "качается %d слоёв одновременно",
+      "en": "downloading %d layers at once"
+    },
+    "download.fact.parallel.one": {
+      "ru": "качается %d слой одновременно",
+      "en": "downloading %d layer at once"
+    },
+    "download.fact.parallel.other": {
+      "ru": "качается %d слоя одновременно",
+      "en": "downloading %d layers at once"
+    },
+    "download.fact.remaining": {
+      "ru": "осталось %@",
+      "en": "%@ left"
+    },
+    "download.fact.size.refined": {
+      "ru": "размер уточняется",
+      "en": "the size is being refined"
+    },
+    "download.hint.slow": {
+      "ru": "медленное соединение — возможно, мобильная сеть",
+      "en": "slow connection — possibly a cellular network"
     },
     "download.image.section": {
       "ru": "Образ",
@@ -1677,6 +1801,118 @@
       "ru": "образ без тега",
       "en": "image without a tag"
     },
+    "download.interrupted.relaunch": {
+      "ru": "приложение перезапускалось — загрузка прервана",
+      "en": "the app restarted — the download was interrupted"
+    },
+    "download.interrupted.stall": {
+      "ru": "%@ — загрузка прервана",
+      "en": "%@ — the download was interrupted"
+    },
+    "download.remaining.hours": {
+      "ru": "~%d ч",
+      "en": "~%d h"
+    },
+    "download.remaining.hours.minutes": {
+      "ru": "~%d ч %d мин",
+      "en": "~%d h %d min"
+    },
+    "download.remaining.minutes": {
+      "ru": "~%d мин",
+      "en": "~%d min"
+    },
+    "download.remaining.seconds": {
+      "ru": "~%d с",
+      "en": "~%d s"
+    },
+    "download.short.layer": {
+      "ru": "скачивается слой %d из %d",
+      "en": "downloading layer %d of %d"
+    },
+    "download.short.layer.bytes": {
+      "ru": "%@ — %@ из %@",
+      "en": "%@ — %@ of %@"
+    },
+    "download.stall": {
+      "ru": "застряло на этапе «%@», прошло %d с",
+      "en": "stuck at “%@”, %d s elapsed"
+    },
+    "download.stage.downloading": {
+      "ru": "скачивание",
+      "en": "downloading"
+    },
+    "download.stage.extracting": {
+      "ru": "распаковка",
+      "en": "extracting"
+    },
+    "download.stage.manifest": {
+      "ru": "получение манифеста",
+      "en": "fetching the manifest"
+    },
+    "download.stage.registering": {
+      "ru": "сохранение образа",
+      "en": "saving the image"
+    },
+    "download.stage.verifying": {
+      "ru": "проверка целостности",
+      "en": "verifying integrity"
+    },
+    "download.state.done": {
+      "ru": "готов",
+      "en": "ready"
+    },
+    "download.state.extracting": {
+      "ru": "распаковка",
+      "en": "extracting"
+    },
+    "download.state.failed": {
+      "ru": "ошибка",
+      "en": "error"
+    },
+    "download.state.interrupted": {
+      "ru": "прервано",
+      "en": "interrupted"
+    },
+    "download.state.interrupted.percent": {
+      "ru": "прервано на %@",
+      "en": "interrupted at %@"
+    },
+    "download.state.interrupted.resumable": {
+      "ru": "прервано, можно продолжить",
+      "en": "interrupted, can be resumed"
+    },
+    "download.state.manifest": {
+      "ru": "получаю манифест…",
+      "en": "fetching the manifest…"
+    },
+    "download.state.registering": {
+      "ru": "сохранение",
+      "en": "saving"
+    },
+    "download.state.registering.image": {
+      "ru": "сохранение образа",
+      "en": "saving the image"
+    },
+    "download.state.verifying": {
+      "ru": "проверка целостности",
+      "en": "verifying integrity"
+    },
+    "download.state.waiting.data": {
+      "ru": "нет данных, ждём",
+      "en": "no data yet, waiting"
+    },
+    "download.state.waiting.registry": {
+      "ru": "нет ответа от registry, ждём",
+      "en": "no response from the registry yet, waiting"
+    },
+    "download.summary.average": {
+      "ru": "%@ · в среднем %@",
+      "en": "%@ · %@ on average"
+    },
+    "download.summary.elapsed": {
+      "ru": "за %@",
+      "en": "in %@"
+    },
     "engine.failure.no.answer": {
       "ru": "Docker не отвечает",
       "en": "Docker is not responding"
@@ -1764,6 +2000,38 @@
     "group.error.not.found": {
       "ru": "группа не найдена",
       "en": "group not found"
+    },
+    "https.honesty": {
+      "ru": "Сертификат подписан вашим локальным CA. Он действует только для ваших контейнеров: ни один браузер за пределами этих устройств ему не поверит.",
+      "en": "The certificate is signed by your local CA. It is valid only for your containers: no browser outside these devices will trust it."
+    },
+    "https.install.step.one": {
+      "ru": "Нажмите «Установить профиль» и разрешите загрузку.",
+      "en": "Tap Install Profile and allow the download."
+    },
+    "https.install.step.three": {
+      "ru": "Откройте тот же профиль ещё раз и включите «Полное доверие» для сертификата.",
+      "en": "Open the same profile again and turn on Full Trust for the certificate."
+    },
+    "https.install.step.two": {
+      "ru": "Настройки → Основные → VPN и управление устройством → профиль Stead → Установить.",
+      "en": "Settings → General → VPN & Device Management → Stead profile → Install."
+    },
+    "https.other.device": {
+      "ru": "Чтобы открыть контейнер с другого устройства, установите на нём этот же профиль и включите «Полное доверие». Профиль можно передать через AirDrop или сохранить в Файлы.",
+      "en": "To open the container from another device, install the same profile there and turn on Full Trust. You can send the profile over AirDrop or save it to Files."
+    },
+    "https.probe.failed": {
+      "ru": "Проверка не удалась. Подробности — в журнале Stead.",
+      "en": "The check failed. Details are in the Stead log."
+    },
+    "https.probe.proxy.down": {
+      "ru": "HTTPS-прокси не отвечает: проверьте, что переключатель включён и контейнер запущен. Контейнеры работают, только пока Stead открыт.",
+      "en": "The HTTPS proxy is not answering: check that the switch is on and the container is running. Containers run only while Stead is open."
+    },
+    "https.probe.untrusted": {
+      "ru": "Сертификату не доверяют. Установите профиль Stead и включите «Полное доверие»: Настройки → Основные → VPN и управление устройством → профиль Stead → Сертификат → «Полное доверие».",
+      "en": "The certificate is not trusted. Install the Stead profile and turn on Full Trust: Settings → General → VPN & Device Management → Stead profile → Certificate → Full Trust."
     },
     "images.createContainer": {
       "ru": "Создать контейнер",
@@ -3001,9 +3269,81 @@
       "ru": "нужен токен: в Docker Hub это Personal Access Token",
       "en": "a token is required: on Docker Hub this is a Personal Access Token"
     },
+    "open.elsewhere.hint": {
+      "ru": "В этой сети: «%@» — найдётся в любом Bonjour-браузере.",
+      "en": "On this network: “%@” — findable in any Bonjour browser."
+    },
+    "open.elsewhere.no.wifi": {
+      "ru": "Телефон в мобильной сети — Wi-Fi нет. С других устройств сервис не открыть: подключите телефон и ноутбук к одной Wi-Fi-сети.",
+      "en": "The phone is on cellular data — there is no Wi-Fi. The service cannot be opened from other devices: connect the phone and the laptop to the same Wi-Fi network."
+    },
+    "open.elsewhere.step.address.detail": {
+      "ru": "Отсканируйте QR-код камерой ноутбука — или введите адрес %@ в браузере.",
+      "en": "Scan the QR code with the laptop camera — or type the address %@ into the browser."
+    },
+    "open.elsewhere.step.address.title": {
+      "ru": "Адрес",
+      "en": "Address"
+    },
+    "open.elsewhere.step.network.detail": {
+      "ru": "Подключите ноутбук к той же Wi-Fi-сети, что и телефон.",
+      "en": "Connect the laptop to the same Wi-Fi network as the phone."
+    },
+    "open.elsewhere.step.network.title": {
+      "ru": "Одна сеть",
+      "en": "One network"
+    },
+    "open.elsewhere.step.open.detail": {
+      "ru": "Сервис откроется в браузере ноутбука. В этой сети он виден как «%@».",
+      "en": "The service opens in the laptop browser. On this network it is visible as “%@”."
+    },
+    "open.elsewhere.step.open.title": {
+      "ru": "Открыть",
+      "en": "Open"
+    },
+    "port.busy": {
+      "ru": "порт %d занят %@",
+      "en": "port %d is busy with %@"
+    },
+    "port.busy.offered": {
+      "ru": "порт %d занят %@ — снаружи будет %d:%d",
+      "en": "port %d is busy with %@ — outside it will be %d:%d"
+    },
     "port.empty": {
       "ru": "пустая запись порта",
       "en": "empty port entry"
+    },
+    "port.holder.app.service.culprit": {
+      "ru": "службой «%@»",
+      "en": "app service “%@”"
+    },
+    "port.holder.container.culprit": {
+      "ru": "контейнером «%@»",
+      "en": "container “%@”"
+    },
+    "port.holder.other.row.culprit": {
+      "ru": "другим портом этого сервиса",
+      "en": "another port of this service"
+    },
+    "port.holder.other.row.title": {
+      "ru": "другой порт сервиса",
+      "en": "another port of the service"
+    },
+    "port.holder.service.culprit": {
+      "ru": "сервисом «%@»",
+      "en": "service “%@”"
+    },
+    "port.listener.docker.api.app": {
+      "ru": "Docker API приложения",
+      "en": "the app's Docker API"
+    },
+    "port.listener.docker.api.guest": {
+      "ru": "Docker API в госте",
+      "en": "Docker API in the guest"
+    },
+    "port.listener.qmp": {
+      "ru": "QMP-монитор Docker",
+      "en": "Docker QMP monitor"
     },
     "port.malformed": {
       "ru": "некорректная запись порта: %@",
@@ -3429,6 +3769,130 @@
       "ru": "Настройки",
       "en": "Settings"
     },
+    "snapshot.blocker.app.updated": {
+      "ru": "приложение обновилось",
+      "en": "the app was updated"
+    },
+    "snapshot.blocker.corrupt": {
+      "ru": "сохранённое состояние испорчено",
+      "en": "the saved state is damaged"
+    },
+    "snapshot.blocker.disks.changed": {
+      "ru": "изменился набор дисков",
+      "en": "the set of disks has changed"
+    },
+    "snapshot.blocker.empty": {
+      "ru": "сохранённое состояние пустое",
+      "en": "the saved state is empty"
+    },
+    "snapshot.blocker.engine.cannot.restore": {
+      "ru": "восстановление ещё не включено в этой сборке",
+      "en": "restoring is not enabled in this build yet"
+    },
+    "snapshot.blocker.engine.cannot.save": {
+      "ru": "Docker пока не умеет сохранять своё состояние",
+      "en": "Docker cannot save its state yet"
+    },
+    "snapshot.blocker.engine.refused": {
+      "ru": "Docker не смог продолжить с сохранённого места",
+      "en": "Docker could not continue from the saved state"
+    },
+    "snapshot.blocker.engine.updated": {
+      "ru": "обновился Docker",
+      "en": "Docker was updated"
+    },
+    "snapshot.blocker.image.updated": {
+      "ru": "обновился образ Docker",
+      "en": "the Docker image was updated"
+    },
+    "snapshot.blocker.incomplete": {
+      "ru": "сохранённое состояние неполное",
+      "en": "the saved state is incomplete"
+    },
+    "snapshot.blocker.last.save.failed": {
+      "ru": "прошлая попытка сохранить состояние не удалась",
+      "en": "the last attempt to save the state failed"
+    },
+    "snapshot.blocker.no.space": {
+      "ru": "не хватает места: нужно %d МБ, свободно %d МБ",
+      "en": "not enough space: %d MB needed, %d MB free"
+    },
+    "snapshot.blocker.no.state": {
+      "ru": "сохранённого состояния ещё нет",
+      "en": "there is no saved state yet"
+    },
+    "snapshot.blocker.not.valid": {
+      "ru": "сохранённое состояние снято до готовности",
+      "en": "the saved state was captured before Docker was ready"
+    },
+    "snapshot.blocker.partial": {
+      "ru": "прошлое сохранение оборвалось на середине",
+      "en": "the last save was interrupted halfway"
+    },
+    "snapshot.blocker.resources.changed": {
+      "ru": "изменились память или процессоры",
+      "en": "memory or processor count has changed"
+    },
+    "snapshot.blocker.savevm.needs.qcow2": {
+      "ru": "Docker хранит состояние только на дисках особого формата, а сейчас диски обычные",
+      "en": "Docker can keep its state only on disks of a special format, and now the disks are ordinary"
+    },
+    "snapshot.incompatible": {
+      "ru": "состояние несовместимо, Docker загружена заново",
+      "en": "the state is incompatible, Docker booted from scratch"
+    },
+    "snapshot.notice": {
+      "ru": "Восстановление недоступно: %@",
+      "en": "Restoring is unavailable: %@"
+    },
+    "snapshot.save.human.background": {
+      "ru": "система не дала времени дописать состояние",
+      "en": "the system gave no time to finish writing the state"
+    },
+    "snapshot.save.human.busy": {
+      "ru": "сохранение уже идёт — попробуем ещё раз",
+      "en": "a save is already in progress — we will try again"
+    },
+    "snapshot.save.human.cancelled": {
+      "ru": "сохранение отменено",
+      "en": "the save was cancelled"
+    },
+    "snapshot.save.human.engine.gone": {
+      "ru": "Docker уже остановился — сохранять нечего",
+      "en": "Docker has already stopped — there is nothing to save"
+    },
+    "snapshot.save.human.engine.stale": {
+      "ru": "прошлая загрузка ещё останавливается — попробуем ещё раз",
+      "en": "the previous start is still stopping — we will try again"
+    },
+    "snapshot.save.human.monitor.gone": {
+      "ru": "управление сейчас недоступно",
+      "en": "control is unavailable right now"
+    },
+    "snapshot.save.human.needs.qcow2": {
+      "ru": "этот способ сохранения не поддерживается",
+      "en": "this way of saving is not supported"
+    },
+    "snapshot.save.human.no.space": {
+      "ru": "не хватило места, чтобы сохранить состояние",
+      "en": "there was not enough space to save the state"
+    },
+    "snapshot.save.human.refused": {
+      "ru": "Docker отказался сохранить состояние",
+      "en": "Docker refused to save the state"
+    },
+    "snapshot.save.human.timeout": {
+      "ru": "не успели сохранить состояние",
+      "en": "the state was not saved in time"
+    },
+    "snapshot.save.human.unknown": {
+      "ru": "причина не названа",
+      "en": "no reason was given"
+    },
+    "snapshot.save.human.write.failed": {
+      "ru": "сохранение состояния оборвалось",
+      "en": "saving the state was interrupted"
+    },
     "start.failure.advice.environment": {
       "ru": "Дело не в контейнере: не поднялся Docker. Дождись загрузки, потом нажми «Сбросить состояние».",
       "en": "The container is not the problem: Docker is not up. Wait for it to load, then tap “Reset state”."
@@ -3612,6 +4076,66 @@
     "volumes.a11y.folder": {
       "ru": "папка %@",
       "en": "folder %@"
+    },
+    "volume.origin.anonymous": {
+      "ru": "создана Docker без имени",
+      "en": "created by Docker without a name"
+    },
+    "volume.origin.anonymous.container": {
+      "ru": "создана Docker без имени · нужна контейнеру %@",
+      "en": "created by Docker without a name · needed by container %@"
+    },
+    "volume.origin.automatic": {
+      "ru": "создана автоматически для контейнера",
+      "en": "created automatically for the container"
+    },
+    "volume.origin.automatic.owner": {
+      "ru": "создана автоматически для %@",
+      "en": "created automatically for %@"
+    },
+    "volume.origin.leftover": {
+      "ru": "осталась после удаления контейнера",
+      "en": "left after the container was removed"
+    },
+    "volume.origin.leftover.owner": {
+      "ru": "осталась после удаления контейнера %@",
+      "en": "left after container %@ was removed"
+    },
+    "volume.origin.user": {
+      "ru": "создана вами",
+      "en": "created by you"
+    },
+    "volume.origin.user.used": {
+      "ru": "создана вами · используется в %@",
+      "en": "created by you · used in %@"
+    },
+    "volume.size.empty": {
+      "ru": "пусто",
+      "en": "empty"
+    },
+    "volume.size.gigabytes": {
+      "ru": "%@ ГБ",
+      "en": "%@ GB"
+    },
+    "volume.size.megabytes": {
+      "ru": "%d МБ",
+      "en": "%d MB"
+    },
+    "volume.size.tiny": {
+      "ru": "меньше 1 МБ",
+      "en": "less than 1 MB"
+    },
+    "volume.size.unknown": {
+      "ru": "размер неизвестен",
+      "en": "size unknown"
+    },
+    "volume.title.container": {
+      "ru": "Папка контейнера %@",
+      "en": "Folder of container %@"
+    },
+    "volume.title.unnamed": {
+      "ru": "Папка без имени",
+      "en": "Unnamed folder"
     },
     "volumes.create": {
       "ru": "Создать папку с данными",
