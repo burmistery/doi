@@ -59,6 +59,12 @@ struct ContainersView: View {
     @State private var cardRenameError: String?
     @State private var deletingGroup: ServiceGroup?
     @State private var groupError: String?
+    /// Ярлык для группы: ссылка та же, что у App Intent.
+    @State private var shortcutTarget: ShortcutTarget?
+    /// «Поделиться группой»: файл, секреты, QR.
+    @State private var sharingGroup: ServiceGroup?
+    /// Импорт группы: своя шторка, отдельная от импорта одного сервиса.
+    @State private var showingGroupImport = false
 
     /// Сетка подстраивается под ширину: на телефоне одна карточка в строку,
     /// на iPad — столько, сколько влезет. Адрес сервиса иначе не помещается.
@@ -279,6 +285,25 @@ struct ContainersView: View {
         base
         .sheet(isPresented: $showingImport) {
             ImportServiceConfigView()
+        }
+        // Ярлык: ссылка и три шага в «Командах».
+        .sheet(item: $shortcutTarget) { target in
+            ShortcutHelpView(link: target.link, title: target.title)
+        }
+        // «Поделиться группой»: файл создаёт модель, экран только объясняет.
+        .sheet(item: $sharingGroup) { group in
+            GroupShareView(
+                group: group,
+                makeFile: { includeSecrets in
+                    model.writeGroupConfigFile(for: group, includeSecrets: includeSecrets)
+                },
+                makeData: { includeSecrets in
+                    try? model.groupConfigFile(for: group, includeSecrets: includeSecrets).data()
+                }
+            )
+        }
+        .sheet(isPresented: $showingGroupImport) {
+            ImportGroupView()
         }
         .sheet(isPresented: $showingGroupPicker) {
             GroupPickerView(
@@ -533,6 +558,14 @@ struct ContainersView: View {
                             onToggleNetwork: {
                                 model.setGroupNetwork(group.id, enabled: !group.sharesNetwork)
                             },
+                            onShortcut: {
+                                shortcutTarget = ShortcutTarget(
+                                    link: SteadDeepLink(kind: .group, id: group.id, action: .start),
+                                    title: group.name
+                                )
+                            },
+                            onShare: { sharingGroup = group },
+                            onImport: { showingGroupImport = true },
                             onDelete: { deletingGroup = group },
                             card: { cardView($0) }
                         )
@@ -866,6 +899,8 @@ struct ServiceCardView: View {
     /// Открыт экран экспорта настроек: файл пишет модель, экран только
     /// переключает секреты.
     @State private var showingExport = false
+    /// Открыт экран ярлыка: ссылка `stead://` и шаги в «Командах».
+    @State private var showingShortcut = false
 
     /// «Увеличить контраст» — из системных настроек: человек включает его один
     /// раз для всей системы и ждёт, что приложение послушается.
@@ -1083,6 +1118,13 @@ struct ServiceCardView: View {
                     } label: {
                         Label(L("card.exportConfig"), systemImage: "doc.badge.arrow.up")
                     }
+                    // Ярлык: честный путь — «Команды», а не «перетащите на
+                    // рабочий стол» (на iOS такого жеста нет).
+                    Button {
+                        showingShortcut = true
+                    } label: {
+                        Label(L("shortcut.button.home"), systemImage: "command")
+                    }
                 }
             }
             Button(role: .destructive) {
@@ -1098,6 +1140,14 @@ struct ServiceCardView: View {
                 ExportServiceConfigView(service: service) { includeSecrets in
                     model.writeConfigFile(for: service, includeSecrets: includeSecrets)
                 }
+            }
+        }
+        .sheet(isPresented: $showingShortcut) {
+            if let service = card.service {
+                ShortcutHelpView(
+                    link: SteadDeepLink(kind: .container, id: service.id, action: .start),
+                    title: L("shortcut.sheet.title")
+                )
             }
         }
     }

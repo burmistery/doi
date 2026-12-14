@@ -4432,6 +4432,214 @@
     "config.import.conflict.title": {
       "ru": "Что сделать с существующим",
       "en": "What to do with the existing one"
+    },
+    "shortcut.kind.container": {
+      "ru": "Контейнер",
+      "en": "Container"
+    },
+    "shortcut.kind.group": {
+      "ru": "Группа",
+      "en": "Group"
+    },
+    "shortcut.missing.container": {
+      "ru": "Контейнер",
+      "en": "Container"
+    },
+    "shortcut.missing.group": {
+      "ru": "Группа",
+      "en": "Group"
+    },
+    "shortcut.missing.message": {
+      "ru": "Не найдено: %@ %@. Возможно, запись удалена или ярлык сделан в другой копии приложения.",
+      "en": "Not found: %@ %@. The entry may have been deleted, or the shortcut was made in another copy of the app."
+    },
+    "shortcut.group.empty": {
+      "ru": "В группе «%@» нет ни одного контейнера: запускать нечего.",
+      "en": "Group “%@” has no containers: there is nothing to start."
+    },
+    "shortcut.group.report.full": {
+      "ru": "Группа «%@» запущена: все %d.",
+      "en": "Group “%@” is running: all %d."
+    },
+    "shortcut.group.report.partial": {
+      "ru": "Запущено %d из %d. Не удалось: %@.",
+      "en": "Started %d of %d. Failed: %@."
+    },
+    "shortcut.group.report.none": {
+      "ru": "Ни один контейнер группы «%@» не запустился: %@.",
+      "en": "No container of group “%@” started: %@."
+    },
+    "shortcut.toast.queued": {
+      "ru": "Docker загружается — запуск пойдёт сразу после готовности",
+      "en": "Docker is loading — the start will run as soon as it is ready"
+    },
+    "shortcut.toast.waiting.engine": {
+      "ru": "Поднимаю Docker и запускаю",
+      "en": "Starting Docker, then the container"
+    },
+    "shortcut.toast.already": {
+      "ru": "Уже запущено",
+      "en": "Already running"
+    },
+    "shortcut.toast.opened": {
+      "ru": "Открыто по ярлыку",
+      "en": "Opened from a shortcut"
+    },
+    "shortcut.button.home": {
+      "ru": "Ярлык на экран «Домой»",
+      "en": "Shortcut on the Home Screen"
+    },
+    "shortcut.button.copy": {
+      "ru": "Скопировать ссылку ярлыка",
+      "en": "Copy the shortcut link"
+    },
+    "shortcut.sheet.title": {
+      "ru": "Ярлык",
+      "en": "Shortcut"
+    },
+    "shortcut.sheet.explain": {
+      "ru": "Stead не может положить иконку на экран «Домой» сам — iOS такого не разрешает приложениям. Ярлык создаётся в «Командах»: одна системная кнопка, дальше иконка работает как обычная.",
+      "en": "Stead cannot put an icon on the Home Screen by itself — iOS does not allow apps to do that. The shortcut is created in Shortcuts: one system button, and then the icon works like any other."
+    },
+    "shortcut.sheet.step1": {
+      "ru": "1. Откройте «Команды» кнопкой ниже.",
+      "en": "1. Open Shortcuts with the button below."
+    },
+    "shortcut.sheet.step2": {
+      "ru": "2. Найдите команду «Stead» и выберите нужное действие.",
+      "en": "2. Find the “Stead” action and pick what you need."
+    },
+    "shortcut.sheet.step3": {
+      "ru": "3. Нажмите «…» → «Добавить на экран „Домой“».",
+      "en": "3. Tap “…” → “Add to Home Screen”."
+    },
+    "shortcut.sheet.open.shortcuts": {
+      "ru": "Открыть «Команды»",
+      "en": "Open Shortcuts"
+    },
+    "shortcut.sheet.link": {
+      "ru": "Ссылка для ярлыка",
+      "en": "Link for the shortcut"
+    },
+    "shortcut.sheet.actions.title2": {
+      "ru": "Что можно выбрать в «Командах»",
+      "en": "What you can pick in Shortcuts"
+    },
+    "shortcut.sheet.limits": {
+      "ru": "Чего iOS не даёт: положить иконку из приложения, перетащить контейнер на рабочий стол, создать ярлык с собственной схемой через Safari. Долгое нажатие на иконку приложения даёт только 4 быстрых действия.",
+      "en": "What iOS does not allow: adding an icon from the app, dragging a container to the desktop, creating a shortcut with a custom scheme via Safari. Long-pressing the app icon gives only 4 quick actions."
+    },
+    "group.share.menu": {
+      "ru": "Поделиться группой",
+      "en": "Share group"
+    },
+    "group.share.title": {
+      "ru": "Поделиться группой",
+      "en": "Share group"
+    },
+    "group.share.explain": {
+      "ru": "Файл группы: имя, порядок участников и настройки контейнеров. Образы и содержимое папок с данными не переносятся — их скачает и создаст принимающая сторона.",
+      "en": "The group file: name, member order and container settings. Images and data folder contents are not transferred — the receiving side downloads and creates them."
+    },
+    "group.share.qr.too.big": {
+      "ru": "Группа не влезает в QR-код. Отправьте файлом.",
+      "en": "The group does not fit into a QR code. Send it as a file."
+    },
+    "group.share.qr.title": {
+      "ru": "QR-код группы",
+      "en": "Group QR code"
+    },
+    "group.import.menu": {
+      "ru": "Импорт группы",
+      "en": "Import group"
+    },
+    "group.import.title": {
+      "ru": "Импорт группы",
+      "en": "Import group"
+    },
+    "group.import.choose": {
+      "ru": "Выбрать файл группы",
+      "en": "Choose a group file"
+    },
+    "group.import.explain": {
+      "ru": "Файл группы создаётся кнопкой «Поделиться группой». Сначала видно, что приедет, потом создание.",
+      "en": "A group file is made with “Share group”. You see what will arrive before anything is created."
+    },
+    "group.import.confirm": {
+      "ru": "Создать группу",
+      "en": "Create the group"
+    },
+    "group.import.preview": {
+      "ru": "Приедет группа «%@»: %d.",
+      "en": "Group “%@” will arrive: %d."
+    },
+    "group.import.renamed": {
+      "ru": "Имя «%@» занято — группа создана как «%@».",
+      "en": "The name “%@” is taken — the group was created as “%@”."
+    },
+    "group.import.note.shared.volumes": {
+      "ru": "Общие папки с данными: %@. Заведите их один раз — участники используют одну папку.",
+      "en": "Shared data folders: %@. Create them once — the members use one folder."
+    },
+    "group.import.note.no.network": {
+      "ru": "Общая сеть группы была выключена. Включить её можно в меню группы.",
+      "en": "The group's shared network was off. You can turn it on in the group menu."
+    },
+    "group.import.note.skipped": {
+      "ru": "Не созданы: %@.",
+      "en": "Not created: %@."
+    },
+    "shortcut.toast.unparsed": {
+      "ru": "Ссылка ярлыка не распознана — откройте приложение и создайте ярлык заново.",
+      "en": "The shortcut link was not recognised — open the app and create the shortcut again."
+    },
+    "journal.shortcut.missing": {
+      "ru": "Ярлык ведёт на удалённую запись: %@",
+      "en": "Shortcut points to a deleted entry: %@"
+    },
+    "journal.shortcut.group.start": {
+      "ru": "Запуск группы «%@» по ярлыку: %d из %d",
+      "en": "Group “%@” started from a shortcut: %d of %d"
+    },
+    "group.import.skipped": {
+      "ru": "Импорт группы отменён: имя «%@» занято.",
+      "en": "Group import cancelled: the name “%@” is taken."
+    },
+    "config.import.file.failed": {
+      "ru": "Файл не открылся: доступ к нему не получен.",
+      "en": "The file could not be opened: access was not granted."
+    },
+    "config.import.unknown.field": {
+      "ru": "Поле «%@» этой версией не понято.",
+      "en": "Field “%@” is not understood by this version."
+    },
+    "config.import.missing.env": {
+      "ru": "Заполните переменные: %@",
+      "en": "Fill in the variables: %@"
+    },
+    "group.import.created": {
+      "ru": "Группа «%@» создана: %d.",
+      "en": "Group “%@” created: %d."
+    },
+    "group.import.paste": {
+      "ru": "Вставить из буфера обмена",
+      "en": "Paste from the clipboard"
+    },
+    "group.import.paste.empty": {
+      "ru": "В буфере обмена нет файла группы.",
+      "en": "The clipboard has no group file."
+    },
+    "group.import.preview.title": {
+      "ru": "Что приедет",
+      "en": "What will arrive"
+    },
+    "group.share.qr.note": {
+      "ru": "В QR-коде — сам файл группы. Сканируйте любым приложением и вставьте текст в «Импорт группы».",
+      "en": "The QR code holds the group file itself. Scan it with any app and paste the text into “Import group”."
+    },
+    "journal.group.imported": {
+      "ru": "группа «%@»: импортирована, участников %@",
+      "en": "group “%@”: imported, %@ members"
     }
   },
   "version": 1

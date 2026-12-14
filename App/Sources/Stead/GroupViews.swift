@@ -36,6 +36,9 @@ struct GroupBlockView<Card: View>: View {
     let onRename: () -> Void
     let onColor: (GroupColor) -> Void
     let onToggleNetwork: () -> Void
+    let onShortcut: () -> Void
+    let onShare: () -> Void
+    let onImport: () -> Void
     let onDelete: () -> Void
     @ViewBuilder let card: (AppModel.ServiceCard) -> Card
 
@@ -111,6 +114,18 @@ struct GroupBlockView<Card: View>: View {
                                 : L("group.network.toggle"),
                             systemImage: group.sharesNetwork ? "checkmark.circle" : "point.3.connected.trianglepath.dotted"
                         )
+                    }
+                    Divider()
+                    // Ярлык на экран «Домой» и перенос группы на другое
+                    // устройство: то, что просили отдельно от запуска.
+                    Button(action: onShortcut) {
+                        Label(L("shortcut.button.home"), systemImage: "command")
+                    }
+                    Button(action: onShare) {
+                        Label(L("group.share.menu"), systemImage: "square.and.arrow.up")
+                    }
+                    Button(action: onImport) {
+                        Label(L("group.import.menu"), systemImage: "square.and.arrow.down")
                     }
                     Divider()
                     Button(role: .destructive, action: onDelete) {
