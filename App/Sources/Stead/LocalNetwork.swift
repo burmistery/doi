@@ -53,15 +53,13 @@ enum LocalNetwork {
         DevicePresence(routes: routes())
     }
 
-    /// IPv4-адрес Wi-Fi (`en0`), иначе первый не-loopback адрес.
+    /// IPv4-адрес, по которому телефон виден другому устройству: Wi-Fi, точка
+    /// доступа или кабель.
+    ///
+    /// Мобильная сеть сюда не входит: её адрес другим устройствам недоступен, и
+    /// называть его «сетевым адресом» значит обещать несуществующий доступ
+    /// (владелец, 14.12: «Мы можем только по Wi-Fi/точке доступа подключиться»).
     static func address() -> String? {
-        let presence = presence()
-        return presence.wifiAddress ?? presence.cellularAddress
-    }
-
-    /// Адрес, по которому телефон открывается с другого устройства: только
-    /// Wi-Fi. В мобильной сети такого адреса нет.
-    static func shareableAddress() -> String? {
         presence().shareableAddress
     }
 

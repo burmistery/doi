@@ -277,10 +277,20 @@ final class AppModel {
         note(L("journal.docker.setup.done"))
     }
 
-    /// Показывать ли сверху баннер «Docker ещё не настроен».
-    var showsSetupBanner: Bool {
-        EngineDemand.onLaunch(configured: isConfigured) == .setupBanner
+    /// Что верх экрана говорит про Docker — одно сообщение, а не два.
+    ///
+    /// ``EngineTopNotice`` решает, какой блок показать: баннер настройки (пока
+    /// среда ни разу не поднималась) или строку состояния. Владелец: «Теперь
+    /// 2 окна, которые говорят, что Docker не запущен».
+    var engineTopNotice: EngineTopNotice {
+        EngineTopNotice.of(configured: isConfigured)
     }
+
+    /// Показывать ли баннер «Docker ещё не настроен» вместо строки состояния.
+    var showsSetupBanner: Bool { engineTopNotice.showsSetupBanner }
+
+    /// Показывать ли индикатор в панели навигации.
+    var showsStatusStrip: Bool { engineTopNotice.showsStatusStrip }
 
     /// Одна строка состояния Docker для всех вкладок: факт, а не намерение.
     ///

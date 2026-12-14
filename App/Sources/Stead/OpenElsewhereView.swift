@@ -14,11 +14,13 @@ import Darwin
 /// сети. Модель и все тексты — в ядре (`OpenElsewhere`, `ServiceEndpoints`),
 /// экран только рисует.
 ///
-/// QR-код показывается всегда, когда адрес известен, — даже в мобильной сети и
-/// без Wi-Fi: рядом стоит предупреждение, что устройство должно быть в той же
-/// сети (можно через точку доступа). Раньше в этом случае вместо кода была
-/// строка «С других устройств не открыть», и владелец не мог показать код
-/// ноутбуку, хотя раздавал точку доступа.
+/// QR-код показывается, когда есть адрес, по которому другое устройство
+/// действительно может подключиться: Wi-Fi, точка доступа или последний
+/// известный адрес такой сети. Мобильная сеть адресом для подключения не
+/// считается, и её IP на экране не появляется: владелец (14.12) — «Почему в
+/// адресе телефона указано 2 IP? Мы можем только по Wi-Fi/точке доступа
+/// подключиться». Если локального адреса нет, вместо кода — строка «подключитесь
+/// к Wi-Fi или включите точку доступа».
 struct OpenElsewhereView: View {
     let title: String
     let port: Int
@@ -65,7 +67,7 @@ struct OpenElsewhereView: View {
                     Button {
                         showingHowTo = true
                     } label: {
-                        Label(L("open.elsewhere.how"), systemImage: "laptopcomputer")
+                        Label(L("open.elsewhere.how"), systemImage: "network")
                     }
                 }
                 .padding(20)
@@ -160,13 +162,13 @@ struct OpenElsewhereView: View {
         } icon: {
             Image(systemName: warningSymbol)
         }
-        .foregroundStyle(model.endpoints.share?.kind.isLocal == true
+        .foregroundStyle(model.endpoints.isLive && model.endpoints.share != nil
                          ? SteadTheme.secondaryText
                          : SteadTheme.attention)
     }
 
     private var warningSymbol: String {
-        guard model.endpoints.isLive, model.endpoints.share?.kind.isLocal == true else {
+        guard model.endpoints.isLive, model.endpoints.share != nil else {
             return "exclamationmark.triangle"
         }
         return "wifi"
@@ -190,7 +192,11 @@ struct OpenElsewhereView: View {
     }
 }
 
-/// Короткая инструкция «Как открыть с ноутбука»: три шага, без сервера.
+/// Короткая инструкция «Как открыть с другого устройства»: три шага, без сервера.
+///
+/// Адрес здесь показывается **без порта**: порт свой у каждого контейнера, и в
+/// общей инструкции он был бы чужой (владелец: «указан адрес уже с портом, хотя
+/// порт может быть любой»). Где искать порт — сказано отдельной подписью.
 struct OpenFromLaptopView: View {
     let port: Int
     let deviceName: String
@@ -198,26 +204,39 @@ struct OpenFromLaptopView: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    private var address: String {
+    /// `http://<ip>` без порта; nil — локальной сети нет.
+    private var address: String? {
         OpenElsewhere(
             port: port,
             presence: presence,
             deviceName: deviceName,
             lastKnown: LocalNetwork.lastKnownRoutes()
-        ).address
+        ).hostAddress
     }
 
     private var steps: [OpenElsewhere.Step] {
-        OpenElsewhere.steps(address: address, deviceName: deviceName)
+        OpenElsewhere.steps(
+            address: address ?? L("open.elsewhere.other.none"),
+            deviceName: deviceName
+        )
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Section(L("open.elsewhere.address")) {
-                    Text(address)
-                        .font(.body.monospaced())
-                        .textSelection(.enabled)
+                Section {
+                    if let address {
+                        Text(address)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    } else {
+                        Text(L("open.elsewhere.other.none"))
+                            .foregroundStyle(SteadTheme.secondaryText)
+                    }
+                } header: {
+                    Text(L("open.elsewhere.address"))
+                } footer: {
+                    Text(L("open.elsewhere.port.note"))
                 }
                 Section(L("open.elsewhere.steps")) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, step in

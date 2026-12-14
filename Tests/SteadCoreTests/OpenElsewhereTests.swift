@@ -133,15 +133,19 @@ final class OpenElsewhereTests: XCTestCase {
         XCTAssertEqual(model.localHostURL, "http://iPhone-vburmistrov.local:1024")
     }
 
-    /// Мобильная сеть — не повод убирать QR: код показывается, а рядом честное
-    /// предупреждение, что адрес оператора другим устройствам обычно не виден.
-    func testCellularKeepsQRWithAWarning() {
+    /// Мобильная сеть — не адрес подключения: IP оператора другим устройствам
+    /// не виден, поэтому QR с ним не показывается, а рядом — строка, что нужен
+    /// Wi-Fi или точка доступа.
+    func testCellularGivesNoAddressAndSaysWhatToDo() {
         let model = OpenElsewhere(port: 1024, presence: cellular, deviceName: "iPhone vburmistrov")
-        XCTAssertEqual(model.qrCode, "http://100.94.115.183:1024")
+        XCTAssertNil(model.qrCode)
+        XCTAssertNil(model.hostAddress)
+        XCTAssertEqual(model.endpoints.hosts, [])
         XCTAssertEqual(model.warning.key, "endpoint.warning.cellular")
         XCTAssertTrue(ru(model.warning).contains("точку доступа"))
-        // Адрес для других — не loopback.
-        XCTAssertFalse(model.address.contains("127.0.0.1"))
+        // Мобильный IP не появляется ни в одной строке модели.
+        XCTAssertFalse(model.address.contains("100.94.115.183"))
+        XCTAssertFalse(model.localURL.contains("100.94.115.183"))
     }
 
     /// Сети нет вовсе, но адрес был — QR остаётся с последним известным.
@@ -161,6 +165,7 @@ final class OpenElsewhereTests: XCTestCase {
     func testNoNetworkAndNoHistoryHasNoQR() {
         let model = OpenElsewhere(port: 1024, presence: .none, deviceName: "iPhone vburmistrov")
         XCTAssertNil(model.qrCode)
+        XCTAssertNil(model.hostAddress)
         XCTAssertEqual(model.warning.key, "endpoint.warning.none")
         XCTAssertEqual(model.address, "http://127.0.0.1:1024")
     }
@@ -180,14 +185,40 @@ final class OpenElsewhereTests: XCTestCase {
         XCTAssertEqual(OpenElsewhere.localHostName(deviceName: "Магазин"), nil)
     }
 
-    func testHowToHasThreeSteps() {
+    /// Инструкция «как открыть с другого устройства» — без порта: порт свой у
+    /// каждого контейнера (владелец, 14.12).
+    func testHowToHasThreeStepsWithoutPort() {
         let steps = OpenElsewhere.steps(
-            address: "http://192.168.1.7:1024",
+            address: "http://192.168.1.7",
             deviceName: "iPhone vburmistrov"
         )
         XCTAssertEqual(steps.count, 3)
         XCTAssertEqual(ru(steps[0].title), "Одна сеть")
-        XCTAssertTrue(ru(steps[1].detail).contains("http://192.168.1.7:1024"))
+        XCTAssertTrue(ru(steps[1].detail).contains("http://192.168.1.7"))
         XCTAssertTrue(ru(steps[2].detail).contains("Stead — iPhone vburmistrov"))
+        // Порт в шагах не называется вовсе.
+        for step in steps {
+            XCTAssertFalse(ru(step.detail).contains(":1024"), ru(step.detail))
+            XCTAssertFalse(ru(step.detail).contains(":8080"), ru(step.detail))
+        }
+        // И про ноутбук — ни слова: открыть можно с любого устройства.
+        for step in steps {
+            XCTAssertFalse(ru(step.detail).lowercased().contains("ноутбук"), ru(step.detail))
+        }
+    }
+
+    /// Раздел называется «Как открыть с другого устройства», а адрес телефона
+    /// показывается без порта.
+    func testCatalogNamesAnotherDeviceAndAddressHasNoPort() {
+        let catalog = StringsCatalog.bundled()
+        let source = StringsCatalog.sourceLanguage
+        XCTAssertEqual(catalog.text("open.elsewhere.how", language: source), "Как открыть с другого устройства")
+        XCTAssertEqual(catalog.text("open.elsewhere.how", language: "en"), "How to open it from another device")
+
+        let model = OpenElsewhere(port: 8080, presence: wifi, deviceName: "iPhone vburmistrov")
+        XCTAssertEqual(model.hostAddress, "http://192.168.1.7")
+        // Портовый адрес остаётся у конкретного контейнера — но не здесь.
+        XCTAssertEqual(model.endpoints.shareURL, "http://192.168.1.7:8080")
+        XCTAssertFalse((model.hostAddress ?? "").contains("8080"))
     }
 }

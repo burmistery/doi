@@ -2269,6 +2269,10 @@
       "ru": "Ошибка: %@",
       "en": "Error: %@"
     },
+    "engine.status.failed.short": {
+      "ru": "Ошибка",
+      "en": "Error"
+    },
     "engine.status.paused": {
       "ru": "Docker на паузе",
       "en": "Docker is paused"
@@ -3726,8 +3730,8 @@
       "en": "No separate server and no network setup: the phone advertises the service over Bonjour itself."
     },
     "open.elsewhere.how": {
-      "ru": "Как открыть с ноутбука",
-      "en": "How to open it from a laptop"
+      "ru": "Как открыть с другого устройства",
+      "en": "How to open it from another device"
     },
     "open.elsewhere.qr.label": {
       "ru": "QR-код с адресом %@",
@@ -3866,8 +3870,8 @@
       "en": "Show this code to a device on the same network (a Personal Hotspot works too)."
     },
     "endpoint.warning.cellular": {
-      "ru": "Сейчас телефон в мобильной сети: этот адрес другим устройствам обычно не виден. Включите точку доступа — или подключите телефон и ноутбук к одной Wi-Fi-сети.",
-      "en": "The phone is on cellular data right now: other devices usually can't reach this address. Turn on Personal Hotspot, or connect the phone and the laptop to the same Wi-Fi network."
+      "ru": "Телефон в мобильной сети: по ней другие устройства его не видят. Подключите Wi-Fi или включите точку доступа — адрес появится сам.",
+      "en": "The phone is on cellular data, and other devices can't reach it that way. Connect to Wi-Fi or turn on Personal Hotspot and the address will appear."
     },
     "endpoint.warning.none": {
       "ru": "Сейчас у телефона нет адреса в сети: подключите Wi-Fi или включите точку доступа.",
@@ -3889,29 +3893,33 @@
       "ru": "нет адреса: подключите Wi-Fi или включите точку доступа",
       "en": "no address: connect to Wi-Fi or turn on Personal Hotspot"
     },
+    "open.elsewhere.port.note": {
+      "ru": "Порт у каждого контейнера свой — он указан в карточке контейнера.",
+      "en": "Each container has its own port — it is shown on the container card."
+    },
     "open.elsewhere.all.title": {
       "ru": "Все адреса телефона",
       "en": "All phone addresses"
     },
     "open.elsewhere.step.address.detail": {
-      "ru": "Отсканируйте QR-код камерой ноутбука — или введите адрес %@ в браузере.",
-      "en": "Scan the QR code with the laptop camera — or type the address %@ into the browser."
+      "ru": "Отсканируйте QR-код или введите в браузере другого устройства адрес %@.",
+      "en": "Scan the QR code — or type the address %@ into the other device's browser."
     },
     "open.elsewhere.step.address.title": {
       "ru": "Адрес",
       "en": "Address"
     },
     "open.elsewhere.step.network.detail": {
-      "ru": "Подключите ноутбук к той же сети, что и телефон: Wi-Fi или точка доступа.",
-      "en": "Connect the laptop to the same network as the phone: Wi-Fi or a Personal Hotspot."
+      "ru": "Подключите другое устройство к той же сети, что и телефон: Wi-Fi или точка доступа.",
+      "en": "Connect the other device to the same network as the phone: Wi-Fi or a Personal Hotspot."
     },
     "open.elsewhere.step.network.title": {
       "ru": "Одна сеть",
       "en": "One network"
     },
     "open.elsewhere.step.open.detail": {
-      "ru": "Сервис откроется в браузере ноутбука. В этой сети он виден как «%@».",
-      "en": "The service opens in the laptop browser. On this network it is visible as “%@”."
+      "ru": "Откройте адрес телефона в браузере другого устройства, дальше выберите контейнер. Порт у каждого контейнера свой — он в карточке. В этой сети телефон виден как «%@».",
+      "en": "Open the phone's address in the other device's browser, then pick a container. Each container has its own port — it is on the card. On this network the phone is visible as “%@”."
     },
     "open.elsewhere.step.open.title": {
       "ru": "Открыть",

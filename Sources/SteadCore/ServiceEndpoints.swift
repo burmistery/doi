@@ -64,6 +64,15 @@ public struct ServiceEndpoints: Equatable, Sendable {
             ServiceAddress.external(port: port, host: address)
         }
 
+        /// `http://<ip>` — адрес телефона без порта.
+        ///
+        /// Нужен там, где порт назвать нельзя: он свой у каждого контейнера, и
+        /// общая инструкция «откройте адрес телефона» с одним чужим портом
+        /// отправляла человека не туда (владелец, 14.12).
+        public var hostURL: String {
+            "http://\(address)"
+        }
+
         /// `192.168.1.7:8080` — то, что человек копирует и диктует.
         public func label(port: Int) -> String {
             "\(address):\(port)"
@@ -77,32 +86,52 @@ public struct ServiceEndpoints: Equatable, Sendable {
         /// Сети нет: адрес последний известный. QR остаётся на экране, а рядом
         /// сказано, что код сработает только в общей сети.
         case remembered
-        /// Адреса нет вовсе: телефон ещё не был ни в одной сети.
+        /// Адреса нет вовсе: телефон ещё не был ни в одной сети (или был только
+        /// в мобильной — её адрес другим устройствам не годится).
         case none
     }
 
     public let port: Int
     /// Адрес этого iPhone — единственный для «открыть в браузере».
     public let localURL: String
-    /// Все адреса телефона по приоритету: Wi-Fi, точка доступа, кабель,
-    /// мобильная сеть. В подробностях показываются все, в QR — первый.
+    /// Все адреса телефона, по которым другое устройство действительно может
+    /// подключиться: Wi-Fi, точка доступа, кабель — по приоритету. Мобильной
+    /// сети здесь нет: её IP другим устройствам не виден, и показывать его
+    /// значит обещать несуществующий доступ (владелец, 14.12).
     public let hosts: [Host]
     /// Адрес для других устройств: QR, «поделиться», карточка.
     public let share: Host?
     public let source: Source
+    /// Телефон в мобильной сети, а локального адреса нет ни сейчас, ни раньше:
+    /// тогда предупреждение объясняет, что подключиться можно только по Wi-Fi
+    /// или точке доступа.
+    public let cellularOnly: Bool
 
-    public init(port: Int, localURL: String, hosts: [Host], share: Host?, source: Source) {
+    public init(
+        port: Int,
+        localURL: String,
+        hosts: [Host],
+        share: Host?,
+        source: Source,
+        cellularOnly: Bool = false
+    ) {
         self.port = port
         self.localURL = localURL
         self.hosts = hosts
         self.share = share
         self.source = source
+        self.cellularOnly = cellularOnly
     }
 
     /// `http://<ip>:<порт>` для «поделиться», QR и других устройств.
     /// nil — делиться нечем. Loopback здесь не появляется никогда.
     public var shareURL: String? {
         share.map { $0.url(port: port) }
+    }
+
+    /// `http://<ip>` — адрес телефона без порта: порт у каждого контейнера свой.
+    public var shareHostURL: String? {
+        share.map(\.hostURL)
     }
 
     /// `192.168.1.7:8080` без схемы — для подписи и копирования.
@@ -125,11 +154,13 @@ public struct ServiceEndpoints: Equatable, Sendable {
         case .remembered:
             return .text("endpoint.warning.remembered")
         case .none:
-            return .text("endpoint.warning.none")
+            // Мобильный адрес не показываем вовсе, поэтому причина одна и та
+            // же: локальной сети нет. Строкой про мобильную сеть говорим, что
+            // дело именно в ней, — и что делать.
+            return cellularOnly
+                ? .text("endpoint.warning.cellular")
+                : .text("endpoint.warning.none")
         case .current:
-            if share?.kind == .cellular {
-                return .text("endpoint.warning.cellular")
-            }
             return .text("endpoint.hint.same.network")
         }
     }
@@ -148,6 +179,9 @@ public struct ServiceEndpoints: Equatable, Sendable {
     ) -> ServiceEndpoints {
         let current = hosts(from: routes)
         let local = ServiceAddress.loopback(port: port)
+        // Мобильная сеть — единственный признак того, что телефон в сети, но
+        // подключиться к нему нельзя: отсюда отдельная строка-объяснение.
+        let cellular = routes.contains { $0.kind == .cellular && $0.isUsable }
         if let first = current.first {
             return ServiceEndpoints(
                 port: port,
@@ -163,16 +197,21 @@ public struct ServiceEndpoints: Equatable, Sendable {
             localURL: local,
             hosts: remembered,
             share: remembered.first,
-            source: remembered.isEmpty ? .none : .remembered
+            source: remembered.isEmpty ? .none : .remembered,
+            cellularOnly: remembered.isEmpty && cellular
         )
     }
 
-    /// Маршруты → адреса по приоритету, без повторов одного и того же IPv4.
+    /// Маршруты → адреса, по которым другое устройство может подключиться.
+    ///
+    /// Мобильная сеть отсекается здесь, а не на экране: одно правило на QR,
+    /// «поделиться», карточку и настройки. Раньше в подробностях был виден и её
+    /// IP, и владелец справедливо спрашивал, почему в адресе телефона два IP.
     public static func hosts(from routes: [NetworkRoute]) -> [Host] {
         var seen = Set<String>()
         var result: [Host] = []
         for route in routes where route.isUsable {
-            guard let kind = hostKind(route.kind) else { continue }
+            guard let kind = hostKind(route.kind), kind.isLocal else { continue }
             guard seen.insert(route.address).inserted else { continue }
             result.append(Host(kind: kind, interface: route.interface, address: route.address))
         }

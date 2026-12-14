@@ -53,6 +53,12 @@ public struct OpenElsewhere: Equatable, Sendable {
     /// Loopback здесь не появляется никогда: он есть только у ``localURL``.
     public var address: String { endpoints.shareURL ?? endpoints.localURL }
 
+    /// Адрес телефона **без порта** — то, что показывается в общей инструкции
+    /// «как открыть с другого устройства». Порт у каждого контейнера свой, и в
+    /// общем тексте он был бы ложью: владелец (14.12): «указан адрес уже с
+    /// портом, хотя порт может быть любой».
+    public var hostAddress: String? { endpoints.shareHostURL }
+
     /// `127.0.0.1:8080` — подпись адреса этого iPhone.
     public var localURL: String { endpoints.localURL }
 
@@ -89,7 +95,10 @@ public struct OpenElsewhere: Equatable, Sendable {
         return "\(host).local"
     }
 
-    /// «Как открыть с ноутбука»: три шага, без настроек сервера.
+    /// «Как открыть с другого устройства»: три шага, без настроек сервера.
+    ///
+    /// - Parameter address: адрес телефона **без порта** (`http://<ip>`): порт у
+    ///   каждого контейнера свой, и в шагах он не называется.
     public static func steps(address: String, deviceName: String) -> [Step] {
         [
             Step(

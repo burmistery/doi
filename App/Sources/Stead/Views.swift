@@ -565,11 +565,15 @@ struct ContainersView: View {
     /// Это единственное место на экране, где видно время подъёма среды: в
     /// карточках контейнеров секунд загрузки нет — среда одна на приложение, и
     /// к карточке сервиса её время отношения не имеет (`t_c2846e49`).
+    ///
+    /// Пока Docker ни разу не настраивался, прогресс показывает баннер настройки
+    /// (`SetupBannerView`) — второй такой же блок здесь был бы тем самым
+    /// «вторым окном» (владелец, 14.12).
     @ViewBuilder
     private var engineBootingBanner: some View {
         // Условие — не голое `.booting`: при возврате из фона состояние проходит
         // через него за 300 мс, и баннер мигал на живом экране (``BootBanner``).
-        if model.engineProgressVisible {
+        if model.engineProgressVisible, !model.showsSetupBanner {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
@@ -607,7 +611,9 @@ struct ContainersView: View {
     /// показать и скопировать.
     @ViewBuilder
     private var engineFailedBanner: some View {
-        if model.engineState == .failed {
+        // Пока настройки не было, отказ называет баннер настройки — он уже
+        // стоит вверху и умеет и причину, и «Повторить» (``EngineTopNotice``).
+        if model.engineState == .failed, !model.showsSetupBanner {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -2867,14 +2873,10 @@ struct SettingsView: View {
                             .textSelection(.enabled)
                     }
                 }
-                if let cellular = presence.cellularAddress {
-                    LabeledContent(L("settings.address.cellular")) {
-                        Text(cellular)
-                            .font(.body.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-                if presence.routes.isEmpty {
+                // Мобильный IP не показывается: по нему другое устройство до
+                // телефона не дотянется, и «адресом телефона» он не является
+                // (владелец: «Почему в адресе телефона указано 2 IP?»).
+                if !presence.canBeReached {
                     Text(L("settings.address.none"))
                         .font(.footnote)
                         .foregroundStyle(SteadTheme.secondaryText)

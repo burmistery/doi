@@ -270,11 +270,11 @@ final class SharingTests: XCTestCase {
     }
 
     /// Требование владельца: «поделиться» отдаёт адрес телефона в сети, а не
-    /// `127.0.0.1`, при любом состоянии сети.
+    /// `127.0.0.1`, при любом состоянии сети. Мобильная сеть адресом не
+    /// считается: по ней другое устройство до телефона не дотянется.
     func testShareNeverOffersLoopback() {
         let cases: [[(String, String)]] = [
             [("en0", "192.168.1.5")],
-            [("pdp_ip0", "100.94.115.183")],
             [("bridge100", "172.20.10.1")],
         ]
         for pairs in cases {
@@ -292,21 +292,26 @@ final class SharingTests: XCTestCase {
             let rendered = text.text(using: catalog, language: ru)
             XCTAssertFalse(rendered.contains("127.0.0.1"), "loopback в тексте: \(rendered)")
         }
-        // Туннель (utun3) адресом для другого устройства не считается: отказ
-        // с подсказкой, а не ссылка на сам телефон.
-        let unavailable = ShareAvailability.make(
-            serviceName: "Заметки",
-            endpoints: endpoints([("utun3", "10.8.0.2")]),
-            isRunning: true,
-            publishesPorts: true,
-            hasPort: true
-        )
-        guard case .noAddress = unavailable else {
-            return XCTFail("туннель принят за адрес: \(unavailable)")
+        // Туннель (utun3) и мобильная сеть адресом для другого устройства не
+        // считаются: отказ с подсказкой, а не ссылка на сам телефон или на
+        // адрес оператора.
+        for pairs: [(String, String)] in [[("utun3", "10.8.0.2")], [("pdp_ip0", "100.94.115.183")]] {
+            let unavailable = ShareAvailability.make(
+                serviceName: "Заметки",
+                endpoints: endpoints(pairs),
+                isRunning: true,
+                publishesPorts: true,
+                hasPort: true
+            )
+            guard case .noAddress = unavailable else {
+                return XCTFail("не адрес принят за адрес: \(unavailable), \(pairs)")
+            }
         }
     }
 
-    func testCellularAddressIsNamedAsCellular() {
+    /// Мобильный IP не попадает даже в текст «поделиться»: делиться нечем,
+    /// пока телефон не в Wi-Fi или точке доступа.
+    func testCellularOnlyOffersNothingToShare() {
         let availability = ShareAvailability.make(
             serviceName: "Заметки",
             endpoints: endpoints([("pdp_ip0", "100.94.115.183")]),
@@ -314,11 +319,24 @@ final class SharingTests: XCTestCase {
             publishesPorts: true,
             hasPort: true
         )
-        guard case let .ready(text, _) = availability else {
-            return XCTFail("нет адреса: \(availability)")
+        guard case .noAddress = availability else {
+            return XCTFail("мобильный адрес принят за адрес: \(availability)")
         }
+        // А если локальный адрес есть вместе с мобильным — делимся только им.
+        let mixed = ShareAvailability.make(
+            serviceName: "Заметки",
+            endpoints: endpoints([("pdp_ip0", "100.94.115.183"), ("en0", "192.168.1.5")]),
+            isRunning: true,
+            publishesPorts: true,
+            hasPort: true
+        )
+        guard case let .ready(text, qr) = mixed else {
+            return XCTFail("нет адреса в смешанной сети: \(mixed)")
+        }
+        XCTAssertEqual(qr, "http://192.168.1.5:8082")
         let rendered = text.text(using: catalog, language: ru)
-        XCTAssertTrue(rendered.contains(catalog.text("share.text.cellular", language: ru)))
+        XCTAssertFalse(rendered.contains("100.94.115.183"), rendered)
+        XCTAssertFalse(rendered.contains(catalog.text("share.text.cellular", language: ru)))
     }
 
     func testRememberedAddressIsNamedAsLastKnown() {

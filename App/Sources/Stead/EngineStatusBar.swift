@@ -4,75 +4,48 @@
 import SwiftUI
 import SteadCore
 
-/// Полоса состояния Docker — одна строка в общем верхнем блоке экрана.
+/// Индикатор Docker в панели навигации — в одной строке с «+» и меню вкладки.
 ///
-/// Владелец: «полоска состояния наверху перекрывает кнопки создания контейнера и
-/// настроек. Сделай их одним блоком». Раньше полоса стояла `safeAreaInset` на
-/// `TabView`, то есть **выше** панели навигации: она рисовалась поверх заголовка
-/// «Контейнеры» и кнопок «Создать»/«Настройки» — и при крупном шрифте накрывала
-/// их целиком. Теперь блок вставляется внутри `NavigationStack` каждой вкладки
-/// (`RootView`): панель навигации со заголовком и кнопками остаётся системной,
-/// полоса прижата к ней снизу и залита той же подложкой `.bar`, поэтому верх
-/// читается одним блоком — индикатор слева, кнопки справа, ничего не наезжает.
+/// Владелец, сборка 14.12: «Ты сдвинул индикатор Docker вниз под поиск. Мне
+/// нравилось прошлое расположение **на самом верху**, просто надо сделать его
+/// единым блоком с „+“ и кнопкой настроек». Полосой под панелью навигации
+/// (`safeAreaInset`) индикатор оказывался ниже поля поиска: поиск занимает
+/// верхнюю полосу экрана. Здесь он штатный элемент панели (`.topBarLeading`) —
+/// выше поиска и в той же строке, что кнопки справа.
 ///
 /// Слова, цвет и секунды приходят из ``EngineStatus``: «работает» на
 /// «Контейнерах» и на «Образах» — одно и то же состояние, а не две догадки.
 /// Тап открывает окно «Состояние» с подробностями и кнопками; у выключенного
 /// Docker рядом стоит «Запустить» — ручной подъём остаётся (`t_e9bce67f`, п. 5).
 ///
-/// Высота полосы — из ``EngineStatusStripLayout``: она не зависит от того, какое
-/// сейчас состояние, иначе подпись `Ошибка: Docker не отвечает` дёргала бы
-/// содержимое экрана при каждой смене статуса.
-struct EngineStatusStrip: View {
+/// Ширина заранее не задаётся: подпись одна строка, при крупном шрифте
+/// сжимается и обрезается — но кнопки справа она не перекрывает, потому что
+/// живёт в отдельном слоте панели, а не поверх неё.
+struct EngineStatusIndicator: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingStatus = false
 
-    /// Высота строки подписи при текущем размере текста. Через `@ScaledMetric`, а
-    /// не по нарисованному тексту: высота полосы не должна зависеть от того, что
-    /// именно в подписи написано.
-    @ScaledMetric(relativeTo: .footnote) private var lineHeight: CGFloat = 18
+    /// Точка растёт вместе с текстом: на крупном шрифте маленькая точка теряется.
+    @ScaledMetric(relativeTo: .footnote) private var dotSize: CGFloat = 8
 
     var body: some View {
-        let lines = EngineStatusStripLayout.labelLines(
-            accessibilityText: typeSize.isAccessibilitySize
-        )
-        let height = EngineStatusStripLayout.height(
-            lineHeight: Double(lineHeight),
-            lines: lines
-        )
-
-        HStack(spacing: CGFloat(EngineStatusStripLayout.gap)) {
+        HStack(spacing: 6) {
             statusButton
-                .lineLimit(lines)
-                // Подпись уступает кнопке: состояние читается и сокращённым
-                // («Ошибка: Docker не отвеч…»), а кнопка обязана остаться целой.
-                .truncationMode(.tail)
-                .layoutPriority(0)
-
-            Spacer(minLength: 0)
-
             // Кнопка рядом, а не внутри строки: у строки своё действие —
             // открыть «Состояние».
             if model.engineStatus.offersStart {
-                Button(L("card.start")) {
+                Button {
                     model.startDocker()
+                } label: {
+                    Text(L("card.start"))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                 }
-                .font(.caption.weight(.semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .accessibilityIdentifier("engineStatusStart")
-                .accessibilityHint(L("engine.start.hint"))
-                // Натуральная ширина: кнопка не сжимается ни при каком шрифте.
                 .fixedSize()
-                .layoutPriority(1)
+                .accessibilityHint(L("engine.start.hint"))
+                .accessibilityIdentifier("engineStatusStart")
             }
         }
-        .padding(.horizontal, CGFloat(EngineStatusStripLayout.horizontalPadding))
-        // Фиксированная высота: смена статуса не двигает список под полосой.
-        .frame(height: height)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
         .sheet(isPresented: $showingStatus) {
             EngineStatusSheet()
         }
@@ -83,10 +56,10 @@ struct EngineStatusStrip: View {
         Button {
             showingStatus = true
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Circle()
                     .fill(color)
-                    .frame(width: 8, height: 8)
+                    .frame(width: dotSize, height: dotSize)
                 statusText
                 Image(systemName: "chevron.right")
                     .font(.caption2)
@@ -102,15 +75,25 @@ struct EngineStatusStrip: View {
 
     /// Пока идёт подъём, секунды тикают сами: между опросами демона число иначе
     /// стояло бы на месте (дефект 13.12 — подпись шла рывками раз в 3 с).
+    ///
+    /// Короткая подпись — из ``EngineStatus/stripTitle``: в панели навигации
+    /// места мало, а длинная причина отказа целиком живёт в окне «Состояние»
+    /// (и в подписи для VoiceOver).
     @ViewBuilder
     private var statusText: some View {
         if let anchor = model.bootTickAnchor, case .starting = model.engineStatus {
-            TickingText(anchor: anchor) { _ in coreText(model.engineStatus.title) }
-                .font(.footnote.weight(.medium))
+            TickingText(anchor: anchor) { _ in coreText(model.engineStatus.stripTitle) }
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.7)
                 .accessibilityLabel("Docker: \(coreText(model.engineStatus.title))")
         } else {
-            Text(coreText(model.engineStatus.title))
-                .font(.footnote.weight(.medium))
+            Text(coreText(model.engineStatus.stripTitle))
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.7)
         }
     }
 
@@ -124,37 +107,47 @@ struct EngineStatusStrip: View {
     }
 }
 
-/// Верхний блок вкладки: полоса состояния и — пока Docker не настроен — баннер
-/// настройки.
+/// Верхний блок вкладки: индикатор Docker в панели навигации или — пока Docker
+/// ни разу не настраивался — баннер настройки.
+///
+/// Владелец: «Теперь 2 окна, которые говорят, что Docker не запущен, причём одно
+/// под другим и выглядят почти одинаково». Отсюда правило из
+/// ``EngineTopNotice``: два блока одновременно не показываются никогда. Пока
+/// настройки не было, вверху один баннер с кнопкой; после неё — один индикатор,
+/// а у выключенного Docker рядом с ним «Запустить».
 ///
 /// Баннер стоит **в потоке**, под панелью навигации: он сжимает содержимое, а не
-/// рисуется поверх него. Владелец: после перезапуска «вылезло окно, что docker не
-/// настроен», и оно опять поверх текста „Контейнеры“». Отсюда и правило: блок
-/// вставляется `safeAreaInset` внутри вкладки, а не над `TabView`.
-///
-/// Оба элемента залиты своими подложками и прижаты друг к другу: полоса — `.bar`,
-/// как панель навигации над ней, баннер — акцентом.
+/// рисуется поверх него (владелец: «вылезло окно, что docker не настроен», и оно
+/// опять поверх текста „Контейнеры“»). Поэтому модификатор применяется внутри
+/// `NavigationStack` каждой вкладки (`RootView`), а не над `TabView`.
 struct EngineTopBlock: ViewModifier {
     @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                EngineStatusStrip()
+        content
+            // Индикатор — элемент панели навигации, а не отдельная полоса: он
+            // оказывается на самом верху, в одной строке с кнопками вкладки.
+            .toolbar {
+                if model.showsStatusStrip {
+                    ToolbarItem(placement: .topBarLeading) {
+                        EngineStatusIndicator()
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if model.showsSetupBanner {
                     SetupBannerView()
                 }
             }
-        }
     }
 }
 
 extension View {
     /// Верхний блок экрана — одним вызовом на каждой вкладке (`RootView`).
     ///
-    /// Модификатор, а не вьюха в `RootView`: `safeAreaInset` обязан стоять
-    /// **внутри** `NavigationStack`, иначе полоса снова окажется над панелью
-    /// навигации и накроет заголовок с кнопками.
+    /// Модификатор, а не вьюха в `RootView`: и панель навигации, и
+    /// `safeAreaInset` обязаны стоять **внутри** `NavigationStack`, иначе баннер
+    /// окажется над панелью навигации и накроет заголовок с кнопками.
     func engineTopBlock() -> some View {
         modifier(EngineTopBlock())
     }
@@ -165,6 +158,10 @@ extension View {
 /// «Docker ещё не настроен — запустить настройку» с кнопкой. Настройка — это
 /// первая загрузка среды и базовая точка отката, поэтому пока идёт подъём,
 /// баннер показывает прогресс и время, а не просто спиннер.
+///
+/// Баннер — **единственный** блок про ненастроенный Docker: строки состояния
+/// рядом нет (``EngineTopNotice``), иначе владелец видел два окна об одном и том
+/// же одно под другим.
 ///
 /// Показывается один раз за жизнь установки: флаг «настроен» лежит на диске
 /// (`AppModel.dockerConfiguredOnDisk`), а не в памяти процесса, поэтому

@@ -32,12 +32,24 @@ final class ServiceEndpointsTests: XCTestCase {
         XCTAssertTrue(endpoints.isLive)
     }
 
-    func testCellularAddressIsSharedButWithAWarning() {
+    /// Мобильная сеть — не адрес: другой устройство до телефона по ней не
+    /// дотянется, поэтому её IP не показывается ни в QR, ни в подписях, ни в
+    /// подробностях (владелец, 14.12: «Почему в адресе телефона указано 2 IP?»).
+    /// Вместо адреса — строка, что подключиться можно только по Wi-Fi или точке
+    /// доступа.
+    func testCellularAddressIsNeverOffered() {
         let endpoints = endpoints([("pdp_ip0", "100.94.115.183")])
-        XCTAssertEqual(endpoints.shareURL, "http://100.94.115.183:8080")
-        XCTAssertEqual(endpoints.share?.kind, .cellular)
+        XCTAssertNil(endpoints.shareURL)
+        XCTAssertNil(endpoints.shareHostURL)
+        XCTAssertNil(endpoints.share)
+        XCTAssertNil(endpoints.shareLabel)
+        XCTAssertTrue(endpoints.hosts.isEmpty)
+        XCTAssertEqual(endpoints.source, .none)
+        XCTAssertTrue(endpoints.cellularOnly)
         XCTAssertEqual(endpoints.guidance.key, "endpoint.warning.cellular")
         XCTAssertTrue(ru(endpoints.guidance).contains("точку доступа"))
+        // Loopback остаётся только адресом этого телефона.
+        XCTAssertEqual(endpoints.localURL, "http://127.0.0.1:8080")
     }
 
     func testHotspotAddressIsUsedWhenThereIsNoWiFi() {
@@ -47,17 +59,39 @@ final class ServiceEndpointsTests: XCTestCase {
         XCTAssertEqual(endpoints.guidance.key, "endpoint.hint.same.network")
     }
 
-    func testWiFiWinsOverHotspotAndCellularAndAllAreListed() {
+    func testWiFiWinsOverHotspotAndCellularAndOnlyReachableAreListed() {
         let endpoints = endpoints([
             ("pdp_ip0", "100.94.115.183"),
             ("bridge100", "172.20.10.1"),
             ("en0", "192.168.1.7"),
         ])
+        // Один рабочий адрес в общем описании — Wi-Fi главнее точки доступа.
         XCTAssertEqual(endpoints.shareURL, "http://192.168.1.7:8080")
-        // В подробностях — все адреса, по приоритету: Wi-Fi, точка доступа,
-        // мобильная сеть.
-        XCTAssertEqual(endpoints.hosts.map(\.kind), [.wifi, .hotspot, .cellular])
-        XCTAssertEqual(endpoints.hosts.map(\.address), ["192.168.1.7", "172.20.10.1", "100.94.115.183"])
+        XCTAssertEqual(endpoints.share?.kind, .wifi)
+        XCTAssertEqual(endpoints.shareHostURL, "http://192.168.1.7")
+        // В подробностях — оба локальных, по приоритету. Мобильной сети тут
+        // нет: по ней подключиться нельзя.
+        XCTAssertEqual(endpoints.hosts.map(\.kind), [.wifi, .hotspot])
+        XCTAssertEqual(endpoints.hosts.map(\.address), ["192.168.1.7", "172.20.10.1"])
+        XCTAssertFalse(endpoints.cellularOnly)
+    }
+
+    /// Даже если мобильная сеть есть, а локальной нет, запомненный локальный
+    /// адрес остаётся адресом: он рабочий, в отличие от мобильного.
+    func testRememberedLocalAddressBeatsLiveCellular() {
+        let endpoints = endpoints([("pdp_ip0", "100.94.115.183")],
+                                  lastKnown: [("en0", "192.168.1.7")])
+        XCTAssertEqual(endpoints.source, .remembered)
+        XCTAssertEqual(endpoints.shareHostURL, "http://192.168.1.7")
+        XCTAssertFalse(endpoints.cellularOnly)
+        XCTAssertEqual(endpoints.guidance.key, "endpoint.warning.remembered")
+    }
+
+    /// Адрес в общей инструкции — без порта: порт свой у каждого контейнера.
+    func testShareHostURLHasNoPort() {
+        let endpoints = endpoints([("en0", "192.168.1.7")])
+        XCTAssertEqual(endpoints.shareHostURL, "http://192.168.1.7")
+        XCTAssertFalse((endpoints.shareHostURL ?? "").contains("8080"))
     }
 
     func testSameAddressFromTwoInterfacesIsListedOnce() {
