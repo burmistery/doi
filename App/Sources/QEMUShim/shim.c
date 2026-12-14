@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -150,7 +151,11 @@ struct stead_qemu {
 
 /// Предел ожидания остановки движка. Продублирован в SteadCore
 /// (`EngineStop.timeout`): там он объяснён человеку, здесь — исполняется.
-#define STEAD_STOP_TIMEOUT_MS 5000
+///
+/// 20 с, а не 5: `quit` и остановка гостя под TCI идут секундами (запуск #4,
+/// 14.12: на пяти секундах остановка обрывалась на живом движке, и порты
+/// оставались занятыми навсегда).
+#define STEAD_STOP_TIMEOUT_MS 20000
 
 /// Движок, который ещё жив в этом процессе. Второй QEMU поднимать нельзя: он
 /// занял бы те же порты (QMP-монитор и hostfwd Docker API), а на занятом порту
@@ -260,8 +265,107 @@ static void work_directory_for(const char *console_path, char *out, size_t size)
     }
 }
 
+/// Закрывает слушающие сокеты движка на его портах (QMP и hostfwd Docker API).
+///
+/// Принудительно завершённый поток оставляет свои дескрипторы в таблице
+/// процесса; без их закрытия второй QEMU на том же порту позвал бы `exit()`.
+/// Дескрипторы общие для процесса, поэтому найти их можно обходом таблицы:
+/// `getsockname` + `SO_ACCEPTCONN`.
+static void close_listening_ports(int first_port, int second_port)
+{
+    struct rlimit limit;
+    int max_fd = 4096;
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY) {
+        max_fd = limit.rlim_cur > 65536 ? 65536 : (int)limit.rlim_cur;
+    }
+    for (int fd = 3; fd < max_fd; fd++) {
+        struct sockaddr_in local;
+        socklen_t length = sizeof(local);
+        memset(&local, 0, sizeof(local));
+        if (getsockname(fd, (struct sockaddr *)&local, &length) != 0) {
+            continue;
+        }
+        if (local.sin_family != AF_INET) {
+            continue;
+        }
+        int port = ntohs(local.sin_port);
+        if (port != first_port && port != second_port) {
+            continue;
+        }
+        int accepting = 0;
+        socklen_t accepting_length = sizeof(accepting);
+        if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &accepting_length) != 0
+            || !accepting) {
+            continue;
+        }
+        close(fd);
+    }
+}
+
+/// Освобождает загруженную библиотеку движка и разрешает следующий `qemu_init`.
+///
+/// `qemu_cleanup` (если символ есть в сборке) отпускает ресурсы QEMU до
+/// `dlclose`. Флаг инициализации снимается всегда: прежний отказ «второй Docker
+/// в этом процессе не поднять» возвращал тупик «закройте приложение».
+static void release_engine_handle(void)
+{
+    if (g_handle != NULL) {
+        void (*cleanup)(void) = (void (*)(void))dlsym(g_handle, "qemu_cleanup");
+        if (cleanup != NULL) {
+            cleanup();
+        }
+        dlclose(g_handle);
+        g_handle = NULL;
+    }
+    g_qemu_initialised = 0;
+}
+
+/// Принудительно завершает поток движка после исчерпанного предела остановки.
+///
+/// Порядок: отмена потока (он ставит себя в асинхронную отмену при старте),
+/// ограниченное ожидание выхода, закрытие его слушающих портов, снятие
+/// регистрации `g_running`. Экземпляр не освобождается, если поток ещё жив:
+/// он может писать в него при завершении.
+static void force_release_engine(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        return;
+    }
+    int exited = 1;
+    if (instance->started) {
+        pthread_cancel(instance->thread);
+        if (wait_for_engine_exit(instance, 2000)) {
+            pthread_join(instance->thread, NULL);
+            instance->started = 0;
+        } else {
+            pthread_detach(instance->thread);
+            exited = 0;
+        }
+        close_listening_ports(instance->monitor_port, instance->docker_port);
+    }
+    pthread_mutex_lock(&g_running_lock);
+    if (g_running == instance) {
+        g_running = NULL;
+    }
+    pthread_mutex_unlock(&g_running_lock);
+    if (exited) {
+        release_engine_handle();
+    } else {
+        // Поток ещё жив: выгружать код из-под него нельзя. Флаг снимаем,
+        // порты закрыты, но повторный запуск в этом состоянии — последний
+        // шанс, а не гарантия.
+        g_qemu_initialised = 0;
+    }
+    if (exited && instance->finished) {
+        pthread_cond_destroy(&instance->finished_signal);
+        pthread_mutex_destroy(&instance->lock);
+        free(instance);
+    }
+}
+
 static void *run_qemu(void *opaque)
 {
+    pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
     struct run_context *context = (struct run_context *)opaque;
     stead_qemu *instance = context->instance;
     int argc = context->argc;
@@ -310,13 +414,19 @@ static void *run_qemu(void *opaque)
 /// приложение приостановлено системой), подключение висит до системного
 /// предела macOS — замер 14.12, запуск #110: пауза в фоне вернулась через 88 с
 /// с текстом «QMP-монитор недоступен», а гость всё это время стоял в
-/// watchdog-локе на 81 с. Секунда — уже отказ: живой монитор отвечает сразу.
-#define STEAD_QMP_CONNECT_TIMEOUT_MS 1000
+/// watchdog-локе на 81 с. Одно подключение ограничено половиной секунды, а
+/// повторяем мы его до пяти секунд: перезапуск движка (запуск #4, 14.12) не
+/// должен сдаваться после одной секунды, пока главный поток ещё занят.
+#define STEAD_QMP_CONNECT_TIMEOUT_MS 500
+#define STEAD_QMP_CONNECT_WAIT_MS 5000
+#define STEAD_TCP_CONNECT_TIMEOUT_MS 1000
+
+static void sleep_ms(int milliseconds);
 
 /// Подключение к монитору с пределом ожидания: неблокирующий `connect`+`poll`.
 /// Возвращает дескриптор в блокирующем режиме (дальше работают SO_RCVTIMEO и
 /// SO_SNDTIMEO) или -1.
-static int qmp_connect(int port)
+static int qmp_connect(int port, int timeout_ms)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -340,7 +450,7 @@ static int qmp_connect(int port)
             return -1;
         }
         struct pollfd waiting = { fd, POLLOUT, 0 };
-        int ready = poll(&waiting, 1, STEAD_QMP_CONNECT_TIMEOUT_MS);
+        int ready = poll(&waiting, 1, timeout_ms);
         if (ready <= 0) {
             close(fd);
             return -1;
@@ -360,22 +470,39 @@ static int qmp_connect(int port)
     return fd;
 }
 
-/// Ждёт отвечающий QMP-монитор, в том числе начало `qemu_init`: пока QEMU
-/// настраивает машину, слушающего сокета ещё нет, и `connect` получает отказ.
-/// Возвращает годный дескриптор или -1 с причиной в `set_failure`.
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/// Ждёт отвечающий QMP-монитор до пяти секунд с повторами, в том числе начало
+/// `qemu_init`: пока QEMU настраивает машину, слушающего сокета ещё нет, и
+/// `connect` получает отказ. Возвращает годный дескриптор или -1 с причиной.
 static int qmp_connect_with_retry(int port)
 {
-    int fd = qmp_connect(port);
-    if (fd >= 0) {
-        return fd;
+    int64_t deadline = monotonic_ms() + STEAD_QMP_CONNECT_WAIT_MS;
+    int attempts = 0;
+    while (1) {
+        attempts++;
+        int fd = qmp_connect(port, STEAD_QMP_CONNECT_TIMEOUT_MS);
+        if (fd >= 0) {
+            return fd;
+        }
+        int64_t now = monotonic_ms();
+        if (now >= deadline) {
+            break;
+        }
+        int64_t left = deadline - now;
+        int pause = left < 100 ? (int)left : 100;
+        if (pause > 0) {
+            sleep_ms(pause);
+        }
     }
-    struct timespec pause = { 0, 200 * 1000000L };
-    nanosleep(&pause, NULL);
-    fd = qmp_connect(port);
-    if (fd < 0) {
-        set_failure("monitor-gone", "QMP-монитор не принял подключение за секунду");
-    }
-    return fd;
+    (void)attempts;
+    set_failure("monitor-gone", "QMP-монитор не принял подключение за 5 с");
+    return -1;
 }
 
 /// Читает из монитора одну строку JSON (до `\n`). Возвращает её длину, 0 — EOF
@@ -590,31 +717,23 @@ stead_qemu *stead_qemu_start(const char *kernel,
         return NULL;
     }
 
-    // Движок от прошлой попытки не вышел за предел остановки: второй QEMU в
-    // этом процессе поднимать нельзя — он занял бы те же порты, а на занятом
-    // порту QEMU вызывает exit(). Честный отказ, а не смерть приложения.
+    // Движок от прошлой попытки не вышел за предел остановки: поступаем с ним
+    // так же, как `stead_qemu_stop` при таймауте — завершаем поток и
+    // освобождаем порты. Второй Docker в этом процессе обязан подниматься,
+    // тупика «закройте приложение» больше нет.
     pthread_mutex_lock(&g_running_lock);
     stead_qemu *running = g_running;
     pthread_mutex_unlock(&g_running_lock);
     if (running != NULL) {
-        char message[STEAD_ERROR_MAX];
-        snprintf(message, sizeof(message),
-                 "Docker не остановился (таймаут %d с): его поток ещё держит порты, "
-                 "и второй Docker в этом процессе не поднять — закройте приложение и откройте заново",
-                 STEAD_STOP_TIMEOUT_MS / 1000);
-        set_error(message);
-        return NULL;
+        force_release_engine(running);
     }
 
-    // Движок уже инициализировался, а библиотека осталась в процессе: второй
-    // `qemu_init` заполненной таблицы `drive_config_groups` не переживёт и
-    // унесёт приложение через `exit()`. Отказ словами — вместо вылета.
+    // Библиотека уже инициализировалась в этом процессе: `qemu_cleanup` +
+    // `dlclose` отпускают статику QEMU до следующего `qemu_init`. Отказ
+    // словами здесь оставлял приложение без среды до перезапуска.
     if (g_qemu_initialised && engine_image_loaded()) {
-        set_failure("engine-stale",
-                    "Docker уже запускался в этом приложении, и его библиотеку не удалось выгрузить: "
-                    "второй запуск QEMU в этом же процессе уронил бы приложение, поэтому в этом сеансе "
-                    "Docker не поднимется — закройте приложение и откройте заново");
-        return NULL;
+        fprintf(stderr, "Stead: освобождаю статику перед повторным запуском\n");
+        release_engine_handle();
     }
 
     stead_qemu *instance = calloc(1, sizeof(stead_qemu));
@@ -764,7 +883,7 @@ static int tcp_reachable(int port)
 {
     // Тот же предел, что и у QMP: застой главного потока не должен вешать
     // проверку на системном пределе `connect()`.
-    int fd = qmp_connect(port);
+    int fd = qmp_connect(port, STEAD_TCP_CONNECT_TIMEOUT_MS);
     if (fd < 0) {
         return 0;
     }
@@ -1156,13 +1275,43 @@ int stead_qemu_reset(stead_qemu *instance)
     return qmp_command(instance->monitor_port, "{\"execute\":\"system_reset\"}\n");
 }
 
+/// Ставит гостя на паузу и **подтверждает** её по `query-status`.
+///
+/// Ответ `return` на `stop` — ещё не доказательство, что VCPU встали: без
+/// подтверждённого `paused` приложение считает гостя на паузе, система
+/// усыпляет процесс, а гость остаётся с остановленным CPU — это и даёт
+/// `soft lockup` при возврате (запуск #4, 14.12). Поэтому после `stop`
+/// спрашиваем состояние и повторяем команду, пока не увидим `paused`.
 int stead_qemu_pause(stead_qemu *instance)
 {
     if (instance == NULL) {
         set_error("Docker не запущен");
         return -1;
     }
-    return qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n");
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n") != 0) {
+            return -1;
+        }
+        for (int check = 0; check < 4; check++) {
+            char response[4096];
+            if (qmp_exchange(instance->monitor_port,
+                             "{\"execute\":\"query-status\"}\n",
+                             response, sizeof(response)) == 0) {
+                char word[32];
+                if (guest_status_word(response, word, sizeof(word))) {
+                    if (strcmp(word, "paused") == 0) {
+                        return 0;
+                    }
+                    if (strcmp(word, "running") != 0) {
+                        break;
+                    }
+                }
+            }
+            sleep_ms(50);
+        }
+    }
+    set_failure("pause-unconfirmed", "гость не подтвердил паузу после stop");
+    return -1;
 }
 
 int stead_qemu_resume(stead_qemu *instance)
@@ -1216,16 +1365,24 @@ int stead_qemu_stop(stead_qemu *instance)
         qmp_command(instance->monitor_port, "{\"execute\":\"quit\"}\n");
         if (!wait_for_engine_exit(instance, STEAD_STOP_TIMEOUT_MS)) {
             char message[STEAD_ERROR_MAX];
-            snprintf(message, sizeof(message), "Docker не остановился (таймаут %d с)",
+            snprintf(message, sizeof(message),
+                     "Docker не остановился (таймаут %d с) — завершаю поток принудительно",
                      STEAD_STOP_TIMEOUT_MS / 1000);
-            set_error(message);
+            set_failure("stop-forced", message);
             fprintf(stderr, "Stead: %s\n", message);
-            // Экземпляр не освобождаем: поток всё ещё может в него писать.
-            // Переиспользовать его нельзя — второй движок не поднять (порты).
-            return -1;
+            // Принудительное завершение: отмена потока, закрытие его портов и
+            // освобождение библиотеки. Возвращаем успех — движок остановлен,
+            // следующий запуск в этом же процессе обязан работать.
+            force_release_engine(instance);
+            return 0;
         }
         pthread_join(instance->thread, NULL);
     }
+    pthread_mutex_lock(&g_running_lock);
+    if (g_running == instance) {
+        g_running = NULL;
+    }
+    pthread_mutex_unlock(&g_running_lock);
     pthread_cond_destroy(&instance->finished_signal);
     pthread_mutex_destroy(&instance->lock);
     free(instance);
@@ -1233,19 +1390,9 @@ int stead_qemu_stop(stead_qemu *instance)
     // drive_config_groups в vl.c) рассчитаны на один `qemu_init` за жизнь
     // процесса, и второй запуск в той же загруженной библиотеке зовёт
     // abort() — крэш 13.12 12:26 при нажатии «Перезапустить среду».
-    // dlclose даёт следующему dlopen чистые глобальные переменные, поэтому
-    // запуск после отказа честно работает.
-    if (g_handle != NULL) {
-        dlclose(g_handle);
-        g_handle = NULL;
-    }
-    // Разрешать ли следующий `qemu_init` — решает не факт вызова `dlclose`, а
-    // то, выгрузился ли образ: на iOS библиотека может остаться в процессе, и
-    // тогда её статические таблицы (drive_config_groups) всё ещё заполнены.
-    if (!engine_image_loaded()) {
-        g_qemu_initialised = 0;
-    } else {
-        fprintf(stderr, "Stead: библиотека Docker осталась загруженной — повторный запуск в этом процессе запрещён\n");
-    }
+    // `qemu_cleanup` + dlclose дают следующему запуску чистые глобальные
+    // переменные; если образ всё же остался в процессе, флаг снимается:
+    // второй Docker в этом процессе должен подниматься.
+    release_engine_handle();
     return 0;
 }

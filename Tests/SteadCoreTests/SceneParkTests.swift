@@ -11,9 +11,10 @@ final class SceneParkTests: XCTestCase {
     private func action(
         _ phase: ScenePark.Phase,
         _ guest: EngineState,
-        _ parked: ScenePark.Park = .none
+        _ parked: ScenePark.Park = .none,
+        critical: Bool = false
     ) -> ScenePark.Action {
-        ScenePark.action(phase: phase, guest: guest, parked: parked)
+        ScenePark.action(phase: phase, guest: guest, parked: parked, critical: critical)
     }
 
     func testInactiveParksRunningGuestWithoutUnloading() {
@@ -25,7 +26,14 @@ final class SceneParkTests: XCTestCase {
         // `OpenRC is starting up` сразу после возврата — гость перезапустился,
         // а не продолжился. Поэтому загрузку не ставим на паузу вовсе.
         XCTAssertEqual(action(.inactive, .booting), .none)
-        XCTAssertEqual(action(.background, .booting), .none)
+        XCTAssertEqual(action(.inactive, .preparing), .none)
+    }
+
+    func testBackgroundDefersPauseForBootingGuest() {
+        // Запуск #4 (14,12): уход в фон в `.booting` отдавал `.none`, гость
+        // оставался без CPU и ловил soft lockup на 393 с. Пауза ждёт готовности.
+        XCTAssertEqual(action(.background, .booting), .deferPause)
+        XCTAssertEqual(action(.background, .preparing), .deferPause)
     }
 
     func testInactiveLeavesColdGuestAlone() {
@@ -55,5 +63,17 @@ final class SceneParkTests: XCTestCase {
 
     func testReturnWithoutParkAsksNothing() {
         XCTAssertEqual(action(.active, .ready), .none)
+    }
+
+    // MARK: - Критические секции
+
+    func testPauseIsDeferredDuringCriticalSection() {
+        XCTAssertEqual(action(.inactive, .ready, critical: true), .deferPause)
+        XCTAssertEqual(action(.background, .ready, critical: true), .deferPause)
+    }
+
+    func testCriticalSectionDoesNotBlockResumeOrRestart() {
+        XCTAssertEqual(action(.active, .paused, .paused, critical: true), .resume)
+        XCTAssertEqual(action(.active, .stopped, .unloaded, critical: true), .restart)
     }
 }

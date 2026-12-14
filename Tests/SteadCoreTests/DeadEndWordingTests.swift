@@ -5,34 +5,35 @@ import Foundation
 import XCTest
 @testable import SteadCore
 
-/// Слова тупика: когда приложение просит «закрыть и открыть», оно обязано
-/// сказать, почему по-другому нельзя.
-///
-/// Жалоба владельца (14.12): «кнопка перезапуска Docker не работает — предлагает
-/// переоткрыть приложение». Тупик остаётся только там, где он настоящий: поток
-/// QEMU жив и держит порты, или библиотеку движка не выгрузить. Но и там текст
-/// обязан называть причину — иначе совет выглядит отговоркой.
+/// «Закройте приложение и откройте заново» — запрещённый текст (карточка
+/// t_99225463): остановка движка обязана завершаться, а при неудаче приложение
+/// повторяет попытку само.
 final class DeadEndWordingTests: XCTestCase {
     private var catalog: StringsCatalog { StringsCatalog.bundled() }
 
-    /// Признаки объяснения: чем именно тупик оправдан.
-    private static let explanations = ["библиотек", "поток qemu", "порт"]
+    /// Формулировки тупика: ни одна строка каталога не имеет права просить
+    /// переоткрыть приложение.
+    private static let forbidden = [
+        "закройте приложение",
+        "закрыть и открыть",
+        "закрытие приложения",
+        "quit the app",
+        "close the app",
+        "closed and opened again",
+        "launched again",
+    ]
 
-    func testCloseAppAdviceAlwaysExplainsWhy() {
+    func testNoCatalogStringAsksToCloseAndReopenTheApp() {
+        var violations: [String] = []
         for key in catalog.keys {
-            let ru = catalog.text(key, language: "ru").lowercased()
-            let asks = ru.contains("закройте приложение") || ru.contains("закрыть и открыть")
-            guard asks else { continue }
-            XCTAssertTrue(
-                Self.explanations.contains { ru.contains($0) },
-                "\(key): просят закрыть приложение, не сказав почему — «\(ru)»"
-            )
-            let en = catalog.text(key, language: "en").lowercased()
-            XCTAssertTrue(
-                en.contains("library") || en.contains("qemu thread") || en.contains("ports"),
-                "\(key): в английском тексте нет причины тупика — «\(en)»"
-            )
+            for language in catalog.languages {
+                let text = catalog.text(key, language: language).lowercased()
+                for phrase in Self.forbidden where text.contains(phrase) {
+                    violations.append("\(key) [\(language)]: «\(text)»")
+                }
+            }
         }
+        XCTAssertTrue(violations.isEmpty, violations.joined(separator: "\n"))
     }
 
     /// Отказ снять паузу — не тупик: движок жив, и «Перезапустить» начинает

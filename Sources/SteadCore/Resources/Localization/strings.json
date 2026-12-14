@@ -1842,8 +1842,8 @@
       "en": "Open Docker status"
     },
     "engine.stop.refusal": {
-      "ru": "Docker не остановился (таймаут %d с): поток QEMU ещё держит порты, второй Docker в этом процессе не поднять — закройте приложение и откройте заново",
-      "en": "Docker did not stop (timeout %d s): the QEMU thread still holds the ports, a second Docker cannot be started in this process — quit the app and open it again"
+      "ru": "Docker не остановился — пробую ещё раз",
+      "en": "Docker did not stop — trying again"
     },
     "engine.stop.timeout": {
       "ru": "Docker не остановился (таймаут %d с)",
@@ -3106,8 +3106,8 @@
       "en": "image %@: import error — %@"
     },
     "journal.image.import.interrupted": {
-      "ru": "образ %@: импорт прерван снимком — повторю при возврате",
-      "en": "image %@: import interrupted by the snapshot — will retry on return"
+      "ru": "образ %@: импорт прерван сворачиванием — повторю при возврате",
+      "en": "image %@: import interrupted by backgrounding — will retry on return"
     },
     "journal.image.import.timeout": {
       "ru": "образ %@: импорт завис — нет хода %@ с",
@@ -3233,6 +3233,10 @@
       "ru": "пауза отменена: экран вернулся",
       "en": "pause cancelled: the screen came back"
     },
+    "journal.pause.deferred": {
+      "ru": "пауза отложена до конца операции: %@",
+      "en": "pause deferred until the operation finishes: %@"
+    },
     "journal.pause.failed": {
       "ru": "пауза не удалась (%@) — гость продолжает работать",
       "en": "pause failed (%@) — the guest keeps running"
@@ -3309,6 +3313,10 @@
       "ru": "перезапуск: гость перезагружен (system_reset)",
       "en": "restart: guest rebooted (system_reset)"
     },
+    "journal.restart.loop.suppressed": {
+      "ru": "перезапуск отложен: гость уже стартовал меньше минуты назад — цикл остановлен",
+      "en": "restart deferred: the guest started less than a minute ago — the loop was stopped"
+    },
     "journal.restart.reset.failed": {
       "ru": "перезапуск: сброс гостя не удался — %@",
       "en": "restart: resetting the guest failed — %@"
@@ -3318,8 +3326,8 @@
       "en": "restart with new resources: %@"
     },
     "journal.restart.same.process": {
-      "ru": "перезапуск: Docker уже запускался в этом процессе — нужен новый запуск приложения",
-      "en": "restart: Docker already ran in this process — the app has to be launched again"
+      "ru": "перезапуск: Docker не остановился — пробую ещё раз",
+      "en": "restart: Docker did not stop — trying again"
     },
     "journal.resources.rejected": {
       "ru": "ресурсы: %d МБ и %d ядер отклонены — %@",
@@ -5102,8 +5110,8 @@
       "en": "unknown"
     },
     "toast.docker.exited": {
-      "ru": "Docker завершился, и его библиотеку не выгрузить: второй запуск QEMU в этом процессе уронил бы приложение. Остаётся закрыть и открыть приложение — причина падения в журнале запуска.",
-      "en": "Docker exited and its library cannot be unloaded: a second QEMU start in this process would crash the app. The app has to be closed and opened again; the cause is in the run log."
+      "ru": "Docker не остановился — пробую ещё раз",
+      "en": "Docker did not stop — trying again"
     },
     "toast.download.cancelled": {
       "ru": "Скачивание отменено",
@@ -6040,6 +6048,10 @@
     "journal.image.import.cancelled": {
       "ru": "образ %@: импорт отменён",
       "en": "image %@: import cancelled"
+    },
+    "journal.image.import.requeued": {
+      "ru": "импорт повторяется после возврата: %@",
+      "en": "import retried after returning: %@"
     },
     "start.stage.creating": {
       "ru": "создаю контейнер",

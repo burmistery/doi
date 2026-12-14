@@ -833,6 +833,7 @@ final class AppModel {
         // запуск увидит его и закроет журнал кодом BOOT-ABORTED с пиком памяти.
         beginBootAttempt()
         startingResources = budget.resources
+        criticalSections.begin(.engineStart)
         do {
             // Плановый холодный старт: только здесь применяются желаемые RAM и
             // ядра — смена ресурсов на ходу текущий снимок не трогает.
@@ -841,6 +842,8 @@ final class AppModel {
                 cpus: budget.cpuCount,
                 restoreFrom: stateURL
             )
+            guestStartTimes.append(Date())
+
             bootStage = 1
             // Восстановленный гость приходит в том состоянии, в каком его сняли,
             // а снимок снимается с поставленной на паузу машины (иначе память
@@ -916,9 +919,13 @@ final class AppModel {
     func restart(resetAutomaticBudget: Bool = true) async {
         cancelIdleStop()
         beginRecoveryIfNeeded(.coldBoot)
+        // Автоматический перезапуск не должен превращаться в карусель стартов:
+        // запуск #4 (14.12) дал пять OpenRC за 45 секунд после неудачного
+        // сброса гостя. Ручной тап сбрасывает историю и пробует снова.
         if resetAutomaticBudget {
             automaticRestarts = 0
             engineRestartNote = nil
+            guestStartTimes.removeAll()
             // Ручной перезапуск начинает с чистого журнала: прежний мог
             // остаться от упавшего движка. Автоматический, наоборот, журнал
             // сохраняет — в нём единственный след того, почему QMP умер и
@@ -941,23 +948,29 @@ final class AppModel {
         // останавливаем полностью — `stead_qemu_stop` выгружает библиотеку, и
         // следующий запуск начинается с чистых глобальных переменных движка.
         stopDockerWait()
+        deferredPark = nil
+        guard RestartGuard.allowsAutomaticRestart(starts: guestStartTimes, now: Date())
+                || resetAutomaticBudget else {
+            note(L("journal.restart.loop.suppressed"))
+            engineState = .failed
+            bootFailure = BootFailure(kind: .guestRebootLoop(starts: guestStartTimes.count + 1))
+            loadError = coreText(bootFailure?.message ?? .text("boot.advice.restart"))
+            bootTicker = nil
+            return
+        }
         let liveness = await host.engineLiveness()
         if liveness.everStarted, liveness.alive != true {
-            // Движок уже запускался в этом процессе и умер. Поднять его снова
-            // нельзя: второй `qemu_init` в той же загруженной библиотеке QEMU
-            // завершается abort()'ом (крэш 13.12 «ran out of space in
-            // drive_config_groups»), а выгрузка библиотеки на iOS не
-            // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
+            // Движок уже запускался в этом процессе и умер. Раньше здесь был
+            // тупик «закройте приложение»; теперь остановка принудительно
+            // освобождает его поток и порты, и подъём пробуется заново.
             note(L("journal.restart.same.process"))
-            readinessGate.finish()
-            toast = L("toast.docker.exited")
-            return
         }
         if liveness.alive == true {
             bootFailure = nil
             bootTicker = nil
             do {
                 try await host.reset()
+                guestStartTimes.append(Date())
                 // Гость мог стоять на паузе после отказа: снимаем её, иначе
                 // перезагрузка начнётся и сразу замрёт.
                 try? await host.resume()
@@ -972,6 +985,7 @@ final class AppModel {
                 bootStage = 2
                 beginRun(L("run.restart.title"))
                 beginBootAttempt()
+                criticalSections.begin(.engineStart)
                 waitForDocker()
                 return
             } catch {
@@ -982,9 +996,9 @@ final class AppModel {
             try await host.stop()
             clearBootAttempt()
         } catch {
-            // Движок не вышел за предел остановки: запустить новый в этом же
-            // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
-            // честно откажет словами из `EngineStop.refusal`.
+            // Движок не вышел за предел остановки: аварийный путь шва
+            // завершает поток принудительно, но если и это не удалось —
+            // следующая попытка снова попробует освободить порты.
             note(L("journal.docker.stop.failed", error))
         }
         parkedInBackground = .none
@@ -998,6 +1012,7 @@ final class AppModel {
         dockerVersion = nil
         // Автоматический перезапуск не стирает журнал запусков: строки «почему
         // QMP не ответил» — то, ради чего человек смотрит «Диагностику».
+        criticalSections.forceEnd(.engineStart)
         await startIfNeeded()
     }
 
@@ -1112,11 +1127,23 @@ final class AppModel {
         // заход его найдёт и восстановит; если нет — причина будет названа
         // честно, с прошлой попыткой, а не «interrupted» без объяснения.
         var effective = diagnosis
-        if case .partialStateOnly(let bytes, _) = diagnosis.primary {
-            let removed = store.removePartial() ?? bytes
-            note(SnapshotJournal.restoreRetry(afterRemoving: removed, reason: diagnosis.primary?.technical))
-            effective = makeDiagnosis(store: store)
-            snapshotDiagnosis = effective
+        if let partialBytes = store.removePartial() {
+            if case .partialStateOnly(_, let reason) = diagnosis.primary {
+                // `.part` — сирота прошлого оборванного снятия. Из неё не
+                // восстановиться, но и приговором она быть не должна: убрали и
+                // проверили ещё раз.
+                note(SnapshotJournal.restoreRetry(
+                    afterRemoving: partialBytes,
+                    reason: reason ?? diagnosis.primary?.technical
+                ))
+                effective = makeDiagnosis(store: store)
+                snapshotDiagnosis = effective
+            } else {
+                // Целый снимок рядом: `.part` всё равно сирота, и на диске ей
+                // оставаться нельзя — иначе следующий запуск снова найдёт
+                // «прерванную запись» рядом с целым файлом.
+                note(SnapshotJournal.stalePartialRemoved(bytes: partialBytes))
+            }
         }
         // Причины сохранения называются всегда: «почему состояние не
         // снимается» — не догадка владельца, а строка журнала.
@@ -1297,6 +1324,13 @@ final class AppModel {
         var attempt = 1
         let totalAttempts = 2
         while true {
+            // Съёмка — критическая секция: пауза приложения во время `migrate`
+            // подождёт её конца, а не оборвёт файл состояния на середине.
+            criticalSections.begin(.snapshotSave)
+            defer {
+                criticalSections.end(.snapshotSave)
+                applyDeferredParkIfNeeded()
+            }
             // Недописанный файл прошлой попытки не переиспользуем: убираем его
             // до вызова движка и говорим об этом журналу. Движок и сам чистит
             // путь, но решение «старое выброшено» должно быть видно в логе.
@@ -1597,6 +1631,35 @@ final class AppModel {
 
     private var parkedInBackground: BackgroundPark = .none
 
+    /// Что приложение не может паузировать прямо сейчас.
+    ///
+    /// Залипуха (запуск #4): уход в фон во время `.booting` отдавал `.none`, и
+    /// гость продолжал работать без CPU, пока iOS держал процесс — отсюда
+    /// `soft lockup` на 393 с. Теперь пауза откладывается до конца критической
+    /// секции и применяется, как только секция закрылась.
+    private var criticalSections = CriticalSections()
+
+    /// Отложенная пауза: уход в фон (или `.inactive`) пришёлся на критическую
+    /// секцию. `nil` — откладывать нечего.
+    private enum DeferredPark: Equatable {
+        case inactive
+        case background
+    }
+
+    private var deferredPark: DeferredPark?
+
+    /// Фоновое время, выданное на этот уход: нужно отложенной паузе, чтобы
+    /// снимок после неё честно знал, есть ли ещё время.
+    private var backgroundTimeGranted = false
+
+    /// Очередь импорта при готовности среды не запускалась, потому что
+    /// приложение ушло в фон: запустим при возврате.
+    private var importsDeferredWhileBackground = false
+
+    /// Моменты стартов/сбросов гостя в этом запуске приложения — для
+    /// ``RestartGuard``: цикл из пяти стартов за 45 с должен быть остановлен.
+    private var guestStartTimes: [Date] = []
+
     /// Сколько автоматических перезапусков движка уже сделано. Предел —
     /// ``BootResume/AutoRestart``: второй дал бы карусель «отказ → перезапуск».
     private var automaticRestarts = 0
@@ -1880,6 +1943,7 @@ final class AppModel {
                 engineState = .ready
                 note("docker: \(version)")
                 markConfigured()
+                criticalSections.end(.engineStart)
                 if cameFromRestore {
                     await stopContainersAfterRestore()
                     isSettlingRestore = false
@@ -1889,6 +1953,15 @@ final class AppModel {
                 if readinessGate.isBlocked {
                     await collectReadinessState()
                 }
+                // Если приложение ушло в фон, пока шёл подъём, пауза ждала
+                // готовности (``ScenePark/Action/deferPause``): ставим её
+                // теперь, до снимка и очереди импорта, иначе гость работал бы
+                // в фоне без CPU (soft lockup, запуск #4).
+                if isSuspended || !isOnScreen {
+                    importsDeferredWhileBackground = true
+                    applyDeferredParkIfNeeded()
+                    return
+                }
                 // Среда готова: забираем из хранилища iPhone образы, которых в
                 // ней нет (скачанные при выключенном движке). Список образов
                 // сначала обновляем — иначе очередь импортировала бы то, что
@@ -1897,6 +1970,11 @@ final class AppModel {
                     await self?.refreshEngineState()
                     await self?.prepareGroupNetworks()
                     self?.importQueuedImagesAtEngineStart()
+                    self?.resumeInterruptedImports()
+                    if self?.importsDeferredWhileBackground == true {
+                        self?.importsDeferredWhileBackground = false
+                        self?.importQueuedImagesAtEngineStart()
+                    }
                     // Запуск отменили, пока движок ещё поднимался: отсчёт простоя
                     // начинается теперь, когда он готов (окно 60 с).
                     if self?.idleStopWhenReady == true {
@@ -2184,6 +2262,7 @@ final class AppModel {
             }
         }
         stopDockerWait()
+        criticalSections.forceEnd(.engineStart)
         // Подъём не удался: отложенное выключение после отменённого запуска
         // относится к другому, несостоявшемуся движку.
         idleStopWhenReady = false
@@ -2224,12 +2303,24 @@ final class AppModel {
         // «Перезапустить среду» — второй `qemu_init` в том же процессе QEMU
         // зовёт abort(), поэтому после уничтожения движка среда в этом
         // приложении не поднимется вовсе.
-        Task { [host] in
+        let suspended = isSuspended
+        Task { [weak self, host, suspended] in
             // Пауза, а не остановка: VCPU стоя́т (CPU не жжётся, сторож iOS
             // доволен), но живой QEMU остаётся — иначе «Перезапустить среду»
             // нечего сбрасывать.
             guard await host.engineLiveness().alive == true else { return }
-            try? await host.pause()
+            do {
+                try await host.pause()
+            } catch {
+                // В фоне гость без паузы — это soft lockup; если пауза не
+                // подтвердилась, среду лучше остановить.
+                if suspended {
+                    try? await host.stop()
+                    await MainActor.run {
+                        self?.parkedInBackground = .unloaded
+                    }
+                }
+            }
         }
     }
 
@@ -4824,15 +4915,31 @@ final class AppModel {
         // Загрузка на паузу не ставится (``EngineState/canPark``): возврат из
         // паузы посреди подъёма перезапускал гостя (запуск #118). Это решение,
         // а не пропуск — в журнале ему место.
-        if engineState.isBooting {
+        if engineState.isBooting || engineState == .preparing {
             note(L("journal.pause.skipped.booting"))
         }
-        guard case .pause = ScenePark.action(phase: .inactive, guest: engineState, parked: scenePark) else {
-            return
+        let action = ScenePark.action(
+            phase: .inactive,
+            guest: engineState,
+            parked: scenePark,
+            critical: criticalSections.blocksPause
+        )
+        switch action {
+        case .pause:
+            isOnScreen = false
+            note(L("journal.inactive.stop.guest"))
+            Task { await parkGuest(unloadIfPauseFails: false) }
+        case .deferPause:
+            // Пауза только после критической секции: `docker load` или
+            // `qemu_init` нельзя рвать на середине. Как только секция
+            // закончится, `applyDeferredParkIfNeeded` поставит паузу.
+            isOnScreen = false
+            deferredPark = .inactive
+            note(L("journal.pause.deferred", criticalSections.names.isEmpty
+                ? engineState.rawValue : criticalSections.names))
+        case .none, .resume, .restart:
+            break
         }
-        isOnScreen = false
-        note(L("journal.inactive.stop.guest"))
-        Task { await parkGuest(unloadIfPauseFails: false) }
     }
 
     /// Приложение ушло в фон: гостя ставим на паузу.
@@ -4867,46 +4974,127 @@ final class AppModel {
         // пауза гостя, и запись состояния. Иначе система усыпляет процесс
         // между ними — и в каталоге остаётся недописанный `vmstate.bin.part`.
         let backgroundTime = beginSnapshotBackgroundTask()
-        let action = ScenePark.action(phase: .background, guest: engineState, parked: scenePark)
-        // Обещание «Docker приостановлен» верно не всегда. Пауза уже стоит
-        // (её сделал `.inactive`) — верно; паузы не будет вовсе (гостя нет,
-        // Docker гасится по простою) — обещание снимаем, чтобы не сообщать о
-        // том, чего не было.
-        if case .none = action, scenePark != .paused {
-            PauseNotifier.cancelPaused()
+        backgroundTimeGranted = backgroundTime
+        Task { [weak self] in
+            await self?.prepareBackgroundPark(backgroundTime: backgroundTime, working: working)
         }
-        // Порядок важен: пока гигабайт памяти пишется в файл, гость не должен
-        // её менять. Пауза — это один запрос в QMP, так что съёмка идёт следом.
-        Task {
-            if case .pause(let unloadIfPauseFails) = action {
-                let outcome = await parkGuest(unloadIfPauseFails: unloadIfPauseFails)
-                reportPauseOutcome(outcome, running: working)
+    }
+
+    /// Уход в фон по шагам: импорт уже прерван (`interruptImportsForSnapshot`
+    /// в `didEnterBackground`), ждём закрытия его критической секции, затем
+    /// ставим паузу сразу или откладываем её до конца подъёма движка, а после
+    /// паузы снимаем состояние.
+    private func prepareBackgroundPark(backgroundTime: Bool, working: Int) async {
+        if criticalSections.contains(.imageImport) {
+            await waitForImportCriticalToEnd()
+        }
+        let action = ScenePark.action(
+            phase: .background,
+            guest: engineState,
+            parked: scenePark,
+            critical: criticalSections.blocksPause
+        )
+        switch action {
+        case .pause(let unloadIfPauseFails):
+            let outcome = await parkGuest(unloadIfPauseFails: unloadIfPauseFails)
+            reportPauseOutcome(outcome, running: working)
+        case .deferPause:
+            // Подъём движка (или другая критическая секция) ещё идёт: пауза
+            // встанет сразу после его готовности. Обещание о паузе оставляем:
+            // гость действительно будет остановлен.
+            deferredPark = .background
+            note(L("journal.pause.deferred", criticalSections.names.isEmpty
+                ? engineState.rawValue : criticalSections.names))
+            return
+        case .none:
+            // Пауза уже стоит (`.inactive`) — обещание верно; гостя нет или
+            // Docker гасится по простою — обещание снимаем.
+            if scenePark != .paused {
+                PauseNotifier.cancelPaused()
             }
-            // Docker уже выключается по простою: пауза и снимок — его работа.
-            // Вторая съёмка в тот же файл испортила бы `.part` (`busy`), а
-            // после выхода движка снимать нечего.
-            guard !isStoppingEngine else {
-                note(L("journal.background.idle.stop"))
-                endSnapshotBackgroundTask()
-                return
-            }
-            // Снимок состояния — здесь же: убийство из переключателя приложений
-            // идёт через фон, и следующий процесс продолжит с этого места, а не
-            // будет грузить систему с нуля. Пишем только если состояние
-            // менялось: сразу после восстановления или базовой точки снимок уже
-            // актуален, и 350 МБ на флеш ничего не добавляют.
-            let decision = SnapshotSavePolicy.decide(
-                origin: .leavingScreen,
-                freshness: snapshotFreshness,
-                snapshotOnDisk: snapshotStore?.isComplete ?? false
-            )
-            if decision.saves {
-                await captureSnapshotForRestore(origin: .background, backgroundTimeGranted: backgroundTime)
-            } else if let line = decision.journalLine {
-                note(line)
-            }
+        case .resume, .restart:
+            break
+        }
+        await finishBackgroundAfterPark(backgroundTime: backgroundTime)
+    }
+
+    /// Снимок после того, как гость поставлен на паузу (или его уже нет).
+    private func finishBackgroundAfterPark(backgroundTime: Bool) async {
+        // Docker уже выключается по простою: пауза и снимок — его работа.
+        // Вторая съёмка в тот же файл испортила бы `.part` (`busy`), а
+        // после выхода движка снимать нечего.
+        guard !isStoppingEngine else {
+            note(L("journal.background.idle.stop"))
             endSnapshotBackgroundTask()
+            return
         }
+        // Снимок состояния — здесь же: убийство из переключателя приложений
+        // идёт через фон, и следующий процесс продолжит с этого места, а не
+        // будет грузить систему с нуля. Пишем только если состояние
+        // менялось: сразу после восстановления или базовой точки снимок уже
+        // актуален, и 350 МБ на флеш ничего не добавляют.
+        let decision = SnapshotSavePolicy.decide(
+            origin: .leavingScreen,
+            freshness: snapshotFreshness,
+            snapshotOnDisk: snapshotStore?.isComplete ?? false
+        )
+        if decision.saves {
+            await captureSnapshotForRestore(origin: .background, backgroundTimeGranted: backgroundTime)
+        } else if let line = decision.journalLine {
+            note(line)
+        }
+        endSnapshotBackgroundTask()
+    }
+
+    /// Ждёт закрытия критической секции импорта после отмены задачи.
+    ///
+    /// `interruptImportsForSnapshot` уже отменил `docker load` и пометил образ
+    /// «импорт прерван сворачиванием». Ждём завершения задачи не дольше
+    /// ``ImageImportPolicy/backgroundGrace``; если отмена не успела, секция
+    /// закрывается принудительно, чтобы пауза гостя не осталась отложенной и
+    /// он не работал в фоне без CPU.
+    private func waitForImportCriticalToEnd() async {
+        let deadline = Date().addingTimeInterval(ImageImportPolicy.backgroundGrace)
+        while criticalSections.contains(.imageImport) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if criticalSections.contains(.imageImport) {
+            criticalSections.forceEnd(.imageImport)
+        }
+    }
+
+    /// Применяет отложенную паузу, когда критическая секция закончилась.
+    private func applyDeferredParkIfNeeded() {
+        guard let deferred = deferredPark, !criticalSections.blocksPause else { return }
+        deferredPark = nil
+        switch deferred {
+        case .inactive:
+            guard !isSuspended, !isOnScreen else { return }
+            let action = ScenePark.action(
+                phase: .inactive,
+                guest: engineState,
+                parked: scenePark,
+                critical: false
+            )
+            guard case .pause = action else { return }
+            note(L("journal.inactive.stop.guest"))
+            Task { [weak self] in
+                await self?.parkGuest(unloadIfPauseFails: false)
+            }
+        case .background:
+            guard isSuspended || !isOnScreen else { return }
+            let working = cards.filter { $0.isRunning }.count
+            let granted = backgroundTimeGranted
+            Task { [weak self] in
+                await self?.prepareBackgroundPark(backgroundTime: granted, working: working)
+            }
+        }
+    }
+
+    /// Закрывает критическую секцию и применяет отложенную паузу, если пора.
+    private func endCriticalSection(_ section: CriticalSection) {
+        criticalSections.end(section)
+        applyDeferredParkIfNeeded()
     }
 
     /// Активная операция идёт: импорт, скачивание, создание или запуск
@@ -5069,6 +5257,7 @@ final class AppModel {
         PauseNotifier.clear()
         isSuspended = false
         isOnScreen = true
+        deferredPark = nil
         // Пока приложение спало, байты не могли прийти, и это не тишина сети:
         // живым задачам даём отсчёт заново, чтобы сторож не объявил «прервано»
         // за секунды сна.
@@ -5113,6 +5302,12 @@ final class AppModel {
                         await collectReadinessState()
                         // Прерванные снимком импорты повторяются сами.
                         resumeInterruptedImports()
+                        if importsDeferredWhileBackground {
+                            // Очередь импорта не запускалась, пока приложение
+                            // было в фоне: запускаем теперь.
+                            importsDeferredWhileBackground = false
+                            importQueuedImagesAtEngineStart()
+                        }
                         // Окно простоя не переживает фон: пока приложение спало,
                         // гость стоял на паузе, и отсчёт («остановлю через N с»)
                         // гас вместе с ним. Работающих контейнеров нет — отсчёт
@@ -5154,12 +5349,14 @@ final class AppModel {
         case .restart:
             parkedInBackground = .none
             // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
-            // среда осталась бы остановленной без объяснения почему.
+            // среда осталась бы остановленной без объяснения почему. Это
+            // автоматический перезапуск: ``RestartGuard`` не даст ему
+            // превратиться в цикл из пяти OpenRC за 45 секунд.
             note(L("journal.return.docker.unloaded"))
             beginRecoveryIfNeeded(.coldBoot)
-            await restart()
+            await restart(resetAutomaticBudget: false)
             return
-        case .none, .pause:
+        case .none, .pause, .deferPause:
             break
         }
 
@@ -5179,6 +5376,10 @@ final class AppModel {
             await refreshEngineState()
         }
         resumeInterruptedImports()
+        if importsDeferredWhileBackground {
+            importsDeferredWhileBackground = false
+            importQueuedImagesAtEngineStart()
+        }
         // Вернулись к готовому Docker: если работающих контейнеров нет, отсчёт
         // до выключения начинается заново — в фоне он не мог дойти до конца.
         await scheduleIdleStop()
@@ -5912,6 +6113,7 @@ final class AppModel {
             importJobs[key] = nil
             importStoredImage(key)
         }
+        note(L("journal.image.import.requeued", interrupted.joined(separator: ", ")))
     }
 
     private func clearImportServicePhase(_ reference: String) {
@@ -6014,6 +6216,8 @@ final class AppModel {
             return
         }
         if let serviceID { startOperations.advance(serviceID: serviceID, to: .importing) }
+        criticalSections.begin(.imageImport)
+        defer { endCriticalSection(.imageImport) }
         let started = Date()
         var archive: URL?
         do {
@@ -6100,15 +6304,25 @@ final class AppModel {
                 || importCancelRequested.remove(reference) != nil
                 || (serviceID.map { startOperations.isCancelling(serviceID: $0) } ?? false)
             if cancelled {
-                importInterruptedByBackground.remove(reference)
+                let byBackground = importInterruptedByBackground.remove(reference) != nil
                 knownImages.insert(ImageName.key(reference))
                 engineImageTags.insert(ImageName.key(reference))
                 markGuestChanged(.images)
-                note(L("journal.image.import.cancelled", reference))
                 if let file = archive {
                     try? FileManager.default.removeItem(at: file)
                     archive = nil
                 }
+                if byBackground {
+                    // Загрузка успела до отмены: при возврате образ
+                    // импортируется заново (это быстро), а запуск,
+                    // ожидавший его, продолжится сам.
+                    var job = ImageImportJob(reference: reference, at: Date())
+                    job.interrupt(reason: L("images.import.interrupted"), at: Date())
+                    importJobs[reference] = job
+                    clearImportServicePhase(reference)
+                    return
+                }
+                note(L("journal.image.import.cancelled", reference))
                 importThenStart[reference] = nil
                 if let serviceID {
                     servicePhases[serviceID] = nil
@@ -6398,7 +6612,7 @@ final class AppModel {
         toast = L("toast.engine.restart.after.stop")
         // Журнал сохраняем: строки попыток — единственный след того, на чём
         // именно встала остановка.
-        await restart(resetAutomaticBudget: false)
+        await restart(resetAutomaticBudget: true)
     }
 
     /// Снимает «Не удалось остановить» с тех сервисов, чей контейнер уже не
@@ -7654,6 +7868,11 @@ final class AppModel {
     func stop() async {
         cancelIdleStop()
         stopDockerWait()
+        deferredPark = nil
+        criticalSections.forceEnd(.engineStart)
+        criticalSections.forceEnd(.imageImport)
+        criticalSections.forceEnd(.imageDownload)
+        criticalSections.forceEnd(.snapshotSave)
         try? await host.stop()
         clearBootAttempt()
         // Что QEMU успел сказать перед выходом — в журнал этого запуска, пока

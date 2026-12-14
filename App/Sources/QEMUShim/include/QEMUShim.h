@@ -84,12 +84,10 @@ int stead_qemu_state_file_valid(const char *path);
 /// Возвращает 0 при успехе, -1 если движок уже завершился или QMP молчит.
 int stead_qemu_reset(stead_qemu *instance);
 
-/// Останавливает VCPU гостя: память остаётся занятой, работа не идёт.
-///
-/// Это нужно для фона: пока процесс жив, эмулятор с двумя ядрами жжёт CPU,
-/// телефон греется и троттлит, а сторожа сцен iOS убивает приложение за то,
-/// что оно не успело отрисовать кадр (`0x8BADF00D`). `resume` возвращает
-/// гостя к работе без холодной загрузки.
+/// Ставит гостя на паузу и подтверждает её по `query-status`: VCPU стоят
+/// (`paused`), память, диски и контейнеры остаются как были. Возвращает 0
+/// только при подтверждённой паузе. `resume` возвращает гостя к работе без
+/// холодной загрузки.
 int stead_qemu_pause(stead_qemu *instance);
 
 /// Снимает паузу, поставленную `stead_qemu_pause`.
@@ -104,11 +102,10 @@ int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size);
 
 /// Stops the guest and releases resources.
 ///
-/// The engine thread is waited for at most `STEAD_STOP_TIMEOUT_MS` (5 s): a
-/// QEMU that no longer answers QMP never exits by itself, and an endless
-/// `pthread_join` would block the engine queue forever — no stop, no restart.
-/// Returns 0 when the engine is gone, -1 when the wait timed out (the instance
-/// stays allocated and a second engine is refused for this process).
+/// The engine thread is waited for at most `STEAD_STOP_TIMEOUT_MS` (20 s).
+/// After the timeout the thread is cancelled, its listening ports (QMP and
+/// hostfwd) are closed and the engine library is released, so a second Docker
+/// can start in the same process. Returns 0 when the engine is gone.
 int stead_qemu_stop(stead_qemu *instance);
 
 /// Last error message for the calling thread.
@@ -118,10 +115,10 @@ const char *stead_qemu_last_error(void);
 /// `engine-gone`, `write-failed`, `need-qcow2`, `monitor-gone`, `cancelled`,
 /// `unknown`.
 ///
-/// `monitor-gone` — QMP-монитор не принял подключение за секунду (главный поток
+/// `monitor-gone` — QMP-монитор не принял подключение за 5 с (главный поток
 /// QEMU стоит): это не ответ движка «нельзя», а отсутствие ответа вовсе. По
-/// нему приложение делает одну быструю повторную попытку и, если её нет,
-/// честно останавливает среду с причиной.
+/// нему приложение повторяет попытку и, если её нет, честно останавливает
+/// среду с причиной.
 ///
 /// Причину выбирает по нему приложение: разбирать текст движка регулярками —
 /// значит терять причину при каждом изменении формулировки в QEMU.
