@@ -250,8 +250,12 @@ final class RegistryClientTests: XCTestCase {
             _ = try await makeClient().pull(reference: reference, into: layout)
             XCTFail("429 должен быть ошибкой")
         } catch let error as RegistryError {
+            let text = error.message.text(
+                using: StringsCatalog.bundled(),
+                language: StringsCatalog.sourceLanguage
+            )
             XCTAssertEqual(
-                error.description,
+                text,
                 "реестр «registry.example.test» ограничил скачивания — войдите в него или попробуйте позже"
             )
         }

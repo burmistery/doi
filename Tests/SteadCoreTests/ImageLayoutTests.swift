@@ -66,6 +66,23 @@ final class ImageLayoutTests: XCTestCase {
         XCTAssertFalse(layout.hasBlob(expected))
     }
 
+    func testLayoutErrorsAreCatalogMessages() {
+        let mismatch = ImageLayoutError.digestMismatch(expected: "sha256:a", actual: "sha256:b")
+        XCTAssertEqual(mismatch.message.key, "image.layout.error.digest.mismatch")
+        XCTAssertEqual(mismatch.message.placeholders, ["sha256:a", "sha256:b"])
+
+        let corrupted = ImageLayoutError.indexCorrupted(.text("image.layout.error.index.empty"))
+        let catalog = StringsCatalog.bundled()
+        XCTAssertEqual(
+            corrupted.message.text(using: catalog, language: "ru"),
+            "index.json испорчен (файл пуст); скачанные блобы на месте, чинить нужно индекс"
+        )
+        XCTAssertEqual(
+            corrupted.message.text(using: catalog, language: "en"),
+            "index.json is corrupted (the file is empty); the downloaded blobs are intact; the index needs fixing"
+        )
+    }
+
     /// Главная страховка от сбоя на телефоне: испорченный `index.json` не
     /// стирает скачанные блобы и не перезаписывается «с нуля».
     func testCorruptedIndexKeepsDownloadedBlobs() throws {

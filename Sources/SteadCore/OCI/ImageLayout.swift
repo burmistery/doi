@@ -57,29 +57,41 @@ public struct OCIIndex: Codable, Equatable, Sendable {
     }
 }
 
-public enum ImageLayoutError: Error, Equatable, CustomStringConvertible {
+public enum ImageLayoutError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case badDigest(String)
     case blobMissing(String)
     case digestMismatch(expected: String, actual: String)
     /// `index.json` не разбирается. Уже скачанные блобы при этом целы:
     /// их не трогаем, пока индекс не починят, — так данные не теряются.
-    case indexCorrupted(String)
-    case io(String)
+    case indexCorrupted(LocalizedMessage)
+    case io(LocalizedMessage)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .badDigest(let digest):
-            return "непонятный digest «\(digest)»: ожидается sha256:<64 шестнадцатеричных знака>"
+            return LocalizedMessage("image.layout.error.bad.digest", .text(digest))
         case .blobMissing(let digest):
-            return "в хранилище нет блоба \(digest)"
+            return LocalizedMessage("image.layout.error.blob.missing", .text(digest))
         case .digestMismatch(let expected, let actual):
-            return "контрольная сумма не сошлась: ожидали \(expected), получили \(actual)"
+            return LocalizedMessage(
+                "image.layout.error.digest.mismatch",
+                .text(expected),
+                .text(actual)
+            )
         case .indexCorrupted(let reason):
-            return "index.json испорчен (\(reason)); скачанные блобы на месте, чинить нужно индекс"
+            return LocalizedMessage(
+                "image.layout.error.index.corrupted",
+                .message(LocalizedMessage("image.layout.error.index.corrupted.what", .message(reason))),
+                .message(.text("image.layout.error.index.corrupted.advice"))
+            )
         case .io(let reason):
-            return "хранилище образов: \(reason)"
+            return LocalizedMessage("image.layout.error.io", .message(reason))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 /// OCI image layout в песочнице приложения: `Store/oci/`.
@@ -121,14 +133,20 @@ public struct ImageLayout: Sendable {
             try manager.createDirectory(at: blobDirectory, withIntermediateDirectories: true)
             try manager.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
         } catch {
-            throw ImageLayoutError.io("не удалось создать каталоги: \(error.localizedDescription)")
+            throw ImageLayoutError.io(LocalizedMessage(
+                "image.layout.error.io.directories",
+                .text(error.localizedDescription)
+            ))
         }
         if !manager.fileExists(atPath: layoutURL.path) {
             let marker = #"{"imageLayoutVersion":"\#(Self.layoutVersion)"}"#
             do {
                 try Data(marker.utf8).write(to: layoutURL, options: .atomic)
             } catch {
-                throw ImageLayoutError.io("не удалось записать oci-layout: \(error.localizedDescription)")
+                throw ImageLayoutError.io(LocalizedMessage(
+                    "image.layout.error.io.layout",
+                    .text(error.localizedDescription)
+                ))
             }
         }
     }
@@ -176,7 +194,11 @@ public struct ImageLayout: Sendable {
         do {
             try data.write(to: url, options: .atomic)
         } catch {
-            throw ImageLayoutError.io("не удалось записать блоб \(actual): \(error.localizedDescription)")
+            throw ImageLayoutError.io(LocalizedMessage(
+                "image.layout.error.io.blob.write",
+                .text(actual),
+                .text(error.localizedDescription)
+            ))
         }
         return actual
     }
@@ -195,7 +217,11 @@ public struct ImageLayout: Sendable {
             try FileManager.default.moveItem(at: temporary, to: url)
         } catch {
             try? FileManager.default.removeItem(at: temporary)
-            throw ImageLayoutError.io("не удалось положить блоб \(digest): \(error.localizedDescription)")
+            throw ImageLayoutError.io(LocalizedMessage(
+                "image.layout.error.io.blob.adopt",
+                .text(digest),
+                .text(error.localizedDescription)
+            ))
         }
     }
 
@@ -205,7 +231,10 @@ public struct ImageLayout: Sendable {
         try prepare()
         let url = temporaryDirectory.appendingPathComponent("blob-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-            throw ImageLayoutError.io("не удалось создать временный файл в \(temporaryDirectory.path)")
+            throw ImageLayoutError.io(LocalizedMessage(
+                "image.layout.error.io.temp",
+                .text(temporaryDirectory.path)
+            ))
         }
         return url
     }
@@ -329,13 +358,18 @@ public struct ImageLayout: Sendable {
         do {
             data = try Data(contentsOf: indexURL)
         } catch {
-            throw ImageLayoutError.indexCorrupted("файл не читается: \(error.localizedDescription)")
+            throw ImageLayoutError.indexCorrupted(LocalizedMessage(
+                "image.layout.error.index.unreadable",
+                .text(error.localizedDescription)
+            ))
         }
-        guard !data.isEmpty else { throw ImageLayoutError.indexCorrupted("файл пуст") }
+        guard !data.isEmpty else {
+            throw ImageLayoutError.indexCorrupted(.text("image.layout.error.index.empty"))
+        }
         do {
             return try JSONDecoder().decode(OCIIndex.self, from: data)
         } catch {
-            throw ImageLayoutError.indexCorrupted(String(describing: error))
+            throw ImageLayoutError.indexCorrupted(.untranslated(String(describing: error)))
         }
     }
 
@@ -349,7 +383,10 @@ public struct ImageLayout: Sendable {
         do {
             data = try encoder.encode(index)
         } catch {
-            throw ImageLayoutError.io("индекс не кодируется: \(error.localizedDescription)")
+            throw ImageLayoutError.io(LocalizedMessage(
+                "image.layout.error.io.encode",
+                .text(error.localizedDescription)
+            ))
         }
         let temporary = temporaryDirectory.appendingPathComponent("index-\(UUID().uuidString).json")
         do {
@@ -361,7 +398,10 @@ public struct ImageLayout: Sendable {
             }
         } catch {
             try? FileManager.default.removeItem(at: temporary)
-            throw ImageLayoutError.io("не удалось записать index.json: \(error.localizedDescription)")
+            throw ImageLayoutError.io(LocalizedMessage(
+                "image.layout.error.io.index.write",
+                .text(error.localizedDescription)
+            ))
         }
     }
 }

@@ -101,54 +101,7 @@ Sources/SteadCore/Localization/StringsCatalog.swift	нет раздела string
 Sources/SteadCore/Localization/StringsCatalog.swift	нет списка языков
 Sources/SteadCore/Localization/StringsCatalog.swift	строка «\\(key)» / «\\(language)» не текст
 Sources/SteadCore/Localization/StringsCatalog.swift	строка «\\(key)» не объект язык→текст
-Sources/SteadCore/OCI/DockerArchive.swift	в манифест-листе нет digest
-Sources/SteadCore/OCI/DockerArchive.swift	в хранилище iPhone нет блоба \\(digest) — образ скачан не полностью
-Sources/SteadCore/OCI/DockerArchive.swift	в хранилище iPhone нет образа «\\(reference)»
-Sources/SteadCore/OCI/DockerArchive.swift	манифест образа не разбирается: \\(reason)
-Sources/SteadCore/OCI/DockerArchive.swift	не удалось создать \\(url.lastPathComponent)
-Sources/SteadCore/OCI/DockerArchive.swift	не удалось узнать размер \\(url.lastPathComponent)
-Sources/SteadCore/OCI/DockerArchive.swift	нет конфига
-Sources/SteadCore/OCI/DockerArchive.swift	нет слоёв
-Sources/SteadCore/OCI/DockerArchive.swift	у слоя нет digest
-Sources/SteadCore/OCI/DockerArchive.swift	это не JSON-объект
-Sources/SteadCore/OCI/ImageLayout.swift	index.json испорчен (\\(reason)); скачанные блобы на месте, чинить нужно индекс
-Sources/SteadCore/OCI/ImageLayout.swift	в хранилище нет блоба \\(digest)
-Sources/SteadCore/OCI/ImageLayout.swift	индекс не кодируется: \\(error.localizedDescription)
-Sources/SteadCore/OCI/ImageLayout.swift	контрольная сумма не сошлась: ожидали \\(expected), получили \\(actual)
-Sources/SteadCore/OCI/ImageLayout.swift	не удалось записать index.json: \\(error.localizedDescription)
-Sources/SteadCore/OCI/ImageLayout.swift	не удалось записать oci-layout: \\(error.localizedDescription)
-Sources/SteadCore/OCI/ImageLayout.swift	не удалось записать блоб \\(actual): \\(error.localizedDescription)
-Sources/SteadCore/OCI/ImageLayout.swift	не удалось положить блоб \\(digest): \\(error.localizedDescription)
-Sources/SteadCore/OCI/ImageLayout.swift	не удалось создать временный файл в \\(temporaryDirectory.path)
-Sources/SteadCore/OCI/ImageLayout.swift	не удалось создать каталоги: \\(error.localizedDescription)
-Sources/SteadCore/OCI/ImageLayout.swift	непонятный digest «\\(digest)»: ожидается sha256:<64 шестнадцатеричных знака>
-Sources/SteadCore/OCI/ImageLayout.swift	файл не читается: \\(error.localizedDescription)
-Sources/SteadCore/OCI/ImageLayout.swift	файл пуст
-Sources/SteadCore/OCI/ImageLayout.swift	хранилище образов: \\(reason)
 Sources/SteadCore/OCI/RegistryAuth.swift	\\(host) — \\(login) (токен \\(maskedToken))
-Sources/SteadCore/OCI/RegistryClient.swift	Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов).
-Sources/SteadCore/OCI/RegistryClient.swift	Войдите в Docker Hub или попробуйте позже.
-Sources/SteadCore/OCI/RegistryClient.swift	Войти в Docker Hub
-Sources/SteadCore/OCI/RegistryClient.swift	Войти в реестр
-Sources/SteadCore/OCI/RegistryClient.swift	Войти в реестр
-Sources/SteadCore/OCI/RegistryClient.swift	Этот образ в закрытом реестре — нужны учётные данные.
-Sources/SteadCore/OCI/RegistryClient.swift	блоба нет в хранилище
-Sources/SteadCore/OCI/RegistryClient.swift	в манифесте нет конфига образа
-Sources/SteadCore/OCI/RegistryClient.swift	меньше минуты
-Sources/SteadCore/OCI/RegistryClient.swift	на iPhone не хватает места: нужно \\(formatter.string(fromByteCount: needed)),
-Sources/SteadCore/OCI/RegistryClient.swift	не удалось открыть временный файл: \\(error.localizedDescription)
-Sources/SteadCore/OCI/RegistryClient.swift	недокачанный файл удалён
-Sources/SteadCore/OCI/RegistryClient.swift	непонятное имя образа «\\(raw)»: нужно имя и тег, например nginx:alpine
-Sources/SteadCore/OCI/RegistryClient.swift	образ «\\(reference)»: в реестре нет варианта для arm64 — на iPhone его не запустить
-Sources/SteadCore/OCI/RegistryClient.swift	образа «\\(reference)» нет в реестре
-Sources/SteadCore/OCI/RegistryClient.swift	реестр «\\(registry)» ограничил скачивания — войдите в него или попробуйте позже
-Sources/SteadCore/OCI/RegistryClient.swift	реестр ответил \\(code)\\(safe.isEmpty ?
-Sources/SteadCore/OCI/RegistryClient.swift	реестр прислал манифест, который не читается: \\(reason)
-Sources/SteadCore/OCI/RegistryClient.swift	свободно \\(formatter.string(fromByteCount: available))
-Sources/SteadCore/OCI/RegistryClient.swift	связь с реестром оборвалась: \\(reason)
-Sources/SteadCore/OCI/RegistryClient.swift	слой не скачался
-Sources/SteadCore/OCI/RegistryClient.swift	слой не сошёлся по контрольной сумме (ожидали \\(expected), получили \\(actual)) —
-Sources/SteadCore/OCI/RegistryClient.swift	≈ \\(minutes) мин
 Sources/SteadCore/Sharing/ConfigImporter.swift	корень не объект
 Sources/SteadCore/TLS/MobileConfig.swift	Stead: локальный сертификат
 Sources/SteadCore/TLS/MobileConfig.swift	Корневой сертификат Stead. Он нужен только для https-адресов контейнеров \\\n    на этом устройстве. После установки включите «Полное доверие» в настройках \\\n    профиля, иначе Safari продолжит ругаться на сертификат.

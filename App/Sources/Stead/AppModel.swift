@@ -38,7 +38,7 @@ final class AppModel {
     /// Токен в журнал не попадает (`RegistryCredentials.masked`).
     private(set) var registryAccounts: [RegistryCredentials] = []
     /// Загрузки, которым нужен вход в реестр: у отказа будет кнопка входа.
-    private(set) var downloadSignInTitles: [String: String] = [:]
+    private(set) var downloadSignInTitles: [String: LocalizedMessage] = [:]
     var engineState: EngineState = .stopped
     /// Настройка «HTTPS для контейнеров»: профиль CA, прокси и проверка.
     let https = HttpsController()
@@ -1978,6 +1978,9 @@ final class AppModel {
         // Значение расширенного параметра не прошло проверку: текст уже
         // называет параметр по-человечески, а язык выбираем здесь.
         if let option = error as? ContainerOptionError { return coreText(option.detail) }
+        // Любая ошибка ядра, у которой есть сообщение (реестр, хранилище,
+        // импорт, compose): слова выбираются здесь, а не в ядре.
+        if let localized = error as? any LocalizedMessageError { return coreText(localized.message) }
         let ns = error as NSError
         // Срок вызова истёк по нашим часам: это «демон молчит», а не «сеть
         // отказала». Слова говорят про срок — по нему видно, что ждать больше
@@ -4645,7 +4648,7 @@ final class AppModel {
     private static func downloadFailure(reference: String, error: Error) -> String {
         if let draft = error as? ServiceDraftError { return coreText(draft.message) }
         let reason = Self.reason(for: error)
-        if let registry = error as? RegistryError { return registry.description }
+        if let registry = error as? RegistryError { return coreText(registry.message) }
         // `/distribution` молчал (закрытый реестр, старый API), а демон при
         // `platform=linux/arm64` не нашёл варианта: это тот же отказ по
         // архитектуре, и текст должен быть человеческим.
@@ -4756,7 +4759,7 @@ final class AppModel {
 
     /// Нужен ли вход в реестр и как назвать кнопку: лимит Docker Hub и закрытый
     /// образ лечатся логином и токеном (`t_0a098f2a`).
-    private static func signInTitle(for error: Error) -> String? {
+    private static func signInTitle(for error: Error) -> LocalizedMessage? {
         guard let registry = error as? RegistryError, registry.needsRegistrySignIn else { return nil }
         return registry.signInTitle
     }
@@ -4765,7 +4768,7 @@ final class AppModel {
     ///
     /// `signIn` — надпись на кнопке входа в реестр: у отказа «лимит или закрытый
     /// образ» человек сразу видит, куда идти, а не ищет раздел настроек.
-    private func failDownload(_ reference: String, message: String, signIn: String? = nil) {
+    private func failDownload(_ reference: String, message: String, signIn: LocalizedMessage? = nil) {
         // Причина — ответ Docker как есть: он не переводится, а показывается
         // под словом «ошибка» (`core.text.as.is` — подстановка без слов).
         downloads.fail(
@@ -4971,7 +4974,7 @@ final class AppModel {
         var archive: URL?
         do {
             guard let layout = ImageStore.layout() else {
-                throw DockerArchiveError.io(L("error.phone.storage.unavailable"))
+                throw DockerArchiveError.io(.text("error.phone.storage.unavailable"))
             }
             // Сборка архива — сотни мегабайт чтения и записи; на главном потоке
             // это заморозило бы экран на всё время импорта.

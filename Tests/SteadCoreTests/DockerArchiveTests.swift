@@ -78,6 +78,11 @@ final class DockerArchiveTests: XCTestCase {
             )
         ) { error in
             XCTAssertEqual(error as? DockerArchiveError, .imageNotFound("ubuntu:24.04"))
+            let archiveError = error as? DockerArchiveError
+            XCTAssertEqual(
+                archiveError?.message,
+                LocalizedMessage("docker.archive.error.image.not.found", .text("ubuntu:24.04"))
+            )
         }
     }
 
@@ -96,6 +101,12 @@ final class DockerArchiveTests: XCTestCase {
             )
         ) { error in
             XCTAssertEqual(error as? DockerArchiveError, .blobMissing(fixture.layerDigests[0]))
+            let archiveError = error as? DockerArchiveError
+            XCTAssertEqual(
+                archiveError?.message.key,
+                "docker.archive.error.blob.missing"
+            )
+            XCTAssertEqual(archiveError?.message.placeholders, [fixture.layerDigests[0]])
         }
     }
 

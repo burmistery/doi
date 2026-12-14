@@ -88,6 +88,10 @@ final class RegistryAuthTests: XCTestCase {
         }
     }
 
+    private func ru(_ message: LocalizedMessage) -> String {
+        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     // MARK: - Лимит: падаем на первом ответе
 
     /// 429 на `/v2/` — это ответ, а не помеха: один запрос, точный текст,
@@ -105,8 +109,9 @@ final class RegistryAuthTests: XCTestCase {
         let elapsed = Date().timeIntervalSince(started)
 
         let registry = try XCTUnwrap(error as? RegistryError)
+        XCTAssertEqual(registry.message.key, "registry.error.rate.limit.hub")
         XCTAssertEqual(
-            registry.description,
+            ru(registry.message),
             "Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов). "
                 + "Войдите в Docker Hub или попробуйте позже."
         )
@@ -115,7 +120,8 @@ final class RegistryAuthTests: XCTestCase {
         XCTAssertTrue(try layout.images().isEmpty)
         XCTAssertLessThan(elapsed, 5, "отказ должен быть сразу, а не через минуты")
         XCTAssertTrue(registry.needsRegistrySignIn)
-        XCTAssertEqual(registry.signInTitle, "Войти в Docker Hub")
+        XCTAssertEqual(registry.signInTitle, .text("registry.sign.in.hub"))
+        XCTAssertEqual(ru(registry.signInTitle), "Войти в Docker Hub")
     }
 
     /// Docker Hub отвечает 401 с `toomanyrequests` в теле — это тот же лимит,
@@ -136,7 +142,7 @@ final class RegistryAuthTests: XCTestCase {
             _ = try await makeClient().pull(reference: hubReference, into: layout)
         }
         let registry = try XCTUnwrap(error as? RegistryError)
-        XCTAssertTrue(registry.description.hasPrefix("Docker Hub: исчерпан лимит"), registry.description)
+        XCTAssertTrue(ru(registry.message).hasPrefix("Docker Hub: исчерпан лимит"), ru(registry.message))
         XCTAssertEqual(transport.requestCount("/token"), 1, "и здесь повтор не нужен")
     }
 
@@ -174,7 +180,8 @@ final class RegistryAuthTests: XCTestCase {
             _ = try await makeClient().pull(reference: hubReference, into: layout)
         }
         let registry = try XCTUnwrap(error as? RegistryError)
-        XCTAssertEqual(registry.description, "Этот образ в закрытом реестре — нужны учётные данные.")
+        XCTAssertEqual(registry.message.key, "registry.error.unauthorized")
+        XCTAssertEqual(ru(registry.message), "Этот образ в закрытом реестре — нужны учётные данные.")
         XCTAssertEqual(transport.requestCount("/v2/"), 1)
         XCTAssertEqual(transport.downloads.count, 0)
         XCTAssertTrue(registry.needsRegistrySignIn)
@@ -294,6 +301,7 @@ final class RegistryAuthTests: XCTestCase {
         XCTAssertEqual(plan.layerCount, 1)
         XCTAssertEqual(plan.totalBytes, Int64(layer.count) + Int64(ImageLayoutTests.configJSON(architecture: "arm64").count))
         XCTAssertEqual(plan.login, nil, "анонимно — так и говорим")
+        XCTAssertEqual(plan.estimatedText(), .text("registry.plan.less.than.minute"))
         XCTAssertTrue(transport.downloads.isEmpty, "план ничего не качает")
     }
 
@@ -320,7 +328,7 @@ final class RegistryAuthTests: XCTestCase {
             _ = try await makeClient().plan(reference: hubReference)
         }
         let registry = try XCTUnwrap(error as? RegistryError)
-        XCTAssertTrue(registry.description.hasPrefix("Docker Hub: исчерпан лимит"))
+        XCTAssertTrue(ru(registry.message).hasPrefix("Docker Hub: исчерпан лимит"))
         XCTAssertTrue(transport.downloads.isEmpty)
     }
 
@@ -353,6 +361,7 @@ final class RegistryAuthTests: XCTestCase {
             code: 500,
             message: "{\"detail\":\"Bearer dckr_pat_secret\"}"
         )
+        XCTAssertFalse(ru(error.message).contains("dckr_pat_secret"), ru(error.message))
         XCTAssertFalse(error.description.contains("dckr_pat_secret"), error.description)
     }
 

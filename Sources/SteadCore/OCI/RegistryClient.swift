@@ -55,7 +55,7 @@ public struct RegistryReference: Equatable, Sendable {
     }
 }
 
-public enum RegistryError: Error, Equatable, CustomStringConvertible {
+public enum RegistryError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case badReference(String)
     /// Реестр не пустил: закрытый образ или исчерпан лимит анонимов.
     case unauthorized(String)
@@ -68,7 +68,11 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
     case digestMismatch(expected: String, actual: String)
     case transferInterrupted(String)
     case notEnoughSpace(needed: Int64, available: Int64)
-    case manifestUnreadable(String)
+    case manifestUnreadable(LocalizedMessage)
+    /// После скачивания слоя не оказалось в хранилище.
+    case layerMissing(String)
+    /// Слой не скачался, и назвать причину нечем.
+    case layerNotDownloaded
 
     /// Лечится входом в реестр: лимит анонимов или закрытый образ. Интерфейсу
     /// это нужно, чтобы показать «Войти в Docker Hub» рядом с отказом.
@@ -80,52 +84,68 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
     }
 
     /// Подпись кнопки входа: у Docker Hub она называет Hub, у прочих — реестр.
-    public var signInTitle: String {
+    public var signInTitle: LocalizedMessage {
         switch self {
         case .rateLimited(let registry) where RegistryCredentials.isDockerHub(registry):
-            return "Войти в Docker Hub"
+            return .text("registry.sign.in.hub")
         case .rateLimited, .unauthorized:
-            return "Войти в реестр"
+            return .text("registry.sign.in")
         default:
-            return "Войти в реестр"
+            return .text("registry.sign.in")
         }
     }
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .badReference(let raw):
-            return "непонятное имя образа «\(raw)»: нужно имя и тег, например nginx:alpine"
+            return LocalizedMessage("registry.error.bad.reference", .text(raw))
         case .unauthorized:
             // Без разбора «лимит или закрытый образ»: и то и другое лечится
             // входом в реестр, а гадать по телу ответа — врать человеку.
-            return "Этот образ в закрытом реестре — нужны учётные данные."
+            return .text("registry.error.unauthorized")
         case .notFound(let reference):
-            return "образа «\(reference)» нет в реестре"
+            return LocalizedMessage("registry.error.not.found", .text(reference))
         case .rateLimited(let registry):
             if RegistryCredentials.isDockerHub(registry) {
-                return "Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов). "
-                    + "Войдите в Docker Hub или попробуйте позже."
+                return LocalizedMessage(
+                    "registry.error.rate.limit.hub",
+                    .message(.text("registry.error.rate.limit.hub.what")),
+                    .message(.text("registry.error.rate.limit.hub.advice"))
+                )
             }
-            return "реестр «\(registry)» ограничил скачивания — войдите в него или попробуйте позже"
+            return LocalizedMessage("registry.error.rate.limit", .text(registry))
         case .unexpectedStatus(let code, let message):
             // Тело ответа иногда повторяет запрос, а в запросе бывает токен.
             let safe = RegistrySecrets.maskBearer(in: message)
-            return "реестр ответил \(code)\(safe.isEmpty ? "" : ": \(safe)")"
+            if safe.isEmpty {
+                return LocalizedMessage("registry.error.status", .number(code))
+            }
+            return LocalizedMessage("registry.error.status.detail", .number(code), .text(safe))
         case .unsupportedPlatform(let reference):
-            return "образ «\(reference)»: в реестре нет варианта для arm64 — на iPhone его не запустить"
+            return LocalizedMessage("registry.error.unsupported.platform", .text(reference))
         case .digestMismatch(let expected, let actual):
-            return "слой не сошёлся по контрольной сумме (ожидали \(expected), получили \(actual)) — "
-                + "недокачанный файл удалён"
+            return LocalizedMessage("registry.error.digest.mismatch", .text(expected), .text(actual))
         case .transferInterrupted(let reason):
-            return "связь с реестром оборвалась: \(reason)"
+            return LocalizedMessage("registry.error.transfer.interrupted", .text(reason))
         case .notEnoughSpace(let needed, let available):
             let formatter = ByteCountFormatter()
-            return "на iPhone не хватает места: нужно \(formatter.string(fromByteCount: needed)), "
-                + "свободно \(formatter.string(fromByteCount: available))"
+            return LocalizedMessage(
+                "registry.error.no.space",
+                .text(formatter.string(fromByteCount: needed)),
+                .text(formatter.string(fromByteCount: available))
+            )
         case .manifestUnreadable(let reason):
-            return "реестр прислал манифест, который не читается: \(reason)"
+            return LocalizedMessage("registry.error.manifest.unreadable", .message(reason))
+        case .layerMissing(let digest):
+            return LocalizedMessage("registry.error.layer.missing", .text(digest))
+        case .layerNotDownloaded:
+            return .text("registry.error.layer.not.downloaded")
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 /// Клиент OCI Distribution API: токен, манифест, слои — без участия движка.
@@ -200,11 +220,11 @@ public struct RegistryClient: Sendable {
             return Int((Double(totalBytes) / bytesPerSecond).rounded())
         }
 
-        public func estimatedText(bytesPerSecond: Double = 5 * 1024 * 1024) -> String {
+        public func estimatedText(bytesPerSecond: Double = 5 * 1024 * 1024) -> LocalizedMessage {
             let seconds = estimatedSeconds(bytesPerSecond: bytesPerSecond)
-            if seconds < 60 { return "меньше минуты" }
+            if seconds < 60 { return .text("registry.plan.less.than.minute") }
             let minutes = Int((Double(seconds) / 60).rounded())
-            return "≈ \(minutes) мин"
+            return LocalizedMessage("registry.plan.approx.minutes", .number(minutes))
         }
     }
 
@@ -326,7 +346,7 @@ public struct RegistryClient: Sendable {
         // процентов на «почти готово» не бывает, есть названный этап.
         emit(counter.snapshot, .verifying)
         for layer in layers where !layout.hasBlob(layer.digest) {
-            throw RegistryError.digestMismatch(expected: layer.digest, actual: "блоба нет в хранилище")
+            throw RegistryError.layerMissing(layer.digest)
         }
         emit(
             DownloadCounter.Snapshot(
@@ -566,7 +586,7 @@ public struct RegistryClient: Sendable {
             }
         }
         guard let configDescriptor = manifest.config else {
-            throw RegistryError.manifestUnreadable("в манифесте нет конфига образа")
+            throw RegistryError.manifestUnreadable(.text("registry.error.manifest.no.config"))
         }
         let configData = try await blobData(configDescriptor, reference: reference, authorization: authorization)
         try verifyPlatform(ofConfig: configData, reference: reference)
@@ -639,7 +659,7 @@ public struct RegistryClient: Sendable {
         do {
             raw = try JSONDecoder().decode(RawManifest.self, from: response.body)
         } catch {
-            throw RegistryError.manifestUnreadable(String(describing: error))
+            throw RegistryError.manifestUnreadable(.untranslated(String(describing: error)))
         }
         let headerType = response.header("Content-Type")?
             .split(separator: ";").first.map { String($0).trimmingCharacters(in: .whitespaces) }
@@ -743,7 +763,10 @@ public struct RegistryClient: Sendable {
                 sink = try BlobSink(url: temporary, onBytes: onBytes)
             } catch {
                 try? FileManager.default.removeItem(at: temporary)
-                throw ImageLayoutError.io("не удалось открыть временный файл: \(error.localizedDescription)")
+                throw ImageLayoutError.io(LocalizedMessage(
+                    "image.layout.error.io.temp.open",
+                    .text(error.localizedDescription)
+                ))
             }
             do {
                 let response = try await transport.download(
@@ -791,7 +814,7 @@ public struct RegistryClient: Sendable {
             }
         }
         throw lastError.map { RegistryError.transferInterrupted($0 is RegistryTransferInterrupted ? Self.description(of: $0) : String(describing: $0)) }
-            ?? RegistryError.transferInterrupted("слой не скачался")
+            ?? RegistryError.layerNotDownloaded
     }
 
     /// Оборвалась передача, а не пришёл отказ: повторяем.

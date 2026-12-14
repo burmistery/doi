@@ -5565,6 +5565,202 @@
       "ru": "состояние снято другой сборкой: %@",
       "en": "the state was saved by a different build: %@"
     },
+    "docker.archive.error.bad.manifest": {
+      "ru": "манифест образа не разбирается: %@",
+      "en": "the image manifest cannot be parsed: %@"
+    },
+    "docker.archive.error.blob.missing": {
+      "ru": "в хранилище iPhone нет блоба %@ — образ скачан не полностью",
+      "en": "blob %@ is not in the iPhone store — the image was not fully downloaded"
+    },
+    "docker.archive.error.image.not.found": {
+      "ru": "в хранилище iPhone нет образа «%@»",
+      "en": "image “%@” is not in the iPhone store"
+    },
+    "docker.archive.error.io": {
+      "ru": "docker-archive: %@",
+      "en": "docker-archive: %@"
+    },
+    "docker.archive.error.io.create": {
+      "ru": "не удалось создать %@",
+      "en": "could not create %@"
+    },
+    "docker.archive.error.io.size": {
+      "ru": "не удалось узнать размер %@",
+      "en": "could not get the size of %@"
+    },
+    "docker.archive.error.manifest.layer.no.digest": {
+      "ru": "у слоя нет digest",
+      "en": "a layer has no digest"
+    },
+    "docker.archive.error.manifest.no.config": {
+      "ru": "нет конфига",
+      "en": "there is no config"
+    },
+    "docker.archive.error.manifest.no.digest": {
+      "ru": "в манифест-листе нет digest",
+      "en": "the manifest list has no digest"
+    },
+    "docker.archive.error.manifest.no.layers": {
+      "ru": "нет слоёв",
+      "en": "there are no layers"
+    },
+    "docker.archive.error.manifest.not.object": {
+      "ru": "это не JSON-объект",
+      "en": "it is not a JSON object"
+    },
+    "image.layout.error.bad.digest": {
+      "ru": "непонятный digest «%@»: ожидается sha256:<64 шестнадцатеричных знака>",
+      "en": "unrecognized digest “%@”: expected sha256:<64 hexadecimal characters>"
+    },
+    "image.layout.error.blob.missing": {
+      "ru": "в хранилище нет блоба %@",
+      "en": "blob %@ is missing from the store"
+    },
+    "image.layout.error.digest.mismatch": {
+      "ru": "контрольная сумма не сошлась: ожидали %@, получили %@",
+      "en": "checksum mismatch: expected %@, got %@"
+    },
+    "image.layout.error.index.corrupted": {
+      "ru": "%@; %@",
+      "en": "%@; %@"
+    },
+    "image.layout.error.index.corrupted.advice": {
+      "ru": "скачанные блобы на месте, чинить нужно индекс",
+      "en": "the downloaded blobs are intact; the index needs fixing"
+    },
+    "image.layout.error.index.corrupted.what": {
+      "ru": "index.json испорчен (%@)",
+      "en": "index.json is corrupted (%@)"
+    },
+    "image.layout.error.index.empty": {
+      "ru": "файл пуст",
+      "en": "the file is empty"
+    },
+    "image.layout.error.index.unreadable": {
+      "ru": "файл не читается: %@",
+      "en": "the file cannot be read: %@"
+    },
+    "image.layout.error.io": {
+      "ru": "хранилище образов: %@",
+      "en": "image store: %@"
+    },
+    "image.layout.error.io.blob.adopt": {
+      "ru": "не удалось положить блоб %@: %@",
+      "en": "could not place blob %@: %@"
+    },
+    "image.layout.error.io.blob.write": {
+      "ru": "не удалось записать блоб %@: %@",
+      "en": "could not write blob %@: %@"
+    },
+    "image.layout.error.io.directories": {
+      "ru": "не удалось создать каталоги: %@",
+      "en": "could not create directories: %@"
+    },
+    "image.layout.error.io.encode": {
+      "ru": "индекс не кодируется: %@",
+      "en": "the index cannot be encoded: %@"
+    },
+    "image.layout.error.io.index.write": {
+      "ru": "не удалось записать index.json: %@",
+      "en": "could not write index.json: %@"
+    },
+    "image.layout.error.io.layout": {
+      "ru": "не удалось записать oci-layout: %@",
+      "en": "could not write oci-layout: %@"
+    },
+    "image.layout.error.io.temp": {
+      "ru": "не удалось создать временный файл в %@",
+      "en": "could not create a temporary file in %@"
+    },
+    "image.layout.error.io.temp.open": {
+      "ru": "не удалось открыть временный файл: %@",
+      "en": "could not open the temporary file: %@"
+    },
+    "registry.error.bad.reference": {
+      "ru": "непонятное имя образа «%@»: нужно имя и тег, например nginx:alpine",
+      "en": "unrecognized image name “%@”: a name and tag are needed, e.g. nginx:alpine"
+    },
+    "registry.error.digest.mismatch": {
+      "ru": "слой не сошёлся по контрольной сумме (ожидали %@, получили %@) — недокачанный файл удалён",
+      "en": "layer checksum mismatch (expected %@, got %@) — the incomplete file was removed"
+    },
+    "registry.error.layer.missing": {
+      "ru": "слой %@ не скачался: в хранилище его нет",
+      "en": "layer %@ was not downloaded: it is missing from the store"
+    },
+    "registry.error.layer.not.downloaded": {
+      "ru": "слой не скачался",
+      "en": "the layer was not downloaded"
+    },
+    "registry.error.manifest.no.config": {
+      "ru": "в манифесте нет конфига образа",
+      "en": "the manifest has no image config"
+    },
+    "registry.error.manifest.unreadable": {
+      "ru": "реестр прислал манифест, который не читается: %@",
+      "en": "the registry sent a manifest that cannot be parsed: %@"
+    },
+    "registry.error.no.space": {
+      "ru": "на iPhone не хватает места: нужно %@, свободно %@",
+      "en": "not enough space on the iPhone: %@ needed, %@ free"
+    },
+    "registry.error.not.found": {
+      "ru": "образа «%@» нет в реестре",
+      "en": "image “%@” is not in the registry"
+    },
+    "registry.error.rate.limit": {
+      "ru": "реестр «%@» ограничил скачивания — войдите в него или попробуйте позже",
+      "en": "registry “%@” limited downloads — sign in to it or try again later"
+    },
+    "registry.error.rate.limit.hub": {
+      "ru": "%@ %@",
+      "en": "%@ %@"
+    },
+    "registry.error.rate.limit.hub.advice": {
+      "ru": "Войдите в Docker Hub или попробуйте позже.",
+      "en": "Sign in to Docker Hub or try again later."
+    },
+    "registry.error.rate.limit.hub.what": {
+      "ru": "Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов).",
+      "en": "Docker Hub: anonymous pull limit exhausted (100 per 6 hours)."
+    },
+    "registry.error.status": {
+      "ru": "реестр ответил %d",
+      "en": "the registry answered %d"
+    },
+    "registry.error.status.detail": {
+      "ru": "реестр ответил %d: %@",
+      "en": "the registry answered %d: %@"
+    },
+    "registry.error.transfer.interrupted": {
+      "ru": "связь с реестром оборвалась: %@",
+      "en": "connection to the registry was interrupted: %@"
+    },
+    "registry.error.unauthorized": {
+      "ru": "Этот образ в закрытом реестре — нужны учётные данные.",
+      "en": "This image is in a private registry — credentials are required."
+    },
+    "registry.error.unsupported.platform": {
+      "ru": "образ «%@»: в реестре нет варианта для arm64 — на iPhone его не запустить",
+      "en": "image “%@”: the registry has no arm64 variant — it cannot run on the iPhone"
+    },
+    "registry.plan.approx.minutes": {
+      "ru": "≈ %d мин",
+      "en": "≈ %d min"
+    },
+    "registry.plan.less.than.minute": {
+      "ru": "меньше минуты",
+      "en": "less than a minute"
+    },
+    "registry.sign.in": {
+      "ru": "Войти в реестр",
+      "en": "Sign in to registry"
+    },
+    "registry.sign.in.hub": {
+      "ru": "Войти в Docker Hub",
+      "en": "Sign in to Docker Hub"
+    },
     "unit.bytes": {
       "ru": "%@ байт",
       "en": "%@ bytes"

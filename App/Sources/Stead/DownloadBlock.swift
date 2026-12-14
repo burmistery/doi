@@ -21,7 +21,7 @@ struct DownloadBlock: View {
     let onDismiss: () -> Void
     /// Надпись на кнопке входа в реестр. `nil` — отказ не про учётные данные
     /// (нет места, чужой arm64), и кнопка не нужна.
-    var signInTitle: String? = nil
+    var signInTitle: LocalizedMessage? = nil
     var onSignIn: () -> Void = {}
 
     /// «Уменьшение движения»: блок появляется и исчезает, и переход не должен
@@ -220,7 +220,7 @@ struct DownloadBlock: View {
             // Лимит Docker Hub и закрытый образ лечатся входом: предлагаем его
             // здесь же, у самой причины, а не в дальнем разделе настроек.
             if let signInTitle {
-                Button(signInTitle, action: onSignIn)
+                Button(coreText(signInTitle), action: onSignIn)
                     .font(.caption2.weight(.semibold))
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("download-signin-\(reference)")

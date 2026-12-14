@@ -3,24 +3,28 @@
 
 import Foundation
 
-public enum DockerArchiveError: Error, Equatable, CustomStringConvertible {
+public enum DockerArchiveError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case imageNotFound(String)
     case blobMissing(String)
-    case badManifest(String)
-    case io(String)
+    case badManifest(LocalizedMessage)
+    case io(LocalizedMessage)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .imageNotFound(let reference):
-            return "в хранилище iPhone нет образа «\(reference)»"
+            return LocalizedMessage("docker.archive.error.image.not.found", .text(reference))
         case .blobMissing(let digest):
-            return "в хранилище iPhone нет блоба \(digest) — образ скачан не полностью"
+            return LocalizedMessage("docker.archive.error.blob.missing", .text(digest))
         case .badManifest(let reason):
-            return "манифест образа не разбирается: \(reason)"
+            return LocalizedMessage("docker.archive.error.bad.manifest", .message(reason))
         case .io(let reason):
-            return "docker-archive: \(reason)"
+            return LocalizedMessage("docker.archive.error.io", .message(reason))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 /// Сборка `docker-archive` из OCI layout — то, что принимает `POST /images/load`
@@ -77,7 +81,7 @@ public enum DockerArchive {
         do {
             writer = try TarWriter(url: url)
         } catch {
-            throw DockerArchiveError.io(error.localizedDescription)
+            throw DockerArchiveError.io(.untranslated(error.localizedDescription))
         }
         do {
             try writer.append(path: "manifest.json", data: Data(manifest.utf8))
@@ -98,7 +102,7 @@ public enum DockerArchive {
             throw error
         } catch {
             try? FileManager.default.removeItem(at: url)
-            throw DockerArchiveError.io(error.localizedDescription)
+            throw DockerArchiveError.io(.untranslated(error.localizedDescription))
         }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         return Contents(
@@ -136,26 +140,26 @@ public enum DockerArchive {
         layout: ImageLayout
     ) throws -> (config: String, layers: [String]) {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw DockerArchiveError.badManifest("это не JSON-объект")
+            throw DockerArchiveError.badManifest(.text("docker.archive.error.manifest.not.object"))
         }
         if let children = object["manifests"] as? [[String: Any]], !children.isEmpty {
             let digest = children.compactMap { $0["digest"] as? String }
                 .first { !$0.isEmpty }
             guard let digest else {
-                throw DockerArchiveError.badManifest("в манифест-листе нет digest")
+                throw DockerArchiveError.badManifest(.text("docker.archive.error.manifest.no.digest"))
             }
             return try parse(manifest: try readBlob(layout: layout, digest: digest), reference: reference, layout: layout)
         }
         guard let config = object["config"] as? [String: Any],
               let configDigest = config["digest"] as? String, !configDigest.isEmpty else {
-            throw DockerArchiveError.badManifest("нет конфига")
+            throw DockerArchiveError.badManifest(.text("docker.archive.error.manifest.no.config"))
         }
         guard let layers = object["layers"] as? [[String: Any]] else {
-            throw DockerArchiveError.badManifest("нет слоёв")
+            throw DockerArchiveError.badManifest(.text("docker.archive.error.manifest.no.layers"))
         }
         let digests = layers.compactMap { $0["digest"] as? String }
         guard digests.count == layers.count else {
-            throw DockerArchiveError.badManifest("у слоя нет digest")
+            throw DockerArchiveError.badManifest(.text("docker.archive.error.manifest.layer.no.digest"))
         }
         return (configDigest, digests)
     }
@@ -190,7 +194,10 @@ struct TarWriter {
             withIntermediateDirectories: true
         )
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-            throw DockerArchiveError.io("не удалось создать \(url.lastPathComponent)")
+            throw DockerArchiveError.io(LocalizedMessage(
+                "docker.archive.error.io.create",
+                .text(url.lastPathComponent)
+            ))
         }
         handle = try FileHandle(forWritingTo: url)
     }
@@ -205,7 +212,10 @@ struct TarWriter {
     /// не должен оказаться в памяти.
     mutating func append(path: String, contentsOf url: URL) throws {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
-            throw DockerArchiveError.io("не удалось узнать размер \(url.lastPathComponent)")
+            throw DockerArchiveError.io(LocalizedMessage(
+                "docker.archive.error.io.size",
+                .text(url.lastPathComponent)
+            ))
         }
         try writeHeader(path: path, size: UInt64(size))
         let reader = try FileHandle(forReadingFrom: url)
