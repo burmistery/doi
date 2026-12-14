@@ -1293,6 +1293,22 @@
       "ru": "%@",
       "en": "%@"
     },
+    "detail.address.local": {
+      "ru": "На этом iPhone",
+      "en": "On this iPhone"
+    },
+    "detail.address.network": {
+      "ru": "Для других устройств",
+      "en": "For other devices"
+    },
+    "detail.address.none": {
+      "ru": "нет адреса: подключите Wi-Fi или включите точку доступа",
+      "en": "no address: connect to Wi-Fi or turn on Personal Hotspot"
+    },
+    "detail.addresses.section": {
+      "ru": "Адреса",
+      "en": "Addresses"
+    },
     "detail.docker.empty": {
       "ru": "нет подходящих записей",
       "en": "no matching entries"
@@ -3633,9 +3649,53 @@
       "ru": "В этой сети: «%@» — найдётся в любом Bonjour-браузере.",
       "en": "On this network: “%@” — findable in any Bonjour browser."
     },
-    "open.elsewhere.no.wifi": {
-      "ru": "Телефон в мобильной сети — Wi-Fi нет. С других устройств сервис не открыть: подключите телефон и ноутбук к одной Wi-Fi-сети.",
-      "en": "The phone is on cellular data — there is no Wi-Fi. The service cannot be opened from other devices: connect the phone and the laptop to the same Wi-Fi network."
+    "address.kind.cellular": {
+      "ru": "Мобильная сеть",
+      "en": "Cellular network"
+    },
+    "address.kind.hotspot": {
+      "ru": "Точка доступа",
+      "en": "Personal Hotspot"
+    },
+    "address.kind.wifi": {
+      "ru": "Wi-Fi",
+      "en": "Wi-Fi"
+    },
+    "address.kind.wired": {
+      "ru": "Кабель",
+      "en": "Wired"
+    },
+    "endpoint.hint.same.network": {
+      "ru": "Показывайте этот код устройству в той же сети (можно через точку доступа).",
+      "en": "Show this code to a device on the same network (a Personal Hotspot works too)."
+    },
+    "endpoint.warning.cellular": {
+      "ru": "Сейчас телефон в мобильной сети: этот адрес другим устройствам обычно не виден. Включите точку доступа — или подключите телефон и ноутбук к одной Wi-Fi-сети.",
+      "en": "The phone is on cellular data right now: other devices usually can't reach this address. Turn on Personal Hotspot, or connect the phone and the laptop to the same Wi-Fi network."
+    },
+    "endpoint.warning.none": {
+      "ru": "Сейчас у телефона нет адреса в сети: подключите Wi-Fi или включите точку доступа.",
+      "en": "The phone has no network address right now: connect to Wi-Fi or turn on Personal Hotspot."
+    },
+    "endpoint.warning.remembered": {
+      "ru": "Сети сейчас нет — это последний известный адрес. Показывайте этот код устройству в той же сети (можно через точку доступа): подключите Wi-Fi или включите точку доступа.",
+      "en": "There is no network right now — this is the last known address. Show this code to a device on the same network (a Personal Hotspot works too): connect to Wi-Fi or turn on Personal Hotspot."
+    },
+    "open.elsewhere.local.title": {
+      "ru": "На этом iPhone",
+      "en": "On this iPhone"
+    },
+    "open.elsewhere.other.title": {
+      "ru": "Для других устройств",
+      "en": "For other devices"
+    },
+    "open.elsewhere.other.none": {
+      "ru": "нет адреса: подключите Wi-Fi или включите точку доступа",
+      "en": "no address: connect to Wi-Fi or turn on Personal Hotspot"
+    },
+    "open.elsewhere.all.title": {
+      "ru": "Все адреса телефона",
+      "en": "All phone addresses"
     },
     "open.elsewhere.step.address.detail": {
       "ru": "Отсканируйте QR-код камерой ноутбука — или введите адрес %@ в браузере.",
@@ -3646,8 +3706,8 @@
       "en": "Address"
     },
     "open.elsewhere.step.network.detail": {
-      "ru": "Подключите ноутбук к той же Wi-Fi-сети, что и телефон.",
-      "en": "Connect the laptop to the same Wi-Fi network as the phone."
+      "ru": "Подключите ноутбук к той же сети, что и телефон: Wi-Fi или точка доступа.",
+      "en": "Connect the laptop to the same network as the phone: Wi-Fi or a Personal Hotspot."
     },
     "open.elsewhere.step.network.title": {
       "ru": "Одна сеть",
@@ -4074,8 +4134,8 @@
       "en": "Cellular network"
     },
     "settings.address.cellularHint": {
-      "ru": "С других устройств телефон по этому адресу не открыть — нужна одна Wi-Fi-сеть.",
-      "en": "Other devices can't reach the phone at this address — they need to be on the same Wi-Fi network."
+      "ru": "С других устройств телефон по этому адресу не открыть — нужна одна сеть: Wi-Fi или точка доступа.",
+      "en": "Other devices can't reach the phone at this address — they need to be on the same network: Wi-Fi or Personal Hotspot."
     },
     "settings.address.none": {
       "ru": "нет сети",
@@ -4717,13 +4777,25 @@
       "ru": "В этом режиме сети у сервиса нет адреса для другого устройства",
       "en": "This network mode leaves the service no address for another device"
     },
+    "share.reason.no.address": {
+      "ru": "Нет адреса в сети: подключите Wi-Fi или включите точку доступа",
+      "en": "No network address: connect to Wi-Fi or turn on Personal Hotspot"
+    },
     "share.text.line": {
       "ru": "%@ — %@",
       "en": "%@ — %@"
     },
+    "share.text.cellular": {
+      "ru": "Это адрес мобильной сети: другим устройствам он обычно не виден. Включите точку доступа, чтобы ссылка сработала.",
+      "en": "This is a cellular address: other devices usually can't reach it. Turn on Personal Hotspot so the link works."
+    },
+    "share.text.remembered": {
+      "ru": "Сети сейчас нет: адрес последний известный, ссылка сработает, когда телефон и другое устройство окажутся в одной сети.",
+      "en": "There is no network right now: this is the last known address, and the link works once the phone and the other device share a network."
+    },
     "share.text.network": {
-      "ru": "Открывается только в вашей сети (Wi-Fi): с другого устройства в мобильной сети ссылка не сработает.",
-      "en": "Works only on your network (Wi-Fi): from another device on mobile data the link won't open."
+      "ru": "Открывается только в вашей сети (Wi-Fi или точка доступа): с другого устройства в мобильной сети ссылка не сработает.",
+      "en": "Works only on your network (Wi-Fi or Personal Hotspot): from another device on mobile data the link won't open."
     },
     "share.text.warning": {
       "ru": "Кто получил эту ссылку, сможет открыть сервис. Не отправляйте её тем, кому доступ не нужен.",

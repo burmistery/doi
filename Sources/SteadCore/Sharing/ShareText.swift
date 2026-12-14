@@ -16,8 +16,11 @@ public enum ShareAvailability: Equatable, Sendable {
     case notRunning
     /// У контейнера нет опубликованного порта: делиться нечем.
     case noPublishedPort
-    /// В этом режиме сети у сервиса нет адреса для другого устройства.
+    /// В этом режиме сети порты на телефоне не публикуются вовсе.
     case noNetworkAddress
+    /// Сети нет: у телефона нет адреса, по которому его увидит другое
+    /// устройство. Подсказка — Wi-Fi или точка доступа.
+    case noAddress
 
     /// Причина отказа словами. `nil` — отказа нет.
     public var reason: LocalizedMessage? {
@@ -26,6 +29,7 @@ public enum ShareAvailability: Equatable, Sendable {
         case .notRunning: return .text("share.reason.not.running")
         case .noPublishedPort: return .text("share.reason.no.port")
         case .noNetworkAddress: return .text("share.reason.no.network")
+        case .noAddress: return .text("share.reason.no.address")
         }
     }
 }
@@ -34,26 +38,40 @@ public enum ShareAvailability: Equatable, Sendable {
 /// ссылку сможет подключиться, и что работает это только в своей сети.
 ///
 /// Модель в ядре, потому что её части — правила: предупреждение о доступе есть
-/// всегда, а пометка «только в вашей сети» — только когда адрес не loopback.
+/// всегда, пометка «только в вашей сети» — только когда адрес не loopback, а
+/// адрес мобильной сети честно назван бесполезным для другого устройства.
 public struct ShareText: Equatable, Sendable {
     public let serviceName: String
-    /// Адрес, по которому подключаются: `http://<ip>:<порт>`.
+    /// Адрес, по которому подключаются: `http://<ip>:<порт>`. Loopback здесь
+    /// появиться не может: адрес приходит из ``ServiceEndpoints``.
     public let url: String
     /// Адрес доступен другому устройству (не loopback).
     public let networkOnly: Bool
+    /// Адрес мобильной сети: другому устройству он обычно не виден.
+    public let cellular: Bool
+    /// Сети сейчас нет: адрес последний известный.
+    public let remembered: Bool
 
-    public init(serviceName: String, url: String, networkOnly: Bool = true) {
+    public init(
+        serviceName: String,
+        url: String,
+        networkOnly: Bool = true,
+        cellular: Bool = false,
+        remembered: Bool = false
+    ) {
         self.serviceName = serviceName
         self.url = url
         self.networkOnly = networkOnly
+        self.cellular = cellular
+        self.remembered = remembered
     }
 
     /// Строка для системного листа: имя, ссылка, границы.
     ///
     /// Порядок — от главного к оговоркам: сначала что за сервис и куда идти,
-    /// потом что это работает только в своей сети, потом предупреждение о
-    /// доступе. Предупреждение не выключается: ссылка открывает сервис тому,
-    /// у кого она есть.
+    /// потом что это работает только в своей сети, потом честность про
+    /// мобильный адрес и память, потом предупреждение о доступе. Предупреждение
+    /// не выключается: ссылка открывает сервис тому, у кого она есть.
     public func text(using catalog: StringsCatalog, language: String) -> String {
         var lines = [
             LocalizedMessage("share.text.line", .text(serviceName), .text(url))
@@ -61,6 +79,14 @@ public struct ShareText: Equatable, Sendable {
         ]
         if networkOnly {
             lines.append(LocalizedMessage.text("share.text.network")
+                .text(using: catalog, language: language))
+        }
+        if cellular {
+            lines.append(LocalizedMessage.text("share.text.cellular")
+                .text(using: catalog, language: language))
+        }
+        if remembered {
+            lines.append(LocalizedMessage.text("share.text.remembered")
                 .text(using: catalog, language: language))
         }
         lines.append(LocalizedMessage.text("share.text.warning")
@@ -72,15 +98,20 @@ public struct ShareText: Equatable, Sendable {
 public extension ShareAvailability {
     /// Состояние «Поделиться» для карточки.
     ///
+    /// Адрес берётся только из ``ServiceEndpoints``: там же сказано, кому он
+    /// годится. Поэтому `127.0.0.1` в «поделиться» не попадает никогда —
+    /// раньше без Wi-Fi он подставлялся, и получатель ссылки открывал свой
+    /// собственный телефон (владелец, 14.12).
+    ///
     /// - Parameters:
     ///   - serviceName: имя на экране.
-    ///   - url: адрес, который открыл бы Safari (`nil` — адреса нет).
-    ///   - state: состояние контейнера (`nil` — контейнера ещё нет).
+    ///   - endpoints: адреса сервиса (`nil` — порта нет, адрес не считается).
+    ///   - isRunning: контейнер работает.
     ///   - publishesPorts: публикует ли режим сети порты на телефоне.
-    ///   - reachable: порт уже отвечает.
+    ///   - hasPort: порт вообще есть.
     static func make(
         serviceName: String,
-        url: URL?,
+        endpoints: ServiceEndpoints?,
         isRunning: Bool,
         publishesPorts: Bool,
         hasPort: Bool
@@ -91,12 +122,16 @@ public extension ShareAvailability {
         // Порт есть, но контейнер стоит: ссылка ничего не откроет.
         guard isRunning else { return .notRunning }
         guard hasPort else { return .noPublishedPort }
-        guard let url else { return .noNetworkAddress }
-        let absolute = url.absoluteString
-        let networkOnly = !ServiceAddress.isLoopback(url.host)
+        guard let endpoints, let url = endpoints.shareURL else { return .noAddress }
         return .ready(
-            text: ShareText(serviceName: serviceName, url: absolute, networkOnly: networkOnly),
-            qrCode: absolute
+            text: ShareText(
+                serviceName: serviceName,
+                url: url,
+                networkOnly: true,
+                cellular: endpoints.share?.kind == .cellular,
+                remembered: endpoints.source == .remembered
+            ),
+            qrCode: url
         )
     }
 }

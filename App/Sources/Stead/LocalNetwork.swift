@@ -65,9 +65,34 @@ enum LocalNetwork {
         presence().shareableAddress
     }
 
-    /// Ссылка на сервис с другого устройства.
-    static func serviceURL(port: Int) -> String? {
-        guard let address = shareableAddress() else { return nil }
-        return "http://\(address):\(port)"
+    /// Адреса сервиса: одно правило (`ServiceEndpoints`) на все три кнопки —
+    /// «открыть в браузере», «поделиться» и QR.
+    ///
+    /// Последний известный адрес помним между запусками: QR-код должен
+    /// показываться и тогда, когда сети нет вовсе (владелец, 14.12).
+    static func endpoints(port: Int) -> ServiceEndpoints {
+        let endpoints = ServiceEndpoints.make(
+            port: port,
+            routes: routes(),
+            lastKnown: lastKnownRoutes()
+        )
+        if endpoints.isLive, !endpoints.hosts.isEmpty { remember(endpoints.hosts) }
+        return endpoints
+    }
+
+    /// Ключ `UserDefaults` со списком «интерфейс, адрес».
+    private static let lastKnownKey = "stead.network.lastKnownAddresses"
+
+    /// Запомненные адреса телефона: пусто — телефон ещё не был ни в одной сети.
+    static func lastKnownRoutes() -> [NetworkRoute] {
+        let stored = UserDefaults.standard.array(forKey: lastKnownKey) as? [[String]] ?? []
+        return stored.compactMap { pair in
+            guard pair.count == 2, !pair[1].isEmpty else { return nil }
+            return NetworkRoute(interface: pair[0], address: pair[1])
+        }
+    }
+
+    private static func remember(_ hosts: [ServiceEndpoints.Host]) {
+        UserDefaults.standard.set(hosts.map { [$0.interface, $0.address] }, forKey: lastKnownKey)
     }
 }

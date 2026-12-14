@@ -3,19 +3,13 @@
 
 import Foundation
 
-/// Что показать в «Открыть на другом устройстве»: адрес, QR-код и честное
-/// слово о том, доступен ли телефон с ноутбука.
+/// «Открыть на другом устройстве»: адрес сервиса, QR-код и честное слово о
+/// том, доступен ли телефон с ноутбука.
 ///
-/// Модель живёт в ядре, потому что все её решения — правила: брать только Wi-Fi,
-/// не обещать доступ из мобильной сети, собирать имя Bonjour и подсказки.
+/// Модель живёт в ядре, потому что все её решения — правила: какой адрес
+/// показать, что делать без сети и какое предупреждение написать. Само правило
+/// адресов одно на всё приложение — ``ServiceEndpoints``.
 public struct OpenElsewhere: Equatable, Sendable {
-    public enum Access: Equatable, Sendable {
-        /// Wi-Fi есть: адрес открывается с ноутбука, `qrCode` — то же, что в QR.
-        case network(url: String, qrCode: String, localHostURL: String?)
-        /// Wi-Fi нет: открыть можно только на самом телефоне.
-        case noWifi
-    }
-
     /// Шаг инструкции «Как открыть с ноутбука».
     public struct Step: Equatable, Sendable {
         public let title: LocalizedMessage
@@ -28,35 +22,46 @@ public struct OpenElsewhere: Equatable, Sendable {
     }
 
     public let port: Int
-    /// Адрес сервиса всегда: по нему открываем и на самом телефоне.
-    public let address: String
-    public let access: Access
+    /// Адреса сервиса: локальный и сетевой (или последний известный).
+    public let endpoints: ServiceEndpoints
     /// Имя сервиса в сети: «Stead — iPhone vburmistrov».
     public let bonjourName: String
+    /// `http://<имя>.local:<порт>`, если имя действительно резолвится.
+    public let localHostURL: String?
 
     public init(
         port: Int,
         presence: DevicePresence,
         deviceName: String,
-        localHost: String? = nil
+        localHost: String? = nil,
+        lastKnown: [NetworkRoute] = []
     ) {
         self.port = port
         self.bonjourName = BonjourRecord.instanceName(deviceName: deviceName)
-
-        guard let host = presence.shareableAddress else {
-            self.address = ServiceAddress.loopback(port: port)
-            self.access = .noWifi
-            return
-        }
-
-        let url = ServiceAddress.external(port: port, host: host)
-        self.address = url
-        let name = localHost.map { "http://\($0):\(port)" }
-        self.access = .network(url: url, qrCode: url, localHostURL: name)
+        self.endpoints = ServiceEndpoints.make(
+            port: port,
+            routes: presence.routes,
+            lastKnown: lastKnown
+        )
+        self.localHostURL = localHost.map { "http://\($0):\(port)" }
     }
 
-    /// Честный текст для мобильной сети: обещать доступ с ноутбука нельзя.
-    public static let noWifiMessage = LocalizedMessage.text("open.elsewhere.no.wifi")
+    /// Адрес для другого устройства; nil — делиться нечем.
+    public var qrCode: String? { endpoints.shareURL }
+
+    /// Строка для QR: сетевой адрес, а если сети нет — последний известный.
+    /// Loopback здесь не появляется никогда: он есть только у ``localURL``.
+    public var address: String { endpoints.shareURL ?? endpoints.localURL }
+
+    /// `127.0.0.1:8080` — подпись адреса этого iPhone.
+    public var localURL: String { endpoints.localURL }
+
+    /// Что сказать рядом с QR: показывать код можно всегда, сработает он
+    /// только в общей сети.
+    public var warning: LocalizedMessage { endpoints.guidance }
+
+    /// Адрес для другого устройства известен прямо сейчас, а не из памяти.
+    public var isLive: Bool { endpoints.isLive }
 
     /// Подсказка про Bonjour: имя, по которому сервис виден в сети.
     public static func hint(deviceName: String) -> LocalizedMessage {

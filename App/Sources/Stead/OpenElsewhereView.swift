@@ -11,7 +11,14 @@ import Darwin
 #endif
 
 /// «Открыть на другом устройстве»: адрес сервиса, QR-код и честная граница
-/// сети. Модель и все тексты — в ядре (`OpenElsewhere`), экран только рисует.
+/// сети. Модель и все тексты — в ядре (`OpenElsewhere`, `ServiceEndpoints`),
+/// экран только рисует.
+///
+/// QR-код показывается всегда, когда адрес известен, — даже в мобильной сети и
+/// без Wi-Fi: рядом стоит предупреждение, что устройство должно быть в той же
+/// сети (можно через точку доступа). Раньше в этом случае вместо кода была
+/// строка «С других устройств не открыть», и владелец не мог показать код
+/// ноутбуку, хотя раздавал точку доступа.
 struct OpenElsewhereView: View {
     let title: String
     let port: Int
@@ -19,14 +26,23 @@ struct OpenElsewhereView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var presence = LocalNetwork.presence()
+    /// Последний известный адрес: без сети QR-код остаётся на экране.
+    @State private var lastKnown = LocalNetwork.lastKnownRoutes()
     /// Имя `.local`, если оно действительно резолвится: тогда его тоже можно
     /// назвать человеку. Нет — остаётся IP.
     @State private var localHost: String?
-    @State private var copied = false
+    /// Какой адрес только что скопирован: подпись кнопки меняется на месте.
+    @State private var copied: String?
     @State private var showingHowTo = false
 
     private var model: OpenElsewhere {
-        OpenElsewhere(port: port, presence: presence, deviceName: deviceName, localHost: localHost)
+        OpenElsewhere(
+            port: port,
+            presence: presence,
+            deviceName: deviceName,
+            localHost: localHost,
+            lastKnown: lastKnown
+        )
     }
 
     var body: some View {
@@ -35,11 +51,16 @@ struct OpenElsewhereView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(title)
                         .font(.headline)
-                    switch model.access {
-                    case let .network(url, qrCode, local):
-                        networkSection(url: url, qrCode: qrCode, local: local)
-                    case .noWifi:
-                        noWifiSection
+                    qrSection
+                    addressSection
+                    warningSection
+                    allAddressesSection
+                    Text(coreText(OpenElsewhere.hint(deviceName: deviceName)))
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                    if let local = model.localHostURL {
+                        LabeledContent(L("open.elsewhere.by.name"), value: local)
+                            .font(.footnote)
                     }
                     Button {
                         showingHowTo = true
@@ -60,9 +81,10 @@ struct OpenElsewhereView: View {
                 OpenFromLaptopView(port: port, deviceName: deviceName, presence: presence)
             }
             .task {
-                // Сеть могла смениться, пока шит закрывали: адрес — только из
-                // Wi-Fi, поэтому состояние перечитываем при каждом открытии.
+                // Сеть могла смениться, пока шит закрывали: адреса перечитываем
+                // при каждом открытии — вместе с последним известным.
                 presence = LocalNetwork.presence()
+                lastKnown = LocalNetwork.lastKnownRoutes()
                 // Резолв `.local` идёт через mDNS и может занять секунды: экран
                 // показывается сразу, имя доезжает отдельно.
                 guard let candidate = OpenElsewhere.localHostName(deviceName: deviceName) else { return }
@@ -73,10 +95,11 @@ struct OpenElsewhereView: View {
         }
     }
 
+    /// QR-код: единственный адрес, который видят другие устройства.
     @ViewBuilder
-    private func networkSection(url: String, qrCode: String, local: String?) -> some View {
-        if let code = QRCode.image(for: qrCode) {
-            Image(uiImage: code)
+    private var qrSection: some View {
+        if let qrCode = model.qrCode, let image = QRCode.image(for: qrCode) {
+            Image(uiImage: image)
                 .interpolation(.none)
                 .resizable()
                 .scaledToFit()
@@ -84,40 +107,85 @@ struct OpenElsewhereView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(L("open.elsewhere.qr.label", qrCode))
         }
-        VStack(alignment: .leading, spacing: 8) {
-            Text(L("open.elsewhere.address"))
-                .font(.caption)
-                .foregroundStyle(SteadTheme.secondaryText)
-            Text(url)
-                .font(.body.monospaced())
-                .textSelection(.enabled)
-            Button {
-                UIPasteboard.general.string = url
-                copied = true
-            } label: {
-                Label(copied ? L("common.copied") : L("open.elsewhere.address.copy"), systemImage: "doc.on.doc")
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        Text(coreText(OpenElsewhere.hint(deviceName: deviceName)))
-            .font(.footnote)
-            .foregroundStyle(SteadTheme.secondaryText)
-        if let local {
-            LabeledContent(L("open.elsewhere.by.name"), value: local)
-                .font(.footnote)
+    }
+
+    /// Два адреса подписями: этот iPhone и другие устройства. Копируются оба.
+    private var addressSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            addressRow(
+                title: L("open.elsewhere.local.title"),
+                value: model.endpoints.localLabel,
+                copyable: true
+            )
+            addressRow(
+                title: L("open.elsewhere.other.title"),
+                value: model.endpoints.shareLabel ?? L("open.elsewhere.other.none"),
+                copyable: model.endpoints.shareLabel != nil
+            )
         }
     }
 
-    private var noWifiSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(L("open.elsewhere.unreachable"), systemImage: "wifi.slash")
-                .font(.headline)
-                .foregroundStyle(SteadTheme.attention)
-            Text(coreText(OpenElsewhere.noWifiMessage))
-                .font(.footnote)
+    private func addressRow(title: String, value: String, copyable: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
                 .foregroundStyle(SteadTheme.secondaryText)
-            LabeledContent(L("open.elsewhere.this.phone"), value: model.address)
+            HStack(spacing: 8) {
+                Text(value)
+                    .font(.body.monospaced())
+                    .textSelection(.enabled)
+                if copyable {
+                    Button {
+                        UIPasteboard.general.string = value
+                        copied = value
+                    } label: {
+                        Image(systemName: copied == value ? "checkmark" : "doc.on.doc")
+                            .font(.footnote)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(
+                        copied == value ? L("common.copied") : L("open.elsewhere.address.copy")
+                    )
+                }
+            }
+        }
+    }
+
+    /// Почему код может не сработать: та же сеть, точка доступа, последний
+    /// известный адрес. Предупреждение не прячет QR — оно его объясняет.
+    private var warningSection: some View {
+        Label {
+            Text(coreText(model.warning))
                 .font(.footnote)
+        } icon: {
+            Image(systemName: warningSymbol)
+        }
+        .foregroundStyle(model.endpoints.share?.kind.isLocal == true
+                         ? SteadTheme.secondaryText
+                         : SteadTheme.attention)
+    }
+
+    private var warningSymbol: String {
+        guard model.endpoints.isLive, model.endpoints.share?.kind.isLocal == true else {
+            return "exclamationmark.triangle"
+        }
+        return "wifi"
+    }
+
+    /// Если адресов несколько (Wi-Fi и точка доступа) — в подробностях все.
+    @ViewBuilder
+    private var allAddressesSection: some View {
+        if model.endpoints.hosts.count > 1 {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("open.elsewhere.all.title"))
+                    .font(.caption)
+                    .foregroundStyle(SteadTheme.secondaryText)
+                ForEach(model.endpoints.hosts, id: \.address) { host in
+                    LabeledContent(coreText(host.kind.title), value: host.label(port: port))
+                        .font(.footnote)
+                        .textSelection(.enabled)
+                }
+            }
         }
     }
 }
@@ -131,7 +199,12 @@ struct OpenFromLaptopView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var address: String {
-        OpenElsewhere(port: port, presence: presence, deviceName: deviceName).address
+        OpenElsewhere(
+            port: port,
+            presence: presence,
+            deviceName: deviceName,
+            lastKnown: LocalNetwork.lastKnownRoutes()
+        ).address
     }
 
     private var steps: [OpenElsewhere.Step] {

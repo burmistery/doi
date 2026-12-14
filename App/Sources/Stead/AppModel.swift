@@ -2021,7 +2021,15 @@ final class AppModel {
         /// код выхода для причины вместо «мёртвой» кнопки.
         let status: String?
         let url: URL?
+        /// Порт, опубликованный на телефоне.
         let hostPort: Int?
+        /// `http://127.0.0.1:<порт>` — адрес для «открыть в браузере» на этом
+        /// iPhone. Отдельно от `url`, потому что loopback нельзя отдавать ни
+        /// «поделиться», ни QR, ни другому устройству.
+        let localURL: URL?
+        /// Адреса сервиса по единому правилу (`ServiceEndpoints`): из них
+        /// «поделиться» берёт сетевой адрес, а QR — он же. nil — порта нет.
+        let shareEndpoints: ServiceEndpoints?
         /// Имя контейнера в docker — то, что видно в `docker ps`.
         ///
         /// Отдельно от `name`: пользователь правит только то, что видит, а
@@ -2088,7 +2096,7 @@ final class AppModel {
             } ?? true
             return ShareAvailability.make(
                 serviceName: title,
-                url: url,
+                endpoints: shareEndpoints,
                 isRunning: isRunning,
                 publishesPorts: publishes,
                 hasPort: hostPort != nil
@@ -2153,7 +2161,7 @@ final class AppModel {
             networkName: network,
             internalAddress: containerPort.flatMap { plan.address(port: $0) },
             externalAddress: hostPort.flatMap { port in
-                ServiceAddress.external(port: port, host: LocalNetwork.address())
+                LocalNetwork.endpoints(port: port).shareURL
             }
         )
     }
@@ -2182,6 +2190,10 @@ final class AppModel {
             let container = owners.containerByService[service.id].flatMap { id in
                 containers.first { $0.id == id }
             }
+            let hostPort = runningService(for: service)?.hostPort ?? servicePorts[service.id]
+            // Адреса считаются один раз и одним правилом: «открыть в браузере»
+            // получает loopback, «поделиться» и QR — адрес телефона в сети.
+            let endpoints = hostPort.map { LocalNetwork.endpoints(port: $0) }
             result.append(
                 ServiceCard(
                     id: service.id,
@@ -2195,7 +2207,9 @@ final class AppModel {
                     state: engineState == .ready ? container?.state : nil,
                     status: container?.status,
                     url: runningService(for: service)?.url ?? self.url(for: service),
-                    hostPort: runningService(for: service)?.hostPort ?? servicePorts[service.id],
+                    hostPort: hostPort,
+                    localURL: hostPort.flatMap { URL(string: ServiceAddress.loopback(port: $0)) },
+                    shareEndpoints: endpoints,
                     name: service.resolvedDisplayName,
                     dockerName: container?.displayName ?? service.resolvedName,
                     startBlock: StartBlock.of(engineState),
@@ -2227,6 +2241,8 @@ final class AppModel {
                     status: container.status,
                     url: nil,
                     hostPort: nil,
+                    localURL: nil,
+                    shareEndpoints: nil,
                     name: container.displayName,
                     dockerName: container.displayName,
                     startBlock: StartBlock.of(engineState),
@@ -3344,8 +3360,10 @@ final class AppModel {
                             title: service.resolvedDisplayName,
                             containerID: binding.containerID,
                             hostPort: hostPort,
-                            url: URL(string: LocalNetwork.serviceURL(port: hostPort)
-                                       ?? "http://127.0.0.1:\(hostPort)")
+                            // Адрес для показа в журнале: сетевой, тем же
+                            // правилом, что «поделиться».
+                            url: URL(string: LocalNetwork.endpoints(port: hostPort).shareURL
+                                       ?? ServiceAddress.loopback(port: hostPort))
                         )
                     )
                 }
@@ -3458,8 +3476,8 @@ final class AppModel {
                 try await host.publish(localPort: mapping.hostPort, guestPort: mapping.hostPort)
                 forwardedPorts.insert(mapping.hostPort)
                 hostPort = mapping.hostPort
-                url = URL(string: LocalNetwork.serviceURL(port: mapping.hostPort)
-                          ?? "http://127.0.0.1:\(mapping.hostPort)")
+                url = URL(string: LocalNetwork.endpoints(port: mapping.hostPort).shareURL
+                          ?? ServiceAddress.loopback(port: mapping.hostPort))
                 storePort(mapping.hostPort, for: service.id)
                 record(L("journal.port.forwarded", mapping.hostPort), for: service.id)
                 servicePhases[service.id] = L("status.waiting.service")
@@ -3787,32 +3805,41 @@ final class AppModel {
     /// без этого списка обновление возвращало карточку («моргнула и вернулась»).
     private var deletingImageIDs: Set<String> = []
 
-    /// Адрес сервиса: тот, что открыл бы Safari.
+    /// Адрес сервиса для другого устройства: `http://<ip телефона>:<порт>`.
     ///
-    /// Он же нужен «Открыть на другом устройстве» и «Поделиться». Второго адреса
-    /// «для окна внутри приложения» больше нет — см. ``browserTarget(for:)``.
+    /// Считается тем же правилом, что «поделиться» и QR (`ServiceEndpoints`),
+    /// поэтому loopback здесь не появляется: `127.0.0.1` — адрес только для
+    /// «открыть в браузере» на этом iPhone (``browserTarget(for:)``).
     func url(for service: CatalogService) -> URL? {
         // В сети среды портов на телефоне нет: адрес некуда пробрасывать, и
         // обещать его в карточке нельзя.
         guard ContainerNetworkPlan(network: service.options?.network).mode.publishesPorts
         else { return nil }
         guard let port = servicePorts[service.id] else { return nil }
-        return URL(string: LocalNetwork.serviceURL(port: port) ?? ServiceAddress.loopback(port: port))
+        return LocalNetwork.endpoints(port: port).shareURL.flatMap(URL.init(string:))
     }
 
-    /// Что открыть по «глобусу» на карточке: единственный адрес — тот, который
-    /// человек набрал бы в Safari (``ServiceCard/url``).
+    /// Адреса сервиса одним правилом: для «поделиться» и QR.
+    func endpoints(for card: ServiceCard) -> ServiceEndpoints? {
+        card.shareEndpoints
+    }
+
+    /// Что открыть по «глобусу» на карточке: всегда `127.0.0.1:<порт>`.
     ///
-    /// Системный браузер принимает только `http`/`https`: остальное (например,
-    /// `mailto:`) — не наша страница, и открывать её нечем.
+    /// Системный браузер внутри приложения — это тот же iPhone: loopback не
+    /// зависит от Wi-Fi, не требует разрешения на локальную сеть и работает в
+    /// мобильной сети. Сетевой адрес нужен другому устройству, а не этому.
     func browserTarget(for card: ServiceCard) -> BrowserTarget? {
-        guard let url = card.url, ServiceAddress.canOpenInSystemBrowser(url) else { return nil }
+        guard let url = card.localURL, ServiceAddress.canOpenInSystemBrowser(url) else { return nil }
         return BrowserTarget(id: card.id, title: card.title, url: url)
     }
 
     /// То же для экрана сервиса, где карточки под рукой нет.
     func browserTarget(for service: CatalogService) -> BrowserTarget? {
-        guard let url = url(for: service), ServiceAddress.canOpenInSystemBrowser(url) else { return nil }
+        guard ContainerNetworkPlan(network: service.options?.network).mode.publishesPorts,
+              let port = servicePorts[service.id] else { return nil }
+        guard let url = URL(string: ServiceAddress.loopback(port: port)),
+              ServiceAddress.canOpenInSystemBrowser(url) else { return nil }
         return BrowserTarget(id: service.id, title: service.resolvedDisplayName, url: url)
     }
 

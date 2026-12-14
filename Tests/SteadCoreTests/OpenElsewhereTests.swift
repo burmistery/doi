@@ -115,13 +115,11 @@ final class OpenElsewhereTests: XCTestCase {
 
     func testAppleWiFiGivesURLAndQR() {
         let model = OpenElsewhere(port: 1024, presence: wifi, deviceName: "iPhone vburmistrov")
-        guard case let .network(url, qr, local) = model.access else {
-            return XCTFail("ожидали доступ по сети")
-        }
-        XCTAssertEqual(url, "http://192.168.1.7:1024")
-        XCTAssertEqual(qr, "http://192.168.1.7:1024")
-        XCTAssertNil(local)
+        XCTAssertEqual(model.qrCode, "http://192.168.1.7:1024")
         XCTAssertEqual(model.address, "http://192.168.1.7:1024")
+        XCTAssertEqual(model.localURL, "http://127.0.0.1:1024")
+        XCTAssertNil(model.localHostURL)
+        XCTAssertTrue(model.isLive)
         XCTAssertEqual(model.bonjourName, "Stead — iPhone vburmistrov")
     }
 
@@ -132,18 +130,39 @@ final class OpenElsewhereTests: XCTestCase {
             deviceName: "iPhone vburmistrov",
             localHost: "iPhone-vburmistrov.local"
         )
-        guard case let .network(_, _, local) = model.access else {
-            return XCTFail("ожидали доступ по сети")
-        }
-        XCTAssertEqual(local, "http://iPhone-vburmistrov.local:1024")
+        XCTAssertEqual(model.localHostURL, "http://iPhone-vburmistrov.local:1024")
     }
 
-    func testCellularOnlySaysNoExternalAccess() {
+    /// Мобильная сеть — не повод убирать QR: код показывается, а рядом честное
+    /// предупреждение, что адрес оператора другим устройствам обычно не виден.
+    func testCellularKeepsQRWithAWarning() {
         let model = OpenElsewhere(port: 1024, presence: cellular, deviceName: "iPhone vburmistrov")
-        XCTAssertEqual(model.access, .noWifi)
+        XCTAssertEqual(model.qrCode, "http://100.94.115.183:1024")
+        XCTAssertEqual(model.warning.key, "endpoint.warning.cellular")
+        XCTAssertTrue(ru(model.warning).contains("точку доступа"))
+        // Адрес для других — не loopback.
+        XCTAssertFalse(model.address.contains("127.0.0.1"))
+    }
+
+    /// Сети нет вовсе, но адрес был — QR остаётся с последним известным.
+    func testNoNetworkKeepsQRWithTheLastKnownAddress() {
+        let model = OpenElsewhere(
+            port: 1024,
+            presence: .none,
+            deviceName: "iPhone vburmistrov",
+            lastKnown: [NetworkRoute(interface: "en0", address: "192.168.1.7")]
+        )
+        XCTAssertEqual(model.qrCode, "http://192.168.1.7:1024")
+        XCTAssertEqual(model.warning.key, "endpoint.warning.remembered")
+        XCTAssertFalse(model.isLive)
+    }
+
+    /// Сети не было никогда: показывать нечего — и модель говорит почему.
+    func testNoNetworkAndNoHistoryHasNoQR() {
+        let model = OpenElsewhere(port: 1024, presence: .none, deviceName: "iPhone vburmistrov")
+        XCTAssertNil(model.qrCode)
+        XCTAssertEqual(model.warning.key, "endpoint.warning.none")
         XCTAssertEqual(model.address, "http://127.0.0.1:1024")
-        XCTAssertTrue(ru(OpenElsewhere.noWifiMessage).contains("не"))
-        XCTAssertTrue(ru(OpenElsewhere.noWifiMessage).contains("Wi-Fi"))
     }
 
     func testHintNamesBonjourInstance() {

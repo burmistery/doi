@@ -11,6 +11,9 @@ public struct NetworkRoute: Equatable, Sendable, Hashable {
     public enum Kind: String, Equatable, Sendable, Hashable {
         /// Локальная сеть: на iPhone это `en0`.
         case wifi
+        /// Точка доступа: телефон раздаёт интернет сам (`bridge100`/`ap1`).
+        /// Другие устройства подключены прямо к нему, поэтому адрес годится.
+        case hotspot
         /// Мобильная сеть: `pdp_ip0`. Другим устройствам такой адрес недоступен.
         case cellular
         /// Проводной интерфейс — тоже локальная сеть.
@@ -28,10 +31,13 @@ public struct NetworkRoute: Equatable, Sendable, Hashable {
     }
 
     /// Вид сети по имени интерфейса: система не отдаёт его иначе, а имена
-    /// устойчивы (`en0`, `en1`, `pdp_ip0`).
+    /// устойчивы (`en0`, `en1`, `pdp_ip0`, `bridge100`).
     public var kind: Kind {
         if interface.hasPrefix("pdp_ip") { return .cellular }
-        if interface.hasPrefix("en") || interface.hasPrefix("ap") { return .wifi }
+        // Точка доступа: на iOS это мост `bridge100` (адрес 172.20.10.1), на
+        // macOS — `ap1`. Отличать её от Wi-Fi важно: она работает без Wi-Fi.
+        if interface.hasPrefix("ap") || interface.hasPrefix("bridge") { return .hotspot }
+        if interface.hasPrefix("en") { return .wifi }
         if interface.hasPrefix("eth") { return .wired }
         return .other
     }
@@ -70,9 +76,18 @@ public struct DevicePresence: Equatable, Sendable {
         routes.first { $0.kind == .cellular }?.address
     }
 
+    /// Адрес точки доступа: телефон раздаёт сеть сам, и подключённые к нему
+    /// устройства видят его именно по этому адресу.
+    public var hotspotAddress: String? {
+        routes.first { $0.kind == .hotspot }?.address
+    }
+
     /// Адрес, по которому телефон открывается с ноутбука, если он есть.
+    ///
+    /// Точка доступа — тоже локальная сеть: с телефона, который её раздаёт,
+    /// сервис открывается. Мобильная сеть сюда не входит.
     public var shareableAddress: String? {
-        routes.first { $0.kind == .wifi || $0.kind == .wired }?.address
+        routes.first { $0.kind == .wifi || $0.kind == .wired || $0.kind == .hotspot }?.address
     }
 
     public var hasWiFi: Bool { wifiAddress != nil }

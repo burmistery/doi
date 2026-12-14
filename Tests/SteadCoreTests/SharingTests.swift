@@ -193,11 +193,23 @@ final class SharingTests: XCTestCase {
 
     // MARK: - «Поделиться»
 
+    private func endpoints(
+        _ pairs: [(String, String)],
+        port: Int = 8082,
+        lastKnown: [(String, String)] = []
+    ) -> ServiceEndpoints {
+        ServiceEndpoints.make(
+            port: port,
+            routes: pairs.map { NetworkRoute(interface: $0.0, address: $0.1) },
+            lastKnown: lastKnown.map { NetworkRoute(interface: $0.0, address: $0.1) }
+        )
+    }
+
     func testShareAvailabilityExplainsInsteadOfDisappearing() {
         XCTAssertEqual(
             ShareAvailability.make(
                 serviceName: "Заметки",
-                url: nil,
+                endpoints: nil,
                 isRunning: true,
                 publishesPorts: false,
                 hasPort: true
@@ -207,7 +219,7 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(
             ShareAvailability.make(
                 serviceName: "Заметки",
-                url: nil,
+                endpoints: nil,
                 isRunning: true,
                 publishesPorts: true,
                 hasPort: false
@@ -217,19 +229,30 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(
             ShareAvailability.make(
                 serviceName: "Заметки",
-                url: nil,
+                endpoints: nil,
                 isRunning: false,
                 publishesPorts: true,
                 hasPort: true
             ).reason?.key,
             "share.reason.not.running"
         )
+        // Сети нет и запомненного адреса тоже — подсказка про Wi-Fi и точку доступа.
+        XCTAssertEqual(
+            ShareAvailability.make(
+                serviceName: "Заметки",
+                endpoints: endpoints([]),
+                isRunning: true,
+                publishesPorts: true,
+                hasPort: true
+            ).reason?.key,
+            "share.reason.no.address"
+        )
     }
 
     func testShareTextWarnsAboutAccessAndNamesNetwork() throws {
         let availability = ShareAvailability.make(
             serviceName: "Заметки",
-            url: URL(string: "http://192.168.1.5:8082"),
+            endpoints: endpoints([("en0", "192.168.1.5")]),
             isRunning: true,
             publishesPorts: true,
             hasPort: true
@@ -246,8 +269,77 @@ final class SharingTests: XCTestCase {
         XCTAssertTrue(rendered.contains(catalog.text("share.text.network", language: ru)))
     }
 
+    /// Требование владельца: «поделиться» отдаёт адрес телефона в сети, а не
+    /// `127.0.0.1`, при любом состоянии сети.
+    func testShareNeverOffersLoopback() {
+        let cases: [[(String, String)]] = [
+            [("en0", "192.168.1.5")],
+            [("pdp_ip0", "100.94.115.183")],
+            [("bridge100", "172.20.10.1")],
+        ]
+        for pairs in cases {
+            let availability = ShareAvailability.make(
+                serviceName: "Заметки",
+                endpoints: endpoints(pairs),
+                isRunning: true,
+                publishesPorts: true,
+                hasPort: true
+            )
+            guard case let .ready(text, qr) = availability else {
+                return XCTFail("нет адреса для \(pairs): \(availability)")
+            }
+            XCTAssertFalse(qr.contains("127.0.0.1"), "QR с loopback: \(qr)")
+            let rendered = text.text(using: catalog, language: ru)
+            XCTAssertFalse(rendered.contains("127.0.0.1"), "loopback в тексте: \(rendered)")
+        }
+        // Туннель (utun3) адресом для другого устройства не считается: отказ
+        // с подсказкой, а не ссылка на сам телефон.
+        let unavailable = ShareAvailability.make(
+            serviceName: "Заметки",
+            endpoints: endpoints([("utun3", "10.8.0.2")]),
+            isRunning: true,
+            publishesPorts: true,
+            hasPort: true
+        )
+        guard case .noAddress = unavailable else {
+            return XCTFail("туннель принят за адрес: \(unavailable)")
+        }
+    }
+
+    func testCellularAddressIsNamedAsCellular() {
+        let availability = ShareAvailability.make(
+            serviceName: "Заметки",
+            endpoints: endpoints([("pdp_ip0", "100.94.115.183")]),
+            isRunning: true,
+            publishesPorts: true,
+            hasPort: true
+        )
+        guard case let .ready(text, _) = availability else {
+            return XCTFail("нет адреса: \(availability)")
+        }
+        let rendered = text.text(using: catalog, language: ru)
+        XCTAssertTrue(rendered.contains(catalog.text("share.text.cellular", language: ru)))
+    }
+
+    func testRememberedAddressIsNamedAsLastKnown() {
+        let availability = ShareAvailability.make(
+            serviceName: "Заметки",
+            endpoints: endpoints([], lastKnown: [("en0", "192.168.1.5")]),
+            isRunning: true,
+            publishesPorts: true,
+            hasPort: true
+        )
+        guard case let .ready(text, qr) = availability else {
+            return XCTFail("нет адреса: \(availability)")
+        }
+        XCTAssertEqual(qr, "http://192.168.1.5:8082")
+        let rendered = text.text(using: catalog, language: ru)
+        XCTAssertTrue(rendered.contains(catalog.text("share.text.remembered", language: ru)))
+    }
+
     /// Loopback — не повод обещать доступ «извне»: пометка про сеть исчезает,
-    /// предупреждение о доступе остаётся.
+    /// предупреждение о доступе остаётся. Сам `ShareText` loopback не выбирает —
+    /// это делает ``ServiceEndpoints``; здесь проверяется правило пометки.
     func testShareTextForLoopbackHasNoNetworkClaim() {
         let text = ShareText(serviceName: "Заметки", url: "http://127.0.0.1:8082", networkOnly: false)
         let rendered = text.text(using: catalog, language: ru)

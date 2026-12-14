@@ -1594,6 +1594,26 @@ struct ContainerDetailView: View {
 
     private var logsList: some View {
         List {
+            // Адреса контейнера — подписями: где он на этом iPhone и где его
+            // увидят другие устройства. Копируются оба, loopback нигде, кроме
+            // строки «на этом iPhone», не появляется.
+            Section(L("detail.addresses.section")) {
+                if let endpoints = model.endpoints(for: card) {
+                    CopyableAddressRow(
+                        title: L("detail.address.local"),
+                        value: endpoints.localLabel
+                    )
+                    CopyableAddressRow(
+                        title: L("detail.address.network"),
+                        value: endpoints.shareLabel ?? L("detail.address.none"),
+                        copyable: endpoints.shareLabel != nil
+                    )
+                } else {
+                    Text(L("detail.address.none"))
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                }
+            }
             // Причина вместо «мёртвой» кнопки: у завершившегося контейнера
             // первым делом видно, почему он встал, а не пустой лог.
             if let failure = failureText {
@@ -1810,6 +1830,43 @@ struct ContainerDetailView: View {
         ContainerDiagnosis.stoppedReason(state: liveState, status: liveStatus)
             .map(coreText)
             ?? L("detail.notRunning")
+    }
+}
+
+
+/// Строка адреса с копированием: подпись, значение моноширинным и кнопка.
+///
+/// Одна строка на адрес — «на этом iPhone: 127.0.0.1:8080» и «для других
+/// устройств: 192.168.1.7:8080». Копировать нужно оба: первый — для браузера
+/// на телефоне, второй — чтобы продиктовать или отправить.
+private struct CopyableAddressRow: View {
+    let title: String
+    let value: String
+    var copyable: Bool = true
+
+    @State private var copied = false
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Text(value)
+                    .font(.footnote.monospaced())
+                    .textSelection(.enabled)
+                if copyable {
+                    Button {
+                        UIPasteboard.general.string = value
+                        copied = true
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.footnote)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(
+                        copied ? L("common.copied") : L("open.elsewhere.address.copy")
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2797,8 +2854,15 @@ struct SettingsView: View {
 
             Section(L("settings.address.section")) {
                 if let wifi = presence.wifiAddress {
-                    LabeledContent("Wi-Fi") {
+                    LabeledContent(L("address.kind.wifi")) {
                         Text(wifi)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                if let hotspot = presence.hotspotAddress {
+                    LabeledContent(L("address.kind.hotspot")) {
+                        Text(hotspot)
                             .font(.body.monospaced())
                             .textSelection(.enabled)
                     }
