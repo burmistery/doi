@@ -151,6 +151,15 @@ final class AppModel {
     /// отказывался словами «Docker не готов (booting)» при живом демоне.
     private var readiness = DaemonReadiness()
 
+    /// Порог отказов демона для строки состояния (``DaemonHealth``).
+    ///
+    /// Готовность (`readiness`) отвечает на вопрос «можно ли считать среду
+    /// загруженной», а этот счётчик — «пора ли говорить человеку, что демон не
+    /// отвечает». Один таймаут занятого движка — не повод красит строку в
+    /// «Ошибка»: тревога наступает на третьей новой неудаче подряд и снимается
+    /// первым же ответом или успехом операции (дефект 14.12, #114).
+    private var daemonHealth = DaemonHealth()
+
     /// Строки гостя о застое ядра (`soft lockup`) уже попали в журнал: повторять
     /// их на каждом шаге опроса — значит утопить причину в повторах.
     private var loggedGuestStalls: Set<String> = []
@@ -261,14 +270,17 @@ final class AppModel {
 
     /// Одна строка состояния Docker для всех вкладок: факт, а не намерение.
     ///
-    /// «Работает» — только когда демон ответил и после этого не отказывал
-    /// (`DaemonReadiness`): готовность по флагу интерфейса ничего не значит.
+    /// «Работает» — только когда демон ответил и не молчит дольше порога
+    /// (`DaemonHealth`): одна медленная проба строку не меняет. Пока идёт
+    /// операция (запуск контейнера, подъём среды), молчание занятого движка —
+    /// это «Запускается…», а не «Ошибка: Docker не отвечает».
     var engineStatus: EngineStatus {
         let seconds = bootTicker.map { Int($0.timer.elapsed(at: Date())) }
         return EngineStatus.of(
             state: engineState,
             seconds: seconds,
-            daemonAnswers: engineState != .ready || readiness.isConfirmed,
+            daemonAnswers: engineState != .ready || !daemonHealth.isDown,
+            operationInProgress: !busyServiceIDs.isEmpty,
             stoppingEngine: isStoppingEngine,
             failure: bootFailure.map { $0.headline }
                 ?? lastErrorLine.map { LocalizedMessage("core.text.as.is", .text($0)) }
@@ -385,6 +397,7 @@ final class AppModel {
         engineState = .preparing
         // Новый движок — новые факты: готовность прошлого к нему не относится.
         readiness.forget()
+        daemonHealth.forget()
         bootFailure = nil
         bootTicker = nil
         bootStage = 0
@@ -605,6 +618,7 @@ final class AppModel {
         engineState = .stopped
         // Движка больше нет: его ответы готовности не значат.
         readiness.forget()
+        daemonHealth.forget()
         bootFailure = nil
         bootTicker = nil
         dockerVersion = nil
@@ -1502,16 +1516,55 @@ final class AppModel {
                 // Ответ демона — единственный факт, который делает среду
                 // готовой; запоминаем его до любых решений о состоянии.
                 readiness.answered(version: version ?? L("journal.readiness.no.version"))
+                daemonHealth.answered()
                 return version
             }
             readiness.answered(version: L("journal.readiness.no.version"))
+            daemonHealth.answered()
             return L("journal.readiness.no.version")
         } catch {
             // Демон не ответил. Готовность это ещё не отменяет (отменить её
             // может только следующий ответ), но понизить состояние разрешает.
             readiness.refused()
+            recordDaemonRefusal(error)
             return nil
         }
+    }
+
+    /// Отказ демона: считается по порогу и называется в журнале попыткой.
+    ///
+    /// В журнал идёт `docker: проверка не прошла (попытка 1/3, причина)`, а не
+    /// мгновенное «не отвечает»: пока порог не пройден, строка состояния
+    /// остаётся прежней. Отказ внутри той же неудачи (обновления списка идут
+    /// пачкой) не считается вовсе — это одно залипание, а не три.
+    private func recordDaemonRefusal(_ error: Error) {
+        // Отмена — это уход в фон, а не молчание демона (`-999`): иначе фон
+        // набирал бы тревогу за движения, которых не было.
+        guard !Self.isCancellation(error) else { return }
+        // Пока среда поднимается, демона ещё нет — это «Запускается…» по
+        // состоянию движка, а не отказ работающего демона.
+        guard engineState == .ready else { return }
+        guard let attempt = daemonHealth.refused().journalAttempt else { return }
+        note(L("journal.docker.probe.failed", attempt.attempt, attempt.of, Self.daemonFailureCause(error)))
+    }
+
+    /// Причина молчания демона словами: таймаут, обрыв связи или техническая
+    /// строка ошибки, если назвать её по-человечески нечем.
+    private static func daemonFailureCause(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorTimedOut:
+                return L("journal.docker.probe.timeout")
+            case NSURLErrorNetworkConnectionLost,
+                 NSURLErrorCannotConnectToHost,
+                 NSURLErrorCannotFindHost:
+                return L("journal.docker.probe.connection")
+            default:
+                break
+            }
+        }
+        return "\(ns.domain) \(ns.code)"
     }
 
     private var engineLogURL: URL? {
@@ -2862,6 +2915,9 @@ final class AppModel {
         containers = removals.filter(fetched)
         // Демон ответил — значит среда жива, и «на паузе» больше не правда.
         isSuspended = false
+        // Список пришёл от демона — это ответ, даже если `/version` отдельно не
+        // спрашивали: счётчик молчания начинается заново.
+        daemonHealth.answered()
         saveCachedContainers()
         // Записи удалённых сервисов выбрасываются: порт считается по
         // актуальному состоянию, а не по памяти о прошлом.
@@ -3284,6 +3340,9 @@ final class AppModel {
                     )
                 }
                 await refreshEngineState()
+                // Контейнер запущен — это ответ демона делом: строка состояния
+                // становится «работает» сейчас, а не на следующем опросе.
+                daemonHealth.operationSucceeded()
                 servicePhases[service.id] = nil
                 return
             }
@@ -3422,6 +3481,10 @@ final class AppModel {
                 )
             )
             await refreshEngineState()
+            // Контейнер создан и запущен — операция закончилась успехом. Строка
+            // состояния перестаёт сомневаться сразу, без ожидания опроса: демон
+            // только что ответил делом (дефект 14.12, #114).
+            daemonHealth.operationSucceeded()
         } catch is CancellationError {
             note(L("journal.service.start.cancelled", service.resolvedDisplayName))
         } catch {
@@ -3967,6 +4030,7 @@ final class AppModel {
             parkedInBackground = .unloaded
             engineState = .stopped
             readiness.forget()
+            daemonHealth.forget()
             dockerVersion = nil
             // Гостя нет — числа ожидания тоже: подъём начнётся заново.
             bootTicker = nil
@@ -6068,6 +6132,7 @@ final class AppModel {
         engineState = .stopped
         // Среды больше нет — и фактов о её готовности тоже.
         readiness.forget()
+        daemonHealth.forget()
         dockerVersion = nil
         bootTicker = nil
     }
@@ -6077,6 +6142,7 @@ final class AppModel {
         engineState = .preparing
         // Движок пересоздаётся: ответы прежнего к новому не относятся.
         readiness.forget()
+        daemonHealth.forget()
         dockerVersion = nil
         // Смена ресурсов — новый подъём, то есть и новый счётчик секунд.
         bootTicker = nil

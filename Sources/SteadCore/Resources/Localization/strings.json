@@ -2453,6 +2453,18 @@
       "ru": "Docker: прошлый запуск оставил qemu.log",
       "en": "Docker: the previous start left qemu.log"
     },
+    "journal.docker.probe.connection": {
+      "ru": "связь с демоном пропала",
+      "en": "connection to the daemon lost"
+    },
+    "journal.docker.probe.failed": {
+      "ru": "docker: проверка не прошла (попытка %d/%d, %@)",
+      "en": "docker: health check failed (attempt %d/%d, %@)"
+    },
+    "journal.docker.probe.timeout": {
+      "ru": "нет ответа за 4 с",
+      "en": "no answer within 4 s"
+    },
     "journal.docker.ready.starting": {
       "ru": "Docker готов — запускаю контейнер",
       "en": "Docker is ready — starting the container"

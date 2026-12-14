@@ -201,20 +201,30 @@ public enum EngineStatus: Equatable, Sendable {
     ///   - state: состояние движка, которым живёт приложение.
     ///   - seconds: сколько идёт подъём (`nil` — секундомера ещё нет).
     ///   - daemonAnswers: демон ответил на последний запрос. `false` при
-    ///     `.ready` — это отказ, а не работа.
+    ///     `.ready` — это отказ, а не работа. Решает не одна проба, а порог
+    ///     (``DaemonHealth``): сюда приходит уже сглаженный ответ.
+    ///   - operationInProgress: идёт операция с движком (запуск контейнера,
+    ///     подъём среды). Пока она идёт, молчание — это «занят», а не «не
+    ///     отвечает»: `docker run` держит демон, и ответ не успевает.
     ///   - stoppingEngine: Docker гасится прямо сейчас.
     ///   - failure: причина отказа словами для строки `Ошибка: …`.
     public static func of(
         state: EngineState,
         seconds: Int? = nil,
         daemonAnswers: Bool = true,
+        operationInProgress: Bool = false,
         stoppingEngine: Bool = false,
         failure: LocalizedMessage? = nil
     ) -> EngineStatus {
         if stoppingEngine { return .stopping }
         switch state {
         case .ready:
-            return daemonAnswers ? .running : .failed(reason: .text("engine.failure.no.answer"))
+            guard !daemonAnswers else { return .running }
+            // Операция идёт — движок занят ею: «Запускается…» вместо приговора
+            // «не отвечает», который через секунду сменился бы на «работает».
+            return operationInProgress
+                ? .starting(seconds: seconds)
+                : .failed(reason: .text("engine.failure.no.answer"))
         case .stopped:
             return .stopped
         case .paused:
