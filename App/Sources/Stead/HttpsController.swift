@@ -33,13 +33,25 @@ final class HttpsController {
     /// Порт, который проверяли, — чтобы показать адрес рядом с результатом.
     private(set) var checkedPort: Int?
 
-    /// Файл профиля для «Установить профиль» (ShareLink отдаёт его в «Файлы»).
+    /// Файл профиля для «Поделиться для другого устройства»: `ShareLink`
+    /// отдаёт его в «Файлы» или на другое устройство.
     private(set) var profileURL: URL?
+
+    /// Есть ли уже корневой CA: без него профиль устанавливать нечего.
+    private(set) var profileReady = false
+
+    /// Состояние профиля на телефоне: не проверено / не установлен /
+    /// установлен без полного доверия / установлен и доверен.
+    private(set) var trust: ProfileTrust = .unknown
 
     /// Контейнер → https-порт.
     private(set) var ports: [String: Int] = [:]
 
     private var proxies: [String: HttpsProxy] = [:]
+
+    /// Раздача профиля на `127.0.0.1`: её адрес открывает кнопка «Установить
+    /// профиль». Держится, пока экран открыт, — профиль забирает Safari.
+    private var profileServer: ProfileServer?
 
     init() {
         enabled = UserDefaults.standard.bool(forKey: HttpsMode.defaultsKey)
@@ -64,9 +76,42 @@ final class HttpsController {
         probe = nil
         checkedPort = nil
         if value {
-            prepareProfile()
+            createProfile()
         }
         sync(containers: containers)
+    }
+
+    /// Адрес профиля на loopback: его открывает кнопка «Установить профиль».
+    var installURL: URL? { profileServer?.url }
+
+    /// Экран открыт: поднять раздачу профиля и спросить систему о доверии.
+    func refreshProfile() {
+        guard enabled else { return }
+        profileReady = HttpsAuthority.hasRootCertificate()
+        if profileReady {
+            if profileURL == nil { profileURL = try? HttpsAuthority.writeProfile() }
+            startProfileServer()
+        }
+        checkTrust()
+    }
+
+    /// «Создать сертификат»: выпустить CA, собрать профиль и начать раздачу.
+    func createProfile() {
+        do {
+            _ = try HttpsAuthority.rootCertificateDER()
+            profileURL = try HttpsAuthority.writeProfile()
+            profileReady = true
+            startProfileServer()
+            if error != nil { error = nil }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        checkTrust()
+    }
+
+    /// Перепроверить доверие: после возврата из «Настроек» оно другое.
+    func checkTrust() {
+        trust = ProfileTrust.resolve(HttpsAuthority.trustEvaluation())
     }
 
     /// Приводит прокси в соответствие со списком запущенных контейнеров.
@@ -75,7 +120,7 @@ final class HttpsController {
             stopAll()
             return
         }
-        if profileURL == nil { prepareProfile() }
+        if profileURL == nil { createProfile() }
 
         // Сначала снимаем то, что больше не нужно или ведёт не туда.
         let wanted = Dictionary(uniqueKeysWithValues: containers.map { ($0.id, $0) })
@@ -146,13 +191,21 @@ final class HttpsController {
         ports.removeAll()
         probe = nil
         checkedPort = nil
+        profileServer?.stop()
+        profileServer = nil
     }
 
-    private func prepareProfile() {
+    /// Раздача профиля: пока она жива, Safari может забрать `.mobileconfig`.
+    private func startProfileServer() {
+        guard profileServer == nil else { return }
+        let server = ProfileServer {
+            try? HttpsAuthority.profileData()
+        }
         do {
-            profileURL = try HttpsAuthority.writeProfile()
+            try server.start()
+            profileServer = server
         } catch {
-            self.error = error.localizedDescription
+            self.error = coreText(error)
         }
     }
 }

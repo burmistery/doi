@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Stead contributors
 
 import SwiftUI
+import UIKit
 import SteadCore
 
 /// Экран «HTTPS для контейнеров»: профиль, статус доверия и проверка.
@@ -10,8 +11,19 @@ import SteadCore
 /// только после установки профиля и ручного «Полного доверия». Поэтому экран
 /// ведёт пользователя по шагам и честно говорит, что сертификат действует
 /// только для его контейнеров.
+///
+/// Главное действие — «Установить профиль»: оно открывает `.mobileconfig` в
+/// Safari по адресу `http://127.0.0.1:<порт>/ca.mobileconfig`, потому что iOS
+/// устанавливает профиль только из браузера (или из «Файлов»), а не из
+/// системного листа «Поделиться». «Поделиться» осталось второстепенным — для
+/// второго устройства.
 struct HttpsSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    /// Окно Safari поверх приложения, если системный браузер не открылся.
+    @State private var fallbackBrowser: BrowserTarget?
+    /// «Открыть Настройки» не сработало — тогда говорим, как открыть вручную.
+    @State private var settingsFailed = false
 
     var body: some View {
         @Bindable var https = model.https
@@ -35,17 +47,11 @@ struct HttpsSettingsView: View {
 
             if https.enabled {
                 Section(L("https.profile")) {
-                    if let url = https.profileURL {
-                        ShareLink(item: url) {
-                            Label(L("https.profile.install"), systemImage: "square.and.arrow.up")
-                        }
+                    if https.profileReady {
+                        installProfileControls(https)
+                    } else {
+                        createProfileControls(https)
                     }
-                    ForEach(Array(HttpsMode.installSteps.enumerated()), id: \.offset) { index, step in
-                        Text("\(index + 1). \(coreText(step))")
-                            .font(.footnote)
-                            .foregroundStyle(SteadTheme.secondaryText)
-                    }
-                    LabeledContent(L("https.status"), value: statusText)
                 }
 
                 Section(L("https.addresses")) {
@@ -63,12 +69,110 @@ struct HttpsSettingsView: View {
                     Text(coreText(HttpsMode.otherDeviceText))
                         .font(.footnote)
                         .foregroundStyle(SteadTheme.secondaryText)
+                    if let url = https.profileURL {
+                        ShareLink(item: url) {
+                            Label(L("https.profile.share"), systemImage: "square.and.arrow.up")
+                                .font(.footnote)
+                        }
+                    }
                 }
             }
         }
         .navigationTitle("HTTPS")
-        .onAppear { model.syncHttpsProxies() }
+        .onAppear {
+            model.syncHttpsProxies()
+            model.https.refreshProfile()
+        }
+        // Вернулись из «Настроек» — доверие к профилю могло измениться.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.https.checkTrust() }
+        }
+        .sheet(item: $fallbackBrowser) { target in
+            SafariView(url: target.url)
+                .ignoresSafeArea()
+        }
     }
+
+    // MARK: - Профиль
+
+    /// Профиль есть: установка — главное действие, шаги — под кнопкой.
+    @ViewBuilder
+    private func installProfileControls(_ https: HttpsController) -> some View {
+        Button {
+            installProfile()
+        } label: {
+            Label(L("https.profile.install"), systemImage: "square.and.arrow.down")
+                .font(.headline)
+        }
+        .disabled(https.installURL == nil)
+        ForEach(Array(HttpsMode.installSteps.enumerated()), id: \.offset) { index, step in
+            Text("\(index + 1). \(coreText(step))")
+                .font(.footnote)
+                .foregroundStyle(SteadTheme.secondaryText)
+        }
+        Button(L("https.open.settings")) {
+            openSettings()
+        }
+        if settingsFailed {
+            Text(L("https.open.settings.manual"))
+                .font(.footnote)
+                .foregroundStyle(SteadTheme.secondaryText)
+        }
+        LabeledContent(L("https.status"), value: coreText(https.trust.title))
+        if let guidance = https.trust.guidance {
+            Text(coreText(guidance))
+                .font(.footnote)
+                .foregroundStyle(SteadTheme.secondaryText)
+        }
+        Button(L("https.trust.check")) {
+            https.checkTrust()
+        }
+        .font(.footnote)
+    }
+
+    /// CA ещё не создан: устанавливать нечего, сначала сертификат.
+    @ViewBuilder
+    private func createProfileControls(_ https: HttpsController) -> some View {
+        Button {
+            https.createProfile()
+        } label: {
+            Label(L("https.create"), systemImage: "key")
+                .font(.headline)
+        }
+        Text(L("https.create.hint"))
+            .font(.footnote)
+            .foregroundStyle(SteadTheme.secondaryText)
+    }
+
+    /// Открывает профиль в Safari: только так iOS предлагает установку.
+    private func installProfile() {
+        guard let url = model.https.installURL else { return }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            guard !opened else { return }
+            // Системный Safari не открылся — показываем профиль поверх
+            // приложения: тот же адрес, тот же профиль.
+            Task { @MainActor in
+                fallbackBrowser = BrowserTarget(
+                    id: url.absoluteString,
+                    title: L("https.profile"),
+                    url: url
+                )
+            }
+        }
+    }
+
+    /// «Настройки» открываются приватной схемой `App-Prefs:`; если iOS её не
+    /// приняла — не делаем вид, что открыли, а говорим, куда зайти руками.
+    private func openSettings() {
+        guard let url = URL(string: "App-Prefs:") else { return }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            Task { @MainActor in
+                settingsFailed = !opened
+            }
+        }
+    }
+
+    // MARK: - Адреса
 
     @ViewBuilder
     private func addressRow(_ container: HttpsContainer) -> some View {
@@ -104,15 +208,5 @@ struct HttpsSettingsView: View {
     private func probeResult(for container: HttpsContainer) -> HttpsMode.Probe? {
         guard model.https.checkedPort == model.https.ports[container.id] else { return nil }
         return model.https.probe
-    }
-
-    private var statusText: String {
-        switch model.https.probe {
-        case .trusted: return L("https.check.trusted")
-        case .certificateUntrusted: return L("https.check.profile.missing")
-        case .proxyDown: return L("https.check.proxy.silent")
-        case .failed: return L("https.check.failed")
-        case nil: return L("https.check.not.checked")
-        }
     }
 }

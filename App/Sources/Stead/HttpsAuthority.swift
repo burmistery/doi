@@ -112,6 +112,45 @@ enum HttpsAuthority {
         )
     }
 
+    /// Создан ли уже корневой CA. Профиль без него собирать не из чего, а
+    /// создавать его молча на экране установки нельзя — для этого есть кнопка
+    /// «Создать сертификат».
+    static func hasRootCertificate() -> Bool {
+        load(account: caCertificateAccount) != nil
+    }
+
+    /// Доверяет ли система нашему CA — то есть установлен ли профиль и
+    /// включено ли «Полное доверие».
+    ///
+    /// Прямого ответа «профиль установлен» у приложения нет: установленные
+    /// профили видит только приложение «Настройки». Зато видно доверие к
+    /// сертификату, и его оценки хватает на три состояния (`ProfileTrust`):
+    /// проверка проходит — установлен и доверен; цепочка дошла до нашего корня,
+    /// но доверие восстановимо только человеком (`recoverableTrustFailure`) —
+    /// профиль установлен, «Полное доверие» выключено; цепочка не дошла до
+    /// корня — профиля нет.
+    static func trustEvaluation() -> TrustEvaluation {
+        guard let der = load(account: caCertificateAccount),
+              let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
+            return .anchorMissing
+        }
+        let policy = SecPolicyCreateBasicX509()
+        var trust: SecTrust?
+        guard SecTrustCreateWithCertificates(certificate, policy, &trust) == errSecSuccess,
+              let trust else {
+            return .notChecked
+        }
+        var error: CFError?
+        if SecTrustEvaluateWithError(trust, &error) {
+            return .trusted
+        }
+        var result = SecTrustResultType.invalid
+        guard SecTrustGetTrustResult(trust, &result) == errSecSuccess else {
+            return .anchorMissing
+        }
+        return result == .recoverableTrustFailure ? .anchorPresent : .anchorMissing
+    }
+
     /// Профиль файлом: `ShareLink` отдаёт его в «Файлы» или на другое устройство.
     static func writeProfile() throws -> URL {
         let url = FileManager.default.temporaryDirectory

@@ -2057,6 +2057,14 @@
       "ru": "сертификату доверяют",
       "en": "the certificate is trusted"
     },
+    "https.create": {
+      "ru": "Создать сертификат",
+      "en": "Create certificate"
+    },
+    "https.create.hint": {
+      "ru": "Сертификат ещё не создан. Создайте его — затем установите профиль.",
+      "en": "The certificate has not been created yet. Create it, then install the profile."
+    },
     "https.error.bad.port": {
       "ru": "порт %@ вне диапазона",
       "en": "port %@ is out of range"
@@ -2097,6 +2105,14 @@
       "ru": "Нет свободного https-порта для «%@».",
       "en": "No free https port for “%@”."
     },
+    "https.open.settings": {
+      "ru": "Открыть Настройки",
+      "en": "Open Settings"
+    },
+    "https.open.settings.manual": {
+      "ru": "Откройте «Настройки» вручную: Основные → VPN и управление устройством → профиль Stead.",
+      "en": "Open Settings manually: General → VPN & Device Management → Stead profile."
+    },
     "https.other.devices": {
       "ru": "Другие устройства",
       "en": "Other devices"
@@ -2108,6 +2124,26 @@
     "https.profile.install": {
       "ru": "Установить профиль",
       "en": "Install profile"
+    },
+    "https.profile.error.bind": {
+      "ru": "Профиль: порт на 127.0.0.1 не занялся (%@)",
+      "en": "Profile: could not bind 127.0.0.1 (%@)"
+    },
+    "https.profile.error.listen": {
+      "ru": "Профиль: слушатель не запустился (%@)",
+      "en": "Profile: listener failed to start (%@)"
+    },
+    "https.profile.error.not.started": {
+      "ru": "Профиль: слушатель не запущен",
+      "en": "Profile: server is not started"
+    },
+    "https.profile.error.socket": {
+      "ru": "Профиль: сокет не создался (%@)",
+      "en": "Profile: socket failed (%@)"
+    },
+    "https.profile.share": {
+      "ru": "Поделиться для другого устройства",
+      "en": "Share for another device"
     },
     "https.status": {
       "ru": "Статус",
@@ -2372,6 +2408,38 @@
     "https.probe.untrusted": {
       "ru": "Сертификату не доверяют. Установите профиль Stead и включите «Полное доверие»: Настройки → Основные → VPN и управление устройством → профиль Stead → Сертификат → «Полное доверие».",
       "en": "The certificate is not trusted. Install the Stead profile and turn on Full Trust: Settings → General → VPN & Device Management → Stead profile → Certificate → Full Trust."
+    },
+    "https.trust.check": {
+      "ru": "Проверить доверие",
+      "en": "Check trust"
+    },
+    "https.trust.guidance.not.installed": {
+      "ru": "Нажмите «Установить профиль», разрешите загрузку и установите профиль в Настройках.",
+      "en": "Tap Install Profile, allow the download, and install the profile in Settings."
+    },
+    "https.trust.guidance.not.trusted": {
+      "ru": "Профиль установлен, но «Полное доверие» выключено: Настройки → Основные → VPN и управление устройством → профиль Stead → Сертификат → включите «Полное доверие».",
+      "en": "The profile is installed, but Full Trust is off: Settings → General → VPN & Device Management → Stead profile → Certificate → turn on Full Trust."
+    },
+    "https.trust.guidance.unknown": {
+      "ru": "Состояние ещё не проверено: экран проверит его сам, как только откроется.",
+      "en": "Trust has not been checked yet: the screen checks it as soon as it opens."
+    },
+    "https.trust.title.not.installed": {
+      "ru": "профиль не установлен",
+      "en": "profile is not installed"
+    },
+    "https.trust.title.not.trusted": {
+      "ru": "профиль установлен, но не доверен",
+      "en": "profile is installed but not trusted"
+    },
+    "https.trust.title.trusted": {
+      "ru": "профиль установлен и доверен",
+      "en": "profile is installed and trusted"
+    },
+    "https.trust.title.unknown": {
+      "ru": "доверие не проверено",
+      "en": "trust not checked"
     },
     "images.createContainer": {
       "ru": "Создать контейнер",
