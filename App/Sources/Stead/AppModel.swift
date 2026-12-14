@@ -50,7 +50,7 @@ final class AppModel {
     /// пользовательскими сервисами и переживают перезапуск.
     var groups: [ServiceGroup] = []
     /// Состояние подготовки гостевой среды (распаковка образа).
-    var guestStatus: String = "не подготовлена"
+    var guestStatus: String = L("guest.status.not.prepared")
     var isPreparingGuest = false
     /// Строки экрана диагностики: ресурсы бандла, проба декодера, файлы среды.
     var diagnostics: [String] = []
@@ -220,12 +220,12 @@ final class AppModel {
         guard !launchStarted else { return }
         launchStarted = true
         loadCatalog()
-        note("каталог: \(catalog.services.count) сервис(ов)")
+        note(L("journal.catalog.count", catalog.services.count))
         switch EngineDemand.onLaunch(configured: isConfigured) {
         case .idle:
-            note("Docker: не запускаю при открытии — поднимется с первым контейнером")
+            note(L("journal.docker.no.autostart"))
         case .setupBanner:
-            note("Docker: ещё не настроен — сверху баннер настройки, ВМ не стартует")
+            note(L("journal.docker.not.configured"))
         }
     }
 
@@ -251,7 +251,7 @@ final class AppModel {
         guard !isConfigured else { return }
         isConfigured = true
         UserDefaults.standard.set(true, forKey: Self.configuredDefaultsKey)
-        note("Docker: настройка пройдена — баннер настройки больше не показывается")
+        note(L("journal.docker.setup.done"))
     }
 
     /// Показывать ли сверху баннер «Docker ещё не настроен».
@@ -308,13 +308,13 @@ final class AppModel {
             do {
                 try await host.resume()
             } catch {
-                note("запуск контейнера: пауза не снялась (\(error))")
+                note(L("journal.start.pause.failed", error))
                 return false
             }
             holdBootProgressAfterReturn()
             engineState = .booting
             dockerVersion = nil
-            note("запуск контейнера: гость снят с паузы")
+            note(L("journal.start.pause.resumed"))
             waitForDocker()
             return await waitForEngineReady()
         case .waitForBoot:
@@ -323,7 +323,7 @@ final class AppModel {
             if let running = engineStartTask { return await running.value }
             let task = Task { [weak self] () -> Bool in
                 guard let self else { return false }
-                self.note("Docker: поднимаю по требованию — запускается контейнер")
+                self.note(L("journal.docker.on.demand"))
                 await self.startIfNeeded()
                 return await self.waitForEngineReady()
             }
@@ -360,7 +360,7 @@ final class AppModel {
                 }
             }
         }
-        note("Docker: демон не ответил за \(Int(timeout)) с ожидания")
+        note(L("journal.docker.daemon.timeout", Int(timeout)))
         return engineState == .ready
     }
 
@@ -375,8 +375,8 @@ final class AppModel {
         // можно только из выключенного состояния (`EngineStop`).
         guard engineState == .stopped || engineState == .failed else { return }
         loadCatalog()
-        note("каталог: \(catalog.services.count) сервис(ов)")
-        note("Docker: запуск по нажатию")
+        note(L("journal.catalog.count", catalog.services.count))
+        note(L("journal.docker.start.on.tap"))
 
         // Состояние переключается до распаковки: подъём начинается с неё, а
         // человек, нажавший «Запустить» или «Настроить», обязан видеть, что
@@ -390,16 +390,16 @@ final class AppModel {
         showBootProgressNow()
 
         if GuestImage.isPrepared() {
-            note("Docker: уже распакован")
+            note(L("journal.docker.already.unpacked"))
         } else {
-            note("Docker: распаковка…")
+            note(L("journal.docker.unpacking"))
             await prepareGuest()
         }
         note("Docker: \(guestStatus)")
 
         guard device.isSupported else {
             engineState = .failed
-            note("Docker: устройство не поддерживается")
+            note(L("journal.docker.unsupported"))
             return
         }
 
@@ -411,14 +411,14 @@ final class AppModel {
         // Движок падал через exit(), поэтому лог прошлого запуска показываем
         // до попытки старта: иначе узнать причину неоткуда.
         if let log = engineLogURL, fileSize(log) > 0 {
-            note("Docker: прошлый запуск оставил qemu.log")
+            note(L("journal.docker.previous.log"))
             appendEngineLog()
             // Разбор хвоста прошлого запуска: знакомый фатальный отказ значит,
             // что в тех же условиях новый запуск даст тот же `exit()` — и
             // приложение исчезнет снова, не показав ни строки. Честнее сказать
             // причину сразу после открытия и дать кнопку перезапуска.
             if let failure = EngineLogScan.firstFailure(in: QEMUEngineHost.engineLogTail(lines: 60)) {
-                note("отказ прошлого запуска опознан по журналу Docker")
+                note(L("journal.previous.failure.recognized"))
                 bootFailed(failure)
                 return
             }
@@ -426,19 +426,19 @@ final class AppModel {
                 if restoreAhead {
                     // Это журнал запуска, который сохранил состояние, а не
                     // улика отказа: новый движок допишет его сам.
-                    note("Docker: журнал прошлого запуска не удаляю — следующий старт продолжается с сохранённого места")
+                    note(L("journal.docker.log.kept"))
                 } else {
                     // Даём время прочитать лог на экране, затем пробуем снова.
                     try? await Task.sleep(nanoseconds: 8_000_000_000)
                     try? FileManager.default.removeItem(at: log)
-                    note("Docker: повторная попытка")
+                    note(L("journal.docker.retry"))
                 }
             } else {
                 // Автоматический перезапуск: это не лог упавшего движка, а
                 // журнал застрявшего — файл открыт им на запись, и в нём
                 // единственный след того, почему QMP перестал отвечать.
                 // Удаление стёрло бы ровно то, ради чего он нужен.
-                note("Docker: журнал сохраняю — в нём причина отказа QMP")
+                note(L("journal.docker.log.saved.qmp"))
             }
         }
 
@@ -446,7 +446,7 @@ final class AppModel {
         // с собой приложение: единственное место, где отказ ещё объясним
         // словами, — здесь, до старта движка.
         if let failure = preflightFailure() {
-            note("проверка перед запуском не пройдена")
+            note(L("journal.precheck.failed"))
             bootFailed(failure)
             return
         }
@@ -458,7 +458,7 @@ final class AppModel {
         let stateURL = prepareRestoreSource()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
         beginRun()
-        note("Docker: запуск…")
+        note(L("journal.docker.starting"))
         do {
             try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
@@ -482,7 +482,7 @@ final class AppModel {
             // память, которой на дисках уже нет.
             if stateURL != nil, let store = snapshotStore {
                 store.discard()
-                note("snapshot.restore: файл состояния израсходован и удалён — новый снимок снимается после готовности")
+                note(L("journal.snapshot.consumed"))
             }
             // Пока среда распаковывалась, приложение могли свернуть. Тогда
             // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
@@ -490,7 +490,7 @@ final class AppModel {
                 try? await host.pause()
                 parkedInBackground = .paused
                 engineState = .paused
-                note("Docker: гость на паузе — приложение в фоне")
+                note(L("journal.docker.paused.background"))
                 return
             }
             // Гость загружен, но `dockerd` ещё стартует. «Готова» до ответа
@@ -498,7 +498,7 @@ final class AppModel {
             // «Запустить» было доступно при неготовой среде.
             engineState = .booting
             bootStage = 2
-            note("Docker: гость загружен, жду docker")
+            note(L("journal.docker.guest.loaded"))
             waitForDocker()
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
@@ -567,8 +567,8 @@ final class AppModel {
             // завершается abort()'ом (крэш 13.12 «ran out of space in
             // drive_config_groups»), а выгрузка библиотеки на iOS не
             // освобождает её таблицы. Честный ответ вместо крэша: что сделать.
-            note("перезапуск: Docker уже запускался в этом процессе — нужен новый запуск приложения")
-            toast = "Docker завершился. Закройте приложение и откройте заново — только так Docker поднимется снова."
+            note(L("journal.restart.same.process"))
+            toast = L("toast.docker.exited")
             return
         }
         if liveness.alive == true {
@@ -579,16 +579,16 @@ final class AppModel {
                 // Гость мог стоять на паузе после отказа: снимаем её, иначе
                 // перезагрузка начнётся и сразу замрёт.
                 try? await host.resume()
-                note("перезапуск: гость перезагружен (system_reset)")
+                note(L("journal.restart.guest.reset"))
                 engineRestartNote = nil
                 dockerVersion = nil
                 engineState = .booting
                 bootStage = 2
-                beginRun("перезапуск Docker")
+                beginRun(L("run.restart.title"))
                 waitForDocker()
                 return
             } catch {
-                note("перезапуск: сброс гостя не удался — \(error)")
+                note(L("journal.restart.reset.failed", error))
             }
         }
         do {
@@ -597,7 +597,7 @@ final class AppModel {
             // Движок не вышел за предел остановки: запустить новый в этом же
             // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
             // честно откажет словами из `EngineStop.refusal`.
-            note("Docker: не остановился — \(error)")
+            note(L("journal.docker.stop.failed", error))
         }
         parkedInBackground = .none
         launchStarted = false
@@ -639,7 +639,7 @@ final class AppModel {
     var snapshotDetails: String? {
         guard let diagnosis = snapshotDiagnosis, !diagnosis.isRestorable else { return nil }
         var lines = diagnosis.restoreBlockers.map(\.technical)
-        lines += diagnosis.saveBlockers.map { "сохранение: \($0.technical)" }
+        lines += diagnosis.saveBlockers.map { L("journal.save.blocker", $0.technical) }
         return lines.joined(separator: "\n")
     }
 
@@ -647,16 +647,16 @@ final class AppModel {
     /// запусков — в том числе после того, как приложение перезапустили.
     var snapshotDiagnosticLines: [String] {
         guard let diagnosis = snapshotDiagnosis else { return [] }
-        var lines = ["— восстановление после закрытия —"]
+        var lines = [L("journal.restore.header")]
         if diagnosis.isRestorable {
-            lines.append("возможно: файл состояния на месте")
+            lines.append(L("journal.restore.state.present"))
         } else {
             for blocker in diagnosis.restoreBlockers {
-                lines.append("отказ: \(blocker.technical)")
+                lines.append(L("journal.failure", blocker.technical))
             }
         }
         for blocker in diagnosis.saveBlockers {
-            lines.append("сохранение: \(blocker.technical)")
+            lines.append(L("journal.save.blocker", blocker.technical))
         }
         return lines
     }
@@ -707,7 +707,7 @@ final class AppModel {
         restoreStartedAt = nil
         restoredFromSnapshot = false
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
+            note(SnapshotJournal.saveSkipped(L("guest.dir.missing"), code: "no-directory"))
             return nil
         }
         let diagnosis = makeDiagnosis(store: store)
@@ -771,7 +771,7 @@ final class AppModel {
         // Манифест есть, а не читается — это не «снимка нет», а повреждённый
         // отпечаток: разные причины, и обе должны называться по-своему.
         let manifestError: String? = (manifest == nil && store.manifestBytes != nil)
-            ? "vmstate.json есть, но не читается"
+            ? L("journal.snapshot.unreadable")
             : nil
         return SnapshotGate.diagnose(
             capability: host.snapshotCapability,
@@ -806,11 +806,11 @@ final class AppModel {
             switch self {
             case .basePoint:
                 // «откат» набран кириллицей: в журнале это слово для человека.
-                return "Docker готов, снимаю базовую точку для отката"
+                return L("journal.snapshot.base.point")
             case .background:
-                return "уход в фон, пишу состояние машины"
+                return L("journal.snapshot.background")
             case .idle:
-                return "контейнеров не осталось, пишу состояние перед выключением"
+                return L("journal.snapshot.shutdown")
             }
         }
     }
@@ -845,7 +845,7 @@ final class AppModel {
         phase known: SnapshotCaptureGate.Phase? = nil
     ) async {
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped("каталог Docker недоступен", code: "no-directory"))
+            note(SnapshotJournal.saveSkipped(L("guest.dir.missing"), code: "no-directory"))
             return
         }
         // Времени не дали — это не «снимали и не вышло», а «не начинали».
@@ -1040,12 +1040,12 @@ final class AppModel {
             // Время кончилось: сказать об этом журналу и вернуть просьбу, иначе
             // система добьёт приложение за просроченную фоновую задачу.
             Task { @MainActor in
-                self?.note("фон: время на паузу и запись состояния кончилось")
+                self?.note(L("journal.background.time.out"))
                 self?.endSnapshotBackgroundTask()
             }
         }
         if snapshotBackgroundTask == .invalid {
-            note("фон: система не дала времени на запись состояния")
+            note(L("journal.background.no.time"))
         }
         return snapshotBackgroundTask != .invalid
         #else
@@ -1070,15 +1070,15 @@ final class AppModel {
         do {
             let running = try await host.containers().filter { $0.state.isRunning }
             guard !running.isEmpty else {
-                note("восстановление: работающих контейнеров нет")
+                note(L("journal.restore.no.containers"))
                 return
             }
-            note("восстановление: останавливаю \(running.count) контейнер(ов)")
+            note(L("journal.restore.stopping", running.count))
             for container in running {
                 try? await host.stopOnly(containerID: container.id, graceSeconds: 5)
             }
         } catch {
-            note("восстановление: список контейнеров не получен (\(error))")
+            note(L("journal.restore.list.failed", error))
         }
         await refreshEngineState()
     }
@@ -1112,14 +1112,14 @@ final class AppModel {
     /// «нет ответа N с…» — по ней видно, что приложение не просто «работает».
     func engineLoadingLabel(at now: Date) -> String {
         if engineState == .failed {
-            if let failure = bootFailure { return "Docker не запустился: \(coreText(failure.headline))" }
-            return "Docker не поднялся"
+            if let failure = bootFailure { return L("error.docker.start.failed", coreText(failure.headline)) }
+            return L("engine.not.raised")
         }
-        if engineState == .paused { return "Docker на паузе" }
+        if engineState == .paused { return L("engine.paused") }
         // Пока идёт автоматический перезапуск, секунды загрузки ничего не
         // объясняют: человек должен видеть, что происходит и сколько ждать.
         if let restart = engineRestartNote { return restart }
-        guard let ticker = bootTicker else { return "Docker загружается" }
+        guard let ticker = bootTicker else { return L("engine.loading") }
         return ticker.bannerText(at: now)
     }
 
@@ -1241,7 +1241,7 @@ final class AppModel {
         guard BootResume.shouldRestartWait(
             guest: engineState, waitIsRunning: dockerWaitTask != nil
         ) else { return }
-        note("возврат: гость ещё грузится — снова спрашиваю демона")
+        note(L("journal.return.still.loading"))
         waitForDocker()
     }
 
@@ -1257,7 +1257,7 @@ final class AppModel {
         guard policy.mayRestart(used: automaticRestarts) else { return false }
         automaticRestarts += 1
         engineRestartNote = policy.label(attempt: automaticRestarts)
-        note("возврат: QMP не отвечает — перезапускаю Docker (\(automaticRestarts) из \(BootResume.AutoRestart.limit))")
+        note(L("journal.return.qmp.dead", automaticRestarts, BootResume.AutoRestart.limit))
         engineState = .preparing
         loadError = nil
         bootTicker = nil
@@ -1300,7 +1300,7 @@ final class AppModel {
         var attempts = 0
         if limits.stallLimit != BootWatch.Limits().stallLimit
             || limits.hardLimit != BootWatch.Limits().hardLimit {
-            note("сторож подъёма: пороги уменьшены проверкой — «нет ответа» через \(Int(limits.stallLimit)) с, отказ через \(Int(limits.hardLimit)) с")
+            note(L("journal.watchdog.thresholds", Int(limits.stallLimit), Int(limits.hardLimit)))
         }
         // Хвост прошлого запуска не считаем: `qemu.log` дописывается, и старая
         // ошибка иначе «опознавалась» бы в каждом новом подъёме.
@@ -1361,7 +1361,7 @@ final class AppModel {
                 // показа; здесь только журнал — по нему видно историю.
                 if silent != lastLoggedSilence {
                     lastLoggedSilence = silent
-                    note("сторож: нет признаков прогресса \(silent) с (ждали \(seconds) с)")
+                    note(L("journal.watchdog.no.progress", silent, seconds))
                 }
             case .waiting:
                 lastLoggedSilence = -1
@@ -1500,11 +1500,11 @@ final class AppModel {
                     .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
                 // Ответ демона — единственный факт, который делает среду
                 // готовой; запоминаем его до любых решений о состоянии.
-                readiness.answered(version: version ?? "ответ без версии")
+                readiness.answered(version: version ?? L("journal.readiness.no.version"))
                 return version
             }
-            readiness.answered(version: "ответ без версии")
-            return "ответ без версии"
+            readiness.answered(version: L("journal.readiness.no.version"))
+            return L("journal.readiness.no.version")
         } catch {
             // Демон не ответил. Готовность это ещё не отменяет (отменить её
             // может только следующий ответ), но понизить состояние разрешает.
@@ -1566,8 +1566,8 @@ final class AppModel {
         bootFailure = failure
         engineState = .failed
         loadError = coreText(failure.message)
-        note("отказ: \(coreText(failure.headline))")
-        if let detail = failure.detail { note("отказ, деталь: \(detail)") }
+        note(L("journal.failure", coreText(failure.headline)))
+        if let detail = failure.detail { note(L("journal.failure.detail", detail)) }
         // Журнал запуска обязан сохранить техническую деталь и хвост: по нему
         // отвечают «Показать логи», и его копируют в разбор.
         appendEngineLog(lines: 20)
@@ -1599,29 +1599,29 @@ final class AppModel {
     /// хватает. Возвращает причину отказа или `nil`, если можно запускать.
     private func preflightFailure() -> BootFailure? {
         guard let directory = GuestImage.guestDirectory() else {
-            return BootFailure(kind: .unknown("каталог Docker недоступен"))
+            return BootFailure(kind: .unknown(L("guest.dir.missing")))
         }
         // Проверочный крючок: `-steadInjectFailure imageCorrupt` имитирует
         // повреждённый образ, чтобы экран отказа проверялся на устройстве без
         // порчи настоящего диска (данные среды после сегодняшней потери не
         // трогаем). Дальше идёт ровно тот же путь, что и у настоящей проверки.
         if let injected = UserDefaults.standard.string(forKey: "steadInjectFailure"), !injected.isEmpty {
-            note("проверка перед запуском: имитация отказа «\(injected)»")
+            note(L("journal.precheck.injected", injected))
             switch injected {
             case "imageCorrupt":
                 return BootFailure(
                     kind: .imageCorrupt(directory.appendingPathComponent(GuestImage.diskFileName).path),
-                    detail: "проверка: имитация повреждённого образа (аргумент запуска)"
+                    detail: L("journal.simulate.corrupt.image")
                 )
             case "imageMissing":
                 return BootFailure(
                     kind: .imageMissing(directory.appendingPathComponent(GuestImage.diskFileName).path),
-                    detail: "проверка: имитация отсутствующего образа (аргумент запуска)"
+                    detail: L("journal.simulate.missing.image")
                 )
             case "noSpace":
                 return BootFailure(
                     kind: .noSpace(freeMB: 120, neededMB: 2_800),
-                    detail: "проверка: имитация нехватки места (аргумент запуска)"
+                    detail: L("journal.simulate.low.space")
                 )
             default:
                 break
@@ -1646,7 +1646,7 @@ final class AppModel {
         if let failure = GuestImageCheck.spaceFailure(freeBytes: free, neededBytes: needed) {
             return failure
         }
-        note("проверка перед запуском: образы на месте, свободно \(free / 1_000_000) МБ")
+        note(L("journal.precheck.images.present", free / 1_000_000))
         return nil
     }
 
@@ -1691,7 +1691,7 @@ final class AppModel {
         guard let line = text.split(separator: "\r").last?.split(separator: "\n").last.map(String.init),
               !line.isEmpty, line != lastConsoleLine else { return }
         lastConsoleLine = line
-        note("гость: " + line.trimmingCharacters(in: .whitespaces))
+        note(L("journal.guest.prefix") + line.trimmingCharacters(in: .whitespaces))
     }
 
     /// Гость сам сказал, что его ядро стояло (`soft lockup`, застой RCU).
@@ -1739,7 +1739,7 @@ final class AppModel {
     }
 
     /// Начинает новый запуск движка: свой номер, свой файл журнала.
-    private func beginRun(_ line: String = "запуск Docker") {
+    private func beginRun(_ line: String = L("run.start.title")) {
         runLog.begin(note: line)
         let early = pendingRunLines
         pendingRunLines.removeAll()
@@ -1802,7 +1802,7 @@ final class AppModel {
     /// пользователю ничего не говорит — он уходит в `failureDetails`, то есть на
     /// экран «Подробности». Здесь только слова.
     static func reason(for error: Error) -> String {
-        if isCancellation(error) { return "Действие отменено." }
+        if isCancellation(error) { return L("error.cancelled") }
         // Отказ проверки уже сформулирован словами для человека (например,
         // образ собран для другой архитектуры) — переписывать его незачем.
         if let draft = error as? ServiceDraftError { return draft.description }
@@ -1813,22 +1813,21 @@ final class AppModel {
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut:
-                return "Docker не отвечает. Крупный образ качается минутами — при повторе "
-                    + "уже скачанные слои не качаются."
+                return L("error.docker.no.answer.layers")
             case NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost:
-                return "Связь с Docker пропала. Проверь, что Stead на экране, и попробуй снова."
+                return L("error.connection.lost")
             case NSURLErrorNotConnectedToInternet:
-                return "Нет доступа в интернет. Проверь мобильную сеть."
+                return L("error.no.internet")
             case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted:
-                return "Реестр образов не принял соединение. Попробуй ещё раз позже."
+                return L("error.registry.connection")
             default:
                 break
             }
         }
         if isMissingImage(error) {
-            return "В реестре нет такого образа. Проверь имя и тег."
+            return L("error.registry.no.image")
         }
-        return "Docker не смог выполнить действие. Попробуй ещё раз или открой «Подробности»."
+        return L("error.docker.action.failed")
     }
 
     /// Своя отмена приходит и как `CancellationError`, и как `-999` от URLSession.
@@ -2037,8 +2036,8 @@ final class AppModel {
 
         /// Одна строка для карточки: «сеть: Заметки · внутри http://…».
         var note: String {
-            var parts = ["сеть: \(groupTitle)"]
-            if let internalAddress { parts.append("внутри \(internalAddress)") }
+            var parts = [L("journal.network", groupTitle)]
+            if let internalAddress { parts.append(L("journal.network.inside", internalAddress)) }
             return parts.joined(separator: " · ")
         }
     }
@@ -2060,7 +2059,7 @@ final class AppModel {
         )
         guard let network = plan.name, plan.resolvesNames else { return nil }
         let groupTitle = groupID(for: service.id)
-            .flatMap { id in groups.first { $0.id == id }?.name } ?? "группа"
+            .flatMap { id in groups.first { $0.id == id }?.name } ?? L("group.fallback")
         let containerPort = service.ports
             .compactMap { try? PortMapping.parse($0) }
             .first(where: { $0.proto == .tcp })?
@@ -2085,7 +2084,7 @@ final class AppModel {
         guard !labels.isEmpty else { return nil }
         let shown = labels.prefix(2).joined(separator: ", ")
         let rest = labels.count - min(labels.count, 2)
-        return rest > 0 ? "задано: \(shown) · ещё \(rest)" : "задано: \(shown)"
+        return rest > 0 ? L("journal.options.shown.more", shown, rest) : L("journal.options.shown", shown)
     }
 
     /// Карточки: все сервисы плюс контейнеры, у которых сервиса нет.
@@ -2205,7 +2204,7 @@ final class AppModel {
         } catch {
             // Битый индекс — ошибка, а не «образов нет»: говорим вслух, но
             // список движка не трогаем.
-            note("список образов iPhone: \(error)")
+            note(L("journal.images.list.failed", error))
             return
         }
         storedImages = loaded
@@ -2263,10 +2262,10 @@ final class AppModel {
                 name: name,
                 labels: [VolumeLabels.origin: VolumeLabels.originUser]
             )
-            note("папка с данными \(name): создана")
+            note(L("journal.volume.created", name))
             markGuestChanged(.volumes)
         } catch {
-            fail("Не удалось создать папку с данными \(name): \(Self.reason(for: error))", error: error)
+            fail(L("error.volume.create", name, Self.reason(for: error)), error: error)
         }
         await refreshEngineState()
     }
@@ -2280,7 +2279,7 @@ final class AppModel {
         let owners = ownership
         let victims = containers.filter { owners.serviceByContainer[$0.id] == nil }
         guard !victims.isEmpty else {
-            note("контейнеров без сервиса нет")
+            note(L("journal.orphan.none"))
             return
         }
         for container in victims {
@@ -2289,7 +2288,7 @@ final class AppModel {
             // Отметка и кэш — как при обычном удалении: контейнер без сервиса
             // тоже не имеет права всплыть снимком или из кэша (t_b2002cb4).
             removals.mark(container.id)
-            note("убран контейнер без сервиса: \(container.displayName)")
+            note(L("journal.orphan.removed", container.displayName))
         }
         containers.removeAll { container in victims.contains { $0.id == container.id } }
         saveCachedContainers()
@@ -2316,7 +2315,7 @@ final class AppModel {
             return true
         }
         guard !victims.isEmpty else {
-            note("неиспользуемых образов нет")
+            note(L("journal.unused.images.none"))
             return
         }
         let before = images
@@ -2331,7 +2330,7 @@ final class AppModel {
                 // скачать его не вернулось бы (дефект 1).
                 knownImages.subtract(image.repoTags.map(ImageName.key))
                 engineImageTags.subtract(image.repoTags.map(ImageName.key))
-                note("убран неиспользуемый образ: \(image.repoTags.first ?? image.id)")
+                note(L("journal.unused.image.removed", image.repoTags.first ?? image.id))
             } catch {
                 failed = error
             }
@@ -2339,7 +2338,7 @@ final class AppModel {
         if let failed {
             images = before
             saveCachedImages()
-            fail("Не удалось убрать образ: \(Self.reason(for: failed))", error: failed)
+            fail(L("error.image.prune", Self.reason(for: failed)), error: failed)
         }
         await refreshEngineState()
     }
@@ -2348,7 +2347,7 @@ final class AppModel {
     func resetVolume(name: String) async {
         try? await host.removeVolume(name: name)
         _ = try? await host.createVolume(name: name)
-        note("папка с данными \(name): данные сброшены")
+        note(L("journal.volume.data.reset", name))
         markGuestChanged(.volumes)
         await refreshEngineState()
     }
@@ -2374,12 +2373,12 @@ final class AppModel {
         let victims = volumeInventory.unnamed
             .filter { $0.owners.isEmpty && !used.contains($0.volume.name) }
         guard !victims.isEmpty else {
-            note("неиспользуемых папок с данными нет")
+            note(L("journal.unused.volumes.none"))
             return
         }
         for row in victims {
             try? await host.removeVolume(name: row.volume.name)
-            note("убрана неиспользуемая папка с данными: \(row.title)")
+            note(L("journal.unused.volume.removed", row.title))
             markGuestChanged(.volumes)
         }
         let removed = Set(victims.map(\.volume.name))
@@ -2391,10 +2390,10 @@ final class AppModel {
     func deleteVolume(_ volume: VolumeSummary) async {
         do {
             try await host.removeVolume(name: volume.name)
-            note("папка с данными \(volume.name): удалена")
+            note(L("journal.volume.removed", volume.name))
             markGuestChanged(.volumes)
         } catch {
-            fail("Не удалось удалить папку с данными \(volume.name): \(Self.reason(for: error))", error: error)
+            fail(L("error.volume.remove", volume.name, Self.reason(for: error)), error: error)
         }
         await refreshEngineState()
     }
@@ -2408,14 +2407,14 @@ final class AppModel {
         for name in names {
             do {
                 try await host.removeVolume(name: name)
-                note("папка с данными \(name): удалена")
+                note(L("journal.volume.removed", name))
                 markGuestChanged(.volumes)
             } catch {
                 if failed == nil { failed = (name, error) }
             }
         }
         if let failed {
-            fail("Не удалось удалить папку с данными \(failed.name): \(Self.reason(for: failed.error))", error: failed.error)
+            fail(L("error.volume.remove", failed.name, Self.reason(for: failed.error)), error: failed.error)
         }
         await refreshEngineState()
     }
@@ -2460,7 +2459,7 @@ final class AppModel {
         do {
             try await host.removeImage(id: image.id)
             markGuestChanged(.images)
-            note("образ \(tags.first ?? image.id): удалён")
+            note(L("journal.image.removed", tags.first ?? image.id))
         } catch {
             failed = error
         }
@@ -2469,10 +2468,10 @@ final class AppModel {
         tags.forEach { deletingImageIDs.remove("tag:\($0)") }
 
         if let failed {
-            note("образ не удалился — \(failed)")
+            note(L("journal.image.remove.failed", failed))
             images = imagesBefore
             saveCachedImages()
-            fail("Не удалось удалить образ: \(Self.reason(for: failed))", error: failed)
+            fail(L("error.image.remove", Self.reason(for: failed)), error: failed)
             return
         }
         // Образ лежал в двух местах — убираем и копию в хранилище телефона:
@@ -2506,9 +2505,9 @@ final class AppModel {
         guard !reference.isEmpty, let layout = ImageStore.layout() else { return }
         do {
             try layout.removeImage(reference: reference)
-            note("образ \(reference): удалён с iPhone")
+            note(L("journal.image.removed.from.phone", reference))
         } catch {
-            fail("Не удалось удалить образ \(reference): \(error)", error: error)
+            fail(L("error.image.remove.ref", reference, error), error: error)
             return
         }
         reloadStoredImages()
@@ -2533,7 +2532,7 @@ final class AppModel {
     /// Подпись образа на карточке: сырой `sha256:…` ничего не говорит, и это
     /// признак того, что образа в госте больше нет.
     static func imageTitle(_ reference: String) -> String {
-        reference.hasPrefix("sha256:") ? "образ удалён" : reference
+        reference.hasPrefix("sha256:") ? L("journal.image.removed.by.id") : reference
     }
 
     /// Сколько ждём ответа демона, прежде чем сказать «среда не отвечает».
@@ -2622,7 +2621,7 @@ final class AppModel {
                 try await host.removeService(containerID: id, dropVolumes: dropVolumes)
                 return .removed
             } catch {
-                note("контейнер \(String(id.prefix(12))) не удалился — \(error)")
+                note(L("journal.container.remove.failed", String(id.prefix(12)), error))
                 switch ContainerRemovalRules.outcome(for: error) {
                 case .removed, .alreadyGone:
                     // Повторный вызов на уже удалённом контейнере — успех.
@@ -2641,18 +2640,18 @@ final class AppModel {
             // Человеку — причина и «Повторить» за `removalSilenceLimit`, а сам
             // запрос продолжает идти: «зомби»-карточки не будет ни в одну
             // сторону. Успех с опозданием снимет ошибку и не вернёт сервис.
-            note("удаление контейнера \(String(id.prefix(12))): Docker не отвечает")
+            note(L("journal.container.remove.no.answer", String(id.prefix(12))))
             failDelete(
                 id: id,
                 title: title,
-                reason: "Docker не отвечает",
+                reason: L("error.docker.not.answering"),
                 serviceID: serviceID,
                 dropVolumes: dropVolumes
             )
             let late = await removal.value
             if case .removed = late {
                 deleteFailure = nil
-                note("контейнер \(String(id.prefix(12))): удалён (ответ пришёл с опозданием)")
+                note(L("journal.container.removed.late", String(id.prefix(12))))
                 if let serviceID { servicePhases[serviceID] = nil }
                 await refreshEngineState()
                 // Удаление последнего контейнера гасит Docker после паузы.
@@ -2668,7 +2667,7 @@ final class AppModel {
 
         switch step {
         case .removed:
-            note("контейнер \(String(id.prefix(12))): удалён")
+            note(L("journal.container.removed", String(id.prefix(12))))
             deleteFailure = nil
             if let serviceID { servicePhases[serviceID] = nil }
             await refreshEngineState()
@@ -2681,7 +2680,7 @@ final class AppModel {
             containers = before
             removals.unmark(id)
             saveCachedContainers()
-            note("удаление контейнера \(String(id.prefix(12))): \(reason)")
+            note(L("journal.container.remove.reason", String(id.prefix(12)), reason))
             failDelete(id: id, title: title, reason: reason, serviceID: serviceID, dropVolumes: dropVolumes)
             return false
         }
@@ -2696,7 +2695,7 @@ final class AppModel {
         dropVolumes: Bool
     ) {
         if let serviceID {
-            servicePhases[serviceID] = "не удалось удалить: \(reason)"
+            servicePhases[serviceID] = L("status.remove.failed", reason)
         }
         deleteFailure = DeleteFailure(
             id: id,
@@ -2877,7 +2876,7 @@ final class AppModel {
             // `/images/json` образ `memos` не попадал в раздел «Образы».
             if !imagesFetchNoteSent {
                 imagesFetchNoteSent = true
-                note("список образов Docker не прочитался: в списке только хранилище iPhone")
+                note(L("journal.images.list.unreadable"))
             }
         }
         let alive = Set(fetched.map { $0.id })
@@ -3020,9 +3019,9 @@ final class AppModel {
         startTasks[service.id] = nil
         servicePhases[service.id] = nil
         busyServiceIDs.remove(service.id)
-        record("запуск отменён", for: service.id)
-        note("сервис \(service.resolvedDisplayName): запуск отменён")
-        flash("Запуск отменён")
+        record(L("journal.start.cancelled"), for: service.id)
+        note(L("journal.service.start.cancelled", service.resolvedDisplayName))
+        flash(L("toast.start.cancelled"))
     }
 
     /// Папки для путей, объявленных в образе как `VOLUME`, если человек их не
@@ -3081,9 +3080,9 @@ final class AppModel {
                     destination: destination,
                     containerName: containerName
                 )
-                note("папка с данными \(name): создана автоматически для \(containerName)")
+                note(L("journal.volume.autocreated", name, containerName))
             } catch {
-                note("папка с данными для \(destination): не удалось создать — \(Self.reason(for: error))")
+                note(L("journal.volume.create.failed", destination, Self.reason(for: error)))
             }
         }
         return bindings
@@ -3127,7 +3126,7 @@ final class AppModel {
         busyServiceIDs.insert(service.id)
         // Фаза ставится сразу: между нажатием и первым запросом проходит время,
         // и карточка успевала показать «остановлен».
-        servicePhases[service.id] = "запуск…"
+        servicePhases[service.id] = L("status.starting")
         defer {
             busyServiceIDs.remove(service.id)
         }
@@ -3135,16 +3134,16 @@ final class AppModel {
         // Docker по требованию: первый контейнер поднимает движок и ждёт, пока
         // демон ответит (`EngineDemand`). Выключенный Docker — не повод отказать
         // в запуске: именно нажатие «Запустить» и есть вход в подъём ВМ.
-        cancelIdleStop(reason: "простой отменён: запускается контейнер")
+        cancelIdleStop(reason: L("journal.idle.cancelled.container"))
         if engineState != .ready {
-            servicePhases[service.id] = "запускаю Docker…"
-            record("Docker выключен — поднимаю его перед запуском", for: service.id)
-            note("сервис \(service.resolvedDisplayName): Docker выключен — поднимаю")
+            servicePhases[service.id] = L("status.docker.starting")
+            record(L("journal.docker.off.starting"), for: service.id)
+            note(L("journal.service.docker.off.starting", service.resolvedDisplayName))
             let ready = await ensureEngineReady()
             guard ready else {
                 servicePhases[service.id] = nil
                 if Task.isCancelled {
-                    note("сервис \(service.resolvedDisplayName): запуск отменён на подъёме Docker")
+                    note(L("journal.service.start.cancelled.docker", service.resolvedDisplayName))
                     return
                 }
                 // Отказ среды — не отказ контейнера: карточка получает причину
@@ -3155,16 +3154,16 @@ final class AppModel {
                 let reason = coreText(reasonMessage)
                 startFailures[service.id] = EngineDemand.environmentFailure(
                     reason: reasonMessage,
-                    details: "запуск контейнера \(service.resolvedName): Docker не поднялся — \(reason)"
+                    details: L("error.start.container.docker.down", service.resolvedName, reason)
                 )
                 serviceError = "\(service.resolvedDisplayName): \(reason)"
-                flash("Docker не запустился: \(reason)")
-                record("Docker не поднялся — \(reason); «Повторить» поднимет Docker заново", for: service.id)
-                note("сервис \(service.resolvedDisplayName): Docker не поднялся — \(reason)")
+                flash(L("error.docker.start.failed", reason))
+                record(L("journal.docker.not.raised", reason), for: service.id)
+                note(L("journal.service.docker.not.raised", service.resolvedDisplayName, reason))
                 return
             }
-            record("Docker готов — запускаю контейнер", for: service.id)
-            servicePhases[service.id] = "запуск…"
+            record(L("journal.docker.ready.starting"), for: service.id)
+            servicePhases[service.id] = L("status.starting")
         }
 
         do {
@@ -3231,8 +3230,8 @@ final class AppModel {
             if let binding = bindings[service.id],
                binding.fingerprint == print,
                containers.contains(where: { $0.id == binding.containerID }) {
-                servicePhases[service.id] = "запускаю контейнер…"
-                record("контейнер \(String(binding.containerID.prefix(12))): запускаю существующий (данные сохранятся)", for: service.id)
+                servicePhases[service.id] = L("status.starting.container")
+                record(L("journal.container.existing", String(binding.containerID.prefix(12))), for: service.id)
                 try await host.startExisting(containerID: binding.containerID)
                 markGuestChanged(.containers)
                 if let mapping = ports.first, networkPlan.mode.publishesPorts {
@@ -3264,15 +3263,15 @@ final class AppModel {
             }
 
             try Task.checkCancellation()
-            servicePhases[service.id] = "создаю контейнер…"
-            record("создаю контейнер \(name) из \(reference)", for: service.id)
-            note("сервис \(service.resolvedDisplayName): создаю контейнер \(reference)")
+            servicePhases[service.id] = L("status.creating.container")
+            record(L("journal.container.creating", name, reference), for: service.id)
+            note(L("journal.service.creating.container", service.resolvedDisplayName, reference))
 
             // Образ мог объявить `VOLUME` (у memos это /var/opt/memos): тогда
             // Docker завёл бы на нём анонимный том с именем-хешем, которого
             // человек не создавал. Заводим папки сами — с читаемыми именами и
             // метками, — и контейнер монтирует уже их (`t_68dbd0bf`).
-            servicePhases[service.id] = "готовлю папки с данными…"
+            servicePhases[service.id] = L("status.preparing.volumes")
             let automaticVolumes = await automaticVolumeBindings(
                 for: service,
                 containerName: name,
@@ -3323,15 +3322,15 @@ final class AppModel {
                        of: reference,
                        in: storedImages.map(\.reference)
                    ) {
-                    record("образа \(reference) нет в Docker — импортирую из хранилища iPhone", for: service.id)
-                    note("сервис \(service.resolvedDisplayName): импортирую образ \(reference) из хранилища")
-                    servicePhases[service.id] = "импортирую образ…"
+                    record(L("journal.image.import.from.phone", reference), for: service.id)
+                    note(L("journal.service.importing.image", service.resolvedDisplayName, reference))
+                    servicePhases[service.id] = L("status.importing.image")
                     importStoredImage(stored, thenStart: service.id)
                     return
                 }
                 // Образа нет нигде: не качаем молча, а спрашиваем. Пользователь
                 // мог ошибиться в имени — тогда скачивание только добавит мусор.
-                record("образа \(reference) нет в госте — спрашиваю про скачивание", for: service.id)
+                record(L("journal.image.not.in.guest", reference), for: service.id)
                 // Архитектуру узнаём ещё до вопроса о скачивании: `amd64`-образ
                 // тянется сотнями мегабайт и падает на старте сырым текстом
                 // Docker. Отказ — словами и сразу, без похода в реестр за слоями.
@@ -3352,8 +3351,8 @@ final class AppModel {
             // задача жизненного цикла не переживает свой объект.
             if Task.isCancelled || !allServices.contains(where: { $0.id == service.id }) {
                 try? await host.removeService(containerID: containerID, dropVolumes: true)
-                record("сервис удалён во время запуска: контейнер убран", for: service.id)
-                note("сервис \(service.resolvedDisplayName): удалён во время запуска — контейнер убран")
+                record(L("journal.service.removed.during.start"), for: service.id)
+                note(L("journal.service.removed.during.start.service", service.resolvedDisplayName))
                 return
             }
             var hostPort: Int?
@@ -3367,12 +3366,12 @@ final class AppModel {
                 url = URL(string: LocalNetwork.serviceURL(port: mapping.hostPort)
                           ?? "http://127.0.0.1:\(mapping.hostPort)")
                 storePort(mapping.hostPort, for: service.id)
-                record("порт \(mapping.hostPort): телефон → гость", for: service.id)
-                servicePhases[service.id] = "жду ответа сервиса…"
+                record(L("journal.port.forwarded", mapping.hostPort), for: service.id)
+                servicePhases[service.id] = L("status.waiting.service")
                 if await probeReachability(serviceID: service.id, port: mapping.hostPort) {
-                    record("сервис отвечает на \(mapping.hostPort)", for: service.id)
+                    record(L("journal.service.responding", mapping.hostPort), for: service.id)
                 } else {
-                    record("сервис запущен, но не ответил на \(mapping.hostPort)", for: service.id)
+                    record(L("journal.service.no.answer", mapping.hostPort), for: service.id)
                 }
             }
 
@@ -3380,8 +3379,8 @@ final class AppModel {
                 // Режим `host`: порт живёт внутри среды, пробрасывать нечего.
                 // Об этом говорим и в журнале, и в ленте — иначе «не открывается
                 // в браузере» выглядело бы поломкой.
-                record("сеть host: порты не пробрасываются, доступ только внутри Docker", for: service.id)
-                note("сервис \(service.resolvedDisplayName): сеть Docker — порт на телефон не проброшен")
+                record(L("journal.network.host"), for: service.id)
+                note(L("journal.service.network.docker", service.resolvedDisplayName))
             }
 
             bindings[service.id] = ContainerBinding(containerID: containerID, fingerprint: print)
@@ -3398,11 +3397,11 @@ final class AppModel {
             )
             await refreshEngineState()
         } catch is CancellationError {
-            note("сервис \(service.resolvedDisplayName): запуск отменён")
+            note(L("journal.service.start.cancelled", service.resolvedDisplayName))
         } catch {
             // Отмена своей же операции — не ошибка: молчим, тост покажет вызывающий.
             guard !Self.isCancellation(error) else {
-                note("сервис \(service.resolvedDisplayName): запуск отменён")
+                note(L("journal.service.start.cancelled", service.resolvedDisplayName))
                 servicePhases[service.id] = nil
                 return
             }
@@ -3425,8 +3424,8 @@ final class AppModel {
             }
             startFailures[service.id] = failure
             serviceError = "\(service.resolvedDisplayName): \(coreText(failure.reason))"
-            record("ошибка: \(error)", for: service.id)
-            note("сервис \(service.resolvedDisplayName): не удалось запустить — \(coreText(failure.reason))")
+            record(L("journal.error", error), for: service.id)
+            note(L("journal.service.start.failed", service.resolvedDisplayName, coreText(failure.reason)))
             fail("\(service.resolvedDisplayName): \(coreText(failure.reason))", error: error)
         }
         servicePhases[service.id] = nil
@@ -3552,7 +3551,9 @@ final class AppModel {
 
     /// Как в сообщении называется проброс порта в гостя: это служба приложения,
     /// а не контейнер — контейнера за ней уже может не быть.
-    static let forwardServiceName = "проброс порта в гость"
+    /// Подпись слушателя порта в журнале занятости — считается в момент показа:
+    /// язык интерфейса может смениться без перезапуска.
+    static var forwardServiceName: String { L("forward.service.name") }
 
     /// Снимает проброс порта с телефона.
     ///
@@ -3564,7 +3565,7 @@ final class AppModel {
         guard let serviceID, let port = servicePorts[serviceID], forwardedPorts.contains(port) else { return }
         forwardedPorts.remove(port)
         try? await host.unpublish(localPort: port)
-        note("порт \(port): проброс снят с телефона")
+        note(L("journal.port.forward.removed", port))
     }
 
     /// Освобождает номер сервиса в памяти и в `ports.json`.
@@ -3637,7 +3638,7 @@ final class AppModel {
         records[index].displayName = name
         adoptedVolumeRecords[serviceID] = records
         saveAdoptedVolumes()
-        note("папка с данными \(destination): теперь называется \(name)")
+        note(L("journal.volume.renamed", destination, name))
     }
 
     /// Запоминает папку как усыновлённую: с этого момента она есть в
@@ -3677,7 +3678,7 @@ final class AppModel {
             adoptedVolumeRecords[serviceID, default: []].append(contentsOf: found)
             changed = true
             for volume in found {
-                note("папка с данными \(volume.displayName): найдена у контейнера \(container.displayName)")
+                note(L("journal.volume.found", volume.displayName, container.displayName))
             }
         }
         if changed { saveAdoptedVolumes() }
@@ -3823,7 +3824,7 @@ final class AppModel {
             return
         }
         isOnScreen = false
-        note("неактивен: останавливаю гостя до снимка сцены")
+        note(L("journal.inactive.stop.guest"))
         Task { await parkGuest(unloadIfPauseFails: false) }
     }
 
@@ -3842,7 +3843,7 @@ final class AppModel {
         saveCachedImages()
         let working = cards.filter { $0.isRunning }.count
         PauseNotifier.notifyPaused(serviceCount: working)
-        note("фон: Docker приостановлен, работающих сервисов: \(working)")
+        note(L("journal.background.paused.services", working))
         // Фоновое время просим сразу и одно на весь уход в фон: под ним идут и
         // пауза гостя, и запись состояния. Иначе система усыпляет процесс
         // между ними — и в каталоге остаётся недописанный `vmstate.bin.part`.
@@ -3858,7 +3859,7 @@ final class AppModel {
             // Вторая съёмка в тот же файл испортила бы `.part` (`busy`), а
             // после выхода движка снимать нечего.
             guard !isStoppingEngine else {
-                note("фон: Docker выключается по простою — снимок снимает он")
+                note(L("journal.background.idle.stop"))
                 endSnapshotBackgroundTask()
                 return
             }
@@ -3911,7 +3912,7 @@ final class AppModel {
             // причины. Снимаем её сами.
             guard !isOnScreen else {
                 try? await host.resume()
-                note("пауза отменена: экран вернулся")
+                note(L("journal.pause.cancelled"))
                 // Гость остался жив и всё ещё грузится, а опрос демона уже
                 // отменён: возврат на экран его не перезапускает, потому что
                 // паузы не было (`parkedInBackground == .none`).
@@ -3923,13 +3924,13 @@ final class AppModel {
             // Счётчик подъёма остаётся на паузе (его заморозил `freezeBootTicker`
             // до паузы гостя) и продолжается после возврата.
             engineState = .paused
-            note("гость на паузе")
+            note(L("journal.guest.paused"))
         case .keptRunning:
             // Экран потерян, но приложение вот-вот вернётся (или это
             // `.inactive`): врать про «паузу» нельзя, а убивать контейнеры
             // ради этого — тем более. Чем кончилась каждая попытка — в журнал.
             logFailedPauses(outcome, limit: retry.attempts)
-            note("пауза не удалась (\(outcome.lastError ?? "неизвестная ошибка")) — гость продолжает работать")
+            note(L("journal.pause.failed", outcome.lastError ?? L("engine.unknown.error")))
             // Гость, который не встал на паузу, мог уйти в `soft lockup`: это
             // следствие, и оно обязано быть в журнале рядом с причиной.
             noteGuestStalls()
@@ -3944,7 +3945,7 @@ final class AppModel {
             // Гостя нет — числа ожидания тоже: подъём начнётся заново.
             bootTicker = nil
             enginePhase = nil
-            note("фон: пауза не удалась после \(outcome.attempts) попыток (\(outcome.lastError ?? "неизвестная ошибка")) — Docker выгружен")
+            note(L("journal.background.pause.failed", outcome.attempts, outcome.lastError ?? L("engine.unknown.error")))
         }
     }
 
@@ -3954,8 +3955,8 @@ final class AppModel {
     private func logFailedPauses(_ outcome: BootResume.ParkRetry.Outcome, limit: Int) {
         guard outcome.failures.count > 1 else { return }
         for (index, failure) in outcome.failures.enumerated() {
-            let next = index + 1 < outcome.failures.count ? " — повторяю" : ""
-            note("пауза не удалась (\(failure)), попытка \(index + 1) из \(limit)\(next)")
+            let next = index + 1 < outcome.failures.count ? L("journal.retrying.suffix") : ""
+            note(L("journal.pause.attempt", failure, index + 1, limit, next))
         }
     }
 
@@ -3998,7 +3999,7 @@ final class AppModel {
                         engineState = .ready
                         dockerVersion = version
                         dockerLastOKAt = Date()
-                        note("возврат: гость снят с паузы, демон ответил — готовность сохранена")
+                        note(L("journal.return.resumed.ready"))
                         await refreshEngineState()
                         // Окно простоя не переживает фон: пока приложение спало,
                         // гость стоял на паузе, и отсчёт («остановлю через N с»)
@@ -4013,13 +4014,13 @@ final class AppModel {
                     engineState = .booting
                     dockerVersion = nil
                     note(readiness.everAnswered
-                        ? "возврат: гость снят с паузы, демон не ответил — жду"
-                        : "возврат: гость снят с паузы, демон ещё не отвечал")
+                        ? L("journal.return.resumed.no.answer")
+                        : L("journal.return.resumed.not.answered"))
                     waitForDocker()
                     return
                 } catch {
                     lastError = "\(error)"
-                    note("возврат: пауза не снялась (\(error)), попытка \(attempt + 1) из \(retry.attempts)")
+                    note(L("journal.return.resume.failed", error, attempt + 1, retry.attempts))
                     guard retry.shouldRetry(afterFailedAttempt: attempt) else { break }
                     try? await Task.sleep(nanoseconds: UInt64(retry.delay * 1_000_000_000))
                 }
@@ -4029,19 +4030,19 @@ final class AppModel {
             // невидимым; если и он не поднял среду — честный отказ с кнопкой,
             // а не вечное «среда загружается» (замер 13.12: 20 минут без
             // единого запроса к демону).
-            note("возврат: пауза не снялась после \(retry.attempts) попыток — Docker не отвечает")
+            note(L("journal.return.resume.failed.limit", retry.attempts))
             if await restartAutomaticallyIfAllowed() { return }
             engineState = .failed
-            loadError = "Docker не снялся с паузы: \(lastError ?? "неизвестная ошибка"). Закройте приложение и откройте заново."
+            loadError = L("error.docker.resume.failed", lastError ?? L("engine.unknown.error"))
             bootTicker = nil
             dockerVersion = nil
-            note("возврат: пауза не снялась — Docker не поднялся, нужен перезапуск приложения")
+            note(L("journal.return.resume.docker.down"))
             return
         case .restart:
             parkedInBackground = .none
             // Гостя выгрузили в фоне: возврат — это холодный старт. Иначе
             // среда осталась бы остановленной без объяснения почему.
-            note("возврат: Docker был выгружен в фоне — поднимаю заново")
+            note(L("journal.return.docker.unloaded"))
             await restart()
             return
         case .none, .pause:
@@ -4135,7 +4136,7 @@ final class AppModel {
             try? FileManager.default.removeItem(at: url)
             return
         }
-        note("загрузки прошлого запуска: \(downloads.records.count) — прерваны, можно продолжить")
+        note(L("journal.previous.downloads", downloads.records.count))
     }
 
     /// Вернулись на экран: живым загрузкам отсчёт тишины начинается заново.
@@ -4159,7 +4160,7 @@ final class AppModel {
                 for record in self.downloads.tick(now: Date()) {
                     self.downloadTasks[record.reference]?.cancel()
                     self.downloadTasks[record.reference] = nil
-                    self.note("образ \(record.reference): \(record.message ?? "нет данных") — прервано, можно продолжить")
+                    self.note(L("journal.image.interrupted", record.reference, record.message ?? L("journal.no.data")))
                 }
                 self.saveDownloads()
                 try? await Task.sleep(for: .seconds(1))
@@ -4231,7 +4232,7 @@ final class AppModel {
             storedImages.append(stored)
             reloadStoredImages()
             saveCachedImages()
-            note("образ \(reference): скачан на iPhone")
+            note(L("journal.image.downloaded.phone", reference))
             noteDownloadFinish(reference)
             finishDownload(reference)
             // `скачано` → сразу `импортируется в Docker`. Если движок выключен,
@@ -4242,11 +4243,11 @@ final class AppModel {
             return
         } catch {
             guard !Self.isCancellation(error) else {
-                note("образ \(reference): скачивание отменено")
+                note(L("journal.image.cancelled", reference))
                 cancellationOutcome(reference)
                 return
             }
-            note("образ \(reference): не скачался — \(error)")
+            note(L("journal.image.download.failed", reference, error))
             // Отказ не прячем: запись с причиной остаётся в модели, и блок
             // загрузки показывает её на любой вкладке с «Повторить», плюс
             // кнопка входа в реестр, если дело в учётных данных.
@@ -4271,10 +4272,10 @@ final class AppModel {
         let login = login.trimmingCharacters(in: .whitespacesAndNewlines)
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard RegistryCredentials.isValidServer(server) else {
-            return "адрес реестра: docker.io, ghcr.io, quay.io или хост с портом"
+            return L("registry.address.hint")
         }
-        guard !login.isEmpty else { return "нужен логин" }
-        guard !token.isEmpty else { return "нужен токен: в Docker Hub это Personal Access Token" }
+        guard !login.isEmpty else { return L("registry.login.required") }
+        guard !token.isEmpty else { return L("registry.token.required") }
 
         let credential = RegistryCredentials(server: server, login: login, token: token)
         do {
@@ -4286,7 +4287,7 @@ final class AppModel {
         book.upsert(credential)
         registryAccounts = book.entries
         // В журнал — только замаскированная строка: токена там быть не должно.
-        note("реестр \(credential.masked): вход сохранён")
+        note(L("journal.registry.signed.in", credential.masked))
         return nil
     }
 
@@ -4295,7 +4296,7 @@ final class AppModel {
         var book = RegistryCredentialBook(registryAccounts)
         book.remove(host: credential.host)
         registryAccounts = book.entries
-        note("реестр \(credential.masked): вход удалён")
+        note(L("journal.registry.signed.out", credential.masked))
     }
 
     /// Открыть «Настройки» → «Реестры»: так заканчивается отказ «нужны учётные
@@ -4311,7 +4312,7 @@ final class AppModel {
     /// скачивания) и контрольные суммы. Сеть — `URLSessionRegistryTransport`.
     private func pullFromRegistry(reference: String) async throws -> StoredImage {
         guard let layout = ImageStore.layout() else {
-            throw RegistryError.badReference("хранилище на iPhone недоступно")
+            throw RegistryError.badReference(L("error.phone.storage.unavailable"))
         }
         let client = RegistryClient(
             transport: URLSessionRegistryTransport(),
@@ -4349,10 +4350,9 @@ final class AppModel {
         // `platform=linux/arm64` не нашёл варианта: это тот же отказ по
         // архитектуре, и текст должен быть человеческим.
         if ImagePlatformInfo.isMissingARM64(reason) {
-            return "образ «\(reference)» не запустится на iPhone: в реестре нет варианта arm64. "
-                + "Возьми образ с arm64-сборкой — эмуляцию мы ещё не добавили"
+            return L("error.image.no.arm64", reference)
         }
-        return "Не удалось скачать \(reference): \(reason)"
+        return L("error.image.download.failed", reference, reason)
     }
 
     /// Выполняет команду в контейнере: `/bin/sh -c <команда>`.
@@ -4365,11 +4365,11 @@ final class AppModel {
             var text = result.output
             if result.exitCode != 0 {
                 text += text.isEmpty ? "" : "\n"
-                text += "[код возврата \(result.exitCode)]"
+                text += L("journal.return.code", result.exitCode)
             }
             return text
         } catch {
-            return "ошибка: \(error)"
+            return L("journal.error", error)
         }
     }
 
@@ -4389,7 +4389,7 @@ final class AppModel {
         dismissDownloadOffer()
         guard let service = allServices.first(where: { $0.id == offer.serviceID }) else { return }
 
-        servicePhases[service.id] = "скачивание образа…"
+        servicePhases[service.id] = L("status.downloading.image")
         // Запись загрузки и её задача — в единственной модели: пока качается,
         // строка образа на месте, где бы ни был человек.
         let started = beginDownload(
@@ -4416,22 +4416,23 @@ final class AppModel {
         let previous = downloads.record(reference)?.progress?.phase
         if previous != snapshot.phase {
             if let previous, let since = downloadStageSince[reference] {
-                note(String(
-                    format: "образ %@: этап «%@» — %.1f с",
+                // Число форматируется до каталога: `%f` с точностью каталог не умеет.
+                note(L(
+                    "journal.image.stage",
                     reference,
                     DownloadStatus.stageName(previous),
-                    now.timeIntervalSince(since)
+                    String(format: "%.1f", now.timeIntervalSince(since))
                 ))
             }
             downloadStageSince[reference] = now
             if snapshot.phase == .verifying {
-                note("образ \(reference): байты получены (100 %), проверяю целостность слоёв")
+                note(L("journal.image.bytes.received", reference))
             }
         }
         if snapshot.activeLayers > (downloadPeakLayers[reference] ?? 0) {
             downloadPeakLayers[reference] = snapshot.activeLayers
             if snapshot.activeLayers > 1 {
-                note("образ \(reference): качается \(snapshot.activeLayers) слоя одновременно")
+                note(L("journal.image.active.layers", reference, snapshot.activeLayers))
             }
         }
         downloads.apply(snapshot, to: reference, at: now)
@@ -4446,9 +4447,9 @@ final class AppModel {
             parts.append(summary)
         }
         if let snapshot = record.snapshot {
-            parts.append("скачано \(DownloadStatus.megabytes(snapshot.downloadedBytes))")
+            parts.append(L("journal.downloaded", DownloadStatus.megabytes(snapshot.downloadedBytes)))
         }
-        note("образ \(reference): скачан — " + parts.joined(separator: ", "))
+        note(L("journal.image.downloaded", reference, parts.joined(separator: ", ")))
         downloadStageSince[reference] = nil
         downloadPeakLayers[reference] = nil
     }
@@ -4538,10 +4539,10 @@ final class AppModel {
         downloadTasks[reference] = nil
         downloads.cancel(reference)
         saveDownloads()
-        note("образ \(reference): скачивание отменено")
+        note(L("journal.image.cancelled", reference))
         guard !quiet else { return }
         // Отмена без подтверждения и без алерта: человек только что нажал сам.
-        flash("Скачивание отменено")
+        flash(L("toast.download.cancelled"))
     }
 
     /// Образы, которые нужны сервисам, но ещё не скачаны: во вкладке «Образы»
@@ -4656,7 +4657,7 @@ final class AppModel {
             // забываем: иначе контейнер не поднимется сам после старта Docker.
             importStates[reference] = .idle
             if let serviceID { servicePhases[serviceID] = nil }
-            note("образ \(reference): импорт отложен — Docker не запущен")
+            note(L("journal.image.import.deferred", reference))
             return
         }
         importThenStart[reference] = nil
@@ -4664,7 +4665,7 @@ final class AppModel {
         var archive: URL?
         do {
             guard let layout = ImageStore.layout() else {
-                throw DockerArchiveError.io("хранилище на iPhone недоступно")
+                throw DockerArchiveError.io(L("error.phone.storage.unavailable"))
             }
             // Сборка архива — сотни мегабайт чтения и записи; на главном потоке
             // это заморозило бы экран на всё время импорта.
@@ -4672,12 +4673,12 @@ final class AppModel {
                 try Self.makeImportArchive(layout: layout, reference: reference)
             }.value
             archive = file
-            note(String(
-                format: "образ %@: архив для Docker собран за %.1f с",
+            note(L(
+                "journal.image.archive.built",
                 reference,
-                Date().timeIntervalSince(started)
+                String(format: "%.1f", Date().timeIntervalSince(started))
             ))
-            note("образ \(reference): импортирую в Docker")
+            note(L("journal.image.importing", reference))
             // `docker load` сотен мегабайт молчит десятки секунд: говорим, что
             // он идёт, а не оставляем экран без новостей (`t_ba54b60d`).
             let ticker = Task { [weak self] in
@@ -4686,7 +4687,7 @@ final class AppModel {
                     try? await Task.sleep(for: .seconds(15))
                     guard !Task.isCancelled else { return }
                     elapsed += 15
-                    self?.note("образ \(reference): docker load идёт, прошло \(elapsed) с")
+                    self?.note(L("journal.image.load.progress", reference, elapsed))
                 }
             }
             defer { ticker.cancel() }
@@ -4698,11 +4699,11 @@ final class AppModel {
             // `docker load` меняет состояние машины: снимок до него образом не
             // содержит.
             markGuestChanged(.images)
-            note(String(
-                format: "образ %@: docker load — загружен за %.1f с (всего с архивом %.1f с)",
+            note(L(
+                "journal.image.load.done",
                 reference,
-                Date().timeIntervalSince(loadStarted),
-                Date().timeIntervalSince(started)
+                String(format: "%.1f", Date().timeIntervalSince(loadStarted)),
+                String(format: "%.1f", Date().timeIntervalSince(started))
             ))
             if let file = archive {
                 try? FileManager.default.removeItem(at: file)
@@ -4713,17 +4714,17 @@ final class AppModel {
             // Запуск, который ждал образ, продолжается сам: человек нажал
             // «Запустить», а не «запустить и потом ещё раз запустить».
             if let serviceID, let service = allServices.first(where: { $0.id == serviceID }) {
-                note("сервис \(service.resolvedDisplayName): образ загружен — запускаю контейнер")
+                note(L("journal.service.image.loaded", service.resolvedDisplayName))
                 start(service)
             }
         } catch {
             if let archive { try? FileManager.default.removeItem(at: archive) }
             let reason = Self.reason(for: error)
             importStates[reference] = .failed(reason: reason)
-            note("образ \(reference): ошибка импорта — \(reason)")
+            note(L("journal.image.import.failed", reference, reason))
             if let serviceID {
                 servicePhases[serviceID] = nil
-                record("импорт образа не удался: \(reason)", for: serviceID)
+                record(L("journal.import.failed", reason), for: serviceID)
             }
         }
     }
@@ -4756,7 +4757,7 @@ final class AppModel {
             states: importStates
         )
         guard !queue.isEmpty else { return }
-        note("образы: в очереди на импорт — \(queue.count) (\(queue.joined(separator: ", ")))")
+        note(L("journal.images.import.queue", queue.count, queue.joined(separator: ", ")))
         for reference in queue {
             importStoredImage(reference)
         }
@@ -4799,15 +4800,15 @@ final class AppModel {
         await releaseForward(serviceID: service.id)
         reachableServiceIDs.remove(service.id)
         let signal = service.options?.stopSignal ?? "SIGTERM"
-        record("мягкая остановка: \(signal) контейнеру \(String(containerID.prefix(12)))", for: service.id)
-        note("сервис \(service.resolvedDisplayName): останавливаю мягко")
+        record(L("journal.stop.soft", signal, String(containerID.prefix(12))), for: service.id)
+        note(L("journal.service.stopping.soft", service.resolvedDisplayName))
 
         // `docker stop` сам добил бы контейнер через `t` секунд, и принудительная
         // ступень была бы обманом: посылаем тот же сигнал, но без добивания.
         do {
             try await host.signal(containerID: containerID, signal: signal)
         } catch {
-            record("сигнал \(signal) не доставлен: \(error)", for: service.id)
+            record(L("journal.signal.undelivered", signal, error), for: service.id)
         }
 
         if await waitForExit(containerID: containerID, timeout: StopButton.softGrace) {
@@ -4816,8 +4817,8 @@ final class AppModel {
         }
         guard stopSessions[service.id] != nil else { return }
         stopSessions[service.id]?.button = .forceReady(since: startedAt)
-        record("за \(Int(StopButton.softGrace)) с не встал: доступна принудительная остановка", for: service.id)
-        note("сервис \(service.resolvedDisplayName): мягко не остановился")
+        record(L("journal.soft.stop.timeout", Int(StopButton.softGrace)), for: service.id)
+        note(L("journal.service.soft.stop.failed", service.resolvedDisplayName))
         await refreshEngineState()
     }
 
@@ -4828,8 +4829,8 @@ final class AppModel {
               case .forceReady = session.button.advanced(at: Date()) else { return }
         session.button = .forcing
         stopSessions[service.id] = session
-        record("принудительная остановка (SIGKILL)", for: service.id)
-        note("сервис \(service.resolvedDisplayName): останавливаю принудительно")
+        record(L("journal.stop.forced"), for: service.id)
+        note(L("journal.service.stopping.forced", service.resolvedDisplayName))
         try? await host.kill(containerID: session.containerID)
         _ = await waitForExit(containerID: session.containerID, timeout: 5)
         finishStop(service, forced: true)
@@ -4840,12 +4841,12 @@ final class AppModel {
         stopSessions[service.id] = nil
         markGuestChanged(.containers)
         record(
-            forced ? "контейнер остановлен принудительно (данные могли не сохраниться)"
-                   : "контейнер остановлен (данные сохранены)",
+            forced ? L("journal.container.stopped.forced")
+                   : L("journal.container.stopped"),
             for: service.id
         )
-        note(forced ? "сервис \(service.resolvedDisplayName): остановлен принудительно"
-                    : "сервис \(service.resolvedDisplayName): остановлен")
+        note(forced ? L("journal.service.stopped.forced", service.resolvedDisplayName)
+                    : L("journal.service.stopped", service.resolvedDisplayName))
         Task { [weak self] in
             guard let self else { return }
             await self.refreshEngineState()
@@ -4885,14 +4886,14 @@ final class AppModel {
         let running = (try? await host.containers())?.filter { $0.state.isRunning } ?? []
         guard running.isEmpty else {
             cancelIdleStop(reason: running.count == 1
-                ? "простой отменён: работает 1 контейнер"
-                : "простой отменён: работают \(running.count) контейнера(ов)")
+                ? L("journal.idle.cancelled.one")
+                : L("journal.idle.cancelled.many", running.count))
             return
         }
         let wasIdle = idleStop.idleSince != nil
         idleStop.arm(at: Date(), engine: engineState)
         guard !wasIdle, let deadline = idleStop.deadline else { return }
-        note("простой: работающих контейнеров нет — выключу Docker через \(Int(idleStop.delay)) с")
+        note(L("journal.idle.scheduled", Int(idleStop.delay)))
         let wait = deadline.timeIntervalSinceNow
         idleStopTask?.cancel()
         idleStopTask = Task { [weak self] in
@@ -4917,7 +4918,7 @@ final class AppModel {
     /// снимок состояния, выход движка. Отличается только ожиданием — его нет.
     func stopIdleEngineNow() {
         guard idleStop.idleSince != nil || idleStopTask != nil else { return }
-        note("простой: остановка по нажатию — окно не дожидаюсь")
+        note(L("journal.idle.stop.on.tap"))
         idleStopTask?.cancel()
         idleStopTask = nil
         Task { [weak self] in
@@ -4941,12 +4942,12 @@ final class AppModel {
         // Пока шла пауза, контейнер могли запустить снова.
         let running = (try? await host.containers())?.filter { $0.state.isRunning } ?? []
         guard running.isEmpty else {
-            note("простой: контейнер запустили — Docker остаётся включённым")
+            note(L("journal.idle.container.started"))
             return
         }
         isStoppingEngine = true
         defer { isStoppingEngine = false }
-        note("простой: работающих контейнеров нет — выключаю Docker и снимаю состояние")
+        note(L("journal.idle.stopping"))
         let backgroundTime = beginSnapshotBackgroundTask()
         // Пауза напрямую, а не `parkGuest`: тот снимает паузу, если экран «на
         // месте» (он писался для ухода в фон), а здесь приложение как раз
@@ -4955,9 +4956,9 @@ final class AppModel {
         do {
             try await host.pause()
             engineState = .paused
-            note("простой: гость на паузе перед снимком")
+            note(L("journal.idle.paused.before.snapshot"))
         } catch {
-            note("простой: пауза не удалась (\(error)) — выключаю без снимка")
+            note(L("journal.idle.pause.failed", error))
         }
         let decision = SnapshotSavePolicy.decide(
             origin: .leavingScreen,
@@ -4980,7 +4981,7 @@ final class AppModel {
         dockerVersion = nil
         bootTicker = nil
         enginePhase = nil
-        note("Docker выключен: работающих контейнеров не осталось")
+        note(L("journal.docker.off.no.containers"))
     }
 
     /// Добавляет пользовательский сервис: проверяет ввод, сохраняет на диск.
@@ -4994,9 +4995,9 @@ final class AppModel {
         customServices.append(service)
         if !CustomServiceStore.save(customServices) {
             customServices.removeLast()
-            throw ServiceDraftError.couldNotSave("не удалось записать список сервисов на диск")
+            throw ServiceDraftError.couldNotSave(L("error.save.services"))
         }
-        note("сервис \(service.resolvedDisplayName): добавлен пользователем")
+        note(L("journal.service.added", service.resolvedDisplayName))
         return service
     }
 
@@ -5023,16 +5024,16 @@ final class AppModel {
     func renameService(id: String, to name: String) throws -> String? {
         guard let index = customServices.firstIndex(where: { $0.id == id }) else {
             // Поставляемый каталог — не наше дело: его записи не сохраняются.
-            throw ServiceDraftError.couldNotSave("этот сервис переименовать нельзя: он из поставляемого каталога")
+            throw ServiceDraftError.couldNotSave(L("error.rename.builtin"))
         }
         let previous = customServices[index]
         let updated = try previous.renamed(to: name)
         customServices[index] = updated
         guard CustomServiceStore.save(customServices) else {
             customServices[index] = previous
-            throw ServiceDraftError.couldNotSave("не удалось записать имя на диск")
+            throw ServiceDraftError.couldNotSave(L("error.save.name"))
         }
-        note("сервис \(updated.logLabel): переименован")
+        note(L("journal.service.renamed", updated.logLabel))
         return ContainerName.duplicateWarning(
             for: updated.resolvedDisplayName,
             among: allServices,
@@ -5101,7 +5102,7 @@ final class AppModel {
             options: service.options
         )
         let created = try addCustomService(draft)
-        note("сервис \(service.resolvedDisplayName): клонирован как \(name)")
+        note(L("journal.service.cloned", service.resolvedDisplayName, name))
         return created
     }
 
@@ -5153,7 +5154,7 @@ final class AppModel {
         }
         for volume in victims {
             try? await host.removeVolume(name: volume.name)
-            note("папка с данными \(volume.name): удалена вместе с контейнером")
+            note(L("journal.volume.removed.with.container", volume.name))
             markGuestChanged(.volumes)
         }
         let removed = Set(victims.map(\.name))
@@ -5164,10 +5165,10 @@ final class AppModel {
     /// остаётся в списке — следующий запуск создаст контейнер с чистого листа.
     func resetData(for service: CatalogService) async {
         guard let id = containerID(for: service) else {
-            record("сбрасывать нечего: контейнера нет", for: service.id)
+            record(L("journal.reset.nothing"), for: service.id)
             return
         }
-        record("сбрасываю данные: удаляю контейнер и его папки с данными", for: service.id)
+        record(L("journal.reset.data"), for: service.id)
         try? await host.removeService(containerID: id, dropVolumes: true)
         // `docker rm -v` снимает только безымянные тома, а папки, заведённые для
         // `VOLUME` образа, названы. Без этого «сбросить данные» оставило бы их, и
@@ -5215,8 +5216,8 @@ final class AppModel {
         let plan = StartRecovery.plan(for: .recreate, config: config, remnant: remnant(of: service))
         startFailures[service.id] = nil
         serviceError = nil
-        record("пересоздаю контейнер: \(plan.steps.map(\.rawValue).joined(separator: " → "))", for: service.id)
-        note("сервис \(service.resolvedDisplayName): пересоздаю контейнер")
+        record(L("journal.container.recreated", plan.steps.map(\.rawValue).joined(separator: " → ")), for: service.id)
+        note(L("journal.service.recreating", service.resolvedDisplayName))
 
         let id = containerID(for: service) ?? bindings[service.id]?.containerID
         for step in plan.steps {
@@ -5230,7 +5231,7 @@ final class AppModel {
             case .createContainer, .startExisting:
                 break
             }
-            record("\(step.phase) готово", for: service.id)
+            record(L("journal.step.done", step.phase), for: service.id)
         }
         bindings[service.id] = nil
         saveBindings()
@@ -5263,7 +5264,7 @@ final class AppModel {
            !containers.contains(where: { $0.id == binding.containerID }) {
             bindings[service.id] = nil
             saveBindings()
-            record("сброс: контейнера \(String(binding.containerID.prefix(12))) в госте нет — запись снята", for: service.id)
+            record(L("journal.reset.container.missing", String(binding.containerID.prefix(12))), for: service.id)
         }
         let plan = StartRecovery.plan(
             for: .resetState,
@@ -5271,8 +5272,8 @@ final class AppModel {
             remnant: remnant(of: service)
         )
         servicePhases[service.id] = plan.steps.first?.phase
-        record("сброс состояния: запускаю снова", for: service.id)
-        note("сервис \(service.resolvedDisplayName): сброс состояния")
+        record(L("journal.reset.restarting"), for: service.id)
+        note(L("journal.service.reset", service.resolvedDisplayName))
         await startService(service)
     }
 
@@ -5288,12 +5289,12 @@ final class AppModel {
     @discardableResult
     func updateCustomService(id: String, draft: ServiceDraft) throws -> CatalogService {
         guard let index = customServices.firstIndex(where: { $0.id == id }) else {
-            throw ServiceDraftError.couldNotSave("сервис не найден — обнови список")
+            throw ServiceDraftError.couldNotSave(L("error.service.not.found"))
         }
         let state = runtimeState(serviceID: id)
         guard state.allowsSettingsEdit else {
             throw ServiceDraftError.couldNotSave(
-                "контейнер \(state.title) — сначала останови его: docker не меняет настройки живого контейнера"
+                L("error.container.running.stop.first", state.title)
             )
         }
         let previous = customServices[index]
@@ -5307,10 +5308,10 @@ final class AppModel {
         customServices[index] = updated
         guard CustomServiceStore.save(customServices) else {
             customServices[index] = previous
-            throw ServiceDraftError.couldNotSave("не удалось записать список сервисов на диск")
+            throw ServiceDraftError.couldNotSave(L("error.save.services"))
         }
         markGuestChanged(.settings)
-        note("сервис \(updated.logLabel): изменён")
+        note(L("journal.service.changed", updated.logLabel))
         return updated
     }
 
@@ -5376,7 +5377,7 @@ final class AppModel {
         saveBindings()
         _ = CustomServiceStore.save(customServices)
         pruneGroups()
-        note("сервис \(service.resolvedDisplayName): удалён из списка")
+        note(L("journal.service.removed.list", service.resolvedDisplayName))
     }
 
     /// Возвращает запись сервиса, если контейнер удалить не удалось.
@@ -5385,7 +5386,7 @@ final class AppModel {
         customServices.append(service)
         _ = CustomServiceStore.save(customServices)
         pruneGroups()
-        note("сервис \(service.resolvedDisplayName): возвращён в список — контейнер не удалился")
+        note(L("journal.service.restored", service.resolvedDisplayName))
     }
 
     /// Отменяет всё незавершённое по сервису: запуск (в нём скачивание и
@@ -5451,7 +5452,7 @@ final class AppModel {
         )
         groups = try ServiceGroupRules.adding(serviceIDs, to: group.id, in: groups + [group])
         saveGroups()
-        note("группа \(valid): создана, участников \(serviceIDs.count)")
+        note(L("journal.group.created", valid, serviceIDs.count))
         return groups.first { $0.id == group.id } ?? group
     }
 
@@ -5480,7 +5481,7 @@ final class AppModel {
         guard let group = groups.first(where: { $0.id == groupID }) else { return }
         groups.removeAll { $0.id == groupID }
         saveGroups()
-        note("группа \(group.name): удалена")
+        note(L("journal.group.removed", group.name))
         // Сеть группы больше никому не нужна: убираем, если в ней никого нет.
         // Если контейнеры ещё живы, docker откажет — сеть доудалится позже.
         if group.sharesNetwork {
@@ -5499,7 +5500,7 @@ final class AppModel {
         groups[index].sharesNetwork = enabled
         let group = groups[index]
         saveGroups()
-        note("группа \(group.name): общая сеть \(enabled ? "включена" : "выключена")")
+        note(L("journal.group.network", group.name, enabled ? L("common.switched.on") : L("common.switched.off")))
         Task {
             if enabled {
                 await ensureGroupNetwork(group.id)
@@ -5524,9 +5525,9 @@ final class AppModel {
               let network = group.networkName else { return }
         do {
             try await host.prepareNetwork(name: network)
-            note("сеть группы \(group.name): готова (\(network))")
+            note(L("journal.group.network.ready", group.name, network))
         } catch {
-            note("сеть группы \(group.name): не создалась — \(Self.reason(for: error))")
+            note(L("journal.group.network.failed", group.name, Self.reason(for: error)))
         }
     }
 
@@ -5535,10 +5536,10 @@ final class AppModel {
         let network = GroupNetworkName.name(groupID: groupID)
         do {
             try await host.removeNetwork(name: network)
-            note("сеть \(network): удалена")
+            note(L("journal.network.removed", network))
         } catch {
             // В сети ещё есть контейнеры: она уйдёт при следующей уборке.
-            note("сеть \(network): пока занята — \(Self.reason(for: error))")
+            note(L("journal.network.busy", network, Self.reason(for: error)))
         }
     }
 
@@ -5582,7 +5583,7 @@ final class AppModel {
                   !batchQueue.contains(service.id) else { continue }
             batchQueue.append(service.id)
             batchServices[service.id] = service
-            servicePhases[service.id] = "в очереди"
+            servicePhases[service.id] = L("status.queued")
         }
         pumpBatch()
     }
@@ -5640,7 +5641,7 @@ final class AppModel {
     func loadLogs(containerID: String, tail: Int = 200) async -> String {
         do {
             let text = try await host.logs(containerID: containerID, tail: tail)
-            return text.isEmpty ? "контейнер пока ничего не печатал" : text
+            return text.isEmpty ? L("log.container.no.output") : text
         } catch {
             return Self.logsFailure(error)
         }
@@ -5674,11 +5675,11 @@ final class AppModel {
             containerID = owners.containerByService[service.id]
         }
         guard let containerID else {
-            return "контейнер не найден: сервис не запущен"
+            return L("log.container.not.found")
         }
         do {
             let text = try await host.logs(containerID: containerID, tail: tail)
-            return text.isEmpty ? "контейнер пока ничего не печатал" : text
+            return text.isEmpty ? L("log.container.no.output") : text
         } catch {
             return Self.logsFailure(error)
         }
@@ -5691,7 +5692,7 @@ final class AppModel {
     /// тот же, что в алерте, поэтому текст совпадает с тем, что уже проверен на
     /// устройстве; сырой текст остаётся в журнале транспорта.
     static func logsFailure(_ error: Error) -> String {
-        "Не удалось получить логи. " + reason(for: error)
+        L("error.logs.failed") + reason(for: error)
     }
 
     /// Хвост файла, начиная с отметки «очищено» (смещение в байтах).
@@ -5745,7 +5746,7 @@ final class AppModel {
         // Отметки «очищено» по файлам QEMU больше не нужны: журналы запусков
         // удалены целиком, а новые файлы начнутся с нуля.
         if let url = Self.logCutsURL { try? FileManager.default.removeItem(at: url) }
-        guestLog.notice("журналы запусков удалены")
+        guestLog.notice("\(L("journal.runs.cleared"), privacy: .public)")
     }
 
     /// Один факт для диагностики: последняя ошибка текущего запуска одной
@@ -5791,18 +5792,18 @@ final class AppModel {
 
     private nonisolated static func collectDiagnostics() -> [String] {
         var lines: [String] = []
-        lines.append("— бандл —")
+        lines.append(L("diag.bundle.header"))
         for name in [GuestImage.kernelAsset, GuestImage.compressedAsset,
                      GuestImage.dataStreamAsset, GuestImage.dataMapAsset] {
             if let url = Bundle.main.url(forResource: name, withExtension: nil) {
                 let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                lines.append("\(name): \(size / 1_000_000) МБ")
+                lines.append(L("diag.entry", name, size / 1_000_000))
             } else {
-                lines.append("\(name): НЕТ В БАНДЛЕ")
+                lines.append(L("diag.missing", name))
             }
         }
 
-        lines.append("— декодер —")
+        lines.append(L("diag.decoder.header"))
         if let url = Bundle.main.url(forResource: GuestImage.compressedAsset, withExtension: nil) {
             do {
                 let reader = try InflateReader(url: url)
@@ -5812,12 +5813,12 @@ final class AppModel {
                     produced += piece.count
                 }
                 reader.close()
-                lines.append("первые \(produced) байт из потока")
+                lines.append(L("diag.stream.first.bytes", produced))
             } catch {
-                lines.append("ошибка: \(error)")
+                lines.append(L("journal.error", error))
             }
         } else {
-            lines.append("пропущено: нет образа")
+            lines.append(L("diag.skipped.no.image"))
         }
 
         if let log = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log"),
@@ -5826,7 +5827,7 @@ final class AppModel {
             lines.append(contentsOf: text.split(separator: "\n").suffix(6).map(String.init))
         }
 
-        lines.append("— каталог Docker —")
+        lines.append(L("diag.docker.dir.header"))
         lines.append(contentsOf: GuestImage.describeContents())
         return lines
     }
@@ -5840,9 +5841,9 @@ final class AppModel {
     func resetGuest() {
         guard let directory = GuestImage.guestDirectory() else { return }
         let removed = GuestDisk.resetUnpacked(in: directory)
-        guestStatus = removed.isEmpty ? "сбрасывать нечего" : "сброшена"
+        guestStatus = removed.isEmpty ? L("guest.status.nothing.to.reset") : L("guest.status.reset")
         guestLog.notice(
-            "сброс: снято \(removed.joined(separator: ", "), privacy: .public); диск данных не тронут"
+            "\(L("journal.guest.reset", removed.joined(separator: ", ")), privacy: .public)"
         )
         Task { await runDiagnostics() }
     }
@@ -5857,8 +5858,8 @@ final class AppModel {
     func prepareGuest() async {
         guard !isPreparingGuest else { return }
         isPreparingGuest = true
-        guestStatus = "подготовка…"
-        guestLog.notice("подготовка Docker начата")
+        guestStatus = L("guest.status.preparing")
+        guestLog.notice("\(L("journal.prepare.started"), privacy: .public)")
         let started = Date()
         let status = await Task.detached(priority: .userInitiated) { () -> String in
             do {
@@ -5868,9 +5869,11 @@ final class AppModel {
                 let systemMB = Double((try? FileManager.default.attributesOfItem(atPath: system.path)[.size] as? NSNumber)??.int64Value ?? 0) / 1_000_000
                 let dataMB = Double((try? data.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize) ?? 0) / 1_000_000
                 let seconds = Date().timeIntervalSince(started)
-                return String(
-                    format: "готова за %.1f с: система %.0f МБ, данные %.0f МБ",
-                    seconds, systemMB, dataMB
+                return L(
+                    "guest.prepare.ready",
+                    String(format: "%.1f", seconds),
+                    String(format: "%.0f", systemMB),
+                    String(format: "%.0f", dataMB)
                 )
             } catch {
                 return "\(error)"
@@ -5907,7 +5910,7 @@ final class AppModel {
         bootTicker = nil
         stopDockerWait()
         // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
-        beginRun("перезапуск с новыми ресурсами")
+        beginRun(L("run.restart.resources.title"))
         Task {
             do {
                 try await host.restart(budget: budget, cpus: cpus)
@@ -5916,7 +5919,7 @@ final class AppModel {
                 // таблицы QEMU (drive_config_groups) уносят приложение через
                 // `exit()`. Шов отказывает словами — и это причина на экран, а
                 // не «загружается» до таймаута.
-                note("перезапуск с новыми ресурсами: \(error)")
+                note(L("journal.restart.resources.failed", error))
                 bootFailed(BootFailure(kind: .engineExited(code: nil, signal: nil), detail: "\(error)"))
                 return
             }

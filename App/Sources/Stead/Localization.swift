@@ -49,12 +49,12 @@ final class LocalizationStore: @unchecked Sendable {
         return catalog.text(key, language: language)
     }
 
-    func format(_ key: String, _ arguments: [CVarArg]) -> String {
+    func format(_ key: String, _ arguments: [Any]) -> String {
         lock.lock()
         let catalog = self.catalog
         let language = self.language
         lock.unlock()
-        return catalog.format(key, language: language, arguments: arguments.map { $0 as Any })
+        return catalog.format(key, language: language, arguments: arguments)
     }
 
     func plural(_ base: String, count: Int) -> String {
@@ -76,7 +76,12 @@ func L(_ key: String) -> String {
 }
 
 /// Строка с подстановками: `L("resources.memory.value", 2048)`.
-func L(_ key: String, _ arguments: CVarArg...) -> String {
+///
+/// Аргумент — `Any`, а не `CVarArg`: в шаблон часто уходит ошибка (`Error`),
+/// а не число и не строка, и `CVarArg` заставлял бы оборачивать её в
+/// `String(describing:)` на каждом вызове. Печатается так же, как печатала
+/// прежняя склейка `"… \(x) …"`.
+func L(_ key: String, _ arguments: Any...) -> String {
     LocalizationStore.shared.format(key, arguments)
 }
 

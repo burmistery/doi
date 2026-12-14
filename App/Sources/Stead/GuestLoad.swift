@@ -63,11 +63,11 @@ struct GuestLoad {
 enum ThermalText {
     static func label(_ state: ProcessInfo.ThermalState) -> String {
         switch state {
-        case .nominal: return "нормальный"
-        case .fair: return "тёплый"
-        case .serious: return "горячий"
-        case .critical: return "перегрев"
-        @unknown default: return "неизвестно"
+        case .nominal: return L("thermal.nominal")
+        case .fair: return L("thermal.fair")
+        case .serious: return L("thermal.serious")
+        case .critical: return L("thermal.critical")
+        @unknown default: return L("thermal.unknown")
         }
     }
 }

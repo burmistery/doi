@@ -108,48 +108,48 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: model.toast)
         .alert(
-            "Нет образа",
+            L("alert.image.title"),
             isPresented: Binding(
                 get: { model.downloadOffer != nil },
                 set: { if !$0 { model.dismissDownloadOffer() } }
             ),
             presenting: model.downloadOffer
         ) { offer in
-            Button("Скачать") {
+            Button(L("alert.image.download")) {
                 model.beginDownloadAndStart(offer)
             }
-            Button("Отмена", role: .cancel) { model.dismissDownloadOffer() }
+            Button(L("common.cancel"), role: .cancel) { model.dismissDownloadOffer() }
         } message: { offer in
-            Text("Образ \(offer.reference) не скачан в госте. Скачать его и запустить \(offer.serviceTitle)?")
+            Text(L("alert.image.message", offer.reference, offer.serviceTitle))
         }
         // Неудачное удаление: причина словами и рабочая кнопка «Повторить».
         // Красная кнопка без объяснения — то, из-за чего человек жал второй раз.
         .alert(
-            "Не удалось удалить",
+            L("alert.delete.title"),
             isPresented: Binding(
                 get: { model.deleteFailure != nil },
                 set: { if !$0 { model.dismissDeleteFailure() } }
             ),
             presenting: model.deleteFailure
         ) { failure in
-            Button("Повторить") {
+            Button(L("common.retry")) {
                 Task { await model.retryDelete(failure) }
             }
-            Button("Закрыть", role: .cancel) { model.dismissDeleteFailure() }
+            Button(L("common.close"), role: .cancel) { model.dismissDeleteFailure() }
         } message: { failure in
-            Text("\(failure.message). Как только Docker ответит, удаление пройдёт с первого раза.")
+            Text(L("alert.delete.message", failure.message))
         }
         .alert(
-            "Не удалось выполнить действие",
+            L("alert.action.title"),
             isPresented: Binding(
                 get: { model.failureMessage != nil },
                 set: { if !$0 { model.failureMessage = nil } }
             )
         ) {
             if model.failureDetails != nil {
-                Button("Подробности") { detailsText = model.failureDetails }
+                Button(L("common.details")) { detailsText = model.failureDetails }
             }
-            Button("Закрыть", role: .cancel) { model.failureMessage = nil }
+            Button(L("common.close"), role: .cancel) { model.failureMessage = nil }
         } message: {
             Text(model.failureMessage ?? "")
         }
@@ -218,12 +218,12 @@ struct EngineBadge: View {
 
     private var title: String {
         switch state {
-        case .stopped: return "остановлена"
-        case .preparing: return "подготовка"
-        case .booting: return "загрузка"
-        case .ready: return "готова"
-        case .paused: return "на паузе"
-        case .failed: return "ошибка"
+        case .stopped: return L("engine.state.stopped")
+        case .preparing: return L("engine.state.preparing")
+        case .booting: return L("engine.state.booting")
+        case .ready: return L("engine.state.ready")
+        case .paused: return L("engine.state.paused")
+        case .failed: return L("engine.state.failed")
         }
     }
 

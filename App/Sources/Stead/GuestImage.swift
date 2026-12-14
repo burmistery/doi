@@ -23,13 +23,13 @@ enum GuestImage {
         var description: String {
             switch self {
             case .missingAsset(let name):
-                return "в бандле нет \(name)"
+                return L("engine.bundle.missing", name)
             case .cannotCreate(let path):
-                return "не удалось создать \(path)"
+                return L("guest.create.failed", path)
             case .decompressionFailed(let reason):
-                return "не удалось распаковать образ Docker: \(reason)"
+                return L("guest.unpack.failed", reason)
             case .corruptManifest:
-                return "карта диска данных повреждена"
+                return L("guest.map.corrupt")
             case .dataDiskUnreadable(let path):
                 return GuestDisk.Failure.dataDiskUnreadable(path).description
             }
@@ -83,7 +83,7 @@ enum GuestImage {
             return target
         }
         if stored != expected, allocatedSize(of: target) > 0 {
-            imageLog.notice("образ от другой сборки (\(stored, privacy: .public)) — распаковываю заново")
+            imageLog.notice("\(L("guest.image.repacked", stored), privacy: .public)")
         }
         try? FileManager.default.removeItem(at: target)
         try? FileManager.default.removeItem(at: stampURL)
@@ -107,16 +107,16 @@ enum GuestImage {
             }
             output.synchronizeFile()
             try output.close()
-            imageLog.notice("распаковано \(written) байт в \(partial.lastPathComponent, privacy: .public)")
+            imageLog.notice("\(L("guest.unpacked.bytes", written, partial.lastPathComponent), privacy: .public)")
         } catch {
             try? output.close()
             try? FileManager.default.removeItem(at: partial)
             throw error
         }
-        imageLog.notice("занято на диске \(self.allocatedSize(of: partial)) байт")
+        imageLog.notice("\(L("guest.disk.used", self.allocatedSize(of: partial)), privacy: .public)")
         guard allocatedSize(of: partial) > 32 << 20 else {
             try? FileManager.default.removeItem(at: partial)
-            throw PrepareError.decompressionFailed("получился пустой образ")
+            throw PrepareError.decompressionFailed(L("guest.unpack.empty"))
         }
         try? FileManager.default.removeItem(at: target)
         try FileManager.default.moveItem(at: partial, to: target)
@@ -151,14 +151,14 @@ enum GuestImage {
     static func describeContents() -> [String] {
         guard let directory = guestDirectory(),
               let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
-            return ["каталог Docker недоступен"]
+            return [L("guest.dir.missing")]
         }
-        if names.isEmpty { return ["каталог Docker пуст"] }
+        if names.isEmpty { return [L("guest.dir.empty")] }
         return names.sorted().map { name in
             let url = directory.appendingPathComponent(name)
             let logical = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             let allocated = allocatedSize(of: url)
-            return "\(name): \(logical / 1_000_000) МБ (занято \(allocated / 1_000_000) МБ)"
+            return L("guest.dir.entry", name, logical / 1_000_000, allocated / 1_000_000)
         }
     }
 
@@ -185,7 +185,7 @@ enum GuestImage {
         case .ready:
             return target
         case .unreadable:
-            imageLog.error("диск данных есть, но блоки не читаются — не трогаю")
+            imageLog.error("\(L("guest.data.disk.unreadable"), privacy: .public)")
             throw PrepareError.dataDiskUnreadable(target.path)
         case .missing, .empty:
             break
@@ -222,7 +222,7 @@ enum GuestImage {
             var remaining = length
             while remaining > 0 {
                 guard let chunk = try reader.read(upTo: Int(min(remaining, 1 << 20))), !chunk.isEmpty else {
-                    throw PrepareError.decompressionFailed("поток кончился раньше карты")
+                    throw PrepareError.decompressionFailed(L("guest.stream.early.end"))
                 }
                 output.write(chunk)
                 remaining -= Int64(chunk.count)
@@ -298,7 +298,7 @@ final class InflateReader {
             stream, 15 + 32, zlibVersion(), Int32(MemoryLayout<z_stream>.size)
         )
         guard status == Z_OK else {
-            throw GuestImage.PrepareError.decompressionFailed("zlib: код \(status)")
+            throw GuestImage.PrepareError.decompressionFailed(L("guest.zlib.code", status))
         }
         started = true
     }
@@ -332,7 +332,7 @@ final class InflateReader {
             // Вход кончился, а конец потока не объявлен: файл обрезан.
             if !finished {
                 throw GuestImage.PrepareError.decompressionFailed(
-                    "поток оборван: прочитано \(pending.count) байт на выходе"
+                    L("guest.stream.truncated", pending.count)
                 )
             }
             finished = true
@@ -358,7 +358,7 @@ final class InflateReader {
                     return
                 }
                 if status != Z_OK && status != Z_BUF_ERROR {
-                    throw GuestImage.PrepareError.decompressionFailed("zlib: код \(status)")
+                    throw GuestImage.PrepareError.decompressionFailed(L("guest.zlib.code", status))
                 }
                 // Дальше не продвинуться: вход исчерпан, выход не появился.
                 if stream.pointee.avail_in == 0 && produced == 0 {

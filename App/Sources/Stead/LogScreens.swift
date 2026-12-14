@@ -55,7 +55,7 @@ struct LogsScreen: View {
                 logList
             }
         }
-        .navigationTitle("Логи")
+        .navigationTitle(L("diagnostics.logs"))
         .navigationBarTitleDisplayMode(.inline)
         // Поиск — системный: `.searchable` даёт поле в панели навигации, крестик
         // очистки, озвучку и поведение как в остальных iOS-приложениях. Своя
@@ -63,7 +63,7 @@ struct LogsScreen: View {
         .searchable(
             text: $filter.query,
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Поиск по журналу"
+            prompt: L("logs.search.prompt")
         )
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
@@ -74,36 +74,36 @@ struct LogsScreen: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .accessibilityLabel("Обновить логи")
+                .accessibilityLabel(L("logs.reload.a11y"))
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button(role: .destructive) {
                         showingClearConfirmation = true
                     } label: {
-                        Label("Очистить все логи…", systemImage: "trash")
+                        Label(L("logs.clear.all.menu"), systemImage: "trash")
                     }
                     .disabled(model.runLog.isEmpty)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("Ещё")
+                .accessibilityLabel(L("common.more"))
             }
         }
         .confirmationDialog(
-            "Очистить все логи?",
+            L("logs.clear.all.confirm"),
             isPresented: $showingClearConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Очистить все логи", role: .destructive) {
+            Button(L("logs.clear.all.action"), role: .destructive) {
                 model.clearAllLogs()
                 selectedRun = nil
                 lines = []
                 refresh()
             }
-            Button("Отмена", role: .cancel) {}
+            Button(L("common.cancel"), role: .cancel) {}
         } message: {
-            Text("Будут удалены логи всех запусков. Контейнеры, образы и папки с данными не затрагиваются.")
+            Text(L("logs.clear.all.hint"))
         }
         // Журнал растёт, пока среда работает: подтягиваем хвост, не дёргая
         // экран — прокрутка следует за концом только если человек внизу.
@@ -134,7 +134,7 @@ struct LogsScreen: View {
                         selectedRun = nil
                         follow = true
                     } label: {
-                        Text("Текущий · №\(id) · \(Self.time(run.startedAt))")
+                        Text(L("logs.current.header", id, Self.time(run.startedAt)))
                     }
                 }
                 ForEach(previousRuns) { run in
@@ -142,7 +142,7 @@ struct LogsScreen: View {
                         selectedRun = run.id
                         follow = true
                     } label: {
-                        Text("#\(run.id) · \(Self.time(run.startedAt)) · \(Self.duration(run.duration())) · \(run.end?.label ?? "не закрыт") · \(run.lines) стр.")
+                        Text(L("logs.run.header", run.id, Self.time(run.startedAt), Self.duration(run.duration()), run.end?.label ?? L("logs.no.end"), run.lines))
                     }
                 }
             } label: {
@@ -155,7 +155,7 @@ struct LogsScreen: View {
                 }
                 .font(.footnote)
             }
-            .accessibilityLabel("Запуск Docker: \(pickerTitle)")
+            .accessibilityLabel(L("logs.run.a11y", pickerTitle))
 
             Spacer()
 
@@ -164,7 +164,7 @@ struct LogsScreen: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let run = shownRun {
-                Text("идёт · \(Self.duration(run.duration()))")
+                Text(L("logs.running.duration", Self.duration(run.duration())))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -174,17 +174,17 @@ struct LogsScreen: View {
     }
 
     private var pickerTitle: String {
-        guard let run = shownRun else { return "логов нет" }
+        guard let run = shownRun else { return L("logs.none") }
         let number = "№\(run.id)"
-        if run.id == model.runLog.currentRunID { return "Текущий запуск \(number)" }
-        return "Запуск \(number)"
+        if run.id == model.runLog.currentRunID { return L("logs.current.title", number) }
+        return L("logs.run.title", number)
     }
 
     // MARK: - Фильтр
 
     private var filterBar: some View {
         HStack {
-            Toggle("Только ошибки", isOn: $filter.onlyErrors)
+            Toggle(L("logs.only.errors"), isOn: $filter.onlyErrors)
                 .toggleStyle(.switch)
                 .font(.footnote)
             Spacer()
@@ -197,8 +197,8 @@ struct LogsScreen: View {
     }
 
     private var counter: String {
-        if filter.isActive { return "\(visible.count) из \(lines.count) строк" }
-        return "\(lines.count) строк"
+        if filter.isActive { return L("logs.count.filtered", visible.count, lines.count) }
+        return L("logs.count", lines.count)
     }
 
     // MARK: - Строки
@@ -265,7 +265,7 @@ struct LogsScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         } label: {
-            Text("Подробности · \(split.details.count)")
+            Text(L("logs.details.title", split.details.count))
                 .font(.caption)
         }
         .tint(.secondary)
@@ -289,17 +289,17 @@ struct LogsScreen: View {
                 follow = false
                 proxy.scrollTo(0, anchor: .top)
             } label: {
-                Label("В начало", systemImage: "arrow.up.to.line")
+                Label(L("logs.scroll.top"), systemImage: "arrow.up.to.line")
             }
-            .accessibilityLabel("В начало")
+            .accessibilityLabel(L("logs.scroll.top"))
 
             Button {
                 follow = true
                 if bottomID >= 0 { proxy.scrollTo(bottomID, anchor: .bottom) }
             } label: {
-                Label("В конец", systemImage: "arrow.down.to.line")
+                Label(L("logs.scroll.bottom"), systemImage: "arrow.down.to.line")
             }
-            .accessibilityLabel("В конец")
+            .accessibilityLabel(L("logs.scroll.bottom"))
 
             Spacer()
 
@@ -307,9 +307,9 @@ struct LogsScreen: View {
                 UIPasteboard.general.string = copiedText
                 copied = true
             } label: {
-                Label(copied ? "Скопировано" : "Копировать", systemImage: copied ? "checkmark" : "doc.on.doc")
+                Label(copied ? L("logs.copied") : L("logs.copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
             }
-            .accessibilityLabel("Копировать")
+            .accessibilityLabel(L("logs.copy"))
         }
         .font(.footnote)
         .padding(.horizontal)
@@ -326,26 +326,26 @@ struct LogsScreen: View {
     private var visibleEmptyText: String {
         // Совпадение только в коде: поиск «BOOT-EXIT» не должен выглядеть как
         // «ничего не найдено» — строки есть, они под раскрытием.
-        if !split.details.isEmpty { return "Совпадения — в «Подробностях» ниже." }
+        if !split.details.isEmpty { return L("logs.empty.details") }
         if filter.onlyErrors && !filter.query.isEmpty {
-            return "Ни ошибок, ни совпадений с «\(filter.query)» в этом запуске нет."
+            return L("logs.empty.query", filter.query)
         }
-        if filter.onlyErrors { return "В этом запуске ошибок нет." }
-        return "По запросу «\(filter.query)» ничего нет."
+        if filter.onlyErrors { return L("logs.empty.errors") }
+        return L("logs.empty.query.only", filter.query)
     }
 
     // MARK: - Пустое состояние
 
     private var emptyState: some View {
         ContentUnavailableView {
-            Label("Логов нет", systemImage: "doc.text.magnifyingglass")
+            Label(L("logs.empty.title"), systemImage: "doc.text.magnifyingglass")
         } description: {
-            Text("Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске Docker.")
+            Text(L("logs.empty.cleared"))
         } actions: {
             NavigationLink {
                 StateFactsView()
             } label: {
-                Label("Состояние", systemImage: "gauge.with.dots.needle.bottom.50percent")
+                Label(L("common.state"), systemImage: "gauge.with.dots.needle.bottom.50percent")
             }
         }
     }
@@ -398,12 +398,12 @@ struct StateFactsView: View {
 
     private var engineText: String {
         switch model.engineState {
-        case .stopped: return "остановлен"
-        case .preparing: return "подготовка"
-        case .booting: return "загружается"
-        case .ready: return "работает"
-        case .paused: return "на паузе"
-        case .failed: return "не поднялась"
+        case .stopped: return L("logs.state.stopped")
+        case .preparing: return L("logs.state.preparing")
+        case .booting: return L("logs.state.booting")
+        case .ready: return L("logs.state.ready")
+        case .paused: return L("logs.state.paused")
+        case .failed: return L("logs.state.failed")
         }
     }
 
@@ -415,14 +415,14 @@ struct StateFactsView: View {
         if let id = model.runLog.currentRunID, let run = model.runLog.run(id: id) {
             if run.endedAt == nil {
                 TickingText(anchor: run.startedAt) { now in
-                    "№\(id) · идёт \(Elapsed.text(Int(run.duration(now: now))))"
+                    L("logs.row.running", id, Elapsed.text(Int(run.duration(now: now))))
                 }
                 .monospacedDigit()
             } else {
-                Text(verbatim: "№\(id) · длился \(LogsScreen.duration(run.duration()))")
+                Text(verbatim: L("logs.row.finished", id, LogsScreen.duration(run.duration())))
             }
         } else {
-            Text("запуска не было")
+            Text(L("logs.no.run"))
         }
     }
 
@@ -433,40 +433,44 @@ struct StateFactsView: View {
         // бюджета»: абсолют без базы ничего не говорит.
         let cpu = LoadText.cpu(cpuLoad)
         let memory = LoadText.memory(usedMB: memoryUsedMB, totalMB: model.budget.guestMemoryMB)
-        return "\(cpu) · \(memory) · нагрев: \(ThermalText.label(thermal))"
+        return L("logs.load", cpu, memory, ThermalText.label(thermal))
     }
 
     private var spaceText: String {
-        guard let space = model.imageFreeSpace() else { return "неизвестно" }
+        guard let space = model.imageFreeSpace() else { return L("logs.space.unknown") }
         let free = Double(space.free) / 1_000_000_000
         let total = Double(space.total) / 1_000_000_000
-        return String(format: "свободно %.1f из %.0f ГБ", free, total)
+        // Числа форматируются до каталога: `%f` с точностью каталог не умеет,
+        // а порядок слов в переводе может отличаться.
+        let freeText = String(format: "%.1f", free)
+        let totalText = String(format: "%.0f", total)
+        return L("logs.space.value", freeText, totalText)
     }
 
     private var daemonText: String {
-        guard let version = model.dockerVersion else { return "не отвечает" }
-        return "отвечает · версия \(version)"
+        guard let version = model.dockerVersion else { return L("logs.daemon.no.answer") }
+        return L("logs.daemon.version", version)
     }
 
     /// Когда Docker последний раз ответил: для первого взгляда это лишнее,
     /// но в «Подробнее» помогает отличить «работает» от «завис минуту назад».
     private var lastAnswerText: String {
-        guard let at = model.dockerLastOKAt else { return "ответов ещё не было" }
+        guard let at = model.dockerLastOKAt else { return L("logs.daemon.no.answers") }
         return LogsScreen.time(at)
     }
 
     var body: some View {
         List {
             Section {
-                LabeledContent("Состояние") {
+                LabeledContent(L("common.state")) {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
-                LabeledContent("Текущий запуск") { runRow }
-                LabeledContent("Нагрузка", value: guestText)
-                LabeledContent("Место на телефоне", value: spaceText)
-                LabeledContent("Ответ Docker", value: daemonText)
+                LabeledContent(L("logs.current.section")) { runRow }
+                LabeledContent(L("logs.load.section"), value: guestText)
+                LabeledContent(L("logs.space.section"), value: spaceText)
+                LabeledContent(L("logs.daemon.section"), value: daemonText)
                 if let error = model.lastErrorLine {
-                    LabeledContent("Последняя ошибка") {
+                    LabeledContent(L("logs.last.error.section")) {
                         Text(error)
                             .font(.footnote)
                             .foregroundStyle(.red)
@@ -480,31 +484,31 @@ struct StateFactsView: View {
                 // «CPU», «демон», «гость» на первом плане экрана больше нет.
                 // Процент процессора считается от всех ядер телефона, поэтому
                 // больше 100 % не бывает (было 900 % — это сумма по ядрам).
-                Text("Docker запускает контейнеры. Нагрузка — сколько процессора и памяти он занял на телефоне; процессор показан долей всех ядер, память — сколько занято из бюджета. Место — сколько осталось под образы и данные.")
+                Text(L("logs.explain"))
             }
 
             // Действия — рядом с фактами, а не в глубине меню: из «не отвечает»
             // человек сразу идёт перезапускать или читать логи.
             Section {
-                Button("Перезапустить Docker") {
+                Button(L("logs.restart")) {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
                 NavigationLink {
                     LogsScreen()
                 } label: {
-                    Label("Открыть логи", systemImage: "doc.text.magnifyingglass")
+                    Label(L("logs.open"), systemImage: "doc.text.magnifyingglass")
                 }
             }
 
             Section {
-                DisclosureGroup("Подробнее", isExpanded: $showingDetails) {
-                    LabeledContent("Распаковка Docker", value: model.guestStatus)
-                    LabeledContent("Последний ответ Docker", value: lastAnswerText)
+                DisclosureGroup(L("logs.details.toggle"), isExpanded: $showingDetails) {
+                    LabeledContent(L("logs.unpack.section"), value: model.guestStatus)
+                    LabeledContent(L("logs.daemon.last"), value: lastAnswerText)
                     // Процент в «Нагрузке» — доля всех ядер; сколько это ядер —
                     // здесь, чтобы 33 % не приходилось пересчитывать в уме.
-                    LabeledContent("Процессор", value: LoadText.cores(cpuLoad))
-                    Button("Собрать заново") { Task { await model.runDiagnostics() } }
+                    LabeledContent(L("logs.cpu"), value: LoadText.cores(cpuLoad))
+                    Button(L("logs.diagnostics.rerun")) { Task { await model.runDiagnostics() } }
                     // Кнопка говорит, что снимает, а что нет — до нажатия, а не
                     // после. Так её и «поймали» 13.12: сброс считался безобидным,
                     // а унёс 64 ГиБ контейнеров, образов и томов.
@@ -512,8 +516,8 @@ struct StateFactsView: View {
                         showingResetConfirmation = true
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Удалить распакованное")
-                            Text("Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и данные останутся.")
+                            Text(L("logs.reset.title"))
+                            Text(L("logs.reset.hint"))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -534,7 +538,7 @@ struct StateFactsView: View {
                         }
                         let console = model.guestConsoleTail()
                         if !console.isEmpty {
-                            Text("— консоль гостя —")
+                            Text(L("logs.section.guest.console"))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             ForEach(Array(console.enumerated()), id: \.offset) { _, line in
@@ -552,7 +556,7 @@ struct StateFactsView: View {
                         }
                     }
                     if !model.dockerAPILog.isEmpty {
-                        Text("— запросы к Docker —")
+                        Text(L("logs.section.docker.requests"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         ForEach(Array(model.dockerAPILog.enumerated()), id: \.offset) { _, line in
@@ -562,11 +566,11 @@ struct StateFactsView: View {
                         }
                     }
                     if !model.running.isEmpty {
-                        Text("— запущенные сервисы —")
+                        Text(L("logs.section.services"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         ForEach(model.running) { item in
-                            Text("\(item.title)  \(item.shortContainerID)  \(item.url?.absoluteString ?? "порт не опубликован")")
+                            Text(L("logs.service.row", item.title, item.shortContainerID, item.url?.absoluteString ?? L("logs.port.not.published")))
                                 .font(.caption2.monospaced())
                                 .textSelection(.enabled)
                         }
@@ -576,19 +580,19 @@ struct StateFactsView: View {
                 // Футер отвечает на вопрос «что от этого останется» рядом с самой
                 // кнопкой: день потери данных начался с того, что последствия
                 // сброса нигде не были написаны.
-                Text("Останется: docker-data.img (контейнеры, образы, папки с данными), журналы запусков, настройки.")
+                Text(L("logs.reset.keeps"))
             }
         }
-        .navigationTitle("Состояние")
+        .navigationTitle(L("common.state"))
         .confirmationDialog(
-            "Удалить распакованное?",
+            L("logs.reset.confirm"),
             isPresented: $showingResetConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Удалить распакованное", role: .destructive) { model.resetGuest() }
-            Button("Отмена", role: .cancel) {}
+            Button(L("logs.reset.title"), role: .destructive) { model.resetGuest() }
+            Button(L("common.cancel"), role: .cancel) {}
         } message: {
-            Text("Удалится системный образ Docker guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и папки с данными останутся. Лучше делать это при остановленной Docker.")
+            Text(L("logs.reset.explain"))
         }
         .task {
             // Замеры обновляются раз в секунду, пока экран открыт: окно замера

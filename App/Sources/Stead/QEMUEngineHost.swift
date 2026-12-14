@@ -24,15 +24,15 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         var description: String {
             switch self {
             case .engineNotStarted:
-                return "Docker не запущен"
+                return L("engine.not.running")
             case .guestImageMissing(let name):
-                return "в бандле нет \(name)"
+                return L("engine.bundle.missing", name)
             case .startFailed(let message):
                 // Текст уже содержит ответ «что делать»: префикс «движок не
                 // запустился» только путал, когда дело было в образе.
                 return message
             case .notReady(let message):
-                return "Docker не готов: \(message)"
+                return L("engine.not.ready", message)
             }
         }
     }
@@ -69,7 +69,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         // исчезло бы без строки на экране.
         if let stateURL, stead_qemu_state_file_valid(stateURL.path) == 0 {
             throw HostError.startFailed(
-                "состояние несовместимо: \(String(cString: stead_qemu_last_error()))"
+                L("engine.state.incompatible", String(cString: stead_qemu_last_error()))
             )
         }
 
@@ -377,11 +377,11 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// «движок ответил 400» не говорит, какой из двадцати параметров не принят.
     private static func friendly(_ error: Error, image: String, options: ContainerOptions?) -> Error {
         if isConnectionLost(error) {
-            return HostError.startFailed("связь с демоном Docker пропала. Проверьте, что Docker загрузился, и повторите")
+            return HostError.startFailed(L("engine.connection.lost"))
         }
         let text = "\(error)"
         if text.contains("No such image") {
-            return HostError.startFailed("образ \(image) не скачался. Проверьте сеть и скачайте его во вкладке «Образы»")
+            return HostError.startFailed(L("engine.image.missing", image))
         }
         // Значение параметра проверено до демона — сюда доходит только отказ
         // движка. Параметр не выкидываем молча: контейнер не создаётся, а
@@ -389,7 +389,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         if let options, !options.isEmpty, isRejection(error) {
             let names = options.assignedKeys.map(\.rawValue).joined(separator: ", ")
             return HostError.startFailed(
-                "Docker не принял параметры (\(names)): \(text). Убери или исправь их в настройках контейнера"
+                L("engine.options.rejected", names, text)
             )
         }
         return error
@@ -416,7 +416,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 try? await Task.sleep(for: .seconds(3))
             }
         }
-        throw last ?? HostError.startFailed("неизвестная ошибка")
+        throw last ?? HostError.startFailed(L("engine.unknown.error"))
     }
 
     /// `-1005 network connection was lost` — нормальный ответ QEMU, пока гость
@@ -572,7 +572,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard let instance else {
-                throw SnapshotSaveError(.engineGone, detail: "Docker не запущен в этом процессе")
+                throw SnapshotSaveError(.engineGone, detail: L("engine.not.running.in.process"))
             }
             if stead_qemu_save_state(instance, url.path) != 0 {
                 // Причину называет движок кодом (`timeout`, `no-space`, …), а не
