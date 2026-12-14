@@ -2016,6 +2016,25 @@ final class AppModel {
             return ContainerDiagnosis.browserUnavailability(state: state, hostPort: hostPort) == nil
         }
         var isOrphan: Bool { service == nil }
+        /// «Поделиться» ссылкой: готово или причина, по которой нельзя.
+        ///
+        /// Раньше пункт меню просто исчезал, когда адреса не было, и человек
+        /// видел пустое место. Теперь отказ — такое же состояние карточки, как
+        /// «готово», и меню может его назвать.
+        var share: ShareAvailability {
+            // Порт не публикуется режимом сети — адреса для другого устройства
+            // нет вовсе, независимо от состояния контейнера.
+            let publishes = service.map {
+                ContainerNetworkPlan(network: $0.options?.network).mode.publishesPorts
+            } ?? true
+            return ShareAvailability.make(
+                serviceName: title,
+                url: url,
+                isRunning: isRunning,
+                publishesPorts: publishes,
+                hasPort: hostPort != nil
+            )
+        }
         /// Карточка в состоянии «Не удалось запустить».
         var hasFailed: Bool { failure != nil }
         /// «Повторить» вместо лечения контейнера: виноват Docker, а не сервис.
@@ -5020,6 +5039,146 @@ final class AppModel {
     private func dockerNames(excluding id: String? = nil) -> Set<String> {
         Set(allServices.filter { $0.id != id }.map(\.resolvedName))
     }
+
+    // MARK: - Обмен настройками сервиса
+
+    /// Файл настроек сервиса: то, что уходит в системный лист.
+    ///
+    /// Политика секретов — в ядре (`ConfigExporter`): значения переменных по
+    /// умолчанию не выгружаются. Экран только переключает её и предупреждает.
+    func configFile(for service: CatalogService, includeSecrets: Bool) -> ServiceConfigFile {
+        ConfigExporter.file(
+            for: service,
+            includeSecrets: includeSecrets,
+            appVersion: appVersion
+        )
+    }
+
+    /// Записать файл настроек в каталог обмена и отдать ссылку для `ShareLink`.
+    ///
+    /// Свой временный каталог: чужие файлы (скриншоты, журналы) не смешиваются
+    /// с нашими, и имя всегда одно и то же — повторный экспорт перезаписывает
+    /// прошлый, а не плодит копии.
+    func writeConfigFile(for service: CatalogService, includeSecrets: Bool) -> URL? {
+        do {
+            let file = configFile(for: service, includeSecrets: includeSecrets)
+            let data = try file.data()
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("stead-share", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent(file.suggestedFileName)
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            note(L("config.export.failed", "\(error)"))
+            return nil
+        }
+    }
+
+    /// Разбор выбранного файла: состояние приложения не меняется.
+    ///
+    /// Файл приходит из «Файлов» по security-scoped ссылке — доступ берём и
+    /// возвращаем сразу, чтобы чтение не зависело от того, где файл лежит.
+    func readConfigFile(at url: URL) -> Result<ConfigImporter.Parsed, ServiceConfigError> {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            return .failure(.malformedJSON(url.lastPathComponent))
+        }
+        return ConfigImporter.parse(data)
+    }
+
+    /// Сервис с тем же именем, что в файле: `nil` — конфликта нет.
+    ///
+    /// Сравниваем то, что видит человек: docker-имена всё равно выдаются заново.
+    func configConflict(for file: ServiceConfigFile) -> CatalogService? {
+        let name = file.service.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        return customServices.first {
+            $0.resolvedDisplayName.compare(name, options: .caseInsensitive) == .orderedSame
+        }
+    }
+
+    /// Имя для «сохранить оба»: `<имя> 2`, `<имя> 3` — занятые пропускаются.
+    func freeDisplayName(for file: ServiceConfigFile) -> String {
+        let base = file.service.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = base.isEmpty ? file.service.image : base
+        let taken = Set(customServices.map { $0.resolvedDisplayName.lowercased() })
+        var number = 2
+        while true {
+            let candidate = "\(stem) \(number)"
+            if !taken.contains(candidate.lowercased()) { return candidate }
+            number += 1
+        }
+    }
+
+    /// Импорт файла настроек: создаёт или заменяет пользовательский сервис.
+    ///
+    /// Создание идёт тем же путём, что форма «свой сервис»
+    /// (`ServiceDraft.makeService`): второго способа попасть в модель нет.
+    /// Отказ на любом шаге возвращает отчёт и не меняет список сервисов.
+    func importConfig(
+        _ parsed: ConfigImporter.Parsed,
+        conflict: ImportConflict
+    ) -> ImportReport {
+        let file = parsed.file
+        let existing = configConflict(for: file)
+
+        // Пропуск: ничего не меняется, но человек видит, что именно пропущено.
+        if let existing, conflict == .skip {
+            return ConfigImporter.report(
+                for: file,
+                service: existing,
+                unknownFields: parsed.unknownFields,
+                skipped: true
+            )
+        }
+
+        // Замена сохраняет идентификаторы: контейнер, тома и ссылки остаются
+        // привязаны к той же записи, меняется только рецепт.
+        let replacing = existing != nil && conflict == .replace
+        let id = replacing ? existing!.id : "custom-\(UUID().uuidString.prefix(8).lowercased())"
+        let dockerName = replacing ? (existing?.dockerName ?? existing?.resolvedName) : nil
+
+        var service: CatalogService
+        switch ConfigImporter.service(
+            from: file,
+            id: id,
+            taken: dockerNames(excluding: existing?.id),
+            dockerName: dockerName
+        ) {
+        case .success(let value):
+            service = value
+        case .failure(let error):
+            return ImportReport(rejected: [error.message])
+        }
+
+        if existing != nil, conflict == .rename {
+            let name = freeDisplayName(for: file)
+            guard let renamed = try? service.renamed(to: name) else {
+                return ImportReport(rejected: [.text("config.error.name")])
+            }
+            service = renamed
+        }
+
+        let previous = customServices
+        if let index = customServices.firstIndex(where: { $0.id == service.id }) {
+            customServices[index] = service
+        } else {
+            customServices.append(service)
+        }
+        guard CustomServiceStore.save(customServices) else {
+            customServices = previous
+            return ImportReport(rejected: [LocalizedMessage("core.text.as.is", .text(L("error.save.services")))])
+        }
+        note(L("journal.service.imported", service.logLabel))
+        return ConfigImporter.report(
+            for: file,
+            service: service,
+            unknownFields: parsed.unknownFields
+        )
+    }
+
 
     /// Предупреждение о совпадении пользовательского имени — не ошибка.
     /// Показывается под полем, сохранять не мешает.
