@@ -33,12 +33,14 @@ struct RootView: View {
         TabView(selection: $selection) {
             NavigationStack {
                 ContainersView()
+                    .engineTopBlock()
             }
             .tabItem { Label(L("tab.containers"), systemImage: "shippingbox") }
             .tag(SteadTab.containers)
 
             NavigationStack {
                 ImagesView()
+                    .engineTopBlock()
             }
             .tabItem { Label(L("tab.images"), systemImage: "square.stack.3d.up") }
             // Бейдж — число записей загрузки (идёт, ждёт данных, прервано):
@@ -49,22 +51,23 @@ struct RootView: View {
 
             NavigationStack {
                 VolumesView()
+                    .engineTopBlock()
             }
             .tabItem { Label(L("tab.volumes"), systemImage: "externaldrive") }
             .tag(SteadTab.volumes)
 
             NavigationStack {
                 SettingsView()
+                    .engineTopBlock()
             }
             .tabItem { Label(L("tab.settings"), systemImage: "gearshape") }
             .tag(SteadTab.settings)
         }
-        // Одна строка состояния Docker над всеми вкладками (``EngineStatus``):
-        // работает / не запущен / запускается / останавливается / ошибка. Баннер
-        // первого запуска живёт там же — он тоже общий, а не для одной вкладки.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            EngineStatusHeader()
-        }
+        // Общий верхний блок — полоса состояния Docker и баннер настройки —
+        // вставляется **внутри** каждой вкладки (`engineTopBlock`), а не на
+        // `TabView`: `safeAreaInset` над `TabView` рисуется выше панели
+        // навигации и накрывает заголовок с кнопками «Создать»/«Настройки»
+        // (владелец: «полоска состояния перекрывает кнопки»).
         // Кнопка «Войти в Docker Hub» у отказа загрузки: переключаем вкладку и
         // обнуляем просьбу, чтобы она не сработала второй раз.
         .onChange(of: model.requestedTab) { _, tab in
