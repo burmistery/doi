@@ -27,6 +27,45 @@ public struct RuntimeFingerprint: Equatable, Sendable, Codable {
     }
 }
 
+/// Какой это снимок: золотой (одна точка отката после первой настройки) или
+/// временный (цепочка последних состояний при уходе в фон и выключении).
+public enum SnapshotKind: String, Equatable, Sendable, Codable {
+    case golden
+    case temporary
+}
+
+/// Итог снимка. Прерванная запись не считается успешной: статус пишется в
+/// отпечаток только после того, как файл состояния дописан и переименован.
+public enum SnapshotStatus: String, Equatable, Sendable, Codable {
+    case ok
+    case failed
+}
+
+/// Почему снят временный снимок: видно в списке и в журнале.
+public enum SnapshotReason: String, Equatable, Sendable, Codable {
+    case background
+    case shutdown
+    case manual
+
+    /// Для журнала запусков.
+    public var message: LocalizedMessage {
+        switch self {
+        case .background: return .text("journal.snapshot.reason.background")
+        case .shutdown: return .text("journal.snapshot.reason.shutdown")
+        case .manual: return .text("journal.snapshot.reason.manual")
+        }
+    }
+
+    /// Для экрана: короткое слово в строке списка.
+    public var title: LocalizedMessage {
+        switch self {
+        case .background: return .text("snapshot.reason.background")
+        case .shutdown: return .text("snapshot.reason.shutdown")
+        case .manual: return .text("snapshot.reason.manual")
+        }
+    }
+}
+
 public struct SnapshotManifest: Equatable, Sendable, Codable {
     public var fingerprint: RuntimeFingerprint
     public var memoryMB: Int
@@ -47,6 +86,16 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
     /// `-incoming` с ним не отвечает ошибкой, а уносит приложение.
     /// `nil` — размер не записан (отпечаток прежней сборки).
     public var stateBytes: Int64?
+    /// Золотой или временный. `nil` у отпечатков прежней сборки — имя каталога
+    /// (`golden` или `temp-N`) всё равно говорит это однозначно.
+    public var kind: SnapshotKind?
+    /// Успешность снятия. `nil` в старых отпечатках читается как `ok`, если
+    /// файл состояния цел и `valid == true`, иначе `failed`.
+    public var status: SnapshotStatus?
+    /// Повод снятия временного снимка (фон, выключение, вручную).
+    public var reason: SnapshotReason?
+    /// Версия Docker, которая ответила на `/version` в момент создания золотого.
+    public var dockerVersion: String?
 
     public init(
         fingerprint: RuntimeFingerprint,
@@ -56,7 +105,11 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
         createdAt: Date = Date(),
         valid: Bool = true,
         disks: [SnapshotDisk] = [],
-        stateBytes: Int64? = nil
+        stateBytes: Int64? = nil,
+        kind: SnapshotKind? = nil,
+        status: SnapshotStatus? = nil,
+        reason: SnapshotReason? = nil,
+        dockerVersion: String? = nil
     ) {
         self.fingerprint = fingerprint
         self.memoryMB = memoryMB
@@ -66,10 +119,15 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
         self.valid = valid
         self.disks = disks
         self.stateBytes = stateBytes
+        self.kind = kind
+        self.status = status
+        self.reason = reason
+        self.dockerVersion = dockerVersion
     }
 
     private enum CodingKeys: String, CodingKey {
         case fingerprint, memoryMB, cpuCount, diskSizeGB, createdAt, valid, disks, stateBytes
+        case kind, status, reason, dockerVersion
     }
 
     /// Отпечаток прежних сборок не содержал `valid` и набора дисков. Такой
@@ -86,6 +144,10 @@ public struct SnapshotManifest: Equatable, Sendable, Codable {
         valid = try container.decodeIfPresent(Bool.self, forKey: .valid) ?? false
         disks = try container.decodeIfPresent([SnapshotDisk].self, forKey: .disks) ?? []
         stateBytes = try container.decodeIfPresent(Int64.self, forKey: .stateBytes)
+        kind = try container.decodeIfPresent(SnapshotKind.self, forKey: .kind)
+        status = try container.decodeIfPresent(SnapshotStatus.self, forKey: .status)
+        reason = try container.decodeIfPresent(SnapshotReason.self, forKey: .reason)
+        dockerVersion = try container.decodeIfPresent(String.self, forKey: .dockerVersion)
     }
 }
 

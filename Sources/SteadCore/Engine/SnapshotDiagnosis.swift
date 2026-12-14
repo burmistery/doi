@@ -618,4 +618,83 @@ public enum SnapshotJournal {
             .message(blocker.technical)
         )
     }
+
+    // MARK: - Цепочка: золотой и временные
+
+    /// Попытка восстановления: `snapshot.restore: пробую temp-2`.
+    public static func restoreTry(name: String) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.restore.try", .text(name))
+    }
+
+    /// Восстановление удалось: `snapshot.restore: temp-2 ok`.
+    public static func restoreNamedOK(name: String) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.restore.named.ok", .text(name))
+    }
+
+    /// Кандидат не подошёл: `temp-2 отказ (причина) → пробую temp-1` /
+    /// `→ golden` / `→ cold`.
+    public static func restoreRejected(
+        name: String,
+        reason: LocalizedMessage,
+        next: LocalizedMessage
+    ) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.restore.rejected",
+            .text(name),
+            .message(reason),
+            .message(next)
+        )
+    }
+
+    public static func restoreNext(name: String) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.restore.next.name", .text(name))
+    }
+
+    public static func restoreNextGolden() -> LocalizedMessage {
+        .text("journal.snapshot.restore.next.golden")
+    }
+
+    public static func restoreNextCold() -> LocalizedMessage {
+        .text("journal.snapshot.restore.next.cold")
+    }
+
+    /// Золотой создан: `snapshot.golden: ok — создан (stamp), Docker 29.10.2`.
+    public static func goldenCreated(stamp: String, dockerVersion: String?) -> LocalizedMessage {
+        let version: LocalizedMessage = dockerVersion.map { .text($0) }
+            ?? .text("journal.snapshot.golden.no.docker")
+        return LocalizedMessage("journal.snapshot.golden.created", .text(stamp), .message(version))
+    }
+
+    /// Золотой уже есть и временные его не перезаписывают.
+    public static func goldenKept() -> LocalizedMessage {
+        .text("journal.snapshot.golden.kept")
+    }
+
+    /// Гость обновился: `snapshot.golden: инвалидирован — образ гостя изменился (old → new)`.
+    public static func goldenInvalidated(old: String, new: String) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.golden.invalidated", .text(old), .text(new))
+    }
+
+    /// Старый временный снимок вытеснен новым.
+    public static func temporaryEvicted(name: String) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.temporary.evicted", .text(name))
+    }
+
+    /// Временный снимок не снялся — с именем попытки.
+    public static func temporaryFailed(name: String, reason: LocalizedMessage) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.temporary.failed", .text(name), .message(reason))
+    }
+
+    /// Кнопка «Сбросить временные снимки».
+    public static func resetTemporaries(removed: [String]) -> LocalizedMessage {
+        let list = removed.isEmpty
+            ? LocalizedMessage.text("journal.snapshot.reset.temporaries.none")
+            : LocalizedMessage.text(removed.joined(separator: ", "))
+        return LocalizedMessage("journal.snapshot.reset.temporaries", .message(list))
+    }
+
+    /// Кнопка «Сбросить всё и создать новый золотой».
+    public static func resetAll() -> LocalizedMessage {
+        .text("journal.snapshot.reset.all")
+    }
 }

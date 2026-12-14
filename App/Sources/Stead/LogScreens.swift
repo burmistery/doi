@@ -406,6 +406,32 @@ struct StateFactsView: View {
     @State private var thermal = ProcessInfo.processInfo.thermalState
     @State private var showingDetails = false
     @State private var showingResetConfirmation = false
+    @State private var showingResetTempsConfirmation = false
+    @State private var showingResetAllConfirmation = false
+
+    /// Строка снимка: дата, размер, статус и повод — одной строкой.
+    private func snapshotDetails(_ record: SnapshotRecord) -> String {
+        let status = record.status == .ok
+            ? L("state.snapshots.status.ok")
+            : L("state.snapshots.status.failed")
+        let megabytes = Int(record.bytes / 1_000_000)
+        var parts = [
+            LogsScreen.time(record.createdAt),
+            L("state.snapshots.size", megabytes),
+            status,
+        ]
+        if let reason = record.reason {
+            parts.append(coreText(reason.title))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func snapshotKind(_ kind: SnapshotKind) -> String {
+        switch kind {
+        case .golden: return L("state.snapshots.kind.golden")
+        case .temporary: return L("state.snapshots.kind.temporary")
+        }
+    }
 
     private var engineText: String {
         switch model.engineState {
@@ -513,6 +539,46 @@ struct StateFactsView: View {
             }
 
             Section {
+                if model.snapshots.isEmpty {
+                    Text(L("state.snapshots.empty"))
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                } else {
+                    ForEach(model.snapshots) { record in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(record.name)
+                                    .font(.body.monospaced())
+                                Spacer()
+                                Text(snapshotKind(record.kind))
+                                    .font(.caption)
+                                    .foregroundStyle(SteadTheme.secondaryText)
+                            }
+                            Text(snapshotDetails(record))
+                                .font(.caption)
+                                .foregroundStyle(SteadTheme.secondaryText)
+                        }
+                    }
+                }
+                Button {
+                    showingResetTempsConfirmation = true
+                } label: {
+                    Text(L("state.snapshots.reset.temps"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button(role: .destructive) {
+                    showingResetAllConfirmation = true
+                } label: {
+                    Text(L("state.snapshots.reset.all"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } header: {
+                Text(L("state.snapshots.section"))
+            } footer: {
+                Text(L("state.snapshots.what"))
+            }
+
+            Section {
                 DisclosureGroup(L("logs.details.toggle"), isExpanded: $showingDetails) {
                     LabeledContent(L("logs.unpack.section"), value: model.guestStatus)
                     LabeledContent(L("logs.daemon.last"), value: lastAnswerText)
@@ -605,6 +671,30 @@ struct StateFactsView: View {
         } message: {
             Text(L("logs.reset.explain"))
         }
+        .confirmationDialog(
+            L("state.snapshots.reset.temps.confirm"),
+            isPresented: $showingResetTempsConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(L("state.snapshots.reset.temps"), role: .destructive) {
+                Task { await model.resetTemporarySnapshots() }
+            }
+            Button(L("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(L("state.snapshots.reset.temps.message"))
+        }
+        .confirmationDialog(
+            L("state.snapshots.reset.all.confirm"),
+            isPresented: $showingResetAllConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(L("state.snapshots.reset.all"), role: .destructive) {
+                Task { await model.resetAllAndCreateGolden() }
+            }
+            Button(L("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(L("state.snapshots.reset.all.message"))
+        }
         .task {
             // Замеры обновляются раз в секунду, пока экран открыт: окно замера
             // фиксированное (секунда), поэтому цифра не прыгает «0 % → 900 %».
@@ -621,6 +711,7 @@ struct StateFactsView: View {
         }
         .onAppear {
             model.refreshDockerLog()
+            model.refreshSnapshots()
             if model.diagnostics.isEmpty { Task { await model.runDiagnostics() } }
         }
     }

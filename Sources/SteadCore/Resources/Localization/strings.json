@@ -6057,6 +6057,146 @@
       "ru": "Войти в Docker Hub",
       "en": "Sign in to Docker Hub"
     },
+    "journal.snapshot.golden.created": {
+      "ru": "snapshot.golden: ok — создан (%@), Docker %@",
+      "en": "snapshot.golden: ok — created (%@), Docker %@"
+    },
+    "journal.snapshot.golden.invalidated": {
+      "ru": "snapshot.golden: инвалидирован — образ гостя изменился (%@ → %@)",
+      "en": "snapshot.golden: invalidated — the guest image changed (%@ → %@)"
+    },
+    "journal.snapshot.golden.kept": {
+      "ru": "snapshot.golden: уже есть — временные его не перезаписывают",
+      "en": "snapshot.golden: already exists — temporary snapshots do not overwrite it"
+    },
+    "journal.snapshot.golden.no.docker": {
+      "ru": "версия неизвестна",
+      "en": "unknown version"
+    },
+    "journal.snapshot.reason.background": {
+      "ru": "фон",
+      "en": "background"
+    },
+    "journal.snapshot.reason.manual": {
+      "ru": "вручную",
+      "en": "manual"
+    },
+    "journal.snapshot.reason.shutdown": {
+      "ru": "выключение",
+      "en": "shutdown"
+    },
+    "journal.snapshot.reset.all": {
+      "ru": "snapshot.reset: все снимки удалены, поднимаю Docker заново для нового золотого",
+      "en": "snapshot.reset: all snapshots deleted, starting Docker fresh for a new golden snapshot"
+    },
+    "journal.snapshot.reset.temporaries": {
+      "ru": "snapshot.reset: временные снимки удалены (%@)",
+      "en": "snapshot.reset: temporary snapshots deleted (%@)"
+    },
+    "journal.snapshot.reset.temporaries.none": {
+      "ru": "их не было",
+      "en": "there were none"
+    },
+    "journal.snapshot.restore.named.ok": {
+      "ru": "snapshot.restore: %@ ok",
+      "en": "snapshot.restore: %@ ok"
+    },
+    "journal.snapshot.restore.next.cold": {
+      "ru": "cold",
+      "en": "cold"
+    },
+    "journal.snapshot.restore.next.golden": {
+      "ru": "golden",
+      "en": "golden"
+    },
+    "journal.snapshot.restore.next.name": {
+      "ru": "пробую %@",
+      "en": "trying %@"
+    },
+    "journal.snapshot.restore.rejected": {
+      "ru": "snapshot.restore: %@ отказ (%@) → %@",
+      "en": "snapshot.restore: %@ failed (%@) → %@"
+    },
+    "journal.snapshot.restore.try": {
+      "ru": "snapshot.restore: пробую %@",
+      "en": "snapshot.restore: trying %@"
+    },
+    "journal.snapshot.temporary.evicted": {
+      "ru": "snapshot.save: вытеснен старый временный снимок %@",
+      "en": "snapshot.save: evicted the oldest temporary snapshot %@"
+    },
+    "journal.snapshot.temporary.failed": {
+      "ru": "snapshot.save: %@ отказ (%@)",
+      "en": "snapshot.save: %@ failed (%@)"
+    },
+    "snapshot.reason.background": {
+      "ru": "фон",
+      "en": "background"
+    },
+    "snapshot.reason.manual": {
+      "ru": "вручную",
+      "en": "manual"
+    },
+    "snapshot.reason.shutdown": {
+      "ru": "выключение",
+      "en": "shutdown"
+    },
+    "state.snapshots.empty": {
+      "ru": "Снимков пока нет",
+      "en": "No snapshots yet"
+    },
+    "state.snapshots.kind.golden": {
+      "ru": "золотой",
+      "en": "golden"
+    },
+    "state.snapshots.kind.temporary": {
+      "ru": "временный",
+      "en": "temporary"
+    },
+    "state.snapshots.reset.all": {
+      "ru": "Сбросить всё и создать новый золотой",
+      "en": "Reset everything and create a new golden snapshot"
+    },
+    "state.snapshots.reset.all.confirm": {
+      "ru": "Сбросить всё и создать новый золотой?",
+      "en": "Reset everything and create a new golden snapshot?"
+    },
+    "state.snapshots.reset.all.message": {
+      "ru": "Все снимки будут удалены, Docker загрузится заново и создаст новый золотой снимок. Контейнеры, образы и данные в папках сохранятся.",
+      "en": "All snapshots will be deleted, Docker will boot from scratch and create a new golden snapshot. Containers, images and data folders will be kept."
+    },
+    "state.snapshots.reset.temps": {
+      "ru": "Сбросить временные снимки",
+      "en": "Reset temporary snapshots"
+    },
+    "state.snapshots.reset.temps.confirm": {
+      "ru": "Сбросить временные снимки?",
+      "en": "Reset temporary snapshots?"
+    },
+    "state.snapshots.reset.temps.message": {
+      "ru": "Вернёмся к состоянию после первой настройки; контейнеры и данные в папках сохранятся",
+      "en": "We will return to the state right after the first setup; containers and data in folders will be kept"
+    },
+    "state.snapshots.section": {
+      "ru": "Снимки состояния",
+      "en": "State snapshots"
+    },
+    "state.snapshots.size": {
+      "ru": "%@ МБ",
+      "en": "%@ MB"
+    },
+    "state.snapshots.status.failed": {
+      "ru": "ошибка",
+      "en": "failed"
+    },
+    "state.snapshots.status.ok": {
+      "ru": "ok",
+      "en": "ok"
+    },
+    "state.snapshots.what": {
+      "ru": "Золотой снимок — состояние после первой настройки, его не перезаписывают временные. Временные — последние состояния при уходе в фон и выключении.",
+      "en": "The golden snapshot is the state right after the first setup and is never overwritten by temporary ones. Temporary snapshots are recent states taken when leaving to the background or shutting down."
+    },
     "unit.bytes": {
       "ru": "%@ байт",
       "en": "%@ bytes"

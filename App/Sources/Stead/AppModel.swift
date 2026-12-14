@@ -118,6 +118,16 @@ final class AppModel {
     /// Итог проверки «восстановиться или грузиться с нуля»: причина холодного
     /// старта видна в интерфейсе и «Диагностике», а не только в журнале.
     private(set) var snapshotDiagnosis: SnapshotDiagnosis?
+    /// Снимки на диске для списка и кнопок сброса: золотой и цепочка временных.
+    private(set) var snapshots: [SnapshotRecord] = []
+    /// Выбранный для восстановления снимок: имя нужно для журнала (`temp-2 ok`),
+    /// вид — чтобы знать, удалять ли его после израсходования (золотой остаётся).
+    private struct RestoreChoice {
+        let name: String
+        let kind: SnapshotKind
+        let url: URL
+    }
+    private var restoringChoice: RestoreChoice?
     /// Был ли прошлый запуск. На первом запуске после установки сообщение
     /// «восстановление недоступно» — шум: восстанавливать было нечего.
     private(set) var hadPreviousRun = false
@@ -259,6 +269,13 @@ final class AppModel {
         // Прошлые запуски есть — значит, этот запуск мог быть восстановлением
         // из состояния, и причина холодного старта должна быть видна.
         hadPreviousRun = !runLog.runs.isEmpty
+        // Снимок прежней сборки переносим в золотой, чтобы обновление не
+        // обернулось холодной загрузкой; список снимков — для экрана «Состояние».
+        if let library = snapshotLibrary {
+            _ = library.migrateLegacyIfNeeded()
+            library.cleanupStaging()
+            snapshots = library.records()
+        }
     }
 
     /// Все сервисы, которые показывает список: поставляемый каталог плюс
@@ -291,9 +308,7 @@ final class AppModel {
         loadCatalog()
         // Диагноз снимка — сразу при открытии: если восстановление невозможно,
         // причина видна до нажатия «Запустить», а не после.
-        if let store = snapshotStore {
-            snapshotDiagnosis = makeDiagnosis(store: store)
-        }
+        refreshSnapshotDiagnosis(snapshotLibrary)
         note(L("journal.catalog.count", catalog.services.count))
         // Прошлый подъём прервала система: решаем, повторять ли с меньшей RAM
         // или честно сказать про нехватку памяти.
@@ -469,6 +484,8 @@ final class AppModel {
         // Отметка на диске — первое подтверждение после флага: она переживает
         // убийство процесса и обновление приложения, а `UserDefaults` — нет.
         if DockerSetupMark.exists(in: directory) { return true }
+        // Действующий золотой или цепочка временных — тоже пройденная настройка.
+        if SnapshotLibrary(directory: directory).hasValidGolden() { return true }
         return SnapshotStore(directory: directory).isComplete
     }
 
@@ -861,15 +878,16 @@ final class AppModel {
                 let report = try await host.resumeAfterRestore()
                 note(SnapshotJournal.restoreOK(report))
             }
-            // Снимок одноразовый: как только гость продолжил работу, память в
-            // файле перестала соответствовать дискам. Убираем его сразу после
-            // загрузки состояния, а не после готовности демона (она приходит
-            // через десятки секунд): иначе убийство посреди подъёма оставляло
-            // бы «старый» снимок, и следующий запуск поднимал бы из него
-            // память, которой на дисках уже нет.
-            if stateURL != nil, let store = snapshotStore {
-                store.discard()
-                note(L("journal.snapshot.consumed"))
+            // Временной снимок одноразовый: как только гость продолжил работу,
+            // память в файле перестала соответствовать дискам, поэтому
+            // израсходованный temp-N убираем. Золотой не удаляем никогда — он
+            // нужен для сброса к состоянию после первой настройки.
+            if stateURL != nil, let choice = restoringChoice {
+                if choice.kind == .temporary, let library = snapshotLibrary {
+                    library.discard(named: choice.name)
+                    snapshots = library.records()
+                    note(L("journal.snapshot.consumed"))
+                }
             }
             // Пока среда распаковывалась, приложение могли свернуть. Паузу
             // здесь не ставим: загрузка ещё идёт, а пауза посреди неё (запуск
@@ -890,12 +908,12 @@ final class AppModel {
         } catch {
             // Отказ движка — не текст исключения на экране, а причина с
             // классификацией: у неё есть «что случилось» и «что делать».
-            if let stateURL {
-                // Восстановление не поднялось: файл состояния непригоден.
-                // Оставлять его нельзя — следующий старт упал бы так же, и
-                // приложение застряло бы на «Среда не запустилась».
+            if let choice = restoringChoice {
+                // Восстановление не поднялось: этот кандидат непригоден.
+                // Оставлять его нельзя — следующий старт упал бы так же.
                 let reason = LocalizedMessage.of(error)
-                SnapshotStore(directory: stateURL.deletingLastPathComponent()).discard()
+                snapshotLibrary?.discard(named: choice.name)
+                refreshSnapshots()
                 snapshotDiagnosis = SnapshotDiagnosis(
                     restoreBlockers: [.engineRefused(reason)],
                     saveBlockers: snapshotDiagnosis?.saveBlockers ?? []
@@ -907,6 +925,7 @@ final class AppModel {
                 } else {
                     note(SnapshotJournal.restoreRefused(.engineRefused(reason)))
                 }
+                restoringChoice = nil
             }
             let kind: BootFailure.Kind = (error as? RestoreStall) != nil
                 ? .acceleratorUnavailable("\(error)")
@@ -1074,10 +1093,15 @@ final class AppModel {
         return lines
     }
 
-    /// Файлы состояния: пара «состояние + отпечаток» рядом с образами среды.
-    private var snapshotStore: SnapshotStore? {
+    /// Каталог снимков: золотой и цепочка временных рядом с образами среды.
+    private var snapshotLibrary: SnapshotLibrary? {
         guard let directory = GuestImage.guestDirectory() else { return nil }
-        return SnapshotStore(directory: directory)
+        return SnapshotLibrary(directory: directory)
+    }
+
+    /// Обновить список снимков для экрана «Состояние».
+    func refreshSnapshots() {
+        snapshots = snapshotLibrary?.records() ?? []
     }
 
     /// Фоновая задача, под которой идут пауза гостя и съёмка состояния.
@@ -1108,90 +1132,90 @@ final class AppModel {
     /// Решает, восстанавливаться из снимка или грузиться с нуля, и говорит об
     /// этом в журнале запусков.
     ///
-    /// Холодный старт без причины — то, на что жаловался владелец: «система
-    /// молча уходит в холодный старт». Поэтому здесь нет ветки, которая просто
-    /// `return nil`: любое решение получает строку `boot.cold` со причиной, а
-    /// причина сохранения (`snapshot.save`) называет формат дисков и место.
-    ///
-    /// Несовместимый снимок — это **один** холодный старт со словами «состояние
-    /// несовместимо»: тихий сброс выглядел бы как потеря данных, а повторные
-    /// попытки восстановления — как бесконечный цикл.
+    /// Цепочка: последний успешный временный → предыдущий успешный временный →
+    /// золотой → холодная загрузка. Каждая попытка и причина отказа пишутся в
+    /// журнал (`snapshot.restore: temp-2 отказ (…) → пробую temp-1`).
     private func prepareRestoreSource() -> URL? {
         restoreStartedAt = nil
         restoredFromSnapshot = false
-        guard let store = snapshotStore else {
+        restoringChoice = nil
+        guard let library = snapshotLibrary else {
             note(SnapshotJournal.saveSkipped(.text("guest.dir.missing"), code: "no-directory"))
             return nil
         }
-        let diagnosis = makeDiagnosis(store: store)
-        snapshotDiagnosis = diagnosis
-        // `.part` — сирота прошлого оборванного снятия. Из неё не восстановиться,
-        // но и приговором она быть не должна: убираем её и проверяем ещё раз
-        // (один автоматический повтор). Если рядом лежал целый снимок, второй
-        // заход его найдёт и восстановит; если нет — причина будет названа
-        // честно, с прошлой попыткой, а не «interrupted» без объяснения.
-        var effective = diagnosis
-        if let partialBytes = store.removePartial() {
-            if case .partialStateOnly(_, let reason) = diagnosis.primary {
-                // `.part` — сирота прошлого оборванного снятия. Из неё не
-                // восстановиться, но и приговором она быть не должна: убрали и
-                // проверили ещё раз.
-                note(SnapshotJournal.restoreRetry(
-                    afterRemoving: partialBytes,
-                    reason: reason ?? diagnosis.primary?.technical
+        _ = library.migrateLegacyIfNeeded()
+        library.cleanupStaging()
+        // `.part` в каталоге среды — сирота оборванного снятия прежней сборки.
+        // В новом формате недописанный файл живёт в скрытом staging-каталоге и
+        // убирается `cleanupStaging()` выше; здесь — только остаток прошлого
+        // формата, и его удаление должно быть видно в журнале.
+        let legacy = SnapshotStore(directory: library.directory)
+        if let partialBytes = legacy.removePartial() {
+            note(SnapshotJournal.stalePartialRemoved(bytes: partialBytes))
+        }
+        if let invalidation = library.reconcile(guestStamp: currentFingerprint.guestImageDigest) {
+            note(SnapshotJournal.goldenInvalidated(
+                old: invalidation.oldStamp,
+                new: invalidation.newStamp
+            ))
+        }
+        let candidates = library.restoreCandidates()
+        for (index, candidate) in candidates.enumerated() {
+            note(SnapshotJournal.restoreTry(name: candidate.name))
+            let diagnosis = diagnoseSnapshot(named: candidate.name, library: library)
+            if let blocker = diagnosis.primary {
+                let next: LocalizedMessage
+                if let nextRecord = candidates.dropFirst(index + 1).first {
+                    next = nextRecord.kind == .golden
+                        ? SnapshotJournal.restoreNextGolden()
+                        : SnapshotJournal.restoreNext(name: nextRecord.name)
+                } else {
+                    next = SnapshotJournal.restoreNextCold()
+                }
+                note(SnapshotJournal.restoreRejected(
+                    name: candidate.name,
+                    reason: blocker.technical,
+                    next: next
                 ))
-                effective = makeDiagnosis(store: store)
-                snapshotDiagnosis = effective
-            } else {
-                // Целый снимок рядом: `.part` всё равно сирота, и на диске ей
-                // оставаться нельзя — иначе следующий запуск снова найдёт
-                // «прерванную запись» рядом с целым файлом.
-                note(SnapshotJournal.stalePartialRemoved(bytes: partialBytes))
+                if blocker.warrantsDiscard {
+                    library.discard(named: candidate.name)
+                }
+                snapshotDiagnosis = diagnosis
+                snapshots = library.records()
+                continue
             }
-        }
-        // Причины сохранения называются всегда: «почему состояние не
-        // снимается» — не догадка владельца, а строка журнала.
-        for blocker in effective.saveBlockers {
-            note(SnapshotJournal.saveRefused(blocker))
-        }
-        guard let primary = effective.primary else {
             restoreStartedAt = Date()
             restoredFromSnapshot = true
-            note(SnapshotJournal.restored(file: SnapshotFiles.stateName))
-            return store.stateURL
+            restoringChoice = RestoreChoice(
+                name: candidate.name,
+                kind: candidate.kind,
+                url: library.store(named: candidate.name).stateURL
+            )
+            snapshotDiagnosis = diagnosis
+            note(SnapshotJournal.restored(file: candidate.name))
+            return restoringChoice?.url
         }
-        note(SnapshotJournal.coldBoot(primary))
-        note(SnapshotJournal.restoreRefused(primary))
-        // Снимок, из которого нельзя восстановиться, удаляется — с причиной в
-        // журнале. Иначе каждый следующий запуск упирается в ту же причину:
-        // «Восстановление недоступно» висело бы навсегда. Несовместимый снимок
-        // (другая сборка, другой набор дисков, снят не из готового Docker) —
-        // ровно тот случай, когда файл уже никому не поможет.
-        if primary.warrantsDiscard {
-            store.discard()
-            let record = RunRecord.restoreDiscarded(reason: primary.technical)
-            note(record.line(render: coreText))
-            note(record.detailsLine(render: coreText))
-            // Тост — про несовместимость сборки; испорченный файл про сборку не
-            // говорит, и пугать «состояние несовместимо» там незачем.
-            if case .stale = primary {
-                toast = coreText(SnapshotPolicy.incompatible)
-            }
+        let diagnosis = emptySnapshotDiagnosis(library)
+        snapshotDiagnosis = diagnosis
+        snapshots = library.records()
+        if let blocker = diagnosis.primary {
+            note(SnapshotJournal.coldBoot(blocker))
+            note(SnapshotJournal.restoreRefused(blocker))
         }
         return nil
     }
 
     /// Восстановимся ли на следующем старте — по фактам, без запуска движка.
     private var restoreReadyForNextStart: Bool {
-        guard let store = snapshotStore else { return false }
-        return makeDiagnosis(store: store).isRestorable
+        guard let library = snapshotLibrary else { return false }
+        return library.restoreCandidates().contains { record in
+            diagnoseSnapshot(named: record.name, library: library).isRestorable
+        }
     }
 
-    /// Одна проверка «восстановиться можно или нет» — по фактам на диске.
-    ///
-    /// Чистое правило живёт в ядре (`SnapshotGate`), здесь только сбор фактов:
-    /// что движок умеет, что лежит рядом с образами, что было в прошлой попытке.
-    private func makeDiagnosis(store: SnapshotStore) -> SnapshotDiagnosis {
+    /// Проверка одного снимка по фактам на диске.
+    private func diagnoseSnapshot(named name: String, library: SnapshotLibrary) -> SnapshotDiagnosis {
+        let store = library.store(named: name)
         let manifest = store.loadManifest()
         // Манифест есть, а не читается — это не «снимка нет», а повреждённый
         // отпечаток: разные причины, и обе должны называться по-своему.
@@ -1209,36 +1233,114 @@ final class AppModel {
             requestedMemoryMB: requests.memoryMB,
             requestedCPUCount: requests.cpuCount,
             requestedDiskSizeGB: dataDiskSizeGB,
-            lastSaveFailure: store.loadAttempt()?.failureReason,
-            freeMB: Int(Self.freeBytes(at: store.directory) / 1_000_000),
+            lastSaveFailure: snapshotAttemptStore(library).loadAttempt()?.failureReason,
+            freeMB: Int(Self.freeBytes(at: library.directory) / 1_000_000),
             stateLooksValid: SnapshotStateFormat.looksLikeState(store.stateURL)
         )
     }
 
-    /// Откуда пришла съёмка состояния — и что об этом сказать в журнале.
-    ///
-    /// Механика одна, поводов два: базовая точка сразу после готовности Docker
-    /// (откат есть всегда) и обновление при уходе в фон.
-    private enum SnapshotOrigin {
-        /// Docker только что ответил на `/version`: приложение на экране.
-        case basePoint
-        /// Приложение уходит в фон: пауза гостя и запись под фоновым временем.
-        case background
-        /// Docker выключается после простоя: работающих контейнеров не осталось.
-        case idle
+    /// Пустой диагноз: снимков нет вовсе — «сохранённого состояния ещё нет».
+    private func emptySnapshotDiagnosis(_ library: SnapshotLibrary) -> SnapshotDiagnosis {
+        SnapshotGate.diagnose(
+            capability: host.snapshotCapability,
+            stateBytes: nil,
+            partialBytes: nil,
+            manifest: nil,
+            manifestError: nil,
+            currentFingerprint: currentFingerprint,
+            requestedMemoryMB: budget.guestMemoryMB,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: dataDiskSizeGB,
+            lastSaveFailure: snapshotAttemptStore(library).loadAttempt()?.failureReason,
+            freeMB: Int(Self.freeBytes(at: library.directory) / 1_000_000),
+            stateLooksValid: false
+        )
+    }
 
-        /// Слова для строки `snapshot.save: начинаю — …`.
-        var journalReason: LocalizedMessage {
-            switch self {
-            case .basePoint:
-                // «откат» набран кириллицей: в журнале это слово для человека.
-                return .text("journal.snapshot.base.point")
-            case .background:
-                return .text("journal.snapshot.background")
-            case .idle:
-                return .text("journal.snapshot.shutdown")
-            }
+    /// Только причины, мешающие сохранению (формат дисков и место).
+    private func snapshotSaveDiagnosis(_ library: SnapshotLibrary) -> SnapshotDiagnosis {
+        SnapshotGate.diagnose(
+            capability: host.snapshotCapability,
+            stateBytes: nil,
+            partialBytes: nil,
+            manifest: nil,
+            manifestError: nil,
+            currentFingerprint: currentFingerprint,
+            requestedMemoryMB: budget.guestMemoryMB,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: dataDiskSizeGB,
+            lastSaveFailure: nil,
+            freeMB: Int(Self.freeBytes(at: library.directory) / 1_000_000),
+            stateLooksValid: false
+        )
+    }
+
+    private func snapshotAttemptStore(_ library: SnapshotLibrary) -> SnapshotStore {
+        SnapshotStore(directory: library.rootURL)
+    }
+
+    private func writeSnapshotAttempt(_ attempt: SnapshotAttempt, library: SnapshotLibrary) {
+        try? FileManager.default.createDirectory(at: library.rootURL, withIntermediateDirectories: true)
+        snapshotAttemptStore(library).writeAttempt(attempt)
+    }
+
+    private func refreshSnapshotDiagnosis(_ library: SnapshotLibrary?) {
+        guard let library else { return }
+        if let first = library.restoreCandidates().first {
+            snapshotDiagnosis = diagnoseSnapshot(named: first.name, library: library)
+        } else {
+            snapshotDiagnosis = emptySnapshotDiagnosis(library)
         }
+        snapshots = library.records()
+    }
+
+    // MARK: - Кнопки сброса снимков
+
+    /// «Сбросить временные снимки»: удалить все `temp-*` и вернуться к золотому
+    /// (или холодно, если золотого нет). Данные в папках не трогаются.
+    func resetTemporarySnapshots() async {
+        cancelIdleStop()
+        guard let library = snapshotLibrary else { return }
+        let removed = library.removeTemporaries()
+        note(SnapshotJournal.resetTemporaries(removed: removed))
+        snapshots = library.records()
+        await restartEngineFromSnapshots()
+    }
+
+    /// «Сбросить всё и создать новый золотой»: удалить все снимки, холодно
+    /// поднять Docker и после готовности снять новый золотой.
+    func resetAllAndCreateGolden() async {
+        cancelIdleStop()
+        guard let library = snapshotLibrary else { return }
+        _ = library.removeAllSnapshots()
+        note(SnapshotJournal.resetAll())
+        snapshots = library.records()
+        await restartEngineFromSnapshots()
+    }
+
+    /// Погасить движок без съёмки временного снимка и поднять заново — уже по
+    /// новому набору снимков (золотой или холодно).
+    private func restartEngineFromSnapshots() async {
+        stopDockerWait()
+        cancelIdleStop()
+        let liveness = await host.engineLiveness()
+        if liveness.alive == true {
+            try? await host.stop()
+        }
+        appendEngineLog()
+        parkedInBackground = .none
+        engineState = .stopped
+        readiness.forget()
+        daemonHealth.forget()
+        bootFailure = nil
+        bootTicker = nil
+        dockerVersion = nil
+        enginePhase = nil
+        restoringChoice = nil
+        restoredFromSnapshot = false
+        restoreStartedAt = nil
+        await startIfNeeded()
+        _ = await waitForEngineReady(timeout: 420)
     }
 
     /// Состояние машины изменили действием: следующий уход в фон обязан
@@ -1249,48 +1351,63 @@ final class AppModel {
         snapshotFreshness.changed(change)
     }
 
-    /// Снимает состояние машины в файл — по уходу в фон и сразу после готовности.
-    ///
-    /// Момент выбран не случайно: убийство из переключателя приложений идёт
-    /// через фон, а снимать состояние по ходу работы значило бы останавливать
-    /// VCPU каждые несколько секунд.
-    ///
-    /// Фоновое время запрошено вызывающим (`didEnterBackground`) на весь уход в
-    /// фон — паузу и запись. Гигабайт памяти пишется секунды, но не мгновенно:
-    /// без просьбы iOS усыпляет процесс на середине, и остаётся `.part`, из
-    /// которого восстанавливаться нечем (первый запуск 13.12 сказал ровно это).
-    ///
-    /// Каждый выход оставляет строку `snapshot.save` с кодом причины: раньше
-    /// молчаливый `return` при неготовой среде и молчаливое удаление `.part`
-    /// оставляли владельца с холодным стартом без причины.
-    private func captureSnapshotForRestore(
-        origin: SnapshotOrigin,
+    /// Повод снятия временного снимка → слова для строки `snapshot.save`.
+    private func snapshotJournalReason(_ reason: SnapshotReason) -> LocalizedMessage {
+        switch reason {
+        case .background:
+            return .text("journal.snapshot.background")
+        case .shutdown:
+            return .text("journal.snapshot.shutdown")
+        case .manual:
+            return reason.message
+        }
+    }
+
+    private func makeSnapshotManifest(
+        kind: SnapshotKind,
+        status: SnapshotStatus,
+        reason: SnapshotReason?,
+        bytes: Int64?,
+        dockerVersion: String?
+    ) -> SnapshotManifest {
+        SnapshotManifest(
+            fingerprint: currentFingerprint,
+            memoryMB: budget.guestMemoryMB,
+            cpuCount: 2,
+            diskSizeGB: dataDiskSizeGB,
+            valid: status == .ok,
+            disks: host.snapshotCapability.disks,
+            stateBytes: bytes,
+            kind: kind,
+            status: status,
+            reason: reason,
+            dockerVersion: dockerVersion
+        )
+    }
+
+    /// Снимает **временный** снимок: новый `temp-N` не перезаписывает ни
+    /// золотой, ни прошлые временные. Запись идёт в скрытый staging-каталог и
+    /// становится видимой только после дописанного файла и переименования.
+    private func captureTemporarySnapshot(
+        reason: SnapshotReason,
         backgroundTimeGranted: Bool,
-        /// Известное заранее состояние движка: базовая точка снимается до
-        /// объявления готовности, когда `engineState` ещё «загружается».
         phase known: SnapshotCaptureGate.Phase? = nil
     ) async {
-        guard let store = snapshotStore else {
+        guard let library = snapshotLibrary else {
             note(SnapshotJournal.saveSkipped(.text("guest.dir.missing"), code: "no-directory"))
             return
         }
         // Времени не дали — это не «снимали и не вышло», а «не начинали».
-        // Пишем именно так: код `bg-expired` называет виновника, а не движок.
         guard backgroundTimeGranted else {
             let failure = SnapshotSaveFailure.backgroundExpired
             note(SnapshotJournal.saveFailed(failure))
-            store.writeAttempt(
-                SnapshotAttempt(result: .skipped, reason: failure.technical, code: failure.rawValue)
+            writeSnapshotAttempt(
+                SnapshotAttempt(result: .skipped, reason: failure.technical, code: failure.rawValue),
+                library: library
             )
-            snapshotDiagnosis = makeDiagnosis(store: store)
+            refreshSnapshotDiagnosis(library)
             return
         }
-        // Снимок снимается только из рабочего состояния: `/version` отвечает и
-        // список контейнеров читается. Одного `engineState` мало — уход в фон
-        // ставит гостя на паузу и переводит состояние в `.paused` **посреди**
-        // загрузки, и тогда «снимок» уносил недогруженный Docker: следующий
-        // запуск восстанавливал его и висел в ожидании демона (запуск #100,
-        // 13.12: снимок в 22:53:57, ответ демона в 22:54:01).
         let phase: SnapshotCaptureGate.Phase
         if let known {
             phase = known
@@ -1299,32 +1416,26 @@ final class AppModel {
         }
         if let refusal = SnapshotCaptureGate.refusal(for: phase) {
             note(SnapshotJournal.saveSkipped(refusal.reason, code: refusal.code))
-            store.writeAttempt(
-                SnapshotAttempt(result: .skipped, reason: refusal.reason, code: refusal.code)
+            writeSnapshotAttempt(
+                SnapshotAttempt(result: .skipped, reason: refusal.reason, code: refusal.code),
+                library: library
             )
-            snapshotDiagnosis = makeDiagnosis(store: store)
+            refreshSnapshotDiagnosis(library)
             return
         }
-        // Проверка перед съёмкой: формат дисков и место важны до вызова движка,
-        // а не после его отказа.
-        let diagnosis = makeDiagnosis(store: store)
-        if let blocker = diagnosis.saveBlockers.first {
+        let saveCheck = snapshotSaveDiagnosis(library)
+        if let blocker = saveCheck.saveBlockers.first {
             note(SnapshotJournal.saveRefused(blocker))
-            store.writeAttempt(
-                SnapshotAttempt(result: .skipped, reason: blocker.technical, code: blocker.code)
+            writeSnapshotAttempt(
+                SnapshotAttempt(result: .skipped, reason: blocker.technical, code: blocker.code),
+                library: library
             )
-            snapshotDiagnosis = diagnosis
+            snapshotDiagnosis = saveCheck
             return
         }
+
         let started = Date()
-        // Начало попытки называется до вызова движка: строка «снято» появляется
-        // только после того, как 350 МБ дописаны (4–5 с), и убийство в этом окне
-        // раньше оставляло журнал молчащим (запуск #102, 13.12).
-        note(SnapshotJournal.saveStarted(origin.journalReason))
-        // Съёмок максимум две: первая и один автоматический повтор. Повтор не
-        // «на всякий случай», а по правилу `SnapshotRetry`: только оборванная
-        // запись и только если остатка фонового времени хватает на целую
-        // попытку (25 с в движке).
+        note(SnapshotJournal.saveStarted(snapshotJournalReason(reason)))
         var attempt = 1
         let totalAttempts = 2
         while true {
@@ -1335,66 +1446,56 @@ final class AppModel {
                 criticalSections.end(.snapshotSave)
                 applyDeferredParkIfNeeded()
             }
-            // Недописанный файл прошлой попытки не переиспользуем: убираем его
-            // до вызова движка и говорим об этом журналу. Движок и сам чистит
-            // путь, но решение «старое выброшено» должно быть видно в логе.
-            if let stale = store.removePartial() {
-                note(SnapshotJournal.stalePartialRemoved(bytes: stale))
-            }
+            let staging = library.beginTemporary(reason: reason)
             do {
-                try await host.saveState(to: store.partialURL)
-                let bytes = store.partialBytes ?? 0
-                // Файл становится настоящим только после того, как движок его
-                // дописал: `.part` → `vmstate.bin` — одно атомарное
-                // переименование, поэтому снимок либо есть целиком, либо нет.
-                try store.commit()
-                try store.writeManifest(
-                    SnapshotManifest(
-                        fingerprint: currentFingerprint,
-                        // Снимок снимается с той машины, что реально работает
-                        // (если новые ресурсы только сохранены, а движок ещё
-                        // на прежних).
-                        memoryMB: runningConfig.memoryMB,
-                        cpuCount: runningConfig.cpuCount,
-                        diskSizeGB: dataDiskSizeGB,
-                        // Признак «снято из готового состояния» и ровно тот
-                        // набор дисков, с которым QEMU запущен: без него
-                        // следующий запуск не имеет права восстанавливаться.
-                        valid: true,
-                        disks: host.snapshotCapability.disks,
-                        // Размер — доказательство целостности при следующем
-                        // запуске: обрезанный файл не станет снимком.
-                        stateBytes: bytes
-                    )
+                try await host.saveState(to: staging.partialURL)
+                var manifest = makeSnapshotManifest(
+                    kind: .temporary,
+                    status: .ok,
+                    reason: reason,
+                    bytes: nil,
+                    dockerVersion: dockerVersion
                 )
-                // Временных файлов после переименования быть не должно; всё,
-                // что осталось, — сирота прошлых попыток.
-                store.removePartial()
+                manifest.createdAt = Date()
+                let result = try library.commitTemporary(staging: staging, manifest: manifest)
+                let bytes = result.record.bytes
                 let seconds = Date().timeIntervalSince(started)
-                store.writeAttempt(
-                    SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds)
+                writeSnapshotAttempt(
+                    SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds),
+                    library: library
                 )
-                // Снимок на диске и совпадает с состоянием: до следующего
-                // действия пользователя писать нечего.
                 snapshotFreshness.saved()
-                note(SnapshotJournal.saved(file: SnapshotFiles.stateName, bytes: bytes, seconds: seconds))
+                note(SnapshotJournal.saved(file: result.record.name, bytes: bytes, seconds: seconds))
+                for evicted in result.evicted {
+                    note(SnapshotJournal.temporaryEvicted(name: evicted))
+                }
                 break
             } catch {
-                // Недописанный файл не оставляем: из него не восстановиться, а
-                // следующий запуск принял бы его за снимок.
-                store.removePartial()
                 let typed = error as? SnapshotSaveError
                 let failure = typed?.failure
                     ?? (error as? SnapshotCommitError)?.failure
                     ?? .unknown
                 let detail: LocalizedMessage = typed?.detail.map { .untranslated($0) } ?? .of(error)
-                store.writeAttempt(
+                let failedManifest = makeSnapshotManifest(
+                    kind: .temporary,
+                    status: .failed,
+                    reason: reason,
+                    bytes: nil,
+                    dockerVersion: dockerVersion
+                )
+                if let failed = library.abortTemporary(staging: staging, manifest: failedManifest) {
+                    note(SnapshotJournal.temporaryFailed(name: failed.name, reason: failure.technical))
+                } else {
+                    note(SnapshotJournal.saveFailed(failure, detail: detail))
+                }
+                writeSnapshotAttempt(
                     SnapshotAttempt(
                         result: .failed,
                         reason: failure.technical,
                         code: failure.rawValue,
                         bytes: nil
-                    )
+                    ),
+                    library: library
                 )
                 let elapsed = Date().timeIntervalSince(started)
                 if SnapshotRetry.shouldRetry(
@@ -1411,8 +1512,91 @@ final class AppModel {
                 break
             }
         }
-        // Экран показывает причину: после успеха её нет, после отказа — есть.
-        snapshotDiagnosis = makeDiagnosis(store: store)
+        refreshSnapshotDiagnosis(library)
+    }
+
+    /// Снимает **золотой** снимок: один раз после первой готовности Docker или
+    /// после смены образа гостя. Прежний золотой удаляется только после
+    /// успешной записи нового.
+    private func captureGoldenSnapshot(
+        dockerVersion version: String?,
+        phase known: SnapshotCaptureGate.Phase? = nil
+    ) async {
+        guard let library = snapshotLibrary else {
+            note(SnapshotJournal.saveSkipped(.text("guest.dir.missing"), code: "no-directory"))
+            return
+        }
+        let phase: SnapshotCaptureGate.Phase
+        if let known {
+            phase = known
+        } else {
+            phase = await capturePhase()
+        }
+        if let refusal = SnapshotCaptureGate.refusal(for: phase) {
+            note(SnapshotJournal.saveSkipped(refusal.reason, code: refusal.code))
+            writeSnapshotAttempt(
+                SnapshotAttempt(result: .skipped, reason: refusal.reason, code: refusal.code),
+                library: library
+            )
+            refreshSnapshotDiagnosis(library)
+            return
+        }
+        let saveCheck = snapshotSaveDiagnosis(library)
+        if let blocker = saveCheck.saveBlockers.first {
+            note(SnapshotJournal.saveRefused(blocker))
+            writeSnapshotAttempt(
+                SnapshotAttempt(result: .skipped, reason: blocker.technical, code: blocker.code),
+                library: library
+            )
+            snapshotDiagnosis = saveCheck
+            return
+        }
+
+        let started = Date()
+        note(SnapshotJournal.saveStarted(.text("journal.snapshot.base.point")))
+        let staging = library.beginGolden()
+        do {
+            try await host.saveState(to: staging.partialURL)
+            var manifest = makeSnapshotManifest(
+                kind: .golden,
+                status: .ok,
+                reason: nil,
+                bytes: nil,
+                dockerVersion: version
+            )
+            manifest.createdAt = Date()
+            try library.commitGolden(staging: staging, manifest: manifest)
+            let bytes = library.goldenStore.stateBytes ?? 0
+            let seconds = Date().timeIntervalSince(started)
+            writeSnapshotAttempt(
+                SnapshotAttempt(result: .saved, reason: nil, bytes: bytes, seconds: seconds),
+                library: library
+            )
+            snapshotFreshness.saved()
+            note(SnapshotJournal.saved(file: SnapshotLibrary.goldenName, bytes: bytes, seconds: seconds))
+            note(SnapshotJournal.goldenCreated(
+                stamp: currentFingerprint.guestImageDigest,
+                dockerVersion: version
+            ))
+        } catch {
+            let typed = error as? SnapshotSaveError
+            let failure = typed?.failure
+                ?? (error as? SnapshotCommitError)?.failure
+                ?? .unknown
+            let detail: LocalizedMessage = typed?.detail.map { .untranslated($0) } ?? .of(error)
+            library.cleanupStaging()
+            writeSnapshotAttempt(
+                SnapshotAttempt(
+                    result: .failed,
+                    reason: failure.technical,
+                    code: failure.rawValue,
+                    bytes: nil
+                ),
+                library: library
+            )
+            note(SnapshotJournal.saveFailed(failure, detail: detail))
+        }
+        refreshSnapshotDiagnosis(library)
     }
 
     /// В каком состоянии движок сейчас — по фактам, а не по флагу.
@@ -1890,47 +2074,47 @@ final class AppModel {
                 // Восстановление закончилось готовностью демона: это и есть
                 // замер «перезаход до ready».
                 let cameFromRestore = restoreStartedAt != nil
+                let restoredName = restoringChoice?.name
                 if let started = restoreStartedAt {
                     restoreStartedAt = nil
                     let seconds = Int(Date().timeIntervalSince(started))
                     note(SnapshotJournal.restoreSucceeded(
-                        file: SnapshotFiles.stateName,
+                        file: restoredName ?? SnapshotFiles.stateName,
                         seconds: seconds
                     ))
+                    if let restoredName {
+                        note(SnapshotJournal.restoreNamedOK(name: restoredName))
+                    }
                     let record = RunRecord.restore(seconds: seconds)
                     note(record.line(render: coreText))
                     note(record.detailsLine(render: coreText))
                 }
-                // Базовая точка — до объявления готовности. Съёмка 350 МБ
-                // мигрирует память и держит VCPU остановленными 4–5 с, поэтому
-                // «готово» раньше неё было бы неправдой: экран ещё показывает
-                // загрузку. Зато `docker: <версия>` печатается уже после
-                // съёмки — увидел готовность, значит точка отката на диске.
-                // Без неё убийство в первые секунды после готовности оставляло
-                // холодную загрузку без снимка (запуск #102, 13.12: пауза
-                // 23:24:40, дальше ни строки).
-                //
-                // После **восстановления** снимать нечего: снимок только что
-                // был, и владелец видел ровно обратное — приложение сразу после
-                // `snapshot.restore` писало 350 МБ на каждом старте. Решает
-                // `SnapshotSavePolicy`, строка пропуска остаётся в журнале.
-                let decision = SnapshotSavePolicy.decide(
-                    origin: cameFromRestore ? .restored : .coldBoot,
-                    freshness: snapshotFreshness,
-                    snapshotOnDisk: snapshotStore?.isComplete ?? false
-                )
-                if let line = decision.journalLine { note(line) }
-                if decision.saves {
-                    let containersReadable = (try? await host.containers()) != nil
-                    await captureSnapshotForRestore(
-                        origin: .basePoint,
-                        backgroundTimeGranted: true,
-                        phase: .ready(dockerAnswers: true, containersReadable: containersReadable)
-                    )
+                // Золотой снимок создаётся один раз — когда движок впервые
+                // ответил, — и временные его не перезаписывают. Нет золотого
+                // (первый запуск, сброс или смена образа гостя) — снимаем до
+                // объявления готовности: съёмка держит VCPU 4–5 с, и «готово»
+                // раньше неё было бы неправдой. Если золотой уже есть, после
+                // восстановления писать нечего.
+                if let library = snapshotLibrary {
+                    let stamp = currentFingerprint.guestImageDigest
+                    if library.hasValidGolden(guestStamp: stamp) {
+                        if cameFromRestore {
+                            note(SnapshotJournal.saveSkippedRestored())
+                        } else {
+                            note(SnapshotJournal.goldenKept())
+                        }
+                    } else {
+                        let containersReadable = (try? await host.containers()) != nil
+                        await captureGoldenSnapshot(
+                            dockerVersion: version,
+                            phase: .ready(dockerAnswers: true, containersReadable: containersReadable)
+                        )
+                    }
                 }
                 logBootMemoryProfile(at: Date())
                 clearBootAttempt()
                 bootMemoryProfile.reset()
+                restoringChoice = nil
                 bootTicker = nil
                 engineRestartNote = nil
                 bootFailure = nil
@@ -5056,21 +5240,11 @@ final class AppModel {
             endSnapshotBackgroundTask()
             return
         }
-        // Снимок состояния — здесь же: убийство из переключателя приложений
+        // Временный снимок — здесь же: убийство из переключателя приложений
         // идёт через фон, и следующий процесс продолжит с этого места, а не
-        // будет грузить систему с нуля. Пишем только если состояние
-        // менялось: сразу после восстановления или базовой точки снимок уже
-        // актуален, и 350 МБ на флеш ничего не добавляют.
-        let decision = SnapshotSavePolicy.decide(
-            origin: .leavingScreen,
-            freshness: snapshotFreshness,
-            snapshotOnDisk: snapshotStore?.isComplete ?? false
-        )
-        if decision.saves {
-            await captureSnapshotForRestore(origin: .background, backgroundTimeGranted: backgroundTime)
-        } else if let line = decision.journalLine {
-            note(line)
-        }
+        // будет грузить систему с нуля. Каждый уход в фон создаёт новый
+        // `temp-N` и не затирает ни прошлый временный, ни золотой.
+        await captureTemporarySnapshot(reason: .background, backgroundTimeGranted: backgroundTime)
         endSnapshotBackgroundTask()
     }
 
@@ -6879,16 +7053,9 @@ final class AppModel {
         } catch {
             note(L("journal.idle.pause.failed", error))
         }
-        let decision = SnapshotSavePolicy.decide(
-            origin: .leavingScreen,
-            freshness: snapshotFreshness,
-            snapshotOnDisk: snapshotStore?.isComplete ?? false
-        )
-        if decision.saves {
-            await captureSnapshotForRestore(origin: .idle, backgroundTimeGranted: backgroundTime)
-        } else if let line = decision.journalLine {
-            note(line)
-        }
+        // Перед выключением — новый временный снимок с поводом «выключение»;
+        // золотой и прошлые временные он не перезаписывает.
+        await captureTemporarySnapshot(reason: .shutdown, backgroundTimeGranted: backgroundTime)
         endSnapshotBackgroundTask()
         try? await host.stop()
         clearBootAttempt()
@@ -6903,9 +7070,7 @@ final class AppModel {
         enginePhase = nil
         // Для следующего запуска диагноз считается по желаемым ресурсам: если
         // они менялись, причина холодного старта видна до нажатия.
-        if let store = snapshotStore {
-            snapshotDiagnosis = makeDiagnosis(store: store)
-        }
+        refreshSnapshotDiagnosis(snapshotLibrary)
         note(L("journal.docker.off.no.containers"))
     }
 
@@ -8007,9 +8172,7 @@ final class AppModel {
         readinessGate.finish()
         // Среды больше нет: диагноз снимка пересчитываем по желаемым ресурсам,
         // чтобы причина холодного старта была видна до нажатия.
-        if let store = snapshotStore {
-            snapshotDiagnosis = makeDiagnosis(store: store)
-        }
+        refreshSnapshotDiagnosis(snapshotLibrary)
     }
 
     /// Смена RAM и ядер: применяется при следующем плановом холодном старте.
@@ -8060,9 +8223,7 @@ final class AppModel {
             }
             // Снимок теперь несовместим с выбранными ресурсами — диагноз на
             // экране обязан это сказать сразу, а не после нажатия «Запустить».
-            if let store = snapshotStore {
-                snapshotDiagnosis = makeDiagnosis(store: store)
-            }
+            refreshSnapshotDiagnosis(snapshotLibrary)
         }
     }
 }
