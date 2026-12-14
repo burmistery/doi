@@ -1314,13 +1314,46 @@ int stead_qemu_pause(stead_qemu *instance)
     return -1;
 }
 
+/// Снимает паузу (`cont`) и **подтверждает** `running` по `query-status`.
+///
+/// Возврат из фона не должен считать гостя ожившим по одному `return` на
+/// `cont`: если VCPU не пошли, приложение обязано узнать это здесь, а не
+/// получить «Docker не отвечает» через минуту. Уже работающий гость — не
+/// ошибка (после `system_reset` или повторного `cont`).
 int stead_qemu_resume(stead_qemu *instance)
 {
     if (instance == NULL) {
         set_error("Docker не запущен");
         return -1;
     }
-    return qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+    for (int attempt = 0; attempt < 3; attempt++) {
+        char response[4096];
+        char word[32];
+        if (qmp_exchange(instance->monitor_port,
+                         "{\"execute\":\"query-status\"}\n",
+                         response, sizeof(response)) != 0) {
+            return -1;
+        }
+        if (guest_status_word(response, word, sizeof(word))
+            && strcmp(word, "running") == 0) {
+            return 0;
+        }
+        (void)qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
+        for (int check = 0; check < 10; check++) {
+            if (qmp_exchange(instance->monitor_port,
+                             "{\"execute\":\"query-status\"}\n",
+                             response, sizeof(response)) != 0) {
+                return -1;
+            }
+            if (guest_status_word(response, word, sizeof(word))
+                && strcmp(word, "running") == 0) {
+                return 0;
+            }
+            sleep_ms(50);
+        }
+    }
+    set_failure("resume-unconfirmed", "гость не подтвердил запуск после cont");
+    return -1;
 }
 
 /// Состояние гостя по QMP: `running`, `paused`, `inmigrate`…
