@@ -108,4 +108,61 @@ final class GuestDiskTests: XCTestCase {
         XCTAssertTrue(text.contains("не читаются"), text)
         XCTAssertTrue(text.contains("не тронут"), text)
     }
+
+    // MARK: - Явный сброс rw-слоя контейнеров (этап 1 immutable-vm)
+
+    func testExplicitResetRemovesOnlyDataDisk() throws {
+        let dataDisk = try write(GuestDisk.dataFileName, bytes: 4096)
+        let guest = try write(GuestDisk.diskFileName, bytes: 2048)
+        let stamp = try write(GuestDisk.stampFileName, bytes: 32)
+
+        let removed = try GuestDisk.resetDataDisk(
+            in: directory, confirmed: true, engineStopped: true
+        )
+
+        XCTAssertTrue(removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dataDisk.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: guest.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stamp.path))
+    }
+
+    func testResetWithoutConfirmationOrWithRunningEngineDoesNothing() throws {
+        let dataDisk = try write(GuestDisk.dataFileName, bytes: 4096)
+        let before = try Data(contentsOf: dataDisk)
+
+        XCTAssertThrowsError(
+            try GuestDisk.resetDataDisk(in: directory, confirmed: false, engineStopped: true)
+        ) { error in
+            XCTAssertEqual(error as? GuestDisk.ResetFailure, .notConfirmed)
+        }
+        XCTAssertThrowsError(
+            try GuestDisk.resetDataDisk(in: directory, confirmed: true, engineStopped: false)
+        ) { error in
+            XCTAssertEqual(error as? GuestDisk.ResetFailure, .engineRunning)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dataDisk.path))
+        XCTAssertEqual(try Data(contentsOf: dataDisk), before)
+    }
+
+    func testResetIsIdempotentAndRefusesUnreadableDisk() throws {
+        XCTAssertFalse(
+            try GuestDisk.resetDataDisk(in: directory, confirmed: true, engineStopped: true),
+            "отсутствующий диск — уже сброшен"
+        )
+
+        let url = directory.appendingPathComponent(GuestDisk.dataFileName)
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 64 << 30)
+        try handle.close()
+
+        XCTAssertThrowsError(
+            try GuestDisk.resetDataDisk(in: directory, confirmed: true, engineStopped: true)
+        ) { error in
+            guard case GuestDisk.ResetFailure.dataDiskUnreadable = error else {
+                return XCTFail("ожидали dataDiskUnreadable, получили \(error)")
+            }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "нечитаемый файл не удалён")
+    }
 }

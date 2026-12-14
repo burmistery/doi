@@ -47,6 +47,7 @@ T0=$(date +%s)
 python3 "$ROOT/scripts/guest-unpack.py" "$RES" "$TMP" || die "не удалось развернуть образы"
 T1=$(date +%s)
 echo "    образы готовы за $((T1 - T0)) с"
+GUEST_SHA_BEFORE="$(sha256sum "$TMP/guest.img" | cut -d' ' -f1)"
 
 echo "==> запускаю гостя (таймаут ${TIMEOUT} с, лог $LOG)"
 "$QEMU" \
@@ -88,3 +89,25 @@ fi
 T2=$(date +%s)
 echo "OK: docker ${VERSION:-?}"
 echo "    образы $((T1 - T0)) с, docker ответил за $((T2 - T1)) с, всего $((T2 - T0)) с"
+
+# Неизменяемый корень: гость обязан подтвердить ro и запрет записи в /,
+# а guest.img до и после прогона должен совпасть по sha256.
+DEADLINE=$(( $(date +%s) + 30 ))
+while now=$(date +%s); [ "$now" -lt "$DEADLINE" ]; do
+    if grep -q 'корень только для чтения' "$LOG" && grep -q 'запись в корень запрещена' "$LOG"; then
+        break
+    fi
+    sleep 1
+done
+grep -q 'корень только для чтения' "$LOG" \
+    || die "root не переведён в ro: в консоли нет «корень только для чтения»"
+grep -q 'запись в корень запрещена' "$LOG" \
+    || die "запись в / не запрещена: в консоли нет «запись в корень запрещена»"
+
+kill "$PID" 2>/dev/null || true
+wait "$PID" 2>/dev/null || true
+PID=""
+GUEST_SHA_AFTER="$(sha256sum "$TMP/guest.img" | cut -d' ' -f1)"
+[ "$GUEST_SHA_BEFORE" = "$GUEST_SHA_AFTER" ] \
+    || die "guest.img изменился за прогон: $GUEST_SHA_BEFORE → $GUEST_SHA_AFTER"
+echo "OK: immutable root — / ro, запись в / запрещена, sha256 guest.img не изменился"

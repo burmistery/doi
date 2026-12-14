@@ -406,6 +406,7 @@ struct StateFactsView: View {
     @State private var thermal = ProcessInfo.processInfo.thermalState
     @State private var showingDetails = false
     @State private var showingResetConfirmation = false
+    @State private var showingResetContainersConfirmation = false
     @State private var showingResetTempsConfirmation = false
     @State private var showingResetAllConfirmation = false
 
@@ -536,6 +537,35 @@ struct StateFactsView: View {
                 } label: {
                     Label(L("logs.open"), systemImage: "doc.text.magnifyingglass")
                 }
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    showingResetContainersConfirmation = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("containers.disk.reset.button"))
+                        Text(
+                            model.canResetContainers
+                                ? L("containers.disk.reset.hint")
+                                : L("containers.disk.reset.running")
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(!model.canResetContainers)
+                if let status = model.containerResetStatus {
+                    Text(status)
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                        .accessibilityIdentifier("containers-reset-status")
+                }
+            } header: {
+                Text(L("containers.disk.reset.section"))
+            } footer: {
+                Text(L("containers.disk.reset.keeps"))
             }
 
             Section {
@@ -687,6 +717,18 @@ struct StateFactsView: View {
             Button(L("common.cancel"), role: .cancel) {}
         } message: {
             Text(L("logs.reset.explain"))
+        }
+        .confirmationDialog(
+            L("containers.disk.reset.confirm"),
+            isPresented: $showingResetContainersConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(L("containers.disk.reset.button"), role: .destructive) {
+                Task { await model.resetContainers() }
+            }
+            Button(L("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(model.resetContainersWarning)
         }
         .confirmationDialog(
             L("state.snapshots.reset.temps.confirm"),

@@ -41,6 +41,22 @@ start() {
         return 1
     fi
     mkdir -p /var/lib/docker
+    # Пустой диск (после «Сбросить контейнеры» его обнулили или удалили, а
+    # приложение развернуло шаблон) — новый слой контейнеров, а не ошибка:
+    # создаём чистую ext4 без lazy init.
+    if ! blkid /dev/vdb >/dev/null 2>&1; then
+        ebegin "форматирую пустой диск данных"
+        say "диск данных без ФС — форматирую /dev/vdb"
+        if mkfs.ext4 -q -F -E lazy_itable_init=0,lazy_journal_init=0 /dev/vdb; then
+            eend 0
+            say "диск данных отформатирован"
+        else
+            eend 1
+            eerror "не удалось отформатировать диск данных"
+            say "ошибка: mkfs.ext4 /dev/vdb не удался — r/w не монтирую"
+            return 1
+        fi
+    fi
     if ! check_filesystem; then
         eerror "диск данных повреждён, e2fsck не справился — r/w не монтирую"
         say "ошибка: e2fsck не справился с /dev/vdb — монтаж r/w запрещён"

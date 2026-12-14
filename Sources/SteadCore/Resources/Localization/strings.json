@@ -1385,6 +1385,62 @@
       "ru": "После закрытия приложения Docker запустится заново — это около двух минут.",
       "en": "After the app is closed, Docker starts again from scratch — it takes about two minutes."
     },
+    "containers.disk.reset.button": {
+      "ru": "Сбросить контейнеры",
+      "en": "Reset containers"
+    },
+    "containers.disk.reset.confirm": {
+      "ru": "Сбросить контейнеры?",
+      "en": "Reset containers?"
+    },
+    "containers.disk.reset.done": {
+      "ru": "Контейнеры сброшены",
+      "en": "Containers reset"
+    },
+    "containers.disk.reset.done.empty": {
+      "ru": "Диск контейнеров уже пуст",
+      "en": "The containers disk is already empty"
+    },
+    "containers.disk.reset.hint": {
+      "ru": "Удалит контейнеры и docker-тома; определения сервисов и папки с данными на iPhone останутся.",
+      "en": "Removes containers and docker volumes; service definitions and data folders on the iPhone stay."
+    },
+    "containers.disk.reset.keeps": {
+      "ru": "Определения сервисов, привязки, порты, образы на iPhone и папки с данными не трогаются.",
+      "en": "Service definitions, bindings, ports, iPhone images and data folders are left untouched."
+    },
+    "containers.disk.reset.message": {
+      "ru": "Будут потеряны docker-тома: %@. Данные внутри них пропадут.",
+      "en": "These docker volumes will be lost: %@. The data inside them will be gone."
+    },
+    "containers.disk.reset.message.none": {
+      "ru": "Docker-томов нет — будут удалены только контейнеры.",
+      "en": "There are no docker volumes — only containers will be removed."
+    },
+    "containers.disk.reset.running": {
+      "ru": "Сначала остановите Docker",
+      "en": "Stop Docker first"
+    },
+    "containers.disk.reset.section": {
+      "ru": "Диск контейнеров",
+      "en": "Containers disk"
+    },
+    "containers.reset.error.confirm": {
+      "ru": "нужно подтверждение",
+      "en": "confirmation is required"
+    },
+    "containers.reset.error.remove": {
+      "ru": "не удалось удалить %@",
+      "en": "could not remove %@"
+    },
+    "containers.reset.error.running": {
+      "ru": "движок запущен",
+      "en": "the engine is running"
+    },
+    "containers.reset.error.unreadable": {
+      "ru": "файл не читается: %@",
+      "en": "the file cannot be read: %@"
+    },
     "detail.a11y.command": {
       "ru": "Команда для контейнера",
       "en": "Command for the container"
@@ -6249,13 +6305,21 @@
       "ru": "%@ с",
       "en": "%@ s"
     },
-    "journal.image.import.cancelled": {
-      "ru": "образ %@: импорт отменён",
-      "en": "image %@: import cancelled"
-    },
     "journal.image.import.requeued": {
       "ru": "импорт повторяется после возврата: %@",
       "en": "import retried after returning: %@"
+    },
+    "journal.containers.reset.done": {
+      "ru": "containers.reset: диск контейнеров сброшен",
+      "en": "containers.reset: containers disk reset"
+    },
+    "journal.containers.reset.failed": {
+      "ru": "containers.reset: ошибка — %@",
+      "en": "containers.reset: failed — %@"
+    },
+    "journal.containers.reset.stale.bindings": {
+      "ru": "устаревшие привязки игнорируются: %@",
+      "en": "stale bindings are ignored: %@"
     },
     "start.stage.creating": {
       "ru": "создаю контейнер",

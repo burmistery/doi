@@ -202,6 +202,12 @@ def main():
             data_depends = depend_block(data_script)
             check(has_need(data_depends, "localmount"),
                   "stead-data требует localmount (диск данных до dockerd)")
+            check("blkid" in data_script and "mkfs.ext4" in data_script,
+                  "stead-data форматирует пустой диск данных (blkid → mkfs.ext4)")
+        lockdown_script = read_file(image, "/etc/init.d/stead-lockdown")
+        if lockdown_script is not None:
+            check("remount,ro" in lockdown_script,
+                  "stead-lockdown переводит корень в ro по remount")
 
         # 5. Бинари движка на месте.
         for binary in ("/usr/bin/dockerd", "/usr/bin/containerd"):

@@ -2927,6 +2927,8 @@ final class AppModel {
     /// Образы, скачанные на сам iPhone (`Store/oci`). Их видно и без движка:
     /// это и есть смысл хранилища.
     private(set) var storedImages: [StoredImage] = []
+    /// Итог последнего явного сброса диска контейнеров для экрана «Состояние».
+    private(set) var containerResetStatus: String?
     /// Тома гостя.
     private(set) var volumes: [VolumeSummary] = []
     /// Размеры папок с данными (`docker system df`). Спрашиваются только на
@@ -3843,7 +3845,7 @@ final class AppModel {
         ContainerOwnership.resolve(
             services: allServices,
             containers: containers,
-            bindings: bindings.mapValues { $0.containerID }
+            bindings: ContainerBindings.live(bindings.mapValues { $0.containerID }, containers: containers)
         )
     }
 
@@ -3891,6 +3893,7 @@ final class AppModel {
         // его карточка и порт остаются скрытыми, пока демон не подтвердит, что
         // контейнера нет (`t_b2002cb4`).
         containers = removals.filter(fetched)
+        noteStaleBindingsIfNeeded()
         if readinessGate.isCollecting { readinessGate.collect(.containers) }
         // Отказ принудительной остановки не вечен: контейнер мог встать сам или
         // его сняли извне. Демон ответил — правда известна, и держать на
@@ -4397,7 +4400,7 @@ final class AppModel {
             let owners = ContainerOwnership.resolve(
                 services: allServices,
                 containers: live,
-                bindings: bindings.mapValues { $0.containerID }
+                bindings: ContainerBindings.live(bindings.mapValues { $0.containerID }, containers: live)
             )
             let ownContainer = owners.containerByService[service.id].flatMap { id in
                 live.first { $0.id == id }
@@ -4429,7 +4432,7 @@ final class AppModel {
             // терялись анонимные тома: аккаунты и данные внутри сервиса.
             if let binding = bindings[service.id],
                binding.fingerprint == print,
-               containers.contains(where: { $0.id == binding.containerID }) {
+               ContainerBindings.isLive(binding.containerID, in: containers) {
                 servicePhases[service.id] = L("status.starting.container")
                 startOperations.advance(serviceID: service.id, to: .starting)
                 record(L("journal.container.existing", String(binding.containerID.prefix(12))), for: service.id)
@@ -4830,6 +4833,26 @@ final class AppModel {
               let data = try? JSONEncoder().encode(bindings) else { return }
         try? data.write(to: url, options: .atomic)
     }
+
+    /// Привязки, чьих контейнеров нет в снимке Docker (например, после сброса
+    /// `docker-data.img`), не переписывают файл, но перестают действовать:
+    /// сервис без контейнера — «остановлен», запуск создаёт контейнер заново.
+    private func noteStaleBindingsIfNeeded() {
+        let stale = ContainerBindings.staleServiceIDs(
+            bindings.mapValues { $0.containerID },
+            containers: containers
+        )
+        if stale.isEmpty {
+            staleBindingsNoted.removeAll()
+            return
+        }
+        let fresh = Set(stale).subtracting(staleBindingsNoted)
+        guard !fresh.isEmpty else { return }
+        staleBindingsNoted.formUnion(fresh)
+        note(L("journal.containers.reset.stale.bindings", fresh.sorted().joined(separator: ", ")))
+    }
+
+    private var staleBindingsNoted: Set<String> = []
 
     private func loadBindings() {
         guard let url = GuestImage.guestDirectory()?.appendingPathComponent("bindings.json"),
@@ -7902,7 +7925,7 @@ final class AppModel {
             let owners = ContainerOwnership.resolve(
                 services: allServices,
                 containers: fresh,
-                bindings: bindings.mapValues { $0.containerID }
+                bindings: ContainerBindings.live(bindings.mapValues { $0.containerID }, containers: fresh)
             )
             containerID = owners.containerByService[service.id]
         }
@@ -8061,6 +8084,64 @@ final class AppModel {
         lines.append(L("diag.docker.dir.header"))
         lines.append(contentsOf: GuestImage.describeContents())
         return lines
+    }
+
+    /// Можно ли явно сбросить диск контейнеров: только при выключенном движке
+    /// и когда не идёт распаковка среды.
+    var canResetContainers: Bool {
+        engineState == .stopped && !isPreparingGuest
+    }
+
+    /// Docker-тома, которые исчезнут вместе с `docker-data.img`: из текущего
+    /// списка томов Docker и из записей об автоматически созданных томах.
+    var resetContainersVolumes: [String] {
+        var names = Set(volumes.map(\.name))
+        for records in adoptedVolumeRecords.values {
+            for record in records { names.insert(record.dockerName) }
+        }
+        return names.sorted()
+    }
+
+    /// Предупреждение перед сбросом: какие тома Docker будут потеряны.
+    var resetContainersWarning: String {
+        let names = resetContainersVolumes
+        if names.isEmpty { return L("containers.disk.reset.message.none") }
+        return L("containers.disk.reset.message", names.joined(separator: ", "))
+    }
+
+    /// Явная команда «Сбросить контейнеры» (этап 1 immutable-vm): удаляет
+    /// только `docker-data.img` при остановленном движке. Определения сервисов,
+    /// `bindings.json`, `ports.json`, `adopted-volumes.json`, образы на iPhone
+    /// и папки `Store/volumes` не трогаются; устаревшие привязки игнорируются.
+    func resetContainers() async {
+        guard engineState == .stopped else {
+            containerResetStatus = L("containers.disk.reset.running")
+            return
+        }
+        guard let directory = GuestImage.guestDirectory() else {
+            containerResetStatus = L("containers.disk.reset.running")
+            return
+        }
+        do {
+            let removed = try GuestDisk.resetDataDisk(
+                in: directory,
+                confirmed: true,
+                engineStopped: true
+            )
+            containers = []
+            running.removeAll()
+            volumes.removeAll()
+            staleBindingsNoted.removeAll()
+            saveCachedContainers()
+            containerResetStatus = L(
+                removed ? "containers.disk.reset.done" : "containers.disk.reset.done.empty"
+            )
+            note(L("journal.containers.reset.done"))
+        } catch {
+            let reason = LocalizedMessage.of(error).logText
+            containerResetStatus = L("journal.containers.reset.failed", reason)
+            note(L("journal.containers.reset.failed", reason))
+        }
     }
 
     /// Сброс распакованного: снимает только `guest.img` и `image.stamp`, чтобы

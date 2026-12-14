@@ -15,6 +15,10 @@ depend() {
     after stead-docker stead-data stead-agent networking
 }
 
+say() {
+    echo "stead: $*" >>/dev/console 2>&1
+}
+
 # Кто держит корень открытым на запись: `pid(имя)`, не больше пяти.
 # Читаем /proc: lsof в образ не ставится, а `fuser` без psmisc нет.
 holders() {
@@ -48,6 +52,17 @@ start() {
     ebegin "перевожу корневую ФС в режим только для чтения"
     if mount -o remount,ro / 2>/dev/null; then
         eend 0
+        if awk '$2 == "/" && $4 ~ /(^|,)ro(,|$)/ { found=1 } END { exit !found }' /proc/mounts; then
+            say "корень только для чтения (ro)"
+        else
+            say "ошибка: / не в режиме ro после remount"
+        fi
+        if touch /stead-test 2>/dev/null; then
+            rm -f /stead-test
+            say "ошибка: запись в корень прошла"
+        else
+            say "запись в корень запрещена (ro)"
+        fi
         return 0
     fi
     eend 1

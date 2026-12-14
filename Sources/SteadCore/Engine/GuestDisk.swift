@@ -57,6 +57,62 @@ public enum GuestDisk {
         }
     }
 
+    /// Почему явный сброс диска контейнеров не выполнен.
+    public enum ResetFailure: Error, CustomStringConvertible, Equatable, LocalizedMessageError {
+        case notConfirmed
+        case engineRunning
+        case dataDiskUnreadable(String)
+        case removeFailed(String)
+
+        public var message: LocalizedMessage {
+            switch self {
+            case .notConfirmed:
+                return .text("containers.reset.error.confirm")
+            case .engineRunning:
+                return .text("containers.reset.error.running")
+            case .dataDiskUnreadable(let path):
+                return LocalizedMessage("containers.reset.error.unreadable", .text(path))
+            case .removeFailed(let path):
+                return LocalizedMessage("containers.reset.error.remove", .text(path))
+            }
+        }
+
+        public var description: String { message.logText }
+    }
+
+    /// Явный сброс rw-слоя контейнеров: удаляет только `docker-data.img`.
+    ///
+    /// Отдельный вход, а не исключение из `protectedNames`: диск данных
+    /// по-прежнему неприкосновенен для «Удалить распакованное». Здесь же
+    /// требуются оба явных условия — подтверждение человека и остановленный
+    /// движок, — иначе файл не трогается. Определения (`custom-services.json`,
+    /// `bindings.json`, `ports.json`, `adopted-volumes.json`) и `Store/volumes`
+    /// лежат вне каталога среды/диска и остаются на месте.
+    ///
+    /// Возвращает `true`, если файл был удалён, и `false`, если его уже нет:
+    /// повторный сброс идемпотентен.
+    @discardableResult
+    public static func resetDataDisk(
+        in directory: URL,
+        confirmed: Bool,
+        engineStopped: Bool,
+        fileManager: FileManager = .default
+    ) throws -> Bool {
+        guard confirmed else { throw ResetFailure.notConfirmed }
+        guard engineStopped else { throw ResetFailure.engineRunning }
+        let url = directory.appendingPathComponent(dataFileName)
+        guard fileManager.fileExists(atPath: url.path) else { return false }
+        if state(of: url, fileManager: fileManager) == .unreadable {
+            throw ResetFailure.dataDiskUnreadable(url.path)
+        }
+        do {
+            try fileManager.removeItem(at: url)
+            return true
+        } catch {
+            throw ResetFailure.removeFailed(url.path)
+        }
+    }
+
     /// Решение по размерам: логический размер и занятые блоки.
     ///
     /// Отдельная чистая функция, потому что именно она — место, где раньше

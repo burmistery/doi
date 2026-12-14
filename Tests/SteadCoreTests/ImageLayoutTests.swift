@@ -175,6 +175,54 @@ final class ImageLayoutTests: XCTestCase {
         )
     }
 
+    func testTwoImagesWithSharedLayerStoreOneBlobFile() throws {
+        let layout = makeLayout()
+        let shared = Data(repeating: 9, count: 256)
+        let sharedDigest = try layout.storeBlob(shared)
+        let configA = try layout.storeBlob(Self.configJSON(architecture: "arm64"))
+        let configB = try layout.storeBlob(Self.configJSON(architecture: "arm64", extra: "b"))
+        let layerA = try layout.storeBlob(Data(repeating: 4, count: 128))
+        let layerB = try layout.storeBlob(Data(repeating: 6, count: 128))
+        let manifestA = Self.manifestJSON(config: (configA, 40), layers: [(sharedDigest, 256), (layerA, 128)])
+        let manifestB = Self.manifestJSON(config: (configB, 48), layers: [(sharedDigest, 256), (layerB, 128)])
+        let digestA = try layout.storeBlob(manifestA)
+        let digestB = try layout.storeBlob(manifestB)
+        try layout.addImage(Self.descriptor(reference: "app:a", digest: digestA, size: Int64(manifestA.count)))
+        try layout.addImage(Self.descriptor(reference: "app:b", digest: digestB, size: Int64(manifestB.count)))
+
+        // Два образа с общим слоем: в blobs/sha256 общий слой один файл, а
+        // сумма размеров двух образов больше суммы файлов на его размер.
+        let files = try FileManager.default.contentsOfDirectory(atPath: layout.blobDirectory.path)
+        XCTAssertEqual(Set(files).count, 7)
+        let sumImages = layout.imageSize(digest: digestA) + layout.imageSize(digest: digestB)
+        let sumFiles = try files.map { name in
+            Int64(try FileManager.default.attributesOfItem(
+                atPath: layout.blobDirectory.appendingPathComponent(name).path
+            )[.size] as? NSNumber ?? 0)
+        }.reduce(0, +)
+        XCTAssertEqual(sumImages - sumFiles, Int64(shared.count))
+
+        // Блобы — канонический склад: список образов их не удаляет.
+        let catalog = ImageCatalog(storeRoot: rootishStore(for: layout))
+        _ = try catalog.load()
+        XCTAssertTrue(layout.hasBlob(sharedDigest))
+        XCTAssertTrue(layout.hasBlob(digestA))
+        XCTAssertTrue(layout.hasBlob(digestB))
+    }
+
+    private func rootishStore(for layout: ImageLayout) -> URL {
+        // ImageCatalog ждёт Store/oci; здесь раскладка уже в root, поэтому
+        // кладём рядом временный Store с симлинком на oci.
+        let store = root.appendingPathComponent("store", isDirectory: true)
+        let oci = store.appendingPathComponent("oci", isDirectory: true)
+        let manager = FileManager.default
+        if !manager.fileExists(atPath: oci.path) {
+            try? manager.createDirectory(at: store, withIntermediateDirectories: true)
+            try? manager.createSymbolicLink(at: oci, withDestinationURL: layout.root)
+        }
+        return store
+    }
+
     // MARK: - Сборка тестовых блобов
 
     static func configJSON(architecture: String, os: String = "linux", extra: String? = nil) -> Data {
