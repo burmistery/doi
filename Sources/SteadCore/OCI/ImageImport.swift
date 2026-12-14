@@ -369,12 +369,16 @@ public enum ImageImport {
         references: [String],
         engine: Set<String>,
         liveEngine: Set<String>? = nil,
-        states: [String: ImageImportState] = [:]
+        states: [String: ImageImportState] = [:],
+        liveDigests: [String: Set<String>] = [:],
+        storedDigests: [String: String] = [:],
+        incomplete: Set<String> = []
     ) -> [String] {
         // Сверка с фактическим списком демона: если он ответил, правда — его
         // список, а не кэш. После восстановления снимка кэш мог не знать об
         // уже загруженном образе, и очередь импортировала его второй раз
-        // (`t_cacac10e`).
+        // (`t_cacac10e`). Сверяем по каноническому имени и digest: одинаковое
+        // имя с другим digest — не тот образ, а неполный образ доимпортируется.
         let truth = liveEngine ?? engine
         var seen = Set<String>()
         var result: [String] = []
@@ -383,7 +387,14 @@ public enum ImageImport {
             // встают дважды (`t_322a4e89`).
             let key = ImageName.key(reference)
             guard seen.insert(key).inserted else { continue }
-            guard !truth.contains(where: { ImageName.key($0) == key }) else { continue }
+            let storedDigest = storedDigests.first { ImageName.key($0.key) == key }?.value
+            guard !isFullyPresent(
+                reference: reference,
+                storedDigest: storedDigest,
+                engine: truth,
+                liveDigests: liveDigests,
+                incomplete: incomplete
+            ) else { continue }
             switch states[reference] {
             case .importing?, .buildingArchive?, .transferring?, .extracting?, .failed?, .cancelled?:
                 continue
@@ -392,5 +403,26 @@ public enum ImageImport {
             }
         }
         return result
+    }
+
+    /// Образ полностью есть в Docker: каноническое имя совпало, digest (если
+    /// движок его сообщил) совпал, и образ не помечен неполным.
+    ///
+    /// Неполный образ (`incomplete`, например после отмены импорта) должен
+    /// доимпортироваться, поэтому он не считается присутствующим. Если демон
+    /// не прислал digest'ов (локально загруженный архив), решает имя.
+    public static func isFullyPresent(
+        reference: String,
+        storedDigest: String? = nil,
+        engine: Set<String>,
+        liveDigests: [String: Set<String>] = [:],
+        incomplete: Set<String> = []
+    ) -> Bool {
+        let key = ImageName.key(reference)
+        if incomplete.contains(where: { ImageName.key($0) == key }) { return false }
+        guard engine.contains(where: { ImageName.key($0) == key }) else { return false }
+        guard let storedDigest, !storedDigest.isEmpty,
+              let daemon = liveDigests[key], !daemon.isEmpty else { return true }
+        return daemon.contains(storedDigest)
     }
 }

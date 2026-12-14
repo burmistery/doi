@@ -171,6 +171,15 @@ public struct ImageCatalog: Sendable {
         return result
     }
 
+    /// Все ли блобы образа (манифест, конфиг, слои) есть в хранилище. Запись
+    /// в индексе без части слоёв — неполный образ: импортировать его рано,
+    /// он должен доимпортироваться.
+    public func isComplete(_ image: StoredImage) -> Bool {
+        guard !image.digest.isEmpty, layout.blobSize(image.digest) != nil else { return false }
+        let descriptor = OCIDescriptor(mediaType: "", digest: image.digest, size: 0)
+        return layout.reachableDigests(from: descriptor).allSatisfy { layout.hasBlob($0) }
+    }
+
     /// Строка списка пришла из хранилища, а не от движка.
     public static func isStoredID(_ id: String) -> Bool {
         id.hasPrefix("oci:")

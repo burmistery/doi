@@ -572,6 +572,10 @@ final class AppModel {
             readinessGate.collect(.daemon)
         }
         await refreshEngineState()
+        // Сверка очереди импорта с фактическим списком Docker — один раз здесь,
+        // в рамках шлюза «Получаю состояние…»: после restore очередь должна
+        // отражать реальность до открытия операций.
+        await importQueuedImagesAtEngineStart()
         // Очередь импорта и активные операции известны по состоянию модели:
         // перед сбором уход в фон уже прервал незавершённые передачи.
         readinessGate.collect(.imports)
@@ -6462,6 +6466,7 @@ final class AppModel {
             if attempt == 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
         }
         var liveEngine: Set<String>?
+        var liveDigests: [String: Set<String>] = [:]
         if let live {
             let fromEngine = live.filter { image in
                 !deletingImageIDs.contains(image.id)
@@ -6473,23 +6478,58 @@ final class AppModel {
             engineImageTags = tags
             knownImages = engineImageTags.union(storedImages.map(\.canonical))
             liveEngine = tags
+            for image in fromEngine {
+                for tag in image.repoTags {
+                    liveDigests[ImageName.key(tag), default: []].formUnion(image.manifestDigests)
+                }
+            }
+            // Полнота образа в хранилище: запись без части слоёв — `incomplete`,
+            // его нужно доимпортировать, а не считать готовым.
+            let catalog = ImageStore.catalog()
+            var incomplete: Set<String> = []
+            var storedDigests: [String: String] = [:]
+            for image in storedImages {
+                storedDigests[ImageName.key(image.reference)] = image.digest
+                if let catalog, !catalog.isComplete(image) {
+                    incomplete.insert(ImageName.key(image.reference))
+                }
+            }
             // Образ уже в Docker — помечаем готовым, чтобы интерфейс не держал
-            // на нём «в очереди на импорт» и не грузил его снова.
+            // на нём «в очереди на импорт» и не грузил его снова. Только при
+            // полном совпадении: имя, digest и не incomplete.
             let now = Date()
-            for reference in storedImages.map(\.reference) {
-                guard tags.contains(ImageName.key(reference)),
-                      let job = importJobs[reference], job.state != .loaded else { continue }
+            for image in storedImages {
+                guard ImageImport.isFullyPresent(
+                    reference: image.reference,
+                    storedDigest: image.digest,
+                    engine: tags,
+                    liveDigests: liveDigests,
+                    incomplete: incomplete
+                ),
+                let job = importJobs[image.reference], job.state != .loaded else { continue }
                 var loaded = job
                 loaded.alreadyLoaded(at: now)
-                importJobs[reference] = loaded
-                importQueue.removeAll { $0 == reference }
+                importJobs[image.reference] = loaded
+                importQueue.removeAll { ImageName.same($0, image.reference) }
+            }
+        }
+        let catalog = ImageStore.catalog()
+        var incomplete: Set<String> = []
+        var storedDigests: [String: String] = [:]
+        for image in storedImages {
+            storedDigests[ImageName.key(image.reference)] = image.digest
+            if let catalog, !catalog.isComplete(image) {
+                incomplete.insert(ImageName.key(image.reference))
             }
         }
         let queue = ImageImport.queuedForEngineStart(
             references: storedImages.map(\.reference),
             engine: engineReferences,
             liveEngine: liveEngine,
-            states: importStates
+            states: importStates,
+            liveDigests: liveDigests,
+            storedDigests: storedDigests,
+            incomplete: incomplete
         )
         guard !queue.isEmpty else { return }
         note(L("journal.images.import.queue", queue.count, queue.joined(separator: ", ")))

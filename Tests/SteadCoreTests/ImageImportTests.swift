@@ -359,6 +359,32 @@ final class ImageImportTests: XCTestCase {
                 liveEngine: ["codercom/code-server:latest"]
             ).isEmpty
         )
+        // Неполный образ (`incomplete`) доимпортируется, даже если имя в демоне есть.
+        XCTAssertEqual(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [reference], liveEngine: [reference],
+                incomplete: [reference]
+            ),
+            [reference]
+        )
+        // Digest — часть совпадения: тот же тег с другим digest — другой образ.
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+        let other = "sha256:" + String(repeating: "b", count: 64)
+        XCTAssertTrue(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [reference], liveEngine: [reference],
+                liveDigests: [ImageName.key(reference): [digest]],
+                storedDigests: [ImageName.key(reference): digest]
+            ).isEmpty
+        )
+        XCTAssertEqual(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [reference], liveEngine: [reference],
+                liveDigests: [ImageName.key(reference): [digest]],
+                storedDigests: [ImageName.key(reference): other]
+            ),
+            [reference]
+        )
     }
 
     /// Импорт, подтверждённый демоном, помечается готовым и снимается с отмены.
