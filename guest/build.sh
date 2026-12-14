@@ -35,7 +35,7 @@ if ls "$APK_CACHE"/*.apk >/dev/null 2>&1; then
     echo "    пакеты из кэша: $APK_CACHE"
     MOUNT_CACHE=(-v "$APK_CACHE:/apks:ro,z")
 fi
-"$CLI" run --rm --privileged --arch "$GUEST_ARCH" \
+"$CLI" run --rm --privileged --platform "linux/$GUEST_ARCH" \
     --env GUEST_DEBUG_SHELL="${GUEST_DEBUG_SHELL:-0}" \
     -v "$OUT:/out" -v "$ROOT/guest/init:/guest-init:ro,z" "${MOUNT_CACHE[@]}" \
     "alpine:$ALPINE_VERSION" \
