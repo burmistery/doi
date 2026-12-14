@@ -73,18 +73,18 @@ final class AppModel {
     private var bootMemoryProfile = MemoryProfile()
     /// Следующий подъём — один автоматический повтор после jetsam.
     private var automaticMemoryRetry = false
-    /// Выбранная RAM гостя переживает перезапуск приложения.
-    private static let guestMemoryDefaultsKey = "steadGuestMemoryMB"
-    /// Выбранное число ядер гостя тоже переживает перезапуск приложения.
-    private static let guestCPUsDefaultsKey = "steadGuestCPUs"
-    /// Желаемые RAM и ядра: применяются при следующем плановом холодном старте.
-    /// Смена ресурсов на ходу не перезапускает работающую среду и не сбрасывает
-    /// её снимок (``changeResources``).
-    private var desiredCPUCount = 2
-    /// Фактические RAM и ядра работающего (или последнего) гостя: по ним пишется
-    /// отпечаток снимка и проверяется совместимость, пока среда жива.
-    private var appliedMemoryMB = 768
-    private var appliedCPUCount = 2
+    /// Выбранные RAM и число ядер: один ключ на запись и чтение. Прежние
+    /// ключи (`steadGuestMemoryMB`, `steadGuestCPUs`) читаются только для миграции.
+    private let resourceStore = GuestResourceStore()
+    /// Конфигурация, с которой сейчас работает движок (после готовности).
+    private(set) var runningResources: GuestResources?
+    /// Конфигурация, с которой затеян текущий подъём: по ней видно, что
+    /// именно не поднялось, даже если настройку успели поменять по ходу.
+    private var startingResources: GuestResources?
+    /// Сообщение об отказе у поля («Больше N МБ нельзя…»).
+    private(set) var resourceError: String?
+    /// Сообщение о принятом изменении (применится при следующем запуске).
+    private(set) var resourceNotice: String?
     /// Шлюз готовности при открытии приложения: пока восстановление и сбор
     /// состояния не закончены, операции недоступны.
     private(set) var readinessGate = ReadinessGate()
@@ -98,9 +98,16 @@ final class AppModel {
     /// Бюджет памяти устройства: потолок iOS минус резерв приложения и запас.
     var memoryBudget: MemoryBudget { device.memoryBudget }
     /// Границы ползунка RAM гостя: меньше минимума не поднимется, больше
-    /// бюджета — упрёмся в jetsam.
+    /// бюджета — упрёмся в jetsam. Потолок — только бюджет устройства, без
+    /// «потолка на глаз»: иначе 3 ГБ выглядели разрешёнными, а старт на них
+    /// отбивался бюджетом.
     var minGuestMemoryMB: Int { MemoryBudget.minimumGuestMemoryMB }
-    var maxGuestMemoryMB: Int { min(memoryBudget.maxGuestMemoryMB, 3072) }
+    var maxGuestMemoryMB: Int { memoryBudget.maxGuestMemoryMB }
+    /// Текущая рабочая конфигурация для снимка: то, с чем машина реально
+    /// запущена (или будет запущена), а не только что сохранённое желание.
+    var runningConfig: GuestResources {
+        runningResources ?? startingResources ?? budget.resources
+    }
     private let host: EngineHosting
     /// Момент старта, который восстановил состояние машины: по нему считается
     /// «до готовности N с» для журнала запусков. `nil` — это была загрузка.
@@ -197,17 +204,21 @@ final class AppModel {
     init(host: EngineHosting = QEMUEngineHost(), device: DeviceProfile = .current) {
         self.host = host
         self.device = device
-        // Гостевая память: явно по бюджету устройства, а не «на глаз» и не
-        // наоборот — весь потолок приложения. 1 ГБ оказался больше, чем можно:
-        // на устройстве процесс упирался в jetsam на исходе подъёма. Значение
-        // из прошлого выбора сохраняется, если оно есть.
-        let storedMemory = UserDefaults.standard.integer(forKey: Self.guestMemoryDefaultsKey)
-        let initialMemory = storedMemory > 0 ? storedMemory : device.memoryBudget.recommendedGuestMemoryMB
-        self.budget = SectionBudget(guestMemoryMB: initialMemory)
-        self.appliedMemoryMB = initialMemory
-        let storedCPUs = UserDefaults.standard.integer(forKey: Self.guestCPUsDefaultsKey)
-        self.desiredCPUCount = storedCPUs > 0 ? min(max(storedCPUs, 1), 4) : 2
-        self.appliedCPUCount = 2
+        // Ресурсы: явно по бюджету устройства, а не «на глаз» и не наоборот —
+        // весь потолок приложения. Сохранённый выбор читается как есть (без
+        // тихой подрезки), чтобы недопустимое значение отказалось словами.
+        let initial = resourceStore.load(budget: device.memoryBudget)
+        self.budget = SectionBudget(
+            guestMemoryMB: initial.memoryMB,
+            cpuCount: initial.cpuCount
+        )
+        if case .rejected(let rejection) = ResourcePolicy.evaluate(
+            memoryMB: initial.memoryMB,
+            cpuCount: initial.cpuCount,
+            budget: device.memoryBudget
+        ) {
+            resourceError = coreText(rejection.message)
+        }
         let guestDirectory = GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory
         let logsDirectory = guestDirectory.appendingPathComponent("logs", isDirectory: true)
         self.runLog = RunLogStore(directory: logsDirectory, render: coreText)
@@ -305,6 +316,25 @@ final class AppModel {
     /// он остался бы без объяснения. Второй раз вслепую не пробуем: показываем
     /// сообщение и параметр, который надо уменьшить.
     private func handleAbortedBoot(_ attempt: BootAttempt) {
+        // Прошлый подъём шёл с только что выбранными ресурсами, и система
+        // убила его за нехватку памяти: новый размер не поднимается. Возвращаем
+        // последнюю рабочую конфигурацию (снимки остаются), а не подрезаем
+        // настройку шаг за шагом.
+        if let working = resourceStore.loadWorking(),
+           working != budget.resources,
+           attempt.guestMemoryMB == budget.guestMemoryMB {
+            rollbackResources(failed: budget.resources, working: working)
+            let failure = BootFailure(
+                kind: .outOfMemory(peakMB: attempt.peakMemoryMB, guestMB: attempt.guestMemoryMB)
+            )
+            bootFailure = failure
+            engineState = .failed
+            loadError = coreText(failure.message)
+            note(L("journal.boot.aborted.giveup", attempt.peakMemoryMB, attempt.guestMemoryMB))
+            bootAttempts.clear()
+            automaticMemoryRetry = false
+            return
+        }
         let decision = BootRecovery.decide(
             previous: attempt,
             budget: device.memoryBudget,
@@ -314,8 +344,8 @@ final class AppModel {
         case .none:
             break
         case .retry(let previousMB, let newMB, let peak):
-            budget = SectionBudget(guestMemoryMB: newMB)
-            persistGuestMemory(newMB)
+            budget = SectionBudget(guestMemoryMB: newMB, cpuCount: budget.cpuCount)
+            resourceStore.save(budget.resources)
             automaticMemoryRetry = true
             note(L("journal.boot.aborted.retry", peak, previousMB, newMB))
             toast = L("toast.memory.retry", newMB)
@@ -335,12 +365,39 @@ final class AppModel {
         }
     }
 
-    private func persistGuestMemory(_ memoryMB: Int) {
-        UserDefaults.standard.set(memoryMB, forKey: Self.guestMemoryDefaultsKey)
+    /// Запоминает конфигурацию, с которой движок дошёл до готовности: это
+    /// последнее рабочее значение для отката, и оно же гасит обещание
+    /// «применится при следующем запуске», когда оно уже применилось.
+    private func markResourcesWorking(_ resources: GuestResources) {
+        runningResources = resources
+        startingResources = nil
+        if resourceStore.loadWorking() != resources {
+            resourceStore.saveWorking(resources)
+            note(L("journal.resources.working", resources.memoryMB, resources.cpuCount))
+        }
+        if budget.resources == resources {
+            resourceNotice = nil
+            resourceError = nil
+        }
     }
 
-    private func persistGuestCPUs(_ cpus: Int) {
-        UserDefaults.standard.set(cpus, forKey: Self.guestCPUsDefaultsKey)
+    /// Новые ресурсы не поднялись: вернуть прежнюю рабочую конфигурацию,
+    /// сохранить её и сказать об этом словами.
+    private func rollbackResources(failed: GuestResources, working: GuestResources) {
+        budget = SectionBudget(guestMemoryMB: working.memoryMB, cpuCount: working.cpuCount)
+        resourceStore.save(working)
+        startingResources = nil
+        let message = coreText(ResourcePolicy.rollbackNotice(failed: failed, restored: working))
+        resourceNotice = message
+        resourceError = nil
+        toast = message
+        note(L(
+            "journal.resources.rollback",
+            failed.memoryMB,
+            failed.cpuCount,
+            working.memoryMB,
+            working.cpuCount
+        ))
     }
 
     /// С какими ресурсами сверять снимок: пока среда жива — с фактическими
@@ -349,9 +406,10 @@ final class AppModel {
     private var diagnosisRequests: (memoryMB: Int, cpuCount: Int) {
         switch engineState {
         case .ready, .paused:
-            return (appliedMemoryMB, appliedCPUCount)
+            let running = runningConfig
+            return (running.memoryMB, running.cpuCount)
         case .preparing, .booting, .stopped, .failed:
-            return (budget.guestMemoryMB, desiredCPUCount)
+            return (budget.guestMemoryMB, budget.cpuCount)
         }
     }
 
@@ -774,14 +832,13 @@ final class AppModel {
         // Маркер незавершённого подъёма: если процесс убьёт jetsam, следующий
         // запуск увидит его и закроет журнал кодом BOOT-ABORTED с пиком памяти.
         beginBootAttempt()
+        startingResources = budget.resources
         do {
             // Плановый холодный старт: только здесь применяются желаемые RAM и
             // ядра — смена ресурсов на ходу текущий снимок не трогает.
-            appliedMemoryMB = budget.guestMemoryMB
-            appliedCPUCount = desiredCPUCount
             try await host.start(
                 budget: budget,
-                cpus: desiredCPUCount,
+                cpus: budget.cpuCount,
                 restoreFrom: stateURL
             )
             bootStage = 1
@@ -1256,10 +1313,11 @@ final class AppModel {
                 try store.writeManifest(
                     SnapshotManifest(
                         fingerprint: currentFingerprint,
-                        // Фактические ресурсы гостя, а не желаемые: смена RAM/CPU
-                        // на ходу применяется позже, а снимок снят с этой машины.
-                        memoryMB: appliedMemoryMB,
-                        cpuCount: appliedCPUCount,
+                        // Снимок снимается с той машины, что реально работает
+                        // (если новые ресурсы только сохранены, а движок ещё
+                        // на прежних).
+                        memoryMB: runningConfig.memoryMB,
+                        cpuCount: runningConfig.cpuCount,
                         diskSizeGB: dataDiskSizeGB,
                         // Признак «снято из готового состояния» и ровно тот
                         // набор дисков, с которым QEMU запущен: без него
@@ -1818,6 +1876,7 @@ final class AppModel {
                 // с этой остановкой (раньше восстановление шло при открытии
                 // приложения, до действий человека, и гонки не было).
                 if cameFromRestore { isSettlingRestore = true }
+                markResourcesWorking(startingResources ?? budget.resources)
                 engineState = .ready
                 note("docker: \(version)")
                 markConfigured()
@@ -2102,6 +2161,28 @@ final class AppModel {
     /// очередь, и без остановки «Перезапустить» ничего не запустит (второй QEMU
     /// в том же процессе поднять нельзя).
     private func bootFailed(_ failure: BootFailure) {
+        // Если не поднялась только что выбранная конфигурация (движок вышел,
+        // таймаут, нехватка памяти) — вернуться к последней рабочей, сказать
+        // об этом и оставить снимки.
+        let resourceFailure: Bool
+        switch failure.kind {
+        case .engineExited, .acceleratorUnavailable, .progressTimeout,
+             .stageTimeout, .tookTooLong, .outOfMemory, .guestKernelPanic:
+            resourceFailure = true
+        case .imageMissing, .imageEmpty, .imageCorrupt, .dataDiskUnreadable,
+             .noSpace, .mountFailed, .guestRebootLoop, .unknown:
+            resourceFailure = false
+        }
+        if resourceFailure {
+            let attempted = startingResources ?? budget.resources
+            if let restored = ResourcePolicy.rollback(
+                failed: attempted,
+                working: resourceStore.loadWorking(),
+                budget: memoryBudget
+            ) {
+                rollbackResources(failed: attempted, working: restored)
+            }
+        }
         stopDockerWait()
         // Подъём не удался: отложенное выключение после отменённого запуска
         // относится к другому, несостоявшемуся движку.
@@ -5021,6 +5102,7 @@ final class AppModel {
                     // ``BootBanner/quietMilliseconds``.
                     holdBootProgressAfterReturn()
                     if let version = await probeDocker() {
+                        markResourcesWorking(runningConfig)
                         engineState = .ready
                         dockerVersion = version
                         rememberDockerVersion(version)
@@ -7580,6 +7662,7 @@ final class AppModel {
         runLog.end(.manual)
         parkedInBackground = .none
         engineState = .stopped
+        runningResources = nil
         // Среды больше нет — и фактов о её готовности тоже.
         readiness.forget()
         daemonHealth.forget()
@@ -7604,27 +7687,45 @@ final class AppModel {
     /// плановый холодный старт — тогда снимок честно окажется несовместим и
     /// приложение скажет об этом до запуска.
     func changeResources(memoryMB: Int, cpus: Int) {
-        let allowed = min(max(memoryMB, minGuestMemoryMB), maxGuestMemoryMB)
-        if allowed != memoryMB {
-            note(L("journal.boot.memory.clamped", memoryMB, allowed))
-        }
-        let allowedCPUs = min(max(cpus, 1), 4)
-        let changed = allowed != budget.guestMemoryMB || allowedCPUs != desiredCPUCount
-        budget = SectionBudget(guestMemoryMB: allowed)
-        desiredCPUCount = allowedCPUs
-        persistGuestMemory(allowed)
-        persistGuestCPUs(allowedCPUs)
-        guard changed else { return }
-        note(L("journal.resources.deferred", allowed, allowedCPUs))
-        switch engineState {
-        case .ready, .paused, .preparing, .booting:
-            // Гость жив (или поднимается с прежними ресурсами): не трогаем его
-            // и не сбрасываем снимок — новые значения применятся в следующий
-            // холодный старт.
-            break
-        case .stopped, .failed:
-            // Среда выключена: следующий запуск и будет тем плановым холодным
-            // стартом. Обновляем диагноз, чтобы причина была видна до нажатия.
+        switch ResourcePolicy.evaluate(memoryMB: memoryMB, cpuCount: cpus, budget: memoryBudget) {
+        case .rejected(let rejection):
+            // Недопустимое значение не сохраняется и ничего не откатывает:
+            // прежнее остаётся, у поля — причина.
+            let message = coreText(rejection.message)
+            resourceError = message
+            resourceNotice = nil
+            note(L("journal.resources.rejected", memoryMB, cpus, message))
+        case .accepted(let accepted):
+            resourceError = nil
+            let previous = budget.resources
+            guard accepted != previous else {
+                resourceNotice = nil
+                return
+            }
+            budget = SectionBudget(
+                guestMemoryMB: accepted.memoryMB,
+                cpuCount: accepted.cpuCount
+            )
+            resourceStore.save(accepted)
+            note(L("journal.resources.saved", accepted.memoryMB, accepted.cpuCount))
+            // Движок в этом процессе не пересоздаём: второй `qemu_init` роняет
+            // приложение (drive_config_groups). Смена RAM/ядер — новая
+            // конфигурация ВМ, она применится при следующем запуске движка;
+            // снимок прежней конфигурации остаётся на случай отката.
+            if let running = runningResources {
+                resourceNotice = ResourcePolicy.pendingNotice(
+                    running: running,
+                    requested: accepted
+                ).map(coreText)
+            } else {
+                resourceNotice = coreText(LocalizedMessage(
+                    "resources.pending.saved",
+                    .text(GuestResources.gigabytes(accepted.memoryMB)),
+                    .number(accepted.cpuCount)
+                ))
+            }
+            // Снимок теперь несовместим с выбранными ресурсами — диагноз на
+            // экране обязан это сказать сразу, а не после нажатия «Запустить».
             if let store = snapshotStore {
                 snapshotDiagnosis = makeDiagnosis(store: store)
             }

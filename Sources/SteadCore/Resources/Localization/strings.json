@@ -3321,6 +3321,22 @@
       "ru": "перезапуск: Docker уже запускался в этом процессе — нужен новый запуск приложения",
       "en": "restart: Docker already ran in this process — the app has to be launched again"
     },
+    "journal.resources.rejected": {
+      "ru": "ресурсы: %d МБ и %d ядер отклонены — %@",
+      "en": "resources: %d MB and %d cores rejected — %@"
+    },
+    "journal.resources.rollback": {
+      "ru": "ресурсы: %d МБ и %d ядер не поднялись — возвращено %d МБ и %d ядер",
+      "en": "resources: %d MB and %d cores failed to start — restored %d MB and %d cores"
+    },
+    "journal.resources.saved": {
+      "ru": "ресурсы: выбрано %d МБ и %d ядер — применится при следующем запуске движка",
+      "en": "resources: selected %d MB and %d cores — applies on the next engine start"
+    },
+    "journal.resources.working": {
+      "ru": "ресурсы: движок готов на %d МБ и %d ядрах",
+      "en": "resources: engine ready with %d MB and %d cores"
+    },
     "journal.restore.done": {
       "ru": "Docker восстановлена из снимка",
       "en": "Docker was restored from a snapshot"
@@ -4277,13 +4293,61 @@
       "ru": "Ядра",
       "en": "CPU cores"
     },
+    "resources.cpu.limit": {
+      "ru": "Больше %d ядер нельзя: в эмуляторе это не ускорит Docker, а лишние ядра будут простаивать",
+      "en": "More than %d cores is not allowed: extra cores do not speed up Docker under emulation"
+    },
+    "resources.cpu.minimum": {
+      "ru": "Меньше %d ядра нельзя",
+      "en": "Fewer than %d core is not allowed"
+    },
+    "resources.current": {
+      "ru": "Работает движок: память %@ ГБ, ядер %d",
+      "en": "Running engine: memory %@ GB, %d cores"
+    },
     "resources.hint": {
-      "ru": "Новые RAM и ядра применятся при следующем запуске Docker; текущий снимок не сбрасывается.",
-      "en": "New RAM and CPU settings apply on the next Docker start; the current saved state is kept."
+      "ru": "Новые ресурсы применятся при следующем запуске движка: смена памяти и числа ядер — это новая конфигурация ВМ. Данные контейнеров сохранятся.",
+      "en": "New resources apply on the next engine start: changing memory or cores is a new VM configuration. Container data is kept."
     },
     "resources.memory.label": {
       "ru": "Память",
       "en": "Memory"
+    },
+    "resources.memory.limit": {
+      "ru": "Больше %d МБ нельзя: iOS не даст приложению столько памяти",
+      "en": "More than %d MB is not allowed: iOS will not give the app that much memory"
+    },
+    "resources.memory.max": {
+      "ru": "Максимум %d МБ: больше iOS не даст приложению памяти",
+      "en": "Maximum %d MB: iOS will not give the app more memory"
+    },
+    "resources.memory.minimum": {
+      "ru": "Меньше %d МБ нельзя: Docker не поднимется",
+      "en": "Less than %d MB is not allowed: Docker will not start"
+    },
+    "resources.memory.step": {
+      "ru": "Память задаётся шагом %d МБ",
+      "en": "Memory is set in %d MB steps"
+    },
+    "resources.pending.both": {
+      "ru": "Память %@ ГБ и число ядер %d применятся при следующем запуске движка (сейчас %@ ГБ, %d)",
+      "en": "Memory %@ GB and %d cores will apply on the next engine start (now %@ GB, %d)"
+    },
+    "resources.pending.cpu": {
+      "ru": "Число ядер %d применится при следующем запуске движка (сейчас %d)",
+      "en": "Core count %d will apply on the next engine start (now %d)"
+    },
+    "resources.pending.memory": {
+      "ru": "Память %@ ГБ применится при следующем запуске движка (сейчас %@ ГБ)",
+      "en": "Memory %@ GB will apply on the next engine start (now %@ GB)"
+    },
+    "resources.pending.saved": {
+      "ru": "Сохранено: память %@ ГБ, ядер %d. Применятся при следующем запуске движка.",
+      "en": "Saved: memory %@ GB, %d cores. Applies on the next engine start."
+    },
+    "resources.rollback": {
+      "ru": "Новые ресурсы (память %@ ГБ, ядер %d) не поднялись — возвращены прежние: память %@ ГБ, ядер %d. Снимки сохранены.",
+      "en": "The new resources (memory %@ GB, %d cores) failed to start — restored the previous ones: memory %@ GB, %d cores. Snapshots are kept."
     },
     "resources.memory.section": {
       "ru": "Память Docker",

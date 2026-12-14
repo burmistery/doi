@@ -249,9 +249,15 @@ public enum SnapshotBlocker: Equatable, Sendable {
     public var warrantsDiscard: Bool {
         switch self {
         case .partialStateOnly, .emptyStateFile, .corruptState, .sizeMismatch,
-             .stateWithoutManifest, .unreadableManifest, .stale,
+             .stateWithoutManifest, .unreadableManifest,
              .snapshotNotValid, .disksMismatch:
             return true
+        case .stale(let reason):
+            // Смена RAM или числа ядер делает снимок несовместимым, но не
+            // мусором: если новый размер не поднимется, откат вернётся к
+            // прежней конфигурации, и снимок снова подойдёт. Удалять его
+            // при холодном старте с новыми ресурсами нельзя.
+            return reason != .resourcesChanged
         case .engineCannotRestore, .savevmNeedsQcow2, .engineCannotSave,
              .noStateFile, .noSpace, .saveFailed, .engineRefused:
             return false

@@ -80,6 +80,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         let disk = try GuestImage.diskURL().path
         let dataDisk = try GuestImage.dataDiskURL().path
         let memory = Int32(budget.guestMemoryMB)
+        let cpus = Int32(max(budget.cpuCount, GuestResources.minimumCPUCount))
         let port = Int32(dockerPort)
 
         try await runBlocking { [self] in
@@ -199,11 +200,6 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             instance = nil
             client = nil
         }
-    }
-
-    func restart(budget: SectionBudget, cpus: Int) async throws {
-        try await stop()
-        try await start(budget: budget, cpus: cpus, restoreFrom: nil)
     }
 
     /// Останавливает VCPU гостя через QMP (`stop`). Память, диски и

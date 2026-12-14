@@ -149,11 +149,22 @@ public struct MemoryBudget: Equatable, Sendable {
 
 public struct SectionBudget: Equatable, Sendable {
     public var guestMemoryMB: Int
+    public var cpuCount: Int
     public var reservedForGuestSystemMB: Int
 
-    public init(guestMemoryMB: Int, reservedForGuestSystemMB: Int = 256) {
+    public init(
+        guestMemoryMB: Int,
+        cpuCount: Int = GuestResources.defaultCPUCount,
+        reservedForGuestSystemMB: Int = 256
+    ) {
         self.guestMemoryMB = guestMemoryMB
+        self.cpuCount = cpuCount
         self.reservedForGuestSystemMB = reservedForGuestSystemMB
+    }
+
+    /// Ресурсы как одно значение: их пишет снимок и сверяет `SnapshotPolicy`.
+    public var resources: GuestResources {
+        GuestResources(memoryMB: guestMemoryMB, cpuCount: cpuCount)
     }
 
     /// Memory that containers may actually use inside the guest.

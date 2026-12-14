@@ -42,7 +42,6 @@ protocol EngineHosting: Sendable {
     /// Перезагружает гостя, не пересоздавая движок (QMP `system_reset`).
     /// Путь «Перезапустить среду», пока процесс движка жив.
     func reset() async throws
-    func restart(budget: SectionBudget, cpus: Int) async throws
     func containers() async throws -> [ContainerSummary]
 
     /// Создаёт и запускает контейнер из каталога. Возвращает его id.
@@ -197,7 +196,6 @@ struct StubEngineHost: EngineHosting {
     func pause() async throws {}
     func resume() async throws {}
     func reset() async throws {}
-    func restart(budget: SectionBudget, cpus: Int) async throws {}
     func containers() async throws -> [ContainerSummary] { [] }
     func startService(
         image: String,

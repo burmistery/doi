@@ -3142,7 +3142,6 @@ struct ResourcesView: View {
     @Environment(AppModel.self) private var model
     @State private var memoryMB: Double = 768
     @State private var cpus: Double = 2
-    @State private var showingWarning = false
 
     /// Границы ползунка — бюджет устройства, а не «на глаз»: открытый экран
     /// раньше показывал 2048 МБ при фактических 1024 и при применении отдавал
@@ -3168,35 +3167,58 @@ struct ResourcesView: View {
                     L("resources.memory.selected"),
                     value: L("resources.memory.value", Int(memoryMB))
                 )
+                Text(L("resources.memory.max", model.maxGuestMemoryMB))
+                    .font(.footnote)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
 
             Section(L("resources.cores.section")) {
                 // Число и слово склоняются по языку: «1 ядро / 3 ядра / 3 cores».
-                Stepper(LP("resources.cores", count: Int(cpus)), value: $cpus, in: 1...4)
+                Stepper(
+                    LP("resources.cores", count: Int(cpus)),
+                    value: $cpus,
+                    in: Double(GuestResources.minimumCPUCount)...Double(GuestResources.maximumCPUCount)
+                )
             }
 
             Section {
+                if let running = model.runningResources {
+                    Text(L(
+                        "resources.current",
+                        GuestResources.gigabytes(running.memoryMB),
+                        running.cpuCount
+                    ))
+                    .font(.footnote)
+                }
+                if let error = model.resourceError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.failedText)
+                }
+                if let notice = model.resourceNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.secondaryText)
+                }
                 Text(L("resources.hint"))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
                 Button(L("resources.apply")) {
-                    showingWarning = true
+                    model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
                 }
             }
         }
         .navigationTitle(L("resources.title"))
         .onAppear {
             memoryMB = Double(
-                min(max(model.budget.guestMemoryMB, model.minGuestMemoryMB), model.maxGuestMemoryMB)
+                min(max(model.budget.guestMemoryMB, Int(lowerMB)), Int(upperMB))
             )
-        }
-        .alert(L("resources.restart.title"), isPresented: $showingWarning) {
-            Button(L("common.cancel"), role: .cancel) {}
-            Button(L("resources.apply")) {
-                model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
-            }
-        } message: {
-            Text(L("resources.restart.message"))
+            cpus = Double(
+                min(
+                    max(model.budget.cpuCount, GuestResources.minimumCPUCount),
+                    GuestResources.maximumCPUCount
+                )
+            )
         }
     }
 }
