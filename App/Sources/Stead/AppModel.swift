@@ -1969,11 +1969,11 @@ final class AppModel {
                 Task { [weak self] in
                     await self?.refreshEngineState()
                     await self?.prepareGroupNetworks()
-                    self?.importQueuedImagesAtEngineStart()
+                    await self?.importQueuedImagesAtEngineStart()
                     self?.resumeInterruptedImports()
                     if self?.importsDeferredWhileBackground == true {
                         self?.importsDeferredWhileBackground = false
-                        self?.importQueuedImagesAtEngineStart()
+                        await self?.importQueuedImagesAtEngineStart()
                     }
                     // Запуск отменили, пока движок ещё поднимался: отсчёт простоя
                     // начинается теперь, когда он готов (окно 60 с).
@@ -3766,7 +3766,7 @@ final class AppModel {
             ? !importsActive
             : ImageImport.shouldPollImages(states: importStates)
         if pollImages, let fetchedImages = try? await host.images() {
-            imagesFetchNoteSent = false
+            imagesFetchNoteThrottle.reset()
             let fromEngine = fetchedImages.filter { image in
                 !deletingImageIDs.contains(image.id)
                     && !image.repoTags.contains(where: { tag in
@@ -3790,7 +3790,7 @@ final class AppModel {
             // каждые 15 секунд давал спам «список образов Docker не прочитался»
             // (`t_b821febb`). Состояние импорта уже показывает `imageStatus`.
         } else if let retry = try? await host.images() {
-            imagesFetchNoteSent = false
+            imagesFetchNoteThrottle.reset()
             images = ImageCatalog.merge(stored: storedImages, engine: retry)
             engineImageTags = Set(retry.flatMap { $0.repoTags }.map(ImageName.key))
             knownImages = engineImageTags.union(storedImages.map(\.canonical))
@@ -3800,8 +3800,10 @@ final class AppModel {
             // Список движка не прочитался — это не «образов нет», а «мы их не
             // видим». Молчать нельзя: именно из-за молчаливой ошибки ответа
             // `/images/json` образ `memos` не попадал в раздел «Образы».
-            if !imagesFetchNoteSent {
-                imagesFetchNoteSent = true
+            // Но и спамить каждые 15 с незачем: пока идёт импорт, молчим
+            // (опрос подавлен выше), а вне импорта — не чаще раза в 60 с.
+            if !importsActive,
+               imagesFetchNoteThrottle.shouldNote(at: Date()) {
                 note(L("journal.images.list.unreadable"))
             }
         }
@@ -4555,9 +4557,9 @@ final class AppModel {
     /// нельзя решить, загружен ли образ в Docker. Именно этот набор отвечает на
     /// вопрос «запускать сразу или импортировать» (`ImageImport.plan`).
     private var engineImageTags: Set<String> = []
-    /// О том, что список образов Docker не прочитался, сказали уже один раз:
-    /// опрос идёт раз в 15 с, и повторять это в журнал каждый раз незачем.
-    private var imagesFetchNoteSent = false
+    /// Ограничитель журнала о том, что список образов Docker не прочитался:
+    /// не чаще раза в 60 с, пока опрос не начнёт отвечать (`t_cacac10e`).
+    private var imagesFetchNoteThrottle = ImageImport.ListFetchNoteThrottle()
     /// Привязка сервиса к его контейнеру. Нужна, чтобы при повторном запуске не
     /// создавать контейнер заново: вместе с ним пропадали анонимные тома, то есть
     /// аккаунты и настройки внутри сервиса.
@@ -5306,7 +5308,7 @@ final class AppModel {
                             // Очередь импорта не запускалась, пока приложение
                             // было в фоне: запускаем теперь.
                             importsDeferredWhileBackground = false
-                            importQueuedImagesAtEngineStart()
+                            await importQueuedImagesAtEngineStart()
                         }
                         // Окно простоя не переживает фон: пока приложение спало,
                         // гость стоял на паузе, и отсчёт («остановлю через N с»)
@@ -5378,7 +5380,7 @@ final class AppModel {
         resumeInterruptedImports()
         if importsDeferredWhileBackground {
             importsDeferredWhileBackground = false
-            importQueuedImagesAtEngineStart()
+            await importQueuedImagesAtEngineStart()
         }
         // Вернулись к готовому Docker: если работающих контейнеров нет, отсчёт
         // до выключения начинается заново — в фоне он не мог дойти до конца.
@@ -6439,15 +6441,54 @@ final class AppModel {
     ///
     /// Это и есть очередь «импортировать при старте»: образ, скачанный при
     /// выключенном движке, попадает в Docker сам, без единого нажатия.
-    func importQueuedImagesAtEngineStart() {
+    ///
+    /// Перед постановкой в очередь сверяемся с фактическим списком демона:
+    /// после восстановления снимка кэш `engineImageTags` мог не знать об уже
+    /// загруженном образе, и очередь грузила его второй раз (`t_cacac10e`).
+    func importQueuedImagesAtEngineStart() async {
         // Новая среда — новая попытка: прошлый отказ не приговор, но и
         // повторять его бесконечно нельзя — импорт идёт ровно один раз за старт.
         for (reference, job) in importJobs {
             if case .failed = job.state { importJobs[reference] = nil }
         }
+        // Список демона — правда; одна повторная попытка на случай, если демон
+        // ещё не отошёл сразу после restore.
+        var live: [ImageSummary]?
+        for attempt in 0..<2 {
+            if let fetched = try? await host.images() {
+                live = fetched
+                break
+            }
+            if attempt == 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
+        }
+        var liveEngine: Set<String>?
+        if let live {
+            let fromEngine = live.filter { image in
+                !deletingImageIDs.contains(image.id)
+                    && !image.repoTags.contains(where: { tag in
+                        deletingImageIDs.contains("tag:\(tag)")
+                    })
+            }
+            let tags = Set(fromEngine.flatMap { $0.repoTags }.map(ImageName.key))
+            engineImageTags = tags
+            knownImages = engineImageTags.union(storedImages.map(\.canonical))
+            liveEngine = tags
+            // Образ уже в Docker — помечаем готовым, чтобы интерфейс не держал
+            // на нём «в очереди на импорт» и не грузил его снова.
+            let now = Date()
+            for reference in storedImages.map(\.reference) {
+                guard tags.contains(ImageName.key(reference)),
+                      let job = importJobs[reference], job.state != .loaded else { continue }
+                var loaded = job
+                loaded.alreadyLoaded(at: now)
+                importJobs[reference] = loaded
+                importQueue.removeAll { $0 == reference }
+            }
+        }
         let queue = ImageImport.queuedForEngineStart(
             references: storedImages.map(\.reference),
             engine: engineReferences,
+            liveEngine: liveEngine,
             states: importStates
         )
         guard !queue.isEmpty else { return }

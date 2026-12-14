@@ -297,22 +297,96 @@ final class ImageImportTests: XCTestCase {
         XCTAssertEqual(loaded.state, .loaded, "готовый импорт отменой не портится")
     }
 
-    /// Таймаут: 90 секунд без движения — зависание; строка прогресса демона
-    /// сдвигает отсчёт, поэтому долгая, но живая распаковка не считается.
-    func testImportJobTimeoutAfterSilenceAndResetByProgress() {
+    /// Таймер зависания: 90 секунд без движения на передаче — зависание;
+    /// каждый признак жизни (байты, строка вывода, изменение размера) сдвигает
+    /// отсчёт. Этап распаковки в госте не таймерится вовсе: `docker load` молчит
+    /// минутами, пока распаковывает слой (`t_cacac10e`).
+    func testImportJobTimeoutTracksActivityOnTransferAndNeverOnExtraction() {
         let t0 = Date(timeIntervalSince1970: 3_000)
         var job = ImageImportJob(reference: reference, at: t0)
         job.beginBuilding(at: t0)
-        job.archiveBuilt(sizeBytes: 10, at: t0.addingTimeInterval(5))
-        job.beginExtracting(at: t0.addingTimeInterval(10))
+        job.archiveBuilt(sizeBytes: 1000, at: t0.addingTimeInterval(5))
 
-        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(99)))
-        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(100)))
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(94)))
+        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(95)))
 
-        job.daemonProgress(percent: 5, at: t0.addingTimeInterval(95))
+        // Признак жизни сбрасывает таймер передачи.
+        job.transferred(sentBytes: 100, totalBytes: 1000, at: t0.addingTimeInterval(60))
+        job.noteActivity(at: t0.addingTimeInterval(120))
         XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(150)))
-        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(185)))
-        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(185), limit: 120))
+        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(211)))
+
+        // Распаковка в госте: 500 секунд тишины — не повод объявлять зависание.
+        job.transferred(sentBytes: 1000, totalBytes: 1000, at: t0.addingTimeInterval(210))
+        job.beginExtracting(at: t0.addingTimeInterval(210))
+        XCTAssertEqual(job.state, .extracting)
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(500)))
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(1000), limit: 30))
+
+        // Строка вывода демона — тоже признак жизни (процент и отметка времени).
+        job.daemonProgress(percent: 5, at: t0.addingTimeInterval(400))
+        XCTAssertEqual(job.daemonPercent, 5)
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(600)))
+    }
+
+    /// После восстановления снимка кэш мог не знать об уже загруженном образе:
+    /// очередь сверяется с фактическим списком демона и не импортирует его снова.
+    func testQueueReconcilesWithLiveDaemonImages() {
+        // Кэш пуст (снимок до загрузки), а демон подтверждает образ — очередь пуста.
+        XCTAssertTrue(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [], liveEngine: [reference]
+            ).isEmpty
+        )
+        // Демон ответил, что образа нет (живой список пуст) — кэш не спасает.
+        XCTAssertEqual(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [reference], liveEngine: []
+            ),
+            [reference]
+        )
+        // Демон не ответил — работаем по последнему известному кэшу.
+        XCTAssertTrue(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [reference], liveEngine: nil
+            ).isEmpty
+        )
+        // То же имя в другом написании — тот же образ: второй загрузки нет.
+        XCTAssertTrue(
+            ImageImport.queuedForEngineStart(
+                references: ["codercom/code-server"],
+                engine: [],
+                liveEngine: ["codercom/code-server:latest"]
+            ).isEmpty
+        )
+    }
+
+    /// Импорт, подтверждённый демоном, помечается готовым и снимается с отмены.
+    func testJobAlreadyLoadedMarksReady() {
+        let t0 = Date(timeIntervalSince1970: 5_000)
+        var job = ImageImportJob(reference: reference, at: t0)
+        job.beginBuilding(at: t0)
+        job.archiveBuilt(sizeBytes: 100, at: t0.addingTimeInterval(2))
+        job.beginExtracting(at: t0.addingTimeInterval(3))
+        job.alreadyLoaded(at: t0.addingTimeInterval(4))
+        XCTAssertEqual(job.state, .loaded)
+        XCTAssertEqual(job.daemonPercent, 100)
+        XCTAssertFalse(job.canCancel)
+        XCTAssertEqual(job.elapsedSeconds(at: t0.addingTimeInterval(100)), 4)
+    }
+
+    /// Журнал о нечитаемом списке образов: не чаще раза в 60 с, а после
+    /// успешного чтения следующий отказ виден сразу.
+    func testImagesListNoteThrottleIsSixtySeconds() {
+        let t0 = Date(timeIntervalSince1970: 6_000)
+        var throttle = ImageImport.ListFetchNoteThrottle()
+        XCTAssertTrue(throttle.shouldNote(at: t0))
+        XCTAssertFalse(throttle.shouldNote(at: t0.addingTimeInterval(15)))
+        XCTAssertFalse(throttle.shouldNote(at: t0.addingTimeInterval(59)))
+        XCTAssertTrue(throttle.shouldNote(at: t0.addingTimeInterval(60)))
+        XCTAssertFalse(throttle.shouldNote(at: t0.addingTimeInterval(90)))
+        throttle.reset()
+        XCTAssertTrue(throttle.shouldNote(at: t0.addingTimeInterval(100)))
     }
 
     /// Пока идёт импорт, список образов Docker не опрашиваем — иначе запросы

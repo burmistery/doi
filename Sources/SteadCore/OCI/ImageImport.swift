@@ -333,6 +333,31 @@ public enum ImageImport {
         }
     }
 
+    /// Ограничитель журнала «список образов Docker не прочитался»: не чаще
+    /// раза в `interval` секунд. Раньше сообщение повторялось на каждом опросе
+    /// раз в 15 с, даже после отмены/зависания импорта (`t_cacac10e`).
+    public struct ListFetchNoteThrottle: Equatable, Sendable {
+        public static let defaultInterval: TimeInterval = 60
+        public let interval: TimeInterval
+        private var lastAt: Date?
+
+        public init(interval: TimeInterval = ListFetchNoteThrottle.defaultInterval) {
+            self.interval = interval
+        }
+
+        /// `true` — пора писать в журнал (и запомнить момент).
+        public mutating func shouldNote(at now: Date) -> Bool {
+            if let lastAt, now.timeIntervalSince(lastAt) < interval { return false }
+            lastAt = now
+            return true
+        }
+
+        /// Список прочитался — следующий отказ скажем сразу.
+        public mutating func reset() {
+            lastAt = nil
+        }
+    }
+
     /// Что импортировать сразу после готовности среды.
     ///
     /// Берём всё, что лежит в хранилище и чего нет в демоне. Отказ прошлой
@@ -343,8 +368,14 @@ public enum ImageImport {
     public static func queuedForEngineStart(
         references: [String],
         engine: Set<String>,
+        liveEngine: Set<String>? = nil,
         states: [String: ImageImportState] = [:]
     ) -> [String] {
+        // Сверка с фактическим списком демона: если он ответил, правда — его
+        // список, а не кэш. После восстановления снимка кэш мог не знать об
+        // уже загруженном образе, и очередь импортировала его второй раз
+        // (`t_cacac10e`).
+        let truth = liveEngine ?? engine
         var seen = Set<String>()
         var result: [String] = []
         for reference in references {
@@ -352,7 +383,7 @@ public enum ImageImport {
             // встают дважды (`t_322a4e89`).
             let key = ImageName.key(reference)
             guard seen.insert(key).inserted else { continue }
-            guard !engine.contains(where: { ImageName.key($0) == key }) else { continue }
+            guard !truth.contains(where: { ImageName.key($0) == key }) else { continue }
             switch states[reference] {
             case .importing?, .buildingArchive?, .transferring?, .extracting?, .failed?, .cancelled?:
                 continue

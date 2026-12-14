@@ -147,13 +147,34 @@ public struct ImageImportJob: Equatable, Sendable {
         lastProgressAt = now
     }
 
-    /// Импорт не двигается дольше `limit` секунд. Считается только по живым
-    /// этапам, где демон/сеть обязаны показывать движение.
+    /// Импорт уже закончился и подтверждён другим источником (демон ответил,
+    /// что образ в Docker): гасим секундомер и часы зависания.
+    public mutating func alreadyLoaded(at now: Date) {
+        guard state != .loaded else { return }
+        state = .loaded
+        daemonPercent = 100
+        timer.pause(at: now)
+        lastProgressAt = now
+    }
+
+    /// Признак жизни без смены этапа: строка вывода демона, изменение размера
+    /// RW-слоя или каталога. Сбрасывает отсчёт зависания (`t_cacac10e`).
+    public mutating func noteActivity(at now: Date) {
+        lastProgressAt = now
+    }
+
+    /// Импорт не двигается дольше `limit` секунд.
+    ///
+    /// Считается только на передаче архива, где байты обязаны идти. Этап
+    /// распаковки в госте (`extracting`/`importing`) не таймерится вовсе:
+    /// `docker load` распаковывает слой молча минутами, и прежний таймер давал
+    /// ложное «нет хода 90 с» живой загрузке (`t_cacac10e`). Там импорт
+    /// показывает «прошло N с» и отменяется человеком.
     public func isStalled(at now: Date, limit: TimeInterval = ImageImportJob.stallLimit) -> Bool {
         switch state {
-        case .transferring, .extracting, .importing:
+        case .transferring:
             break
-        case .idle, .queued, .buildingArchive, .loaded, .failed, .cancelled, .interrupted:
+        case .idle, .queued, .buildingArchive, .extracting, .importing, .loaded, .failed, .cancelled, .interrupted:
             return false
         }
         let last = lastProgressAt ?? timer.runningSince ?? timer.startedAt
