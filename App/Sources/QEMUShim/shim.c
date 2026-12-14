@@ -778,7 +778,8 @@ stead_qemu *stead_qemu_start(const char *kernel,
     snprintf(kernel_arg, sizeof(kernel_arg), "%s", kernel);
     snprintf(monitor_arg, sizeof(monitor_arg), "tcp:127.0.0.1:%d,server,nowait", instance->monitor_port);
     snprintf(netdev_arg, sizeof(netdev_arg),
-             "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:2375", docker_port);
+             "user,id=net0,hostfwd=tcp:127.0.0.1:%d-:2375,hostfwd=tcp:127.0.0.1:%d-:2376",
+             docker_port, docker_port + 2);
     snprintf(serial_arg, sizeof(serial_arg), "file:%s",
              console_path != NULL ? console_path : "/dev/null");
     snprintf(memory_arg, sizeof(memory_arg), "%d", memory_mb);
@@ -1063,6 +1064,44 @@ static int machine_running(int monitor_port)
     return -1;
 }
 
+/// Просит гостя сбросить изменённые данные на диск (`sync` по каналу
+/// управления на порту 2376, проброшенном через hostfwd). Best-effort:
+/// вызывается перед остановкой VCPU (пауза/снимок/остановка), чтобы на vdb не
+/// оставался грязный журнал после жёсткой остановки. Ошибка не срывает
+/// остановку — только строка в stderr.
+static int request_guest_sync(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        return -1;
+    }
+    int fd = qmp_connect(instance->docker_port + 2, 500);
+    if (fd < 0) {
+        fprintf(stderr, "Stead: канал sync недоступен перед остановкой гостя\n");
+        return -1;
+    }
+    const char request[] = "sync\n";
+    if (write(fd, request, sizeof(request) - 1) != (ssize_t)(sizeof(request) - 1)) {
+        close(fd);
+        fprintf(stderr, "Stead: не удалось отправить sync гостю\n");
+        return -1;
+    }
+    struct pollfd waiting = { fd, POLLIN, 0 };
+    char reply[32] = { 0 };
+    int ok = 0;
+    if (poll(&waiting, 1, 2000) > 0) {
+        ssize_t got = read(fd, reply, sizeof(reply) - 1);
+        if (got > 0 && strstr(reply, "ok") != NULL) {
+            ok = 1;
+        }
+    }
+    close(fd);
+    if (!ok) {
+        fprintf(stderr, "Stead: гость не подтвердил sync перед остановкой\n");
+        return -1;
+    }
+    return 0;
+}
+
 /// Съёмка состояния после всех проверок: пауза, `migrate` в файл, ожидание.
 ///
 /// Вызывается только из `stead_qemu_save_state` — она держит отметку «съёмка
@@ -1080,6 +1119,12 @@ static int save_state_body(stead_qemu *instance, const char *path)
     // Запоминаем, стоял ли гость на паузе до съёмки: от этого зависит, надо ли
     // возвращать его в работу. В фоне он уже на паузе, и `cont` был бы ошибкой.
     const int was_running = machine_running(instance->monitor_port);
+    // До остановки VCPU просим гостя сбросить данные на носитель: снимок
+    // пишется с остановленной машиной, и без sync на vdb оставался грязный
+    // журнал, который потом чинился ext4lazyinit'ом десятки секунд.
+    if (was_running != 0) {
+        (void)request_guest_sync(instance);
+    }
 
     // VCPU останавливаем до миграции: иначе в файл попадает память, которую
     // гость продолжает менять, — восстановление из такого снимка это лотерея.
@@ -1288,6 +1333,11 @@ int stead_qemu_pause(stead_qemu *instance)
         set_error("Docker не запущен");
         return -1;
     }
+    // Сначала sync гостя, потом stop VCPU: пауза не должна оставлять
+    // недописанные блоки на диске данных (см. request_guest_sync).
+    if (machine_running(instance->monitor_port) != 0) {
+        (void)request_guest_sync(instance);
+    }
     for (int attempt = 0; attempt < 3; attempt++) {
         if (qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n") != 0) {
             return -1;
@@ -1391,6 +1441,11 @@ int stead_qemu_stop(stead_qemu *instance)
         return 0;
     }
     if (instance->started) {
+        // Перед остановкой движка просим гостя сбросить диск данных: `quit`
+        // завершает QEMU сразу, без гостевого shutdown.
+        if (machine_running(instance->monitor_port) != 0) {
+            (void)request_guest_sync(instance);
+        }
         // `quit` может не дойти: QMP-монитор уже не принимает подключение, и
         // тогда поток QEMU не выйдет сам. Ждём его с пределом — без предела
         // `pthread_join` занимал очередь движка навсегда, и приложение не могло

@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# Канал управления гостём: `sync` по запросу хоста перед паузой/снимком.
+# Наружу порт не виден — QEMU пробрасывает его на loopback телефона.
+description="Guest control channel (sync)"
+name="stead-control"
+command="/usr/bin/socat"
+command_args="TCP-LISTEN:2376,fork,reuseaddr,bind=0.0.0.0 EXEC:/usr/local/bin/stead-control-handler"
+command_background=true
+pidfile="/run/stead-control.pid"
+
+depend() {
+    need networking
+    need stead-data
+    after stead-agent
+}

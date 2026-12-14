@@ -8,8 +8,10 @@
 #        ~/.cache/stead/guest (scripts/cache-env.sh).
 #
 # Системный образ (guest.img) — Alpine + dockerd, 2 ГБ, сжатый zlib.
-# Диск данных (data.img) — пустая ext4 на 64 ГБ: в бандл идут только занятые
-# участки (карта + поток), приложение разворачивает их в разреженный файл.
+# Диск данных (data.img) — пустая ext4 на 16 ГБ, созданная без lazy init
+# (`lazy_itable_init=0,lazy_journal_init=0`): меньше групп и никакого фонового
+# ext4lazyinit при монтировании. В бандл идут только занятые участки (карта +
+# поток), приложение разворачивает их в разреженный файл.
 #
 # Кэш вне репозитория — единственный источник готовых артефактов: чистка
 # рабочего дерева его не задевает, а сборка из чужого worktree не зависит от
@@ -26,13 +28,20 @@ SRC="${GUEST_ARTIFACTS_DIR:-$ROOT/dist/guest}"
 OUT="${GUEST_OUT_DIR:-$ROOT/App/Resources}"
 CACHE_SRC="$STEAD_CACHE_GUEST"
 DISK_SIZE="${DISK_SIZE:-2G}"
-DATA_SIZE="${DATA_SIZE:-64G}"
+DATA_SIZE="${DATA_SIZE:-16G}"
+# Спецификация диска данных: входит в отметку сборки, чтобы смена размера или
+# флагов mkfs пересобрала data.img даже при тёплом кэше (иначе из кэша
+# подставлялся старый образ с lazy init и большим размером).
+DATA_SPEC="size=${DATA_SIZE} lazy_itable_init=0 lazy_journal_init=0"
 
-# Отметка сборки совпадает с текущими guest/init: какие init-скрипты вошли в
-# образ, видно по sha256 в guest.img.stamp (её пишет этот же скрипт).
+# Отметка сборки совпадает с текущими guest/init <и спецификацией data.img>:
+# какие init-скрипты вошли в образ и как собран диск данных — видно по sha256
+# и строке data в guest.img.stamp (её пишет этот же скрипт).
 stamp_matches_init() {
-    local stamp="$1" path name now hash
+    local stamp="$1" path name now hash stored_spec
     [ -f "$stamp" ] || return 1
+    stored_spec="$(awk -F': ' '$1 == "data" {print $2; exit}' "$stamp")"
+    [ "$stored_spec" = "$DATA_SPEC" ] || return 1
     for path in "$ROOT"/guest/init/*; do
         [ -f "$path" ] || continue
         name="$(basename "$path")"
@@ -179,6 +188,9 @@ install -m 0755 "$ROOT/guest/init/stead-data" "$ROOTFS/etc/init.d/stead-data"
 install -m 0755 "$ROOT/guest/init/stead-lockdown" "$ROOTFS/etc/init.d/stead-lockdown"
 install -m 0755 "$ROOT/guest/init/stead-docker" "$ROOTFS/etc/init.d/stead-docker"
 install -m 0755 "$ROOT/guest/init/stead-status" "$ROOTFS/etc/init.d/stead-status"
+install -m 0755 "$ROOT/guest/init/stead-control" "$ROOTFS/etc/init.d/stead-control"
+mkdir -p "$ROOTFS/usr/local/bin"
+install -m 0755 "$ROOT/guest/init/stead-control-handler" "$ROOTFS/usr/local/bin/stead-control-handler"
 # Штатные скрипты openrc 0.64 `hwdrivers` и `machine-id` объявляют `need dev`,
 # а `dev` в этом образе никто не предоставляет: `devfs` даёт только
 # `dev-mount`. Без службы `dev` openrc на каждом старте пишет
@@ -190,6 +202,7 @@ ln -sfn /etc/init.d/stead-data "$ROOTFS/etc/runlevels/default/stead-data"
 ln -sfn /etc/init.d/stead-lockdown "$ROOTFS/etc/runlevels/default/stead-lockdown"
 ln -sfn /etc/init.d/stead-docker "$ROOTFS/etc/runlevels/default/stead-docker"
 ln -sfn /etc/init.d/stead-status "$ROOTFS/etc/runlevels/default/stead-status"
+ln -sfn /etc/init.d/stead-control "$ROOTFS/etc/runlevels/default/stead-control"
 # Штатный сервис docker не должен стартовать параллельно со stead-docker.
 rm -f "$ROOTFS/etc/runlevels/default/docker" "$ROOTFS/etc/runlevels/boot/docker"
 
@@ -206,7 +219,7 @@ debugfs -R "stat /etc/init.d/stead-data" "$SYSTEM_IMG" 2>/dev/null | grep -q "Ty
 # и однажды в бандл уже уехал rootfs без `/etc/init.d/dev` — гость писал
 # «Service 'hwdrivers' needs non existent service 'dev'», а причина была не в
 # openrc, а в том, что фикс не дошёл до образа (запуск #118, 14.12).
-for init in dev stead-docker stead-status; do
+for init in dev stead-docker stead-status stead-control; do
     debugfs -R "stat /etc/init.d/$init" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
         || { echo "ОШИБКА: в образе нет /etc/init.d/$init (смотри guest/init и этот скрипт)" >&2; exit 1; }
 done
@@ -232,9 +245,11 @@ PY
 # телефоне после установки.
 verify_guest_image "$TMP_OUT/guest.img.zlib"
 
-echo "==> создаю диск данных $DATA_SIZE и упаковываю занятые участки"
+echo "==> создаю диск данных $DATA_SIZE без lazy init и упаковываю занятые участки"
 truncate -s "$DATA_SIZE" "$DATA_IMG"
-mke2fs -q -t ext4 -F "$DATA_IMG"
+mke2fs -q -t ext4 -E lazy_itable_init=0,lazy_journal_init=0 -F "$DATA_IMG"
+# Свежий образ обязан быть чистым: иначе e2fsck в госте (и тест) увидят мусор.
+e2fsck -fn "$DATA_IMG" >/dev/null
 python3 "$ROOT/scripts/pack-sparse.py" \
     "$DATA_IMG" "$TMP_OUT/data.img.zlib" "$TMP_OUT/data.img.map.json"
 
@@ -258,6 +273,7 @@ zcat "$TMP_OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
 {
     echo "собрано: $(date -Iseconds)"
     echo "alpine: $ALPINE_RELEASE"
+    echo "data: $DATA_SPEC"
     for script in "$ROOT"/guest/init/*; do
         [ -f "$script" ] || continue
         printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"

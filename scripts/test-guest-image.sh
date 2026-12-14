@@ -42,6 +42,9 @@ make_image() { # $1 — каталог, $2 — путь к .zlib, $3 — with|wi
     install -m 0755 "$ROOT/guest/init/stead-lockdown" "$dir/etc/init.d/stead-lockdown"
     install -m 0755 "$ROOT/guest/init/stead-docker" "$dir/etc/init.d/stead-docker"
     install -m 0755 "$ROOT/guest/init/stead-status" "$dir/etc/init.d/stead-status"
+    install -m 0755 "$ROOT/guest/init/stead-control" "$dir/etc/init.d/stead-control"
+    mkdir -p "$dir/usr/local/bin"
+    install -m 0755 "$ROOT/guest/init/stead-control-handler" "$dir/usr/local/bin/stead-control-handler"
     if [ "$dev" = with-dev ]; then
         install -m 0755 "$ROOT/guest/init/dev" "$dir/etc/init.d/dev"
     fi
@@ -49,7 +52,7 @@ make_image() { # $1 — каталог, $2 — путь к .zlib, $3 — with|wi
         printf '#!/sbin/openrc-run\ndepend() { need dev; }\n' >"$dir/etc/init.d/$svc"
         chmod 0755 "$dir/etc/init.d/$svc"
     done
-    for svc in stead-data stead-docker stead-status stead-lockdown; do
+    for svc in stead-data stead-docker stead-status stead-lockdown stead-control; do
         ln -sfn "/etc/init.d/$svc" "$dir/etc/runlevels/default/$svc"
     done
     printf '#!/bin/sh\nexit 0\n' >"$dir/usr/bin/dockerd"

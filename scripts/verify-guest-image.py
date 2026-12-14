@@ -130,6 +130,8 @@ def main():
             "stead-docker": ("/etc/init.d/stead-docker", True),
             "stead-lockdown": ("/etc/init.d/stead-lockdown", True),
             "stead-status": ("/etc/init.d/stead-status", True),
+            "stead-control": ("/etc/init.d/stead-control", True),
+            "stead-control-handler": ("/usr/local/bin/stead-control-handler", True),
         }
         for source_name, (target_path, executable) in sorted(destinations.items()):
             source_path = os.path.join(init_dir, source_name)
@@ -168,7 +170,7 @@ def main():
                       f"{service} требует dev, и служба dev есть в /etc/init.d")
 
         # 3. Запуск dockerd: наш stead-docker в default, штатного docker нет.
-        for service in ("stead-data", "stead-docker", "stead-status", "stead-lockdown"):
+        for service in ("stead-data", "stead-docker", "stead-status", "stead-lockdown", "stead-control"):
             info = stat_of(image, f"/etc/runlevels/default/{service}")
             ok = info is not None and "Type: symlink" in info \
                 and f"/etc/init.d/{service}" in info

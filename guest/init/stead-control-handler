@@ -1,0 +1,15 @@
+#!/bin/sh
+# Обработчик канала управления гостём (порт 2376, только через hostfwd QEMU).
+# Хост перед паузой/снимком/остановкой просит `sync`, чтобы диск данных vdb
+# был сброшен на носитель до остановки VCPU.
+read -r command || exit 1
+case "$command" in
+    sync)
+        sync
+        printf 'ok\n'
+        ;;
+    *)
+        printf 'err\n'
+        exit 1
+        ;;
+esac

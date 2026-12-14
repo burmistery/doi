@@ -1,4 +1,11 @@
 #!/sbin/openrc-run
+# Диск данных Docker (/dev/vdb).
+#
+# Перед монтированием r/w ФС обязательно проверяется e2fsck: после
+# некорректных остановок (пауза/снимок/убийство гостя посреди записи) на vdb
+# оставался журнал и битые битмапы, а молчаливое монтирование давало
+# «EXT4-fs error: bad block bitmap checksum» и медленный ext4lazyinit.
+# Чистая ФС проходит `e2fsck -p` за доли секунды и дальше не трогается.
 description="Docker data disk"
 
 depend() {
@@ -6,18 +13,70 @@ depend() {
     before docker stead-docker
 }
 
+say() {
+    echo "stead: $*" >>/dev/console 2>&1
+}
+
+# Возвращает 0, только если ФС можно монтировать r/w.
+check_filesystem() {
+    local rc
+    e2fsck -p /dev/vdb
+    rc=$?
+    say "e2fsck -p /dev/vdb: код $rc"
+    if [ "$rc" -ge 4 ]; then
+        ewarn "e2fsck -p не справился (код $rc) — пробую e2fsck -fy"
+        say "e2fsck -fy /dev/vdb (после кода $rc)"
+        e2fsck -fy /dev/vdb
+        rc=$?
+        say "e2fsck -fy /dev/vdb: код $rc"
+        [ "$rc" -lt 4 ] || return 1
+    fi
+    return 0
+}
+
 start() {
     if [ ! -b /dev/vdb ]; then
         eerror "нет диска данных /dev/vdb"
+        say "ошибка: нет диска данных /dev/vdb"
         return 1
     fi
     mkdir -p /var/lib/docker
+    if ! check_filesystem; then
+        eerror "диск данных повреждён, e2fsck не справился — r/w не монтирую"
+        say "ошибка: e2fsck не справился с /dev/vdb — монтаж r/w запрещён"
+        return 1
+    fi
     ebegin "монтирую диск данных в /var/lib/docker"
+    if mount -t ext4 /dev/vdb /var/lib/docker; then
+        eend 0
+        say "диск данных смонтирован в /var/lib/docker"
+        return 0
+    fi
+    eend 1
+    ewarn "монтирование не удалось — повторяю e2fsck -fy и монтирую снова"
+    say "mount /dev/vdb не удался — повторяю e2fsck -fy"
+    e2fsck -fy /dev/vdb
+    local rc=$?
+    say "e2fsck -fy /dev/vdb (повтор): код $rc"
+    if [ "$rc" -ge 4 ]; then
+        eerror "e2fsck -fy не справился (код $rc) — r/w не монтирую"
+        say "ошибка: e2fsck -fy не справился (код $rc), монтаж r/w запрещён"
+        return 1
+    fi
+    ebegin "монтирую диск данных в /var/lib/docker (повтор)"
     mount -t ext4 /dev/vdb /var/lib/docker
-    eend $?
+    rc=$?
+    eend $rc
+    if [ "$rc" -ne 0 ]; then
+        say "ошибка: /dev/vdb не смонтировался (код $rc)"
+        return 1
+    fi
+    say "диск данных смонтирован в /var/lib/docker"
+    return 0
 }
 
 stop() {
+    sync
     umount /var/lib/docker 2>/dev/null
     return 0
 }
