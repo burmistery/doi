@@ -47,7 +47,7 @@ struct DownloadBlock: View {
         // Блок ведёт во вкладку «Образы», но для VoiceOver был просто текстом:
         // касание работало только для зрячего.
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Двойное касание — открыть вкладку «Образы».")
+        .accessibilityHint(L("download.a11y.openImagesHint"))
     }
 
     private var header: some View {

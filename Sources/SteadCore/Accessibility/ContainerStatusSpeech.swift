@@ -9,6 +9,10 @@ import Foundation
 /// тестом. Красная точка и зелёная рамка незрячему не говорят ничего, а «упал»,
 /// «остановлен», «запускается…» — говорят. Пока эта логика жила в `View`, её
 /// единственной проверкой был взгляд на телефон.
+///
+/// Текста здесь нет: ядро отдаёт ``LocalizedMessage`` — ключ каталога и
+/// аргументы, как и остальные сообщения ядра. Так один и тот же код говорит
+/// по-русски и по-английски, а тест сравнивает ключи, а не формулировку.
 public enum ContainerStatusSpeech {
     /// Всё, что карточка знает о контейнере. Без SwiftUI: собирается в тесте
     /// руками, без модели и без устройства.
@@ -19,8 +23,6 @@ public enum ContainerStatusSpeech {
         public var hasService: Bool
         /// Остановка уже идёт: второе нажатие добивает контейнер.
         public var stopping: Bool
-        /// Текст фазы действия («запуск…», «останавливаю…»), пока оно идёт.
-        public var phase: String?
         /// Среда приостановлена системой, и демон этого ещё не опроверг.
         public var suspended: Bool
         /// Порт уже отвечает. `false` при запущенном контейнере — «запускается…»,
@@ -32,54 +34,49 @@ public enum ContainerStatusSpeech {
         /// Запуск не удался: карточка предлагает лечение, а состояние говорит
         /// словами, а не только красной рамкой.
         public var failed: Bool
-        /// Идёт лечение — пересоздание или сброс состояния.
-        public var recovering: Bool
 
         public init(
             state: ContainerStatus? = nil,
             hasService: Bool = true,
             stopping: Bool = false,
-            phase: String? = nil,
             suspended: Bool = false,
             reachable: Bool = true,
             hostPort: Int? = nil,
-            failed: Bool = false,
-            recovering: Bool = false
+            failed: Bool = false
         ) {
             self.state = state
             self.hasService = hasService
             self.stopping = stopping
-            self.phase = phase
             self.suspended = suspended
             self.reachable = reachable
             self.hostPort = hostPort
             self.failed = failed
-            self.recovering = recovering
         }
     }
 
-    /// Состояние словами. Порядок веток — приоритет: фаза действия и остановка
-    /// важнее того, что демон ответил секунду назад.
-    public static func text(_ facts: Facts) -> String {
+    /// Состояние словами. Порядок веток — приоритет: остановка важнее того, что
+    /// демон ответил секунду назад, отказ — важнее прошлого состояния.
+    ///
+    /// Фазы действий («запуск…», «пересоздаю…») сюда не входят: это слова
+    /// экрана, а не состояние из Docker. Карточка складывает их сама.
+    public static func message(_ facts: Facts) -> LocalizedMessage {
         if !facts.hasService {
-            return facts.state?.isRunning == true ? "работает без сервиса" : "остановлен"
+            return .text(facts.state?.isRunning == true ? "card.status.runningWithoutService" : "card.status.stopped")
         }
-        if facts.stopping { return "останавливаю…" }
-        if let phase = facts.phase { return phase }
-        if facts.recovering { return "пересоздаю…" }
-        if facts.failed { return "не удалось запустить" }
-        if facts.suspended { return "Docker на паузе" }
-        if facts.state?.isRunning == true, !facts.reachable { return "запускается…" }
-        guard let state = facts.state else { return "остановлен" }
+        if facts.stopping { return .text("card.status.stopping") }
+        if facts.failed { return .text("card.status.startFailed") }
+        if facts.suspended { return .text("card.status.dockerPaused") }
+        if facts.state?.isRunning == true, !facts.reachable { return .text("card.status.starting") }
+        guard let state = facts.state else { return .text("card.status.stopped") }
         switch state {
         case .running:
-            guard let port = facts.hostPort else { return "работает" }
-            return "порт \(port) · работает"
-        case .restarting: return "перезапускается"
-        case .paused: return "на паузе"
-        case .created, .exited: return "остановлен"
-        case .removing: return "удаляется"
-        case .dead: return "упал"
+            guard let port = facts.hostPort else { return .text("card.status.running") }
+            return LocalizedMessage("card.status.runningPort", .text(String(port)))
+        case .restarting: return .text("card.status.restarting")
+        case .paused: return .text("card.status.paused")
+        case .created, .exited: return .text("card.status.stopped")
+        case .removing: return .text("card.status.removing")
+        case .dead: return .text("card.status.dead")
         }
     }
 
@@ -87,17 +84,19 @@ public enum ContainerStatusSpeech {
     ///
     /// VoiceOver обходит карточку одним элементом — иначе незрячий слышит
     /// «Кнопка, Кнопка, Кнопка» и не знает, к какому контейнеру они относятся.
+    /// Слова состояния и признак выбранности приходят готовыми: их переводит
+    /// каталог, а не ядро.
     public static func cardLabel(
         name: String,
         status: String,
         detail: String?,
         options: String?,
-        selected: Bool?
+        selectedWord: String?
     ) -> String {
         var parts = ["\(name), \(status)"]
         if let detail, !detail.isEmpty { parts.append(detail) }
         if let options, !options.isEmpty { parts.append(options) }
-        if let selected { parts.append(selected ? "выбран" : "не выбран") }
+        if let selectedWord { parts.append(selectedWord) }
         return parts.joined(separator: ". ")
     }
 }

@@ -41,7 +41,7 @@ final class StartFailureTests: XCTestCase {
             dockerError(500, #"{"message":"driver failed programming external connectivity: Bind for 0.0.0.0:8080 failed: port is already allocated"}"#)
         )
         XCTAssertEqual(failure.kind, .portBusy)
-        XCTAssertEqual(failure.reason, "порт уже занят")
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.port.busy")
         XCTAssertFalse(failure.blamesEnvironment)
     }
 
@@ -51,7 +51,7 @@ final class StartFailureTests: XCTestCase {
             QEMULikeError("hostfwd: address already in use on 127.0.0.1:8080")
         )
         XCTAssertEqual(failure.kind, .portBusy)
-        XCTAssertEqual(failure.reason, "порт уже занят")
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.port.busy")
     }
 
     /// Номер занятого порта достаётся из текста отказа: в `Bind for …:5230` он
@@ -83,14 +83,14 @@ final class StartFailureTests: XCTestCase {
     func testCorruptedImageIsNamed() {
         let failure = StartFailureRules.classify(dockerError(500, #"{"message":"failed to register layer: unexpected EOF"}"#))
         XCTAssertEqual(failure.kind, .imageCorrupted)
-        XCTAssertEqual(failure.reason, "образ повреждён")
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.image.corrupted")
     }
 
     /// Образа нет в госте — это тоже про образ, и текст говорит «не скачался».
     func testMissingImageIsNamed() {
         let failure = StartFailureRules.classify(dockerError(404, #"{"message":"No such image: nginx:alpine"}"#))
         XCTAssertEqual(failure.kind, .imageCorrupted)
-        XCTAssertEqual(failure.reason, "образ не скачался")
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.image.not.downloaded")
     }
 
     /// Docker не поднялся: текст обязан сказать, что дело не в контейнере.
@@ -98,16 +98,17 @@ final class StartFailureTests: XCTestCase {
         let timeout = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
         let failure = StartFailureRules.classify(timeout)
         XCTAssertEqual(failure.kind, .environmentUnavailable)
-        XCTAssertEqual(failure.reason, "Docker не отвечает")
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.environment")
         XCTAssertTrue(failure.blamesEnvironment)
-        XCTAssertTrue(failure.advice.contains("Дело не в контейнере"), failure.advice)
+        XCTAssertEqual(failure.advice.key, "start.failure.advice.environment", "совет говорит, что дело не в контейнере")
     }
 
     /// Сырой текст ошибки не попадает в причину, но остаётся в «Подробностях».
     func testRawTextGoesToDetailsOnly() {
         let error = dockerError(500, #"{"message":"driver failed programming external connectivity"}"#)
         let failure = StartFailureRules.classify(error, log: ["11:20:01 создаю контейнер", "11:20:07 ошибка"])
-        XCTAssertFalse(failure.reason.contains("500"))
+        // Причина — ключ каталога: код ответа и текст демона остаются в «Подробностях».
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.details")
         XCTAssertTrue(failure.details.contains("driver failed"))
         XCTAssertTrue(failure.details.contains("11:20:07"), "журнал попытки обязан попасть в «Подробности»")
     }
@@ -116,8 +117,9 @@ final class StartFailureTests: XCTestCase {
     func testUnknownFailureStillHasReason() {
         let failure = StartFailureRules.classify(QEMULikeError("что-то пошло не так"))
         XCTAssertEqual(failure.kind, .other)
-        XCTAssertFalse(failure.reason.isEmpty)
-        XCTAssertFalse(failure.advice.isEmpty)
+        let catalog = StringsCatalog.bundled()
+        XCTAssertNotNil(catalog.entries[failure.reason.key], "причина есть в каталоге")
+        XCTAssertNotNil(catalog.entries[failure.advice.key], "совет есть в каталоге")
     }
 
     // MARK: - Не удалять при ошибке
@@ -127,7 +129,7 @@ final class StartFailureTests: XCTestCase {
     /// «лечить» удалением.
     func testFailureNeverRemovesContainerAutomatically() {
         for kind in StartFailure.Kind.allCases {
-            let failure = StartFailure(kind: kind, reason: "r", advice: "a", details: "d")
+            let failure = StartFailure(kind: kind, reason: .text("start.failure.reason.details"), advice: .text("start.failure.advice.other"), details: "d")
             XCTAssertFalse(
                 StartRecovery.removesContainerAutomatically(after: failure),
                 "род ошибки \(kind) не должен удалять контейнер"

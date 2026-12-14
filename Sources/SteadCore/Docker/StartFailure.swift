@@ -24,21 +24,23 @@ public struct StartFailure: Equatable, Sendable {
     }
 
     public var kind: Kind
-    /// Краткая причина для карточки: «порт уже занят».
-    public var reason: String
+    /// Краткая причина для карточки: «порт уже занят». Текст выбирает экран
+    /// (`text(using:language:)`): ядро не знает языка приложения.
+    public var reason: LocalizedMessage
     /// Что делать человеку.
-    public var advice: String
+    public var advice: LocalizedMessage
     /// Сырой текст ошибки и журнал попытки — для экрана «Подробности».
+    /// Остаётся текстом: это ответ Docker и коды, переводить там нечего.
     public var details: String
 
     /// Заголовок состояния карточки.
-    public static let cardTitle = "Не удалось запустить"
+    public static let cardTitle: LocalizedMessage = .text("start.failure.title")
 
     /// Причина не в контейнере: чинить его бессмысленно, пока не поднялся
     /// Docker. Текст на карточке обязан говорить именно это.
     public var blamesEnvironment: Bool { kind == .environmentUnavailable }
 
-    public init(kind: Kind, reason: String, advice: String, details: String) {
+    public init(kind: Kind, reason: LocalizedMessage, advice: LocalizedMessage, details: String) {
         self.kind = kind
         self.reason = reason
         self.advice = advice
@@ -367,35 +369,35 @@ public enum StartFailureRules {
     }
 
     /// Краткая причина для карточки: одна строка, без кодов и доменов.
-    static func reason(for kind: StartFailure.Kind, error: Error) -> String {
+    static func reason(for kind: StartFailure.Kind, error: Error) -> LocalizedMessage {
         switch kind {
         case .portBusy:
-            return "порт уже занят"
+            return .text("start.failure.reason.port.busy")
         case .imageCorrupted:
             let text = "\(error)".lowercased()
             if text.contains("no such image") || text.contains("не скачал") {
-                return "образ не скачался"
+                return .text("start.failure.reason.image.not.downloaded")
             }
-            return "образ повреждён"
+            return .text("start.failure.reason.image.corrupted")
         case .environmentUnavailable:
-            return "Docker не отвечает"
+            return .text("start.failure.reason.environment")
         case .other:
-            return "причина в «Подробностях»"
+            return .text("start.failure.reason.details")
         }
     }
 
     /// Что делать. Для ошибки Docker текст прямо говорит, что дело не в
     /// контейнере: иначе человек «лечит» его пересозданием впустую.
-    static func advice(for kind: StartFailure.Kind) -> String {
+    static func advice(for kind: StartFailure.Kind) -> LocalizedMessage {
         switch kind {
         case .portBusy:
-            return "Порт занят другим контейнером. Освободи его или измени порт сервиса, затем нажми «Пересоздать»."
+            return .text("start.failure.advice.port.busy")
         case .imageCorrupted:
-            return "Образ нужно скачать заново: «Сбросить состояние», затем скачивание из вкладки «Образы»."
+            return .text("start.failure.advice.image")
         case .environmentUnavailable:
-            return "Дело не в контейнере: не поднялся Docker. Дождись загрузки, потом нажми «Сбросить состояние»."
+            return .text("start.failure.advice.environment")
         case .other:
-            return "Посмотри «Подробности». Запуск можно повторить или пересоздать контейнер с теми же настройками."
+            return .text("start.failure.advice.other")
         }
     }
 }

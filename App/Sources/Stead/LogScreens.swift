@@ -314,9 +314,9 @@ struct LogsScreen: View {
             // Длинный журнал читают не только глазами: строки уходят в
             // «Поделиться», откуда их берёт VoiceOver, диктовка и почта.
             ShareLink(item: copiedText) {
-                Label("Поделиться", systemImage: "square.and.arrow.up")
+                Label(L("common.share"), systemImage: "square.and.arrow.up")
             }
-            .accessibilityLabel("Поделиться журналом")
+            .accessibilityLabel(L("logs.share"))
         }
         .font(.footnote)
         .padding(.horizontal)

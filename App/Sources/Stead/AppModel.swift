@@ -270,7 +270,7 @@ final class AppModel {
             seconds: seconds,
             daemonAnswers: engineState != .ready || readiness.isConfirmed,
             stoppingEngine: isStoppingEngine,
-            failure: bootFailure?.headline ?? lastErrorLine
+            failure: bootFailure.map { coreText($0.headline) } ?? lastErrorLine
         )
     }
 
@@ -1112,7 +1112,7 @@ final class AppModel {
     /// «нет ответа N с…» — по ней видно, что приложение не просто «работает».
     func engineLoadingLabel(at now: Date) -> String {
         if engineState == .failed {
-            if let failure = bootFailure { return "Docker не запустился: \(failure.headline)" }
+            if let failure = bootFailure { return "Docker не запустился: \(coreText(failure.headline))" }
             return "Docker не поднялся"
         }
         if engineState == .paused { return "Docker на паузе" }
@@ -1565,8 +1565,8 @@ final class AppModel {
         dockerVersion = nil
         bootFailure = failure
         engineState = .failed
-        loadError = failure.message
-        note("отказ: \(failure.headline)")
+        loadError = coreText(failure.message)
+        note("отказ: \(coreText(failure.headline))")
         if let detail = failure.detail { note("отказ, деталь: \(detail)") }
         // Журнал запуска обязан сохранить техническую деталь и хвост: по нему
         // отвечают «Показать логи», и его копируют в разбор.
@@ -2121,7 +2121,7 @@ final class AppModel {
                     stopping: stoppingServiceIDs.contains(service.id),
                     suspended: isSuspended,
                     groupID: groupID(for: service.id),
-                    failure: startFailures[service.id]?.reason,
+                    failure: startFailures[service.id].map { coreText($0.reason) },
                     failureKind: startFailures[service.id]?.kind,
                     optionsSummary: Self.optionsSummary(service.options),
                     network: networkInfo(for: service)
@@ -2947,7 +2947,7 @@ final class AppModel {
     /// Текст для «Подробностей»: причина, совет и журнал попытки целиком.
     func startFailureDetails(for serviceID: String) -> String? {
         guard let failure = startFailures[serviceID] else { return nil }
-        return "\(StartFailure.cardTitle): \(failure.reason)\n\n\(failure.advice)\n\n\(failure.details)"
+        return "\(coreText(StartFailure.cardTitle)): \(coreText(failure.reason))\n\n\(coreText(failure.advice))\n\n\(failure.details)"
     }
 
     /// Показывает короткое сообщение и снимает его через три секунды.
@@ -3150,9 +3150,11 @@ final class AppModel {
                 // Отказ среды — не отказ контейнера: карточка получает причину
                 // и «Повторить» (`EngineDemand.offersRetry`), а не «Пересоздать».
                 // Молчаливой очереди нет: человек видит, что Docker не поднялся.
-                let reason = bootFailure?.headline ?? "Docker не ответил"
+                let reasonMessage = bootFailure?.headline
+                    ?? .text("start.failure.reason.environment.no.answer")
+                let reason = coreText(reasonMessage)
                 startFailures[service.id] = EngineDemand.environmentFailure(
-                    reason: reason,
+                    reason: reasonMessage,
                     details: "запуск контейнера \(service.resolvedName): Docker не поднялся — \(reason)"
                 )
                 serviceError = "\(service.resolvedDisplayName): \(reason)"
@@ -3415,13 +3417,17 @@ final class AppModel {
             if failure.kind == .portBusy,
                let port = StartFailureRules.busyPort(in: error),
                let holder = occupancy(serviceID: service.id).holder(of: port) {
-                failure.reason = "порт \(port) занят \(holder.culprit)"
+                failure.reason = LocalizedMessage(
+                    "start.failure.reason.port.holder",
+                    .number(port),
+                    .text(holder.culprit)
+                )
             }
             startFailures[service.id] = failure
-            serviceError = "\(service.resolvedDisplayName): \(failure.reason)"
+            serviceError = "\(service.resolvedDisplayName): \(coreText(failure.reason))"
             record("ошибка: \(error)", for: service.id)
-            note("сервис \(service.resolvedDisplayName): не удалось запустить — \(failure.reason)")
-            fail("\(service.resolvedDisplayName): \(failure.reason)", error: error)
+            note("сервис \(service.resolvedDisplayName): не удалось запустить — \(coreText(failure.reason))")
+            fail("\(service.resolvedDisplayName): \(coreText(failure.reason))", error: error)
         }
         servicePhases[service.id] = nil
     }

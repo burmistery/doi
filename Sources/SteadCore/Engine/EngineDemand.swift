@@ -100,13 +100,13 @@ public enum EngineDemand {
     /// Поэтому отказ среды приезжает на карточку тем же путём, что и отказ
     /// контейнера, но своим родом: `blamesEnvironment` говорит, что лечить
     /// контейнер (пересоздавать, сбрасывать данные) бессмысленно.
-    public static func environmentFailure(reason: String, details: String) -> StartFailure {
+    public static func environmentFailure(reason: LocalizedMessage, details: String) -> StartFailure {
         // Причина — одна строка: карточка показывает её строкой состояния, а не
         // простынёй. Полный текст остаётся в «Подробностях».
         StartFailure(
             kind: .environmentUnavailable,
-            reason: reason.split(separator: "\n").first.map(String.init) ?? reason,
-            advice: "Поднимите Docker и повторите запуск",
+            reason: reason,
+            advice: .text("start.failure.advice.raise.docker"),
             details: details
         )
     }

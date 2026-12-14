@@ -10,69 +10,59 @@ import XCTest
 final class AccessibilityTests: XCTestCase {
     // MARK: - Состояние словами
 
+    /// Ядро отдаёт ключ каталога, а не формулировку: тест закрепляет смысл
+    /// состояния, а не перевод. Русский и английский текст живут в каталоге.
     func testRunningStatusIsSpokenAsWorking() {
-        let text = ContainerStatusSpeech.text(.init(state: .running, reachable: true))
-        XCTAssertEqual(text, "работает")
+        XCTAssertEqual(ContainerStatusSpeech.message(.init(state: .running, reachable: true)).key,
+                       "card.status.running")
     }
 
     func testRunningWithPortNamesThePort() {
-        let text = ContainerStatusSpeech.text(.init(state: .running, reachable: true, hostPort: 8080))
-        XCTAssertEqual(text, "порт 8080 · работает")
+        let message = ContainerStatusSpeech.message(.init(state: .running, reachable: true, hostPort: 8080))
+        XCTAssertEqual(message.key, "card.status.runningPort")
+        XCTAssertEqual(message.values, [.text("8080")])
     }
 
     func testStoppedAndExitedBothSpeakAsStopped() {
-        XCTAssertEqual(ContainerStatusSpeech.text(.init(state: .created)), "остановлен")
-        XCTAssertEqual(ContainerStatusSpeech.text(.init(state: .exited)), "остановлен")
-        XCTAssertEqual(ContainerStatusSpeech.text(.init(state: nil)), "остановлен")
+        XCTAssertEqual(ContainerStatusSpeech.message(.init(state: .created)).key, "card.status.stopped")
+        XCTAssertEqual(ContainerStatusSpeech.message(.init(state: .exited)).key, "card.status.stopped")
+        XCTAssertEqual(ContainerStatusSpeech.message(.init(state: nil)).key, "card.status.stopped")
     }
 
     func testDeadIsSpokenAsCrashed() {
-        XCTAssertEqual(ContainerStatusSpeech.text(.init(state: .dead)), "упал")
+        XCTAssertEqual(ContainerStatusSpeech.message(.init(state: .dead)).key, "card.status.dead")
     }
 
     /// Не «работает», пока порт молчит: обещание готовности проверяется ответом.
     func testRunningButUnreachableSpeaksAsStarting() {
-        let text = ContainerStatusSpeech.text(.init(state: .running, reachable: false))
-        XCTAssertEqual(text, "запускается…")
+        XCTAssertEqual(ContainerStatusSpeech.message(.init(state: .running, reachable: false)).key,
+                       "card.status.starting")
     }
 
-    func testPhaseWinsOverStaleState() {
-        let facts = ContainerStatusSpeech.Facts(state: .exited, phase: "запуск…")
-        XCTAssertEqual(ContainerStatusSpeech.text(facts), "запуск…")
-    }
-
-    func testStoppingWinsOverPhase() {
-        let facts = ContainerStatusSpeech.Facts(state: .running, stopping: true, phase: "остановка…")
-        XCTAssertEqual(ContainerStatusSpeech.text(facts), "останавливаю…")
+    func testStoppingWinsOverStaleState() {
+        let facts = ContainerStatusSpeech.Facts(state: .running, stopping: true)
+        XCTAssertEqual(ContainerStatusSpeech.message(facts).key, "card.status.stopping")
     }
 
     func testSuspendedEnvironmentIsSpoken() {
         let facts = ContainerStatusSpeech.Facts(state: .running, suspended: true, reachable: true)
-        XCTAssertEqual(ContainerStatusSpeech.text(facts), "Docker на паузе")
+        XCTAssertEqual(ContainerStatusSpeech.message(facts).key, "card.status.dockerPaused")
     }
 
-    /// Отказ запуска и лечение — тоже слова, а не только красная рамка.
+    /// Отказ запуска — тоже слова, а не только красная рамка.
     func testFailedStartIsSpokenAsFailure() {
         let facts = ContainerStatusSpeech.Facts(state: .exited, failed: true)
-        XCTAssertEqual(ContainerStatusSpeech.text(facts), "не удалось запустить")
-    }
-
-    /// Пока идёт пересоздание, состояние называет действие, а не прошлый отказ.
-    func testRecoveringIsSpokenAsRecreating() {
-        let facts = ContainerStatusSpeech.Facts(state: .exited, failed: true, recovering: true)
-        XCTAssertEqual(ContainerStatusSpeech.text(facts), "пересоздаю…")
-        let withPhase = ContainerStatusSpeech.Facts(state: .exited, phase: "сброс состояния…", recovering: true)
-        XCTAssertEqual(ContainerStatusSpeech.text(withPhase), "сброс состояния…")
+        XCTAssertEqual(ContainerStatusSpeech.message(facts).key, "card.status.startFailed")
     }
 
     func testOrphanContainerHasItsOwnWords() {
         XCTAssertEqual(
-            ContainerStatusSpeech.text(.init(state: .running, hasService: false)),
-            "работает без сервиса"
+            ContainerStatusSpeech.message(.init(state: .running, hasService: false)).key,
+            "card.status.runningWithoutService"
         )
         XCTAssertEqual(
-            ContainerStatusSpeech.text(.init(state: .exited, hasService: false)),
-            "остановлен"
+            ContainerStatusSpeech.message(.init(state: .exited, hasService: false)).key,
+            "card.status.stopped"
         )
     }
 
@@ -80,11 +70,30 @@ final class AccessibilityTests: XCTestCase {
     /// ровно та жалоба, с которой карточка началась.
     func testEveryStatusHasNonEmptySpeech() {
         for state in [ContainerStatus.created, .running, .paused, .restarting, .exited, .dead, .removing] {
-            let running = ContainerStatusSpeech.text(.init(state: state, reachable: true))
-            let waiting = ContainerStatusSpeech.text(.init(state: state, reachable: false))
-            XCTAssertFalse(running.isEmpty, "\(state) без слов")
-            XCTAssertFalse(waiting.isEmpty, "\(state) без слов, пока не отвечает")
-            XCTAssertFalse(running.contains("Кнопка"))
+            let running = ContainerStatusSpeech.message(.init(state: state, reachable: true))
+            let waiting = ContainerStatusSpeech.message(.init(state: state, reachable: false))
+            XCTAssertFalse(running.key.isEmpty, "\(state) без слов")
+            XCTAssertFalse(waiting.key.isEmpty, "\(state) без слов, пока не отвечает")
+            XCTAssertTrue(running.key.hasPrefix("card.status."), "\(state): ключ вне каталога — \(running.key)")
+        }
+    }
+
+    /// Все ключи, которые отдаёт ядро, обязаны быть в каталоге: иначе на экране
+    /// появится `card.status.dead` вместо слова.
+    func testEverySpokenStatusKeyIsInTheCatalog() {
+        var keys = Set<String>()
+        for state in [ContainerStatus.created, .running, .paused, .restarting, .exited, .dead, .removing] {
+            keys.insert(ContainerStatusSpeech.message(.init(state: state)).key)
+            keys.insert(ContainerStatusSpeech.message(.init(state: state, hostPort: 8080)).key)
+            keys.insert(ContainerStatusSpeech.message(.init(state: state, stopping: true)).key)
+            keys.insert(ContainerStatusSpeech.message(.init(state: state, failed: true)).key)
+            keys.insert(ContainerStatusSpeech.message(.init(state: state, suspended: true)).key)
+            keys.insert(ContainerStatusSpeech.message(.init(state: state, hasService: false)).key)
+        }
+        let catalog = StringsCatalog.bundled()
+        for key in keys.sorted() {
+            XCTAssertNotNil(catalog.translation(key, language: "ru"), "в каталоге нет ключа \(key)")
+            XCTAssertNotNil(catalog.translation(key, language: "en"), "нет английской строки \(key)")
         }
     }
 
@@ -96,7 +105,7 @@ final class AccessibilityTests: XCTestCase {
             status: "остановлен",
             detail: "nginx:1.27",
             options: "задано: DNS 1.1.1.1",
-            selected: nil
+            selectedWord: nil
         )
         XCTAssertTrue(label.hasPrefix("nginx, остановлен"), label)
         XCTAssertTrue(label.contains("nginx:1.27"), label)
@@ -106,21 +115,22 @@ final class AccessibilityTests: XCTestCase {
 
     func testCardLabelSpeaksSelectionInSelectionMode() {
         let chosen = ContainerStatusSpeech.cardLabel(
-            name: "redis", status: "работает", detail: nil, options: nil, selected: true
+            name: "redis", status: "работает", detail: nil, options: nil, selectedWord: "выбран"
         )
         XCTAssertTrue(chosen.hasSuffix("выбран"), chosen)
         let notChosen = ContainerStatusSpeech.cardLabel(
-            name: "redis", status: "работает", detail: nil, options: nil, selected: false
+            name: "redis", status: "работает", detail: nil, options: nil, selectedWord: "не выбран"
         )
         XCTAssertTrue(notChosen.hasSuffix("не выбран"), notChosen)
     }
 
     func testCardLabelSkipsEmptyDetail() {
         let label = ContainerStatusSpeech.cardLabel(
-            name: "redis", status: "остановлен", detail: "", options: nil, selected: nil
+            name: "redis", status: "остановлен", detail: "", options: nil, selectedWord: nil
         )
         XCTAssertEqual(label, "redis, остановлен")
     }
+
 
     // MARK: - Страж палитры
 

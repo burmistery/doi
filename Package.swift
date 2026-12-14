@@ -13,7 +13,9 @@ let package = Package(
         // Правила и модели: только Foundation, собирается и тестируется где угодно.
         .target(
             name: "SteadCore",
-            resources: [.copy("Resources/catalog.yaml")]
+            // Строки интерфейса лежат рядом с каталогом сервисов и едут вместе с
+            // ядром: и приложение, и тесты читают один и тот же файл.
+            resources: [.copy("Resources/catalog.yaml"), .copy("Resources/Localization")]
         ),
         .testTarget(
             name: "SteadCoreTests",

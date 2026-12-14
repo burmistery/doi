@@ -1,0 +1,1174 @@
+{
+  "version": 1,
+  "sourceLanguage": "ru",
+  "languages": [
+    "ru",
+    "en"
+  ],
+  "strings": {
+    "boot.advice.data.disk": {
+      "ru": "Диск с данными не читается. Перезапуск не поможет — откройте «Настройки» и посмотрите размер файла в диагностике; удалять его не нужно.",
+      "en": "The data disk is unreadable. Restarting will not help — open Settings and check the file size in diagnostics; there is no need to delete it."
+    },
+    "boot.advice.reset": {
+      "ru": "Перезапуск не поможет: сбросьте Docker в «Настройках» — он распакуется из приложения заново. Данные на диске данных при этом сохранятся.",
+      "en": "Restarting will not help: reset Docker in Settings — it will be unpacked from the app again. Data on the data disk is kept."
+    },
+    "boot.advice.restart": {
+      "ru": "Попробуйте перезапустить Docker.",
+      "en": "Try restarting Docker."
+    },
+    "boot.advice.space": {
+      "ru": "Освободите место на телефоне и попробуйте перезапустить.",
+      "en": "Free some space on the phone and try restarting."
+    },
+    "boot.advice.unknown": {
+      "ru": "Попробуйте перезапустить Docker. Если не поможет — откройте логи и пришлите хвост запуска.",
+      "en": "Try restarting Docker. If that does not help, open the logs and send the tail of the startup log."
+    },
+    "boot.duration.minutes.few": {
+      "ru": "%d минуты",
+      "en": "%d minutes"
+    },
+    "boot.duration.minutes.many": {
+      "ru": "%d минут",
+      "en": "%d minutes"
+    },
+    "boot.duration.minutes.one": {
+      "ru": "%d минуту",
+      "en": "%d minute"
+    },
+    "boot.duration.minutes.other": {
+      "ru": "%d минут",
+      "en": "%d minutes"
+    },
+    "boot.duration.seconds": {
+      "ru": "%d с",
+      "en": "%d s"
+    },
+    "boot.failure.accelerator": {
+      "ru": "Docker не отвечает",
+      "en": "Docker is not responding"
+    },
+    "boot.failure.data.disk": {
+      "ru": "диск данных не читается",
+      "en": "the data disk is unreadable"
+    },
+    "boot.failure.image.corrupt": {
+      "ru": "образ Docker повреждён",
+      "en": "the Docker image is corrupted"
+    },
+    "boot.failure.image.empty": {
+      "ru": "файл образа Docker пуст",
+      "en": "the Docker image file is empty"
+    },
+    "boot.failure.image.missing": {
+      "ru": "образ Docker не найден",
+      "en": "the Docker image was not found"
+    },
+    "boot.failure.message": {
+      "ru": "Docker не запустился: %@. %@",
+      "en": "Docker failed to start: %@. %@"
+    },
+    "boot.failure.mount": {
+      "ru": "гость не смог смонтировать образ",
+      "en": "the guest could not mount the image"
+    },
+    "boot.failure.no.space": {
+      "ru": "на телефоне не хватает места: свободно %d МБ, нужно %d МБ",
+      "en": "not enough space on the phone: %d MB free, %d MB needed"
+    },
+    "boot.failure.process.code": {
+      "ru": "процесс Docker завершился: код %d",
+      "en": "the Docker process exited with code %d"
+    },
+    "boot.failure.process.exited": {
+      "ru": "процесс Docker завершился",
+      "en": "the Docker process exited"
+    },
+    "boot.failure.process.signal": {
+      "ru": "процесс Docker остановлен: сигнал %d",
+      "en": "the Docker process was stopped by signal %d"
+    },
+    "boot.failure.progress.timeout": {
+      "ru": "загрузка встала: %@ без признаков прогресса",
+      "en": "loading stalled: no progress for %@"
+    },
+    "boot.failure.too.long": {
+      "ru": "Docker не стал готов за %@",
+      "en": "Docker did not become ready within %@"
+    },
+    "boot.failure.unknown": {
+      "ru": "причина неизвестна",
+      "en": "the cause is unknown"
+    },
+    "bootLogs.empty": {
+      "ru": "Журнал запуска пуст",
+      "en": "The launch log is empty"
+    },
+    "bootLogs.title": {
+      "ru": "Логи запуска",
+      "en": "Launch Log"
+    },
+    "bootLogs.title.run": {
+      "ru": "Логи запуска №%d",
+      "en": "Launch Log #%d"
+    },
+    "card.a11y.hint": {
+      "ru": "Двойное касание — открыть журнал. Действия — в роторе «Действия».",
+      "en": "Double-tap to open the log. Actions are in the Actions rotor."
+    },
+    "card.a11y.networkSuffix": {
+      "ru": "сеть группы «%@», внутри %@",
+      "en": "group network «%@», inside %@"
+    },
+    "card.a11y.notSelected": {
+      "ru": "не выбран",
+      "en": "not selected"
+    },
+    "card.a11y.selectHint": {
+      "ru": "Двойное касание — выбрать или снять выбор.",
+      "en": "Double-tap to select or deselect."
+    },
+    "card.a11y.selected": {
+      "ru": "выбран",
+      "en": "selected"
+    },
+    "card.a11y.startBlocked": {
+      "ru": "Запуск недоступен: %@",
+      "en": "Cannot start: %@"
+    },
+    "card.a11y.whyBlocked": {
+      "ru": "Почему нельзя запустить",
+      "en": "Why it cannot start"
+    },
+    "card.clone": {
+      "ru": "Клонировать",
+      "en": "Clone"
+    },
+    "card.edit": {
+      "ru": "Изменить",
+      "en": "Edit"
+    },
+    "card.forceStop": {
+      "ru": "Остановить принудительно",
+      "en": "Force Stop"
+    },
+    "card.logs": {
+      "ru": "Открыть журнал",
+      "en": "Open Log"
+    },
+    "card.openElsewhere": {
+      "ru": "Открыть на другом устройстве",
+      "en": "Open on Another Device"
+    },
+    "card.openInSafari": {
+      "ru": "Открыть в Safari",
+      "en": "Open in Safari"
+    },
+    "card.openSafari": {
+      "ru": "Открыть сервис в Safari",
+      "en": "Open Service in Safari"
+    },
+    "card.recreate": {
+      "ru": "Пересоздать",
+      "en": "Recreate"
+    },
+    "card.recreating": {
+      "ru": "пересоздаю…",
+      "en": "recreating…"
+    },
+    "card.recreating.a11y": {
+      "ru": "Идёт пересоздание",
+      "en": "Recreating"
+    },
+    "card.rename": {
+      "ru": "Переименовать…",
+      "en": "Rename…"
+    },
+    "card.resetState": {
+      "ru": "Сбросить состояние",
+      "en": "Reset State"
+    },
+    "card.retry.hint": {
+      "ru": "Поднять Docker и запустить контейнер заново",
+      "en": "Start Docker and run the container again"
+    },
+    "card.share": {
+      "ru": "Поделиться адресом",
+      "en": "Share Address"
+    },
+    "card.start": {
+      "ru": "Запустить",
+      "en": "Start"
+    },
+    "card.status.dead": {
+      "ru": "упал",
+      "en": "crashed"
+    },
+    "card.status.dockerPaused": {
+      "ru": "Docker на паузе",
+      "en": "Docker is paused"
+    },
+    "card.status.forceReady": {
+      "ru": "не остановился за %d с",
+      "en": "didn't stop in %d s"
+    },
+    "card.status.forcing": {
+      "ru": "Останавливается принудительно…",
+      "en": "Force stopping…"
+    },
+    "card.status.paused": {
+      "ru": "на паузе",
+      "en": "paused"
+    },
+    "card.status.removing": {
+      "ru": "удаляется",
+      "en": "removing"
+    },
+    "card.status.restarting": {
+      "ru": "перезапускается",
+      "en": "restarting"
+    },
+    "card.status.running": {
+      "ru": "работает",
+      "en": "running"
+    },
+    "card.status.runningPort": {
+      "ru": "%@ · работает",
+      "en": "%@ · running"
+    },
+    "card.status.runningWithoutService": {
+      "ru": "работает без сервиса",
+      "en": "running without a service"
+    },
+    "card.status.startFailed": {
+      "ru": "не удалось запустить",
+      "en": "failed to start"
+    },
+    "card.status.starting": {
+      "ru": "запускается…",
+      "en": "starting…"
+    },
+    "card.status.stopped": {
+      "ru": "остановлен",
+      "en": "stopped"
+    },
+    "card.status.stopping": {
+      "ru": "останавливается",
+      "en": "stopping"
+    },
+    "card.stop": {
+      "ru": "Остановить",
+      "en": "Stop"
+    },
+    "common.a11y.actionsHint": {
+      "ru": "Действия — в роторе «Действия».",
+      "en": "Actions are in the Actions rotor."
+    },
+    "common.cancel": {
+      "ru": "Отмена",
+      "en": "Cancel"
+    },
+    "common.close": {
+      "ru": "Закрыть",
+      "en": "Close"
+    },
+    "common.continue": {
+      "ru": "Продолжить",
+      "en": "Continue"
+    },
+    "common.copied": {
+      "ru": "Скопировано",
+      "en": "Copied"
+    },
+    "common.copy": {
+      "ru": "Копировать",
+      "en": "Copy"
+    },
+    "common.create": {
+      "ru": "Создать",
+      "en": "Create"
+    },
+    "common.delete": {
+      "ru": "Удалить",
+      "en": "Delete"
+    },
+    "common.deleteAll": {
+      "ru": "Удалить все",
+      "en": "Delete All"
+    },
+    "common.deleteAnyway": {
+      "ru": "Всё равно удалить",
+      "en": "Delete Anyway"
+    },
+    "common.deleteSelected": {
+      "ru": "Удалить выбранные",
+      "en": "Delete Selected"
+    },
+    "common.deselectAll": {
+      "ru": "Снять все",
+      "en": "Deselect All"
+    },
+    "common.details": {
+      "ru": "Подробности",
+      "en": "Details"
+    },
+    "common.disabled": {
+      "ru": "выключено",
+      "en": "off"
+    },
+    "common.done": {
+      "ru": "Готово",
+      "en": "Done"
+    },
+    "common.download": {
+      "ru": "Скачать",
+      "en": "Download"
+    },
+    "common.enabled": {
+      "ru": "включено",
+      "en": "on"
+    },
+    "common.filter": {
+      "ru": "Показывать",
+      "en": "Show"
+    },
+    "common.groupName": {
+      "ru": "Название",
+      "en": "Group name"
+    },
+    "common.name": {
+      "ru": "Имя",
+      "en": "Name"
+    },
+    "common.ok": {
+      "ru": "Понятно",
+      "en": "OK"
+    },
+    "common.refresh": {
+      "ru": "Обновить",
+      "en": "Refresh"
+    },
+    "common.remove": {
+      "ru": "Убрать",
+      "en": "Remove"
+    },
+    "common.removeUnused": {
+      "ru": "Убрать неиспользуемые",
+      "en": "Remove Unused"
+    },
+    "common.reset": {
+      "ru": "Сбросить",
+      "en": "Reset"
+    },
+    "common.resetData": {
+      "ru": "Сбросить данные",
+      "en": "Reset Data"
+    },
+    "common.resetData.confirm": {
+      "ru": "Сбросить данные?",
+      "en": "Reset data?"
+    },
+    "common.restart": {
+      "ru": "Перезапустить",
+      "en": "Restart"
+    },
+    "common.retry": {
+      "ru": "Повторить",
+      "en": "Retry"
+    },
+    "common.save": {
+      "ru": "Сохранить",
+      "en": "Save"
+    },
+    "common.selectAll": {
+      "ru": "Выбрать все",
+      "en": "Select All"
+    },
+    "common.selectMultiple": {
+      "ru": "Выбрать несколько",
+      "en": "Select Multiple"
+    },
+    "common.share": {
+      "ru": "Поделиться",
+      "en": "Share"
+    },
+    "containers.add": {
+      "ru": "Добавить сервис",
+      "en": "Add service"
+    },
+    "containers.booting.hint": {
+      "ru": "Можно пользоваться другими разделами: «Образы», «Данные», «Настройки».",
+      "en": "You can use other sections: Images, Data, Settings."
+    },
+    "containers.cancelStart.confirm": {
+      "ru": "Отменить запуск",
+      "en": "Cancel Start"
+    },
+    "containers.cancelStart.message": {
+      "ru": "Скачивание и создание остановятся. Уже созданный контейнер и его папки с данными останутся в госте — убрать их можно отдельно.",
+      "en": "The download and creation will stop. The container already created and its data folders stay inside the guest — you can remove them separately."
+    },
+    "containers.cancelStart.title": {
+      "ru": "Отменить запуск?",
+      "en": "Cancel start?"
+    },
+    "containers.clone.failed": {
+      "ru": "Не удалось клонировать",
+      "en": "Couldn't clone"
+    },
+    "containers.delete.batch.message": {
+      "ru": "Будут остановлены и удалены: %@. Данные в папках останутся в госте.",
+      "en": "Will be stopped and deleted: %@. Data folders stay inside the guest."
+    },
+    "containers.delete.message": {
+      "ru": "%@ исчезнет из списка, контейнер будет удалён. Данные в папках останутся в госте.",
+      "en": "%@ will disappear from the list and the container will be deleted. Data folders stay inside the guest."
+    },
+    "containers.delete.title": {
+      "ru": "Удалить?",
+      "en": "Delete?"
+    },
+    "containers.delete.title.few": {
+      "ru": "Удалить %d контейнера?",
+      "en": "Delete %d containers?"
+    },
+    "containers.delete.title.many": {
+      "ru": "Удалить %d контейнеров?",
+      "en": "Delete %d containers?"
+    },
+    "containers.delete.title.one": {
+      "ru": "Удалить %d контейнер?",
+      "en": "Delete %d container?"
+    },
+    "containers.delete.title.other": {
+      "ru": "Удалить %d контейнеров?",
+      "en": "Delete %d containers?"
+    },
+    "containers.empty.message": {
+      "ru": "Нажми «+» и введи имя образа — например nginx:alpine.",
+      "en": "Tap “+” and enter an image name — for example nginx:alpine."
+    },
+    "containers.empty.title": {
+      "ru": "Пока пусто",
+      "en": "Nothing here yet"
+    },
+    "containers.failed.adviceFallback": {
+      "ru": "Попробуйте перезапустить Docker.",
+      "en": "Try restarting Docker."
+    },
+    "containers.failed.details": {
+      "ru": "Подробнее",
+      "en": "Details"
+    },
+    "containers.failed.headlineFallback": {
+      "ru": "загрузка остановилась",
+      "en": "loading stopped"
+    },
+    "containers.failed.restart": {
+      "ru": "Перезапустить Docker",
+      "en": "Restart Docker"
+    },
+    "containers.failed.showLogs": {
+      "ru": "Показать логи",
+      "en": "Show Logs"
+    },
+    "containers.failed.title": {
+      "ru": "Docker не запустился",
+      "en": "Docker didn't start"
+    },
+    "containers.filter.all": {
+      "ru": "Все",
+      "en": "All"
+    },
+    "containers.filter.running": {
+      "ru": "Работают",
+      "en": "Running"
+    },
+    "containers.filter.stopped": {
+      "ru": "Остановлены",
+      "en": "Stopped"
+    },
+    "containers.group.delete.confirm": {
+      "ru": "Удалить группу",
+      "en": "Delete Group"
+    },
+    "containers.group.delete.message": {
+      "ru": "Контейнеры группы «%@» продолжат работать и вернутся в общий список.",
+      "en": "Containers of the group “%@” keep running and return to the general list."
+    },
+    "containers.group.delete.title": {
+      "ru": "Удалить группу?",
+      "en": "Delete group?"
+    },
+    "containers.group.rename.failed": {
+      "ru": "Не удалось изменить группу",
+      "en": "Couldn't change the group"
+    },
+    "containers.group.rename.message": {
+      "ru": "Новое имя для группы «%@»",
+      "en": "New name for group “%@”"
+    },
+    "containers.group.rename.title": {
+      "ru": "Переименовать группу",
+      "en": "Rename group"
+    },
+    "containers.menu": {
+      "ru": "Настройки контейнеров",
+      "en": "Container settings"
+    },
+    "containers.network.a11y": {
+      "ru": "Сеть: %@, внутри %@",
+      "en": "Network: %@, inside %@"
+    },
+    "containers.network.noAddress": {
+      "ru": "нет адреса",
+      "en": "no address"
+    },
+    "containers.orphans.action": {
+      "ru": "Убрать контейнеры без сервиса",
+      "en": "Remove containers without a service"
+    },
+    "containers.orphans.message": {
+      "ru": "Останутся только контейнеры, у которых есть сохранённые настройки. Данные в папках не трогаем.",
+      "en": "Only containers with saved settings will stay. Data folders are left untouched."
+    },
+    "containers.orphans.title": {
+      "ru": "Убрать контейнеры без сервиса?",
+      "en": "Remove containers without a service?"
+    },
+    "containers.phase.starting": {
+      "ru": "запуск…",
+      "en": "starting…"
+    },
+    "containers.remove.message": {
+      "ru": "Контейнер %@ будет остановлен и удалён. Данные внутри него пропадут.",
+      "en": "Container %@ will be stopped and removed. The data inside it will be lost."
+    },
+    "containers.remove.title": {
+      "ru": "Удалить контейнер?",
+      "en": "Remove container?"
+    },
+    "containers.rename.failed": {
+      "ru": "Не удалось переименовать",
+      "en": "Couldn't rename"
+    },
+    "containers.rename.message": {
+      "ru": "Имя на экране: кириллица, пробелы и эмодзи разрешены, до %d символов. Имя контейнера в docker не меняется — контейнер, папки с данными и ссылки остаются на месте.",
+      "en": "The on-screen name allows Cyrillic, spaces and emoji, up to %d characters. The container name in docker stays the same — the container, data folders and links remain in place."
+    },
+    "containers.rename.title": {
+      "ru": "Переименовать контейнер",
+      "en": "Rename container"
+    },
+    "containers.reset.message": {
+      "ru": "Контейнер %@ будет удалён вместе с данными внутри — аккаунты, настройки, файлы. Сервис останется в списке.",
+      "en": "Container %@ will be deleted together with the data inside — accounts, settings, files. The service stays in the list."
+    },
+    "containers.search.prompt": {
+      "ru": "Имя или образ",
+      "en": "Name or image"
+    },
+    "containers.selection.group": {
+      "ru": "В группу",
+      "en": "To Group"
+    },
+    "containers.selection.group.a11y": {
+      "ru": "Добавить выбранные в группу",
+      "en": "Add selected to a group"
+    },
+    "containers.selection.start": {
+      "ru": "Запустить выбранное",
+      "en": "Start Selected"
+    },
+    "containers.snapshot.hint": {
+      "ru": "После закрытия приложения Docker запустится заново — это около двух минут.",
+      "en": "After the app is closed, Docker starts again from scratch — it takes about two minutes."
+    },
+    "detail.a11y.command": {
+      "ru": "Команда для контейнера",
+      "en": "Command for the container"
+    },
+    "detail.a11y.shareMenu": {
+      "ru": "Поделиться или копировать текст",
+      "en": "Share or copy the text"
+    },
+    "detail.a11y.terminalHint": {
+      "ru": "Терминал выполняет одну команду за раз: интерактивные программы вроде vim и top здесь не работают.",
+      "en": "The terminal runs one command at a time: interactive programs such as vim or top do not work here."
+    },
+    "detail.docker.empty": {
+      "ru": "нет подходящих записей",
+      "en": "no matching entries"
+    },
+    "detail.docker.section": {
+      "ru": "Запросы к Docker",
+      "en": "Docker Requests"
+    },
+    "detail.dockerName": {
+      "ru": "в docker: %@",
+      "en": "in docker: %@"
+    },
+    "detail.events.empty": {
+      "ru": "пока ничего не происходило",
+      "en": "nothing has happened yet"
+    },
+    "detail.events.section": {
+      "ru": "События",
+      "en": "Events"
+    },
+    "detail.failure.section": {
+      "ru": "Что случилось",
+      "en": "What Happened"
+    },
+    "detail.loading": {
+      "ru": "загружаю…",
+      "en": "loading…"
+    },
+    "detail.log.noContainer": {
+      "ru": "контейнера нет — сервис не запущен",
+      "en": "there is no container — the service isn't running"
+    },
+    "detail.log.silent": {
+      "ru": "контейнер пока ничего не печатал",
+      "en": "the container hasn't printed anything yet"
+    },
+    "detail.notRunning": {
+      "ru": "Контейнер не запущен",
+      "en": "Container not running"
+    },
+    "detail.output.empty": {
+      "ru": "вывода нет",
+      "en": "no output"
+    },
+    "detail.output.section": {
+      "ru": "Вывод контейнера",
+      "en": "Container Output"
+    },
+    "detail.tab.logs": {
+      "ru": "Логи",
+      "en": "Logs"
+    },
+    "detail.tab.picker": {
+      "ru": "Раздел",
+      "en": "Section"
+    },
+    "detail.tab.terminal": {
+      "ru": "Терминал",
+      "en": "Terminal"
+    },
+    "detail.terminal.empty": {
+      "ru": "Терминал: вывода пока нет",
+      "en": "Terminal: no output yet"
+    },
+    "detail.terminal.run": {
+      "ru": "Выполнить",
+      "en": "Run"
+    },
+    "diagnostics.logs": {
+      "ru": "Логи",
+      "en": "Logs"
+    },
+    "diagnostics.state": {
+      "ru": "Состояние",
+      "en": "Status"
+    },
+    "diagnostics.title": {
+      "ru": "Диагностика",
+      "en": "Diagnostics"
+    },
+    "download.a11y.openImagesHint": {
+      "ru": "Двойное касание — открыть вкладку «Образы».",
+      "en": "Double-tap to open the Images tab."
+    },
+    "download.image.section": {
+      "ru": "Образ",
+      "en": "Image"
+    },
+    "download.registry.section": {
+      "ru": "Сервер",
+      "en": "Registry"
+    },
+    "images.a11y.noTag": {
+      "ru": "образ без тега",
+      "en": "image without a tag"
+    },
+    "images.createContainer": {
+      "ru": "Создать контейнер",
+      "en": "Create Container"
+    },
+    "images.delete.batch.message": {
+      "ru": "Образы исчезнут из гостя. Контейнеры на них доработают до перезапуска.",
+      "en": "The images disappear from the guest. Containers using them keep running until restarted."
+    },
+    "images.delete.both": {
+      "ru": "%@ удалится и из хранилища iPhone, и из Docker. Понадобится — скачается заново.",
+      "en": "%@ will be deleted from both iPhone storage and Docker. If needed, it will be downloaded again."
+    },
+    "images.delete.docker": {
+      "ru": "%@ будет удалён из Docker. Понадобится — скачается заново.",
+      "en": "%@ will be deleted from Docker. If needed, it will be downloaded again."
+    },
+    "images.delete.inUse": {
+      "ru": "%@. Они продолжат работать, но перезапустить их без образа не получится — образ скачается заново.",
+      "en": "%@. They keep running, but they can't be restarted without the image — it will be downloaded again."
+    },
+    "images.delete.store": {
+      "ru": "%@ будет удалён с iPhone. Понадобится — скачается заново.",
+      "en": "%@ will be deleted from the iPhone. If needed, it will be downloaded again."
+    },
+    "images.delete.title": {
+      "ru": "Удалить образ?",
+      "en": "Delete image?"
+    },
+    "images.delete.title.few": {
+      "ru": "Удалить %d образа?",
+      "en": "Delete %d images?"
+    },
+    "images.delete.title.many": {
+      "ru": "Удалить %d образов?",
+      "en": "Delete %d images?"
+    },
+    "images.delete.title.one": {
+      "ru": "Удалить %d образ?",
+      "en": "Delete %d image?"
+    },
+    "images.delete.title.other": {
+      "ru": "Удалить %d образов?",
+      "en": "Delete %d images?"
+    },
+    "images.delete.usedBy.few": {
+      "ru": "Образ используют %d контейнера",
+      "en": "Image is used by %d containers"
+    },
+    "images.delete.usedBy.many": {
+      "ru": "Образ используют %d контейнеров",
+      "en": "Image is used by %d containers"
+    },
+    "images.delete.usedBy.one": {
+      "ru": "Образ используют %d контейнер",
+      "en": "Image is used by %d container"
+    },
+    "images.delete.usedBy.other": {
+      "ru": "Образ используют %d контейнеров",
+      "en": "Image is used by %d containers"
+    },
+    "images.download.title": {
+      "ru": "Скачать образ",
+      "en": "Download Image"
+    },
+    "images.empty.message": {
+      "ru": "Скачайте образ кнопкой «+» — Docker для этого не нужен.",
+      "en": "Download an image with the “+” button — Docker isn't needed for that."
+    },
+    "images.empty.title": {
+      "ru": "Образов нет",
+      "en": "No images"
+    },
+    "images.filter.all": {
+      "ru": "Все",
+      "en": "All"
+    },
+    "images.filter.unused": {
+      "ru": "Не используются",
+      "en": "Unused"
+    },
+    "images.filter.used": {
+      "ru": "Нужны контейнерам",
+      "en": "Needed by containers"
+    },
+    "images.import.retry": {
+      "ru": "Повторить импорт",
+      "en": "Retry Import"
+    },
+    "images.menu": {
+      "ru": "Настройки образов",
+      "en": "Image settings"
+    },
+    "images.missing.section": {
+      "ru": "Нужно скачать",
+      "en": "Needs Download"
+    },
+    "images.search.prompt": {
+      "ru": "Имя образа",
+      "en": "Image name"
+    },
+    "images.size.unknown": {
+      "ru": "? Б",
+      "en": "? B"
+    },
+    "images.sort.name": {
+      "ru": "По имени",
+      "en": "By Name"
+    },
+    "images.sort.picker": {
+      "ru": "Сортировка",
+      "en": "Sort"
+    },
+    "images.sort.size": {
+      "ru": "По размеру",
+      "en": "By Size"
+    },
+    "images.stored.hint": {
+      "ru": "Скачано на iPhone, в Docker попадёт при запуске Docker.",
+      "en": "Downloaded to the iPhone; it lands in Docker when Docker starts."
+    },
+    "images.unused.message": {
+      "ru": "Будут удалены образы, которые не нужны ни одному сервису и не используются контейнерами.",
+      "en": "Images not needed by any service and not used by containers will be deleted."
+    },
+    "images.unused.title": {
+      "ru": "Убрать неиспользуемые образы?",
+      "en": "Remove unused images?"
+    },
+    "language.en": {
+      "ru": "Английский",
+      "en": "English"
+    },
+    "language.ru": {
+      "ru": "Русский",
+      "en": "Russian"
+    },
+    "language.system": {
+      "ru": "Как в системе",
+      "en": "System default"
+    },
+    "logs.share": {
+      "ru": "Поделиться журналом",
+      "en": "Share the log"
+    },
+    "resources.apply": {
+      "ru": "Применить",
+      "en": "Apply"
+    },
+    "resources.cores.few": {
+      "ru": "%d ядра",
+      "en": "%d cores"
+    },
+    "resources.cores.many": {
+      "ru": "%d ядер",
+      "en": "%d cores"
+    },
+    "resources.cores.one": {
+      "ru": "%d ядро",
+      "en": "%d core"
+    },
+    "resources.cores.other": {
+      "ru": "%d ядра",
+      "en": "%d cores"
+    },
+    "resources.cores.section": {
+      "ru": "Ядра",
+      "en": "CPU cores"
+    },
+    "resources.hint": {
+      "ru": "Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные контейнеров сохранятся.",
+      "en": "Changing resources recreates Docker: the next start takes about two minutes; container data is kept."
+    },
+    "resources.memory.label": {
+      "ru": "Память",
+      "en": "Memory"
+    },
+    "resources.memory.max": {
+      "ru": "3 ГБ",
+      "en": "3 GB"
+    },
+    "resources.memory.min": {
+      "ru": "1 ГБ",
+      "en": "1 GB"
+    },
+    "resources.memory.section": {
+      "ru": "Память Docker",
+      "en": "Docker memory"
+    },
+    "resources.memory.selected": {
+      "ru": "Выбрано",
+      "en": "Selected"
+    },
+    "resources.memory.value": {
+      "ru": "%d МБ",
+      "en": "%d MB"
+    },
+    "resources.restart.message": {
+      "ru": "Docker загрузится заново. Запущенные контейнеры будут перезапущены, папки с данными и образы останутся на месте.",
+      "en": "Docker will boot again. Running containers will restart; data folders and images stay in place."
+    },
+    "resources.restart.title": {
+      "ru": "Перезапустить Docker?",
+      "en": "Restart Docker?"
+    },
+    "resources.title": {
+      "ru": "Ресурсы",
+      "en": "Resources"
+    },
+    "search.empty.filter": {
+      "ru": "В фильтре «%@» пусто.",
+      "en": "The “%@” filter is empty."
+    },
+    "search.empty.query": {
+      "ru": "По запросу «%@» ничего нет.",
+      "en": "Nothing matches “%@”."
+    },
+    "search.empty.title": {
+      "ru": "Ничего не найдено",
+      "en": "Nothing Found"
+    },
+    "search.reset": {
+      "ru": "Сбросить поиск",
+      "en": "Clear Search"
+    },
+    "settings.address.cellular": {
+      "ru": "Мобильная сеть",
+      "en": "Cellular network"
+    },
+    "settings.address.cellularHint": {
+      "ru": "С других устройств телефон по этому адресу не открыть — нужна одна Wi-Fi-сеть.",
+      "en": "Other devices can't reach the phone at this address — they need to be on the same Wi-Fi network."
+    },
+    "settings.address.none": {
+      "ru": "нет сети",
+      "en": "no network"
+    },
+    "settings.address.openFromLaptop": {
+      "ru": "Как открыть с ноутбука",
+      "en": "How to open from a laptop"
+    },
+    "settings.address.refresh": {
+      "ru": "Обновить",
+      "en": "Refresh"
+    },
+    "settings.address.section": {
+      "ru": "Адрес телефона",
+      "en": "Phone address"
+    },
+    "settings.background.hint": {
+      "ru": "Контейнеры работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай контейнеры в самом Stead, а не в Safari.",
+      "en": "Containers run while Stead is open. When you switch away, iOS suspends the app together with Docker, so open containers inside Stead rather than in Safari."
+    },
+    "settings.background.notify": {
+      "ru": "Уведомлять о приостановке",
+      "en": "Notify when paused"
+    },
+    "settings.background.openSystemSettings": {
+      "ru": "Открыть настройки iOS",
+      "en": "Open iOS Settings"
+    },
+    "settings.background.section": {
+      "ru": "Фон",
+      "en": "Background"
+    },
+    "settings.diagnostics.hub": {
+      "ru": "Состояние и логи",
+      "en": "Status and logs"
+    },
+    "settings.diagnostics.section": {
+      "ru": "Диагностика",
+      "en": "Diagnostics"
+    },
+    "settings.https.link": {
+      "ru": "HTTPS для контейнеров",
+      "en": "HTTPS for containers"
+    },
+    "settings.language.hint": {
+      "ru": "Язык меняется сразу — перезапускать приложение не нужно.",
+      "en": "The language changes immediately — no need to restart the app."
+    },
+    "settings.language.section": {
+      "ru": "Язык",
+      "en": "Language"
+    },
+    "settings.registries": {
+      "ru": "Реестры: вход и токены",
+      "en": "Registries: sign-in and tokens"
+    },
+    "settings.registries.anonymous": {
+      "ru": "анонимно",
+      "en": "anonymous"
+    },
+    "settings.resources": {
+      "ru": "Ресурсы",
+      "en": "Resources"
+    },
+    "settings.restartDocker": {
+      "ru": "Перезапустить Docker",
+      "en": "Restart Docker"
+    },
+    "settings.title": {
+      "ru": "Настройки",
+      "en": "Settings"
+    },
+    "start.failure.advice.environment": {
+      "ru": "Дело не в контейнере: не поднялся Docker. Дождись загрузки, потом нажми «Сбросить состояние».",
+      "en": "The container is not the problem: Docker is not up. Wait for it to load, then tap “Reset state”."
+    },
+    "start.failure.advice.image": {
+      "ru": "Образ нужно скачать заново: «Сбросить состояние», затем скачивание из вкладки «Образы».",
+      "en": "The image must be downloaded again: “Reset state”, then download it from the Images tab."
+    },
+    "start.failure.advice.other": {
+      "ru": "Посмотри «Подробности». Запуск можно повторить или пересоздать контейнер с теми же настройками.",
+      "en": "Check Details. You can retry the start or recreate the container with the same settings."
+    },
+    "start.failure.advice.port.busy": {
+      "ru": "Порт занят другим контейнером. Освободи его или измени порт сервиса, затем нажми «Пересоздать».",
+      "en": "The port is taken by another container. Free it or change the service port, then tap “Recreate”."
+    },
+    "start.failure.advice.raise.docker": {
+      "ru": "Поднимите Docker и повторите запуск",
+      "en": "Start Docker and retry the launch"
+    },
+    "start.failure.reason.details": {
+      "ru": "причина в «Подробностях»",
+      "en": "the cause is in Details"
+    },
+    "start.failure.reason.environment": {
+      "ru": "Docker не отвечает",
+      "en": "Docker is not responding"
+    },
+    "start.failure.reason.environment.no.answer": {
+      "ru": "Docker не ответил",
+      "en": "Docker did not respond"
+    },
+    "start.failure.reason.image.corrupted": {
+      "ru": "образ повреждён",
+      "en": "the image is corrupted"
+    },
+    "start.failure.reason.image.not.downloaded": {
+      "ru": "образ не скачался",
+      "en": "the image was not downloaded"
+    },
+    "start.failure.reason.port.busy": {
+      "ru": "порт уже занят",
+      "en": "the port is already in use"
+    },
+    "start.failure.reason.port.holder": {
+      "ru": "порт %d занят %@",
+      "en": "port %d is taken by %@"
+    },
+    "start.failure.title": {
+      "ru": "Не удалось запустить",
+      "en": "Could not start"
+    },
+    "tab.containers": {
+      "ru": "Контейнеры",
+      "en": "Containers"
+    },
+    "tab.images": {
+      "ru": "Образы",
+      "en": "Images"
+    },
+    "tab.settings": {
+      "ru": "Настройки",
+      "en": "Settings"
+    },
+    "tab.volumes": {
+      "ru": "Данные",
+      "en": "Data"
+    },
+    "volumes.a11y.folder": {
+      "ru": "папка %@",
+      "en": "folder %@"
+    },
+    "volumes.create": {
+      "ru": "Создать папку с данными",
+      "en": "Create data folder"
+    },
+    "volumes.create.title": {
+      "ru": "Новая папка с данными",
+      "en": "New Data Folder"
+    },
+    "volumes.delete.a11y": {
+      "ru": "Удалить %@",
+      "en": "Delete %@"
+    },
+    "volumes.delete.batch.message": {
+      "ru": "Данные в этих папках будут удалены навсегда. Контейнеры, которые их используют, потеряют файлы: %@.",
+      "en": "The data in these folders will be deleted forever. Containers using them will lose their files: %@."
+    },
+    "volumes.delete.message": {
+      "ru": "Данные в папке %@ будут удалены навсегда.",
+      "en": "The data in folder %@ will be deleted forever."
+    },
+    "volumes.delete.title": {
+      "ru": "Удалить папку?",
+      "en": "Delete folder?"
+    },
+    "volumes.delete.title.few": {
+      "ru": "Удалить %d папки с данными?",
+      "en": "Delete %d data folders?"
+    },
+    "volumes.delete.title.many": {
+      "ru": "Удалить %d папок с данными?",
+      "en": "Delete %d data folders?"
+    },
+    "volumes.delete.title.one": {
+      "ru": "Удалить %d папку с данными?",
+      "en": "Delete %d data folder?"
+    },
+    "volumes.delete.title.other": {
+      "ru": "Удалить %d папок с данными?",
+      "en": "Delete %d data folders?"
+    },
+    "volumes.empty.message": {
+      "ru": "Нажми «+» и создай папку — данные в ней останутся, даже если контейнер пересоздать.",
+      "en": "Tap “+” and create a folder — its data survives even if the container is recreated."
+    },
+    "volumes.empty.title": {
+      "ru": "Папок с данными нет",
+      "en": "No data folders"
+    },
+    "volumes.engineOff.message": {
+      "ru": "Папки с данными лежат в Docker — список появится, когда он поднимется: при запуске первого контейнера или кнопкой «Запустить» сверху.",
+      "en": "Data folders live inside Docker — the list appears once it is up: when the first container starts or with the “Start” button at the top."
+    },
+    "volumes.engineOff.title": {
+      "ru": "Docker не запущен",
+      "en": "Docker isn't running"
+    },
+    "volumes.filter.all": {
+      "ru": "Все",
+      "en": "All"
+    },
+    "volumes.filter.empty": {
+      "ru": "С этим фильтром подходящих папок нет.",
+      "en": "No folders match this filter."
+    },
+    "volumes.filter.unused": {
+      "ru": "Не используются",
+      "en": "Unused"
+    },
+    "volumes.filter.used": {
+      "ru": "Нужны контейнерам",
+      "en": "Needed by containers"
+    },
+    "volumes.menu": {
+      "ru": "Настройки папок с данными",
+      "en": "Data folder settings"
+    },
+    "volumes.name": {
+      "ru": "Имя папки",
+      "en": "Folder name"
+    },
+    "volumes.orphans.message": {
+      "ru": "Эти папки не нужны ни одному контейнеру, либо их имя придумал Docker. Пока они здесь, место занято.",
+      "en": "No container needs these folders, or Docker invented their names. While they are here, they take up space."
+    },
+    "volumes.orphans.title": {
+      "ru": "Остались без хозяина",
+      "en": "Left Without an Owner"
+    },
+    "volumes.reset.message": {
+      "ru": "Папка %@ будет удалена и создана пустой. Данные внутри пропадут.",
+      "en": "Folder %@ will be deleted and created empty. The data inside is lost."
+    },
+    "volumes.unused.message": {
+      "ru": "Будут удалены папки, которые остались после удаления контейнеров или созданы Docker без имени. Папки, созданные вами, останутся. Данные пропадут.",
+      "en": "Folders left after containers were deleted, or created by Docker without a name, will be deleted. Folders you created stay. The data is lost."
+    },
+    "volumes.unused.title": {
+      "ru": "Убрать лишние папки с данными?",
+      "en": "Remove extra data folders?"
+    }
+  }
+}

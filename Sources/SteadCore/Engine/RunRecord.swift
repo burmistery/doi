@@ -174,7 +174,9 @@ extension RunRecord {
             code: code(for: failure.kind),
             text: "Docker упал",
             source: source,
-            detail: failure.detail ?? failure.headline
+            // Опора для «Подробностей»: техническая запись сообщения (ключ и
+            // аргументы) — текст на языке приложения соберёт экран.
+            detail: failure.detail ?? failure.headline.logText
         )
     }
 
@@ -234,16 +236,39 @@ extension RunRecord {
 
     /// Код по вердикту приложения: подпись ``BootFailure/headline`` без типа.
     ///
-    /// Сверяем по вхождению, а не по равенству: подписи начинаются по-разному
-    /// («на телефоне не хватает места», «процесс среды завершился: код 1»), и
-    /// числа в них не должны менять код события.
+    /// Сначала по ключу сообщения — так вердикт читается на любом языке, — затем
+    /// по старому русскому тексту: журналы прошлых запусков остаются разборными
+    /// (а подписи начинаются по-разному: «на телефоне не хватает места»,
+    /// «процесс Docker завершился: код 1», и числа в них не должны менять код).
     static func code(forHeadline headline: String) -> RunEventCode {
+        for (key, code) in headlineKeys
+        where headline == key || headline.hasPrefix("\(key)(") {
+            return code
+        }
         for (marker, code) in headlineCodes where headline.contains(marker) {
             return code
         }
         return .failureUnknown
     }
 
+    /// Коды по ключу сообщения: язык вердикта не важен.
+    static let headlineKeys: [(String, RunEventCode)] = [
+        ("boot.failure.process.exited", .bootExit),
+        ("boot.failure.process.code", .bootExit),
+        ("boot.failure.process.signal", .bootExit),
+        ("boot.failure.image.missing", .bootImageMissing),
+        ("boot.failure.image.empty", .bootImageEmpty),
+        ("boot.failure.image.corrupt", .bootImageCorrupt),
+        ("boot.failure.data.disk", .bootDataDisk),
+        ("boot.failure.no.space", .bootNoSpace),
+        ("boot.failure.accelerator", .bootAccelerator),
+        ("boot.failure.mount", .bootMount),
+        ("boot.failure.progress.timeout", .bootTimeout),
+        ("boot.failure.too.long", .bootTooLong)
+    ]
+
+    /// Старые русские подписи: журналы, записанные до выноса строк в каталог.
+    ///
     /// Отказы в порядке проверки: `процесс среды` — раньше `причина неизвестна`.
     static let headlineCodes: [(String, RunEventCode)] = [
         ("процесс Docker завершился", .bootExit),
