@@ -566,11 +566,28 @@ struct StateFactsView: View {
                     Text(L("state.snapshots.reset.temps"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .disabled(model.isResettingSnapshots)
                 Button(role: .destructive) {
                     showingResetAllConfirmation = true
                 } label: {
                     Text(L("state.snapshots.reset.all"))
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(model.isResettingSnapshots)
+                if let stage = model.snapshotResetStage {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(stage)
+                            .font(.footnote)
+                            .foregroundStyle(SteadTheme.secondaryText)
+                    }
+                    .accessibilityIdentifier("state-snapshots-reset-stage")
+                }
+                if let error = model.snapshotResetError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.failed)
+                        .accessibilityIdentifier("state-snapshots-reset-error")
                 }
             } header: {
                 Text(L("state.snapshots.section"))

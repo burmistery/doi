@@ -1296,31 +1296,76 @@ final class AppModel {
 
     // MARK: - Кнопки сброса снимков
 
+    /// Состояние кнопок сброса: этап, блокировка и человеческая ошибка.
+    private(set) var snapshotReset = SnapshotResetState()
+
+    /// Подпись этапа для строки статуса; `nil` — операция не идёт.
+    var snapshotResetStage: String? {
+        snapshotReset.stageTitle.map(coreText)
+    }
+
+    /// Причина отказа словами для человека под кнопками; `nil` — ошибки нет.
+    var snapshotResetError: String? {
+        snapshotReset.errorMessage.map(coreText)
+    }
+
+    /// Пока операция идёт, обе кнопки сброса недоступны.
+    var isResettingSnapshots: Bool { snapshotReset.isRunning }
+
     /// «Сбросить временные снимки»: удалить все `temp-*` и вернуться к золотому
     /// (или холодно, если золотого нет). Данные в папках не трогаются.
     func resetTemporarySnapshots() async {
+        guard snapshotReset.canStart else { return }
+        snapshotReset.begin(.resettingTemporaries)
+        guard let library = snapshotLibrary else {
+            snapshotReset.fail(.noDirectory)
+            return
+        }
         cancelIdleStop()
-        guard let library = snapshotLibrary else { return }
         let removed = library.removeTemporaries()
         note(SnapshotJournal.resetTemporaries(removed: removed))
         snapshots = library.records()
-        await restartEngineFromSnapshots()
+        let ready = await restartEngineFromSnapshots()
+        guard ready else {
+            snapshotReset.fail(.engineNotReady)
+            return
+        }
+        snapshotReset.succeed()
+        refreshSnapshots()
     }
 
     /// «Сбросить всё и создать новый золотой»: удалить все снимки, холодно
     /// поднять Docker и после готовности снять новый золотой.
     func resetAllAndCreateGolden() async {
+        guard snapshotReset.canStart else { return }
+        snapshotReset.begin(.resettingTemporaries)
+        guard let library = snapshotLibrary else {
+            snapshotReset.fail(.noDirectory)
+            return
+        }
         cancelIdleStop()
-        guard let library = snapshotLibrary else { return }
         _ = library.removeAllSnapshots()
         note(SnapshotJournal.resetAll())
         snapshots = library.records()
-        await restartEngineFromSnapshots()
+        snapshotReset.advance(to: .creatingGolden)
+        let ready = await restartEngineFromSnapshots()
+        guard ready else {
+            snapshotReset.fail(.engineNotReady)
+            return
+        }
+        // Золотой снимается при первой готовности демона, до объявления
+        // готовности. Если его нет — съёмка не удалась, и это надо сказать.
+        guard library.hasValidGolden(guestStamp: currentFingerprint.guestImageDigest) else {
+            snapshotReset.fail(.goldenNotCreated)
+            return
+        }
+        snapshotReset.succeed()
+        refreshSnapshots()
     }
 
     /// Погасить движок без съёмки временного снимка и поднять заново — уже по
     /// новому набору снимков (золотой или холодно).
-    private func restartEngineFromSnapshots() async {
+    private func restartEngineFromSnapshots() async -> Bool {
         stopDockerWait()
         cancelIdleStop()
         let liveness = await host.engineLiveness()
@@ -1340,7 +1385,7 @@ final class AppModel {
         restoredFromSnapshot = false
         restoreStartedAt = nil
         await startIfNeeded()
-        _ = await waitForEngineReady(timeout: 420)
+        return await waitForEngineReady(timeout: 420)
     }
 
     /// Состояние машины изменили действием: следующий уход в фон обязан

@@ -6145,6 +6145,18 @@
       "ru": "Снимков пока нет",
       "en": "No snapshots yet"
     },
+    "state.snapshots.error.engine": {
+      "ru": "Docker не запустился. Причина — в журнале запусков",
+      "en": "Docker did not start. The reason is in the run log"
+    },
+    "state.snapshots.error.golden": {
+      "ru": "Docker запустился, но новый золотой снимок не создан. Подробности — в журнале запусков",
+      "en": "Docker started, but the new golden snapshot was not created. Details are in the run log"
+    },
+    "state.snapshots.error.no.directory": {
+      "ru": "Не удалось открыть папку среды",
+      "en": "Could not open the environment folder"
+    },
     "state.snapshots.kind.golden": {
       "ru": "золотой",
       "en": "golden"
@@ -6184,6 +6196,14 @@
     "state.snapshots.size": {
       "ru": "%@ МБ",
       "en": "%@ MB"
+    },
+    "state.snapshots.stage.creating": {
+      "ru": "создаю новый золотой…",
+      "en": "creating a new golden snapshot…"
+    },
+    "state.snapshots.stage.resetting": {
+      "ru": "сбрасываю…",
+      "en": "resetting…"
     },
     "state.snapshots.status.failed": {
       "ru": "ошибка",
