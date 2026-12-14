@@ -59,6 +59,7 @@ gh api "repos/burmistery/stead/actions/caches?per_page=100" --jq '.actions_cache
 
 | Job | Runner | Что проверяет |
 |---|---|---|
+| `a11y` — «Подписи кнопок (доступность)» | `ubuntu-24.04` | `./scripts/a11y-labels.py`: у каждой иконочной кнопки есть `accessibilityLabel`. Отдельный job, потому что скрипту нужен `python3`, которого нет в контейнере `swift:6.4.2`; читает только исходники, поэтому секунды |
 | `core` — «Ядро и тесты (Linux)» | `ubuntu-24.04`, контейнер `swift:6.4.2` | `swift test` пакета `SteadCore`: 289 тестов (быстрый набор, тот же, что `./scripts/test.sh --fast`). Отдельный шаг разбирает лог и валит прогон, если итоговой строки XCTest нет или не прошёл ни один тест |
 | `app` — «Приложение (iOS, без подписи)» | `macos-26`, Xcode 26.6 | `xcodegen generate` → `xcodebuild` под `generic/platform=iOS` → проверка бандла (arm64, бандл-id, версия) → `.ipa` → `swift test` на macOS → артефакт |
 | `tag` — «Тег версии (main)» | `ubuntu-24.04` | только на push в `main`: после зелёной сборки ставит тег `v<MARKETING_VERSION>` из `project.yml`. Уже существует — не двигает и не падает |
