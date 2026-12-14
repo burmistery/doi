@@ -442,6 +442,482 @@
       "ru": "включена",
       "en": "on"
     },
+    "container.option.add-host.error.format": {
+      "ru": "нужен вид имя:адрес, например db:192.168.1.10",
+      "en": "use the form name:address, for example db:192.168.1.10"
+    },
+    "container.option.add-host.label": {
+      "ru": "hosts %@",
+      "en": "hosts %@"
+    },
+    "container.option.cap-add.error.format": {
+      "ru": "право пишется заглавными, например NET_ADMIN",
+      "en": "capabilities are uppercase, for example NET_ADMIN"
+    },
+    "container.option.cap-add.label": {
+      "ru": "cap-add %@",
+      "en": "cap-add %@"
+    },
+    "container.option.cap-drop.error.format": {
+      "ru": "право пишется заглавными, например SYS_ADMIN",
+      "en": "capabilities are uppercase, for example SYS_ADMIN"
+    },
+    "container.option.cap-drop.label": {
+      "ru": "cap-drop %@",
+      "en": "cap-drop %@"
+    },
+    "container.option.cmd.error.command": {
+      "ru": "нужна команда",
+      "en": "a command is required"
+    },
+    "container.option.cmd.label": {
+      "ru": "команда %@",
+      "en": "command %@"
+    },
+    "container.option.cpus.error.number": {
+      "ru": "нужно число больше нуля, например 0.5",
+      "en": "a number greater than zero is required, for example 0.5"
+    },
+    "container.option.cpus.label": {
+      "ru": "%@ CPU",
+      "en": "%@ CPU"
+    },
+    "container.option.dns-option.error.token": {
+      "ru": "нужно значение без пробелов, например ndots:2",
+      "en": "a value without spaces is required, for example ndots:2"
+    },
+    "container.option.dns-option.label": {
+      "ru": "параметры DNS %@",
+      "en": "DNS options %@"
+    },
+    "container.option.dns-search.error.domain": {
+      "ru": "нужен домен, например example.local",
+      "en": "a domain is required, for example example.local"
+    },
+    "container.option.dns-search.label": {
+      "ru": "поиск DNS %@",
+      "en": "DNS search %@"
+    },
+    "container.option.dns.error.address": {
+      "ru": "нужен IP-адрес сервера имён, например 1.1.1.1",
+      "en": "an IP address of a name server is required, for example 1.1.1.1"
+    },
+    "container.option.dns.label": {
+      "ru": "DNS %@",
+      "en": "DNS %@"
+    },
+    "container.option.entrypoint.error.command": {
+      "ru": "нужна команда",
+      "en": "a command is required"
+    },
+    "container.option.entrypoint.label": {
+      "ru": "точка входа %@",
+      "en": "entrypoint %@"
+    },
+    "container.option.error.value": {
+      "ru": "значение «%@» — %@",
+      "en": "value “%@” — %@"
+    },
+    "container.option.health.error.command": {
+      "ru": "нужна команда проверки, например curl -f http://localhost/",
+      "en": "a check command is required, for example curl -f http://localhost/"
+    },
+    "container.option.health.error.interval": {
+      "ru": "нужна длительность, например 30s или 1m",
+      "en": "a duration is required, for example 30s or 1m"
+    },
+    "container.option.health.error.noCommand": {
+      "ru": "без команды интервал и число попыток нечего проверять",
+      "en": "without a command there is nothing to check on an interval or with retries"
+    },
+    "container.option.health.error.retries": {
+      "ru": "нужно целое число больше нуля",
+      "en": "a whole number greater than zero is required"
+    },
+    "container.option.health.error.timeout": {
+      "ru": "нужна длительность, например 5s",
+      "en": "a duration is required, for example 5s"
+    },
+    "container.option.health.label": {
+      "ru": "проверка здоровья",
+      "en": "health check"
+    },
+    "container.option.hostname.error.format": {
+      "ru": "нужно имя хоста: латинские буквы, цифры, точка и дефис, до 63 символов",
+      "en": "a hostname is required: Latin letters, digits, dots and hyphens, up to 63 characters"
+    },
+    "container.option.hostname.label": {
+      "ru": "хост %@",
+      "en": "host %@"
+    },
+    "container.option.init.label": {
+      "ru": "свой init",
+      "en": "custom init"
+    },
+    "container.option.network.error.mode": {
+      "ru": "нужно host или bridge; общую сеть включает группа",
+      "en": "use host or bridge; a shared network is enabled by the group"
+    },
+    "container.option.network.label": {
+      "ru": "сеть %@",
+      "en": "network %@"
+    },
+    "container.option.pids-limit.error.number": {
+      "ru": "нужно целое число больше нуля",
+      "en": "a whole number greater than zero is required"
+    },
+    "container.option.pids-limit.label": {
+      "ru": "процессов %d",
+      "en": "processes %d"
+    },
+    "container.option.privileged.label": {
+      "ru": "привилегированный режим",
+      "en": "privileged mode"
+    },
+    "container.option.read-only.label": {
+      "ru": "корень только для чтения",
+      "en": "read-only root"
+    },
+    "container.option.restart.error.always": {
+      "ru": "перезапуск always и unless-stopped не поддерживаем: Docker поднимал бы контейнер сам, а приложение об этом не знало бы",
+      "en": "restart policies always and unless-stopped are not supported: Docker would bring the container up by itself and the app would not know"
+    },
+    "container.option.restart.error.policy": {
+      "ru": "нужно no или on-failure, можно с числом попыток: on-failure:3",
+      "en": "use no or on-failure, optionally with a retry count: on-failure:3"
+    },
+    "container.option.restart.label": {
+      "ru": "перезапуск %@",
+      "en": "restart %@"
+    },
+    "container.option.security-opt.error.format": {
+      "ru": "нужно no-new-privileges или ключ=значение, например seccomp=unconfined",
+      "en": "use no-new-privileges or key=value, for example seccomp=unconfined"
+    },
+    "container.option.security-opt.label": {
+      "ru": "security-opt %@",
+      "en": "security-opt %@"
+    },
+    "container.option.shm-size.error.size": {
+      "ru": "нужен размер, например 64m или 1g",
+      "en": "a size is required, for example 64m or 1g"
+    },
+    "container.option.shm-size.label": {
+      "ru": "shm %@",
+      "en": "shm %@"
+    },
+    "container.option.stop-signal.error.format": {
+      "ru": "нужен сигнал, например SIGTERM или 15",
+      "en": "a signal is required, for example SIGTERM or 15"
+    },
+    "container.option.stop-signal.label": {
+      "ru": "сигнал %@",
+      "en": "signal %@"
+    },
+    "container.option.sysctl.error.format": {
+      "ru": "нужен вид ключ=значение, например net.ipv4.ip_forward=1",
+      "en": "use the form key=value, for example net.ipv4.ip_forward=1"
+    },
+    "container.option.sysctl.label": {
+      "ru": "sysctl %@",
+      "en": "sysctl %@"
+    },
+    "container.option.tmpfs.error.path": {
+      "ru": "нужен путь от корня, можно с размером: /tmp:size=64m",
+      "en": "an absolute path is required, optionally with a size: /tmp:size=64m"
+    },
+    "container.option.tmpfs.label": {
+      "ru": "tmpfs %@",
+      "en": "tmpfs %@"
+    },
+    "container.option.ulimit.error.format": {
+      "ru": "нужен вид имя=мягкий:жёсткий, например nofile=1024:2048",
+      "en": "use the form name=soft:hard, for example nofile=1024:2048"
+    },
+    "container.option.ulimit.label": {
+      "ru": "ulimit %@",
+      "en": "ulimit %@"
+    },
+    "container.option.user.error.format": {
+      "ru": "нужен пользователь вида 1000 или www-data:www-data",
+      "en": "a user like 1000 or www-data:www-data is required"
+    },
+    "container.option.user.label": {
+      "ru": "пользователь %@",
+      "en": "user %@"
+    },
+    "container.option.workdir.error.path": {
+      "ru": "нужен путь от корня, например /app",
+      "en": "an absolute path is required, for example /app"
+    },
+    "container.option.workdir.label": {
+      "ru": "рабочий каталог %@",
+      "en": "workdir %@"
+    },
+    "container.param.add-host.help": {
+      "ru": "Дополнительные пары «имя:адрес» в /etc/hosts контейнера. Нужно, когда сервис должен обращаться к устройству по имени, а не по адресу; `host-gateway` указывает на сам Docker.",
+      "en": "Extra “name:address” pairs in the container's /etc/hosts. Needed when a service must reach the device by name rather than by address; `host-gateway` points at Docker itself."
+    },
+    "container.param.add-host.title": {
+      "ru": "Свои записи hosts",
+      "en": "Custom hosts entries"
+    },
+    "container.param.cap-add.help": {
+      "ru": "Разрешить контейнеру больше, чем по умолчанию, например управлять сетью (NET_ADMIN). Права, которых нет в образе по умолчанию, дают только здесь.",
+      "en": "Allow the container more than the default, for example managing the network (NET_ADMIN). Capabilities the image does not have by default are granted only here."
+    },
+    "container.param.cap-add.title": {
+      "ru": "Добавить права",
+      "en": "Add capabilities"
+    },
+    "container.param.cap-drop.help": {
+      "ru": "Запретить контейнеру часть прав из обычного набора. Так сервис становится менее опасным, если ему не нужен, например, NET_RAW.",
+      "en": "Take some capabilities away from the usual set. That makes the service less dangerous when it does not need, for example, NET_RAW."
+    },
+    "container.param.cap-drop.title": {
+      "ru": "Убрать права",
+      "en": "Drop capabilities"
+    },
+    "container.param.cmd.help": {
+      "ru": "Аргументы запуска — то, что в `docker run` пишут после образа. Заменяет команду из образа.",
+      "en": "Launch arguments — what is written after the image in `docker run`. Replaces the command from the image."
+    },
+    "container.param.cmd.title": {
+      "ru": "Команда",
+      "en": "Command"
+    },
+    "container.param.cpus.help": {
+      "ru": "Сколько ядер может занять контейнер: 0.5 — половина одного ядра. Ограничение действует как потолок, а не как резерв.",
+      "en": "How many cores the container may use: 0.5 is half a core. The limit works as a ceiling, not as a reservation."
+    },
+    "container.param.cpus.title": {
+      "ru": "Лимит процессора",
+      "en": "CPU limit"
+    },
+    "container.param.dns-option.help": {
+      "ru": "Тонкости работы с серверами имён: например, `ndots:2` велит сначала пробовать короткое имя, потом полное.",
+      "en": "Fine points of name resolution: for example, `ndots:2` tries the short name first and the full one after."
+    },
+    "container.param.dns-option.title": {
+      "ru": "Параметры DNS",
+      "en": "DNS options"
+    },
+    "container.param.dns-search.help": {
+      "ru": "Короткие имена достраиваются этими доменами: `nas` станет `nas.example.local`. Несколько значений — по одному в строке.",
+      "en": "Short names are completed with these domains: `nas` becomes `nas.example.local`. Several values go one per line."
+    },
+    "container.param.dns-search.title": {
+      "ru": "Домены поиска DNS",
+      "en": "DNS search domains"
+    },
+    "container.param.dns.help": {
+      "ru": "Какие серверы имён использовать вместо выданных Docker. Полезно, если локальные имена не находятся; можно указать несколько.",
+      "en": "Which name servers to use instead of the ones Docker assigns. Useful when local names do not resolve; you can list several."
+    },
+    "container.param.dns.title": {
+      "ru": "DNS-серверы",
+      "en": "DNS servers"
+    },
+    "container.param.entrypoint.help": {
+      "ru": "Программа, которая запускается вместо указанной в образе. Обычно трогать не нужно; поле для случаев вроде своего сервера в чужом образе.",
+      "en": "The program started instead of the one in the image. Usually there is no need to touch it; the field is for cases like your own server in someone else's image."
+    },
+    "container.param.entrypoint.title": {
+      "ru": "Точка входа",
+      "en": "Entrypoint"
+    },
+    "container.param.extraHint": {
+      "ru": "Обычно не нужно.\n%@",
+      "en": "Usually not needed.\n%@"
+    },
+    "container.param.group.basic.title": {
+      "ru": "Основное",
+      "en": "General"
+    },
+    "container.param.group.health.title": {
+      "ru": "Здоровье",
+      "en": "Health"
+    },
+    "container.param.group.network.title": {
+      "ru": "Сеть",
+      "en": "Network"
+    },
+    "container.param.group.process.title": {
+      "ru": "Процесс",
+      "en": "Process"
+    },
+    "container.param.group.resources.title": {
+      "ru": "Ресурсы",
+      "en": "Resources"
+    },
+    "container.param.group.security.title": {
+      "ru": "Права и безопасность",
+      "en": "Permissions and security"
+    },
+    "container.param.group.storage.title": {
+      "ru": "Хранилище",
+      "en": "Storage"
+    },
+    "container.param.health.help": {
+      "ru": "Docker сам проверяет, что сервис жив, и отмечает контейнер больным, когда проверка перестала проходить. Команда выполняется внутри контейнера; интервал и таймаут — со `s` и `m`.",
+      "en": "Docker itself checks that the service is alive and marks the container unhealthy when the check stops passing. The command runs inside the container; interval and timeout use `s` and `m`."
+    },
+    "container.param.health.title": {
+      "ru": "Проверка здоровья",
+      "en": "Health check"
+    },
+    "container.param.hostname.help": {
+      "ru": "Как контейнер видит сам себя: имя в `hostname` и в приглашении оболочки. Нужно, когда сервис подписывает письма или строит ссылки на себя.",
+      "en": "How the container sees itself: the name in `hostname` and in the shell prompt. Needed when a service signs emails or builds links to itself."
+    },
+    "container.param.hostname.title": {
+      "ru": "Имя хоста внутри контейнера",
+      "en": "Hostname inside the container"
+    },
+    "container.param.image.help": {
+      "ru": "Что запускаем: имя образа из реестра, например nginx:alpine.",
+      "en": "What we run: an image name from a registry, for example nginx:alpine."
+    },
+    "container.param.image.title": {
+      "ru": "Образ",
+      "en": "Image"
+    },
+    "container.param.init.help": {
+      "ru": "Маленький процесс первым в контейнере: подбирает завершённые дочерние процессы и передаёт сигналы. Помогает сервисам, которые не умеют быть первыми в контейнере, корректно останавливаться.",
+      "en": "A small process that runs first in the container: it reaps finished child processes and forwards signals. Helps services that cannot be the first process in a container to stop cleanly."
+    },
+    "container.param.init.title": {
+      "ru": "Свой init",
+      "en": "Custom init"
+    },
+    "container.param.name.help": {
+      "ru": "Как контейнер называется в docker. Пусто — приложение придумает само.",
+      "en": "How the container is called in docker. Leave it empty and the app will pick a name."
+    },
+    "container.param.name.title": {
+      "ru": "Имя контейнера",
+      "en": "Container name"
+    },
+    "container.param.network.help": {
+      "ru": "Режим сети для этого контейнера. `host` — сеть самого Docker: контейнер видит его интерфейсы, порты не пробрасываются, доступ только внутри Docker. `bridge` — обычная сеть docker, как по умолчанию. Общую сеть с именами контейнеров включает группа, а не эта строка.",
+      "en": "Network mode for this container. `host` is Docker's own network: the container sees its interfaces, ports are not published, and it is reachable only inside Docker. `bridge` is the usual docker network, the default. A shared network with container names is enabled by the group, not by this field."
+    },
+    "container.param.network.title": {
+      "ru": "Сеть",
+      "en": "Network"
+    },
+    "container.param.pids-limit.help": {
+      "ru": "Сколько процессов разрешено внутри контейнера. Защищает Docker от сервиса, который плодит процессы и съедает память.",
+      "en": "How many processes are allowed inside the container. Protects Docker from a service that spawns processes and eats memory."
+    },
+    "container.param.pids-limit.title": {
+      "ru": "Лимит процессов",
+      "en": "Process limit"
+    },
+    "container.param.ports.help": {
+      "ru": "Что открыть наружу: порт на телефоне и порт внутри контейнера.",
+      "en": "What to expose: the port on the phone and the port inside the container."
+    },
+    "container.param.ports.title": {
+      "ru": "Порты",
+      "en": "Ports"
+    },
+    "container.param.privileged.help": {
+      "ru": "Контейнер получает почти неограниченный доступ к Docker. Это нужно редким сервисам вроде VPN, и это же снимает почти всю защиту: включай, только если без этого сервис не работает.",
+      "en": "The container gets almost unrestricted access to Docker. Rare services such as VPN need it, and it also removes almost all protection: turn it on only if the service does not work otherwise."
+    },
+    "container.param.privileged.title": {
+      "ru": "Привилегированный режим",
+      "en": "Privileged mode"
+    },
+    "container.param.read-only.help": {
+      "ru": "Файловая система контейнера не меняется: случайная запись в образ невозможна. Контейнерам, которые пишут в свой каталог, нужны папки с данными или tmpfs, иначе они упадут.",
+      "en": "The container's filesystem does not change: an accidental write to the image is impossible. Containers that write into their own directory need data folders or tmpfs, otherwise they fail."
+    },
+    "container.param.read-only.title": {
+      "ru": "Корень только для чтения",
+      "en": "Read-only root filesystem"
+    },
+    "container.param.restart.help": {
+      "ru": "`no` — не перезапускать. `on-failure` — поднимать после аварийного завершения, можно с числом попыток (`on-failure:3`). Перезапуск после выключения Docker не поддерживаем: приложение не знало бы о таком контейнере.",
+      "en": "`no` — do not restart. `on-failure` — bring the container back up after an abnormal exit, optionally with a retry count (`on-failure:3`). Restarting after Docker is shut down is not supported: the app would not know about such a container."
+    },
+    "container.param.restart.title": {
+      "ru": "Перезапуск при падении",
+      "en": "Restart on failure"
+    },
+    "container.param.security-opt.help": {
+      "ru": "Ужесточить или ослабить защиту: например, `no-new-privileges` запрещает процессам получать новые права. Значение — как у `docker run --security-opt`.",
+      "en": "Tighten or relax protection: for example, `no-new-privileges` stops processes from gaining new privileges. The value is the same as for `docker run --security-opt`."
+    },
+    "container.param.security-opt.title": {
+      "ru": "Правила безопасности",
+      "en": "Security options"
+    },
+    "container.param.shm-size.help": {
+      "ru": "Память под общий каталог /dev/shm: по умолчанию 64 МБ, а базам данных и браузерам внутри контейнера бывает нужно больше.",
+      "en": "Memory for the shared /dev/shm directory: 64 MB by default, while databases and browsers inside the container may need more."
+    },
+    "container.param.shm-size.title": {
+      "ru": "Размер /dev/shm",
+      "en": "Size of /dev/shm"
+    },
+    "container.param.stop-signal.help": {
+      "ru": "Чем просить контейнер завершиться. По умолчанию SIGTERM; некоторым сервисам нужен, например, SIGINT.",
+      "en": "The signal used to ask the container to finish. SIGTERM by default; some services need, for example, SIGINT."
+    },
+    "container.param.stop-signal.title": {
+      "ru": "Сигнал остановки",
+      "en": "Stop signal"
+    },
+    "container.param.sysctl.help": {
+      "ru": "Настройки ядра только для этого контейнера: например, `net.ipv4.ip_forward=1`. Docker может отказать, если параметр не позволено менять внутри контейнера.",
+      "en": "Kernel settings for this container only: for example, `net.ipv4.ip_forward=1`. Docker may refuse if the parameter is not allowed to change inside the container."
+    },
+    "container.param.sysctl.title": {
+      "ru": "Параметры ядра",
+      "en": "Kernel parameters"
+    },
+    "container.param.tmpfs.help": {
+      "ru": "Каталог, который живёт в памяти и исчезает вместе с контейнером. Полезно для кешей и временных файлов; размер можно ограничить: `/tmp:size=64m`.",
+      "en": "A directory that lives in memory and disappears with the container. Useful for caches and temporary files; the size can be capped: `/tmp:size=64m`."
+    },
+    "container.param.tmpfs.title": {
+      "ru": "Временные каталоги в памяти",
+      "en": "Temporary directories in memory"
+    },
+    "container.param.ulimit.help": {
+      "ru": "Системные пределы вроде числа открытых файлов. Вид `имя=мягкий:жёсткий`, например `nofile=1024:2048`.",
+      "en": "System limits such as the number of open files. The form is `name=soft:hard`, for example `nofile=1024:2048`."
+    },
+    "container.param.ulimit.title": {
+      "ru": "Лимиты ресурсов процесса",
+      "en": "Process resource limits"
+    },
+    "container.param.user.help": {
+      "ru": "От чьего имени работать внутри контейнера: номер или имя, можно с группой. Пусто — как указано в образе.",
+      "en": "Which user to run as inside the container: a number or a name, optionally with a group. Empty — as the image specifies."
+    },
+    "container.param.user.title": {
+      "ru": "Пользователь контейнера",
+      "en": "Container user"
+    },
+    "container.param.volumes.help": {
+      "ru": "Постоянные данные: имя папки и путь внутри контейнера.",
+      "en": "Persistent data: the folder name and the path inside the container."
+    },
+    "container.param.volumes.title": {
+      "ru": "Папки с данными",
+      "en": "Data folders"
+    },
+    "container.param.workdir.help": {
+      "ru": "Каталог, с которого начнётся процесс контейнера. Относительные пути в команде считаются от него.",
+      "en": "The directory where the container process starts. Relative paths in the command are counted from it."
+    },
+    "container.param.workdir.title": {
+      "ru": "Рабочий каталог",
+      "en": "Working directory"
+    },
     "containers.add": {
       "ru": "Добавить сервис",
       "en": "Add service"
@@ -2397,6 +2873,10 @@
     "search.reset": {
       "ru": "Сбросить поиск",
       "en": "Clear Search"
+    },
+    "service.draft.badOption": {
+      "ru": "параметр «%@»: %@",
+      "en": "parameter “%@”: %@"
     },
     "service.form.advanced.hint": {
       "ru": "Обычно не нужно. Здесь переменные окружения, память и параметры docker run; добавляй только то, что понимаешь.",

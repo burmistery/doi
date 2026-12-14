@@ -8,6 +8,11 @@ import Foundation
 /// Один источник текстов: и расширенный блок формы, и документация берут
 /// название и объяснение отсюда, поэтому «?» в приложении и файл в `docs/`
 /// не расходятся.
+///
+/// Текст — не строка, а ``LocalizedMessage``: название и объяснение живут в
+/// каталоге строк (`container.param.<id>.title` / `.help`), а язык выбирает
+/// приложение в момент показа. Так форма сервиса говорит на языке человека, а
+/// тест ядра держит ключи, а не формулировку.
 public struct ContainerParameter: Identifiable, Equatable, Sendable {
     public enum Group: String, CaseIterable, Codable, Sendable {
         case basic
@@ -19,15 +24,15 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
         case storage
 
         /// Заголовок группы в форме.
-        public var title: String {
+        public var title: LocalizedMessage {
             switch self {
-            case .basic: return "Основное"
-            case .network: return "Сеть"
-            case .security: return "Права и безопасность"
-            case .process: return "Процесс"
-            case .health: return "Здоровье"
-            case .resources: return "Ресурсы"
-            case .storage: return "Хранилище"
+            case .basic: return .text("container.param.group.basic.title")
+            case .network: return .text("container.param.group.network.title")
+            case .security: return .text("container.param.group.security.title")
+            case .process: return .text("container.param.group.process.title")
+            case .health: return .text("container.param.group.health.title")
+            case .resources: return .text("container.param.group.resources.title")
+            case .storage: return .text("container.param.group.storage.title")
             }
         }
     }
@@ -37,10 +42,11 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
     public var id: String
     public var group: Group
     /// Человеческое название: не `--cap-add`, а «Добавить права».
-    public var title: String
+    public var title: LocalizedMessage
     /// Текст «?»: что делает параметр и чем рискует.
-    public var help: String
-    /// Пример значения для подсказки в поле.
+    public var help: LocalizedMessage
+    /// Пример значения для подсказки в поле. Не переводится: это образец
+    /// значения, а не текст для человека.
     public var example: String
     /// Параметр опасен: помечаем в форме и в карточке, но не запрещаем.
     public var risky: Bool
@@ -52,18 +58,19 @@ public struct ContainerParameter: Identifiable, Equatable, Sendable {
     /// Текст «?» для расширенного параметра: первая строка — «Обычно не нужно».
     ///
     /// Так человек до чтения подробностей видит, что это редкая настройка, и не
-    /// принимает её за обязательную. Собирается из ``help``, чтобы текст не
-    /// разъезжался с документацией.
-    public var helpWithHint: String {
+    /// принимает её за обязательную. Собирается из ``help`` вложенным сообщением,
+    /// чтобы текст не разъезжался с документацией, а перевод решал, где стоит
+    /// приписка.
+    public var helpWithHint: LocalizedMessage {
         guard !isBasic else { return help }
-        return "Обычно не нужно.\n" + help
+        return LocalizedMessage("container.param.extraHint", .message(help))
     }
 
     public init(
         id: String,
         group: Group,
-        title: String,
-        help: String,
+        title: LocalizedMessage,
+        help: LocalizedMessage,
         example: String = "",
         risky: Bool = false,
         isBasic: Bool = false,
@@ -93,32 +100,32 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: "image",
             group: .basic,
-            title: "Образ",
-            help: "Что запускаем: имя образа из реестра, например nginx:alpine.",
+            title: .text("container.param.image.title"),
+            help: .text("container.param.image.help"),
             example: "nginx:alpine",
             isBasic: true
         ),
         ContainerParameter(
             id: "name",
             group: .basic,
-            title: "Имя контейнера",
-            help: "Как контейнер называется в docker. Пусто — приложение придумает само.",
+            title: .text("container.param.name.title"),
+            help: .text("container.param.name.help"),
             example: "my-nginx",
             isBasic: true
         ),
         ContainerParameter(
             id: "ports",
             group: .basic,
-            title: "Порты",
-            help: "Что открыть наружу: порт на телефоне и порт внутри контейнера.",
+            title: .text("container.param.ports.title"),
+            help: .text("container.param.ports.help"),
             example: "8082:80",
             isBasic: true
         ),
         ContainerParameter(
             id: "volumes",
             group: .basic,
-            title: "Папки с данными",
-            help: "Постоянные данные: имя папки и путь внутри контейнера.",
+            title: .text("container.param.volumes.title"),
+            help: .text("container.param.volumes.help"),
             example: "data:/var/lib/data",
             isBasic: true
         )
@@ -130,48 +137,48 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.network.rawValue,
             group: .network,
-            title: "Сеть",
-            help: "Режим сети для этого контейнера. `host` — сеть самого Docker: контейнер видит его интерфейсы, порты не пробрасываются, доступ только внутри Docker. `bridge` — обычная сеть docker, как по умолчанию. Общую сеть с именами контейнеров включает группа, а не эта строка.",
+            title: .text("container.param.network.title"),
+            help: .text("container.param.network.help"),
             example: "host",
             key: .network
         ),
         ContainerParameter(
             id: ContainerOptions.Key.hostname.rawValue,
             group: .network,
-            title: "Имя хоста внутри контейнера",
-            help: "Как контейнер видит сам себя: имя в `hostname` и в приглашении оболочки. Нужно, когда сервис подписывает письма или строит ссылки на себя.",
+            title: .text("container.param.hostname.title"),
+            help: .text("container.param.hostname.help"),
             example: "mail.local",
             key: .hostname
         ),
         ContainerParameter(
             id: ContainerOptions.Key.dns.rawValue,
             group: .network,
-            title: "DNS-серверы",
-            help: "Какие серверы имён использовать вместо выданных Docker. Полезно, если локальные имена не находятся; можно указать несколько.",
+            title: .text("container.param.dns.title"),
+            help: .text("container.param.dns.help"),
             example: "1.1.1.1",
             key: .dns
         ),
         ContainerParameter(
             id: ContainerOptions.Key.dnsSearch.rawValue,
             group: .network,
-            title: "Домены поиска DNS",
-            help: "Короткие имена достраиваются этими доменами: `nas` станет `nas.example.local`. Несколько значений — по одному в строке.",
+            title: .text("container.param.dns-search.title"),
+            help: .text("container.param.dns-search.help"),
             example: "example.local",
             key: .dnsSearch
         ),
         ContainerParameter(
             id: ContainerOptions.Key.dnsOptions.rawValue,
             group: .network,
-            title: "Параметры DNS",
-            help: "Тонкости работы с серверами имён: например, `ndots:2` велит сначала пробовать короткое имя, потом полное.",
+            title: .text("container.param.dns-option.title"),
+            help: .text("container.param.dns-option.help"),
             example: "ndots:2",
             key: .dnsOptions
         ),
         ContainerParameter(
             id: ContainerOptions.Key.extraHosts.rawValue,
             group: .network,
-            title: "Свои записи hosts",
-            help: "Дополнительные пары «имя:адрес» в /etc/hosts контейнера. Нужно, когда сервис должен обращаться к устройству по имени, а не по адресу; `host-gateway` указывает на сам Docker.",
+            title: .text("container.param.add-host.title"),
+            help: .text("container.param.add-host.help"),
             example: "db:192.168.1.10",
             key: .extraHosts
         ),
@@ -180,8 +187,8 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.capAdd.rawValue,
             group: .security,
-            title: "Добавить права",
-            help: "Разрешить контейнеру больше, чем по умолчанию, например управлять сетью (NET_ADMIN). Права, которых нет в образе по умолчанию, дают только здесь.",
+            title: .text("container.param.cap-add.title"),
+            help: .text("container.param.cap-add.help"),
             example: "NET_ADMIN",
             risky: true,
             key: .capAdd
@@ -189,24 +196,24 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.capDrop.rawValue,
             group: .security,
-            title: "Убрать права",
-            help: "Запретить контейнеру часть прав из обычного набора. Так сервис становится менее опасным, если ему не нужен, например, NET_RAW.",
+            title: .text("container.param.cap-drop.title"),
+            help: .text("container.param.cap-drop.help"),
             example: "NET_RAW",
             key: .capDrop
         ),
         ContainerParameter(
             id: ContainerOptions.Key.privileged.rawValue,
             group: .security,
-            title: "Привилегированный режим",
-            help: "Контейнер получает почти неограниченный доступ к Docker. Это нужно редким сервисам вроде VPN, и это же снимает почти всю защиту: включай, только если без этого сервис не работает.",
+            title: .text("container.param.privileged.title"),
+            help: .text("container.param.privileged.help"),
             risky: true,
             key: .privileged
         ),
         ContainerParameter(
             id: ContainerOptions.Key.securityOpt.rawValue,
             group: .security,
-            title: "Правила безопасности",
-            help: "Ужесточить или ослабить защиту: например, `no-new-privileges` запрещает процессам получать новые права. Значение — как у `docker run --security-opt`.",
+            title: .text("container.param.security-opt.title"),
+            help: .text("container.param.security-opt.help"),
             example: "no-new-privileges",
             risky: true,
             key: .securityOpt
@@ -214,24 +221,24 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.readOnlyRootfs.rawValue,
             group: .security,
-            title: "Корень только для чтения",
-            help: "Файловая система контейнера не меняется: случайная запись в образ невозможна. Контейнерам, которые пишут в свой каталог, нужны папки с данными или tmpfs, иначе они упадут.",
+            title: .text("container.param.read-only.title"),
+            help: .text("container.param.read-only.help"),
             risky: true,
             key: .readOnlyRootfs
         ),
         ContainerParameter(
             id: ContainerOptions.Key.user.rawValue,
             group: .security,
-            title: "Пользователь контейнера",
-            help: "От чьего имени работать внутри контейнера: номер или имя, можно с группой. Пусто — как указано в образе.",
+            title: .text("container.param.user.title"),
+            help: .text("container.param.user.help"),
             example: "1000",
             key: .user
         ),
         ContainerParameter(
             id: ContainerOptions.Key.sysctls.rawValue,
             group: .security,
-            title: "Параметры ядра",
-            help: "Настройки ядра только для этого контейнера: например, `net.ipv4.ip_forward=1`. Docker может отказать, если параметр не позволено менять внутри контейнера.",
+            title: .text("container.param.sysctl.title"),
+            help: .text("container.param.sysctl.help"),
             example: "net.ipv4.ip_forward=1",
             risky: true,
             key: .sysctls
@@ -241,39 +248,39 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.workdir.rawValue,
             group: .process,
-            title: "Рабочий каталог",
-            help: "Каталог, с которого начнётся процесс контейнера. Относительные пути в команде считаются от него.",
+            title: .text("container.param.workdir.title"),
+            help: .text("container.param.workdir.help"),
             example: "/app",
             key: .workdir
         ),
         ContainerParameter(
             id: ContainerOptions.Key.entrypoint.rawValue,
             group: .process,
-            title: "Точка входа",
-            help: "Программа, которая запускается вместо указанной в образе. Обычно трогать не нужно; поле для случаев вроде своего сервера в чужом образе.",
+            title: .text("container.param.entrypoint.title"),
+            help: .text("container.param.entrypoint.help"),
             example: "/docker-entrypoint.sh",
             key: .entrypoint
         ),
         ContainerParameter(
             id: ContainerOptions.Key.cmd.rawValue,
             group: .process,
-            title: "Команда",
-            help: "Аргументы запуска — то, что в `docker run` пишут после образа. Заменяет команду из образа.",
+            title: .text("container.param.cmd.title"),
+            help: .text("container.param.cmd.help"),
             example: "nginx -g 'daemon off;'",
             key: .cmd
         ),
         ContainerParameter(
             id: ContainerOptions.Key.initProcess.rawValue,
             group: .process,
-            title: "Свой init",
-            help: "Маленький процесс первым в контейнере: подбирает завершённые дочерние процессы и передаёт сигналы. Помогает сервисам, которые не умеют быть первыми в контейнере, корректно останавливаться.",
+            title: .text("container.param.init.title"),
+            help: .text("container.param.init.help"),
             key: .initProcess
         ),
         ContainerParameter(
             id: ContainerOptions.Key.stopSignal.rawValue,
             group: .process,
-            title: "Сигнал остановки",
-            help: "Чем просить контейнер завершиться. По умолчанию SIGTERM; некоторым сервисам нужен, например, SIGINT.",
+            title: .text("container.param.stop-signal.title"),
+            help: .text("container.param.stop-signal.help"),
             example: "SIGINT",
             key: .stopSignal
         ),
@@ -282,8 +289,8 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.health.rawValue,
             group: .health,
-            title: "Проверка здоровья",
-            help: "Docker сам проверяет, что сервис жив, и отмечает контейнер больным, когда проверка перестала проходить. Команда выполняется внутри контейнера; интервал и таймаут — со `s` и `m`.",
+            title: .text("container.param.health.title"),
+            help: .text("container.param.health.help"),
             example: "curl -f http://localhost/",
             key: .health
         ),
@@ -292,40 +299,40 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.cpus.rawValue,
             group: .resources,
-            title: "Лимит процессора",
-            help: "Сколько ядер может занять контейнер: 0.5 — половина одного ядра. Ограничение действует как потолок, а не как резерв.",
+            title: .text("container.param.cpus.title"),
+            help: .text("container.param.cpus.help"),
             example: "0.5",
             key: .cpus
         ),
         ContainerParameter(
             id: ContainerOptions.Key.pidsLimit.rawValue,
             group: .resources,
-            title: "Лимит процессов",
-            help: "Сколько процессов разрешено внутри контейнера. Защищает Docker от сервиса, который плодит процессы и съедает память.",
+            title: .text("container.param.pids-limit.title"),
+            help: .text("container.param.pids-limit.help"),
             example: "200",
             key: .pidsLimit
         ),
         ContainerParameter(
             id: ContainerOptions.Key.shmSize.rawValue,
             group: .resources,
-            title: "Размер /dev/shm",
-            help: "Память под общий каталог /dev/shm: по умолчанию 64 МБ, а базам данных и браузерам внутри контейнера бывает нужно больше.",
+            title: .text("container.param.shm-size.title"),
+            help: .text("container.param.shm-size.help"),
             example: "256m",
             key: .shmSize
         ),
         ContainerParameter(
             id: ContainerOptions.Key.ulimits.rawValue,
             group: .resources,
-            title: "Лимиты ресурсов процесса",
-            help: "Системные пределы вроде числа открытых файлов. Вид `имя=мягкий:жёсткий`, например `nofile=1024:2048`.",
+            title: .text("container.param.ulimit.title"),
+            help: .text("container.param.ulimit.help"),
             example: "nofile=1024:2048",
             key: .ulimits
         ),
         ContainerParameter(
             id: ContainerOptions.Key.restart.rawValue,
             group: .resources,
-            title: "Перезапуск при падении",
-            help: "`no` — не перезапускать. `on-failure` — поднимать после аварийного завершения, можно с числом попыток (`on-failure:3`). Перезапуск после выключения Docker не поддерживаем: приложение не знало бы о таком контейнере.",
+            title: .text("container.param.restart.title"),
+            help: .text("container.param.restart.help"),
             example: "on-failure:3",
             key: .restart
         ),
@@ -334,8 +341,8 @@ public enum ContainerParameterCatalog {
         ContainerParameter(
             id: ContainerOptions.Key.tmpfs.rawValue,
             group: .storage,
-            title: "Временные каталоги в памяти",
-            help: "Каталог, который живёт в памяти и исчезает вместе с контейнером. Полезно для кешей и временных файлов; размер можно ограничить: `/tmp:size=64m`.",
+            title: .text("container.param.tmpfs.title"),
+            help: .text("container.param.tmpfs.help"),
             example: "/tmp:size=64m",
             key: .tmpfs
         )
@@ -350,8 +357,8 @@ public enum ContainerParameterCatalog {
     }
 
     /// Название для человека по полю модели: в ошибках и в карточке.
-    public static func title(for key: ContainerOptions.Key) -> String {
-        parameter(id: key.rawValue)?.title ?? key.rawValue
+    public static func title(for key: ContainerOptions.Key) -> LocalizedMessage {
+        parameter(id: key.rawValue)?.title ?? LocalizedMessage(key.rawValue)
     }
 
     /// Пункты выбранной группы в порядке каталога.

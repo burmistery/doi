@@ -598,7 +598,7 @@ struct ServiceFormView: View {
     private func parameterHeader(_ key: ContainerOptions.Key) -> some View {
         let parameter = ContainerParameterCatalog.parameter(id: key.rawValue)
         return HStack(spacing: 6) {
-            Text(parameter?.title ?? key.rawValue)
+            Text(parameter.map { coreText($0.title) } ?? key.rawValue)
                 .font(.callout)
                 // Опасный параметр помечен цветом, но не запрещён: решение
                 // остаётся за человеком.
@@ -611,7 +611,7 @@ struct ServiceFormView: View {
                         .foregroundStyle(SteadTheme.secondaryText)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L("service.form.parameter.help.a11y", parameter.title))
+                .accessibilityLabel(L("service.form.parameter.help.a11y", coreText(parameter.title)))
             }
             Spacer(minLength: 0)
             Button {
@@ -631,7 +631,7 @@ struct ServiceFormView: View {
         if let parameter = ContainerParameterCatalog.parameter(id: key.rawValue),
            shownHelp.contains(parameter.id) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(parameter.helpWithHint)
+                Text(coreText(parameter.helpWithHint))
                 if !parameter.example.isEmpty {
                     Text(L("service.form.parameter.example", parameter.example))
                         .font(.caption2.monospaced())
@@ -691,7 +691,7 @@ struct ServiceFormView: View {
     private func choiceRow(_ key: ContainerOptions.Key) -> some View {
         let binding = textBinding(key)
         return VStack(alignment: .leading, spacing: 4) {
-            Picker(ContainerParameterCatalog.title(for: key), selection: binding) {
+            Picker(coreText(ContainerParameterCatalog.title(for: key)), selection: binding) {
                 ForEach(Self.choices(for: key), id: \.value) { choice in
                     Text(choice.title).tag(choice.value)
                 }
@@ -979,7 +979,8 @@ struct ServiceFormView: View {
         case .badEnvironment:
             return FieldProblem(field: .environment, message: "\(draftError)")
         case .badOption:
-            return FieldProblem(field: .options, message: "\(draftError)")
+            // Отказ параметра ядро отдаёт сообщением: рендерим на языке приложения.
+            return FieldProblem(field: .options, message: draftError.message.map(coreText) ?? "\(draftError)")
         case .displayNameTooLong, .displayNameNotPrintable:
             return FieldProblem(field: .name, message: "\(draftError)")
         case .couldNotSave:

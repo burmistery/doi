@@ -39,11 +39,11 @@ struct ParameterPickerView: View {
     private static func matches(_ parameter: ContainerParameter, query: String) -> Bool {
         let needle = query.lowercased()
         let haystack = [
-            parameter.title,
-            parameter.help,
+            coreText(parameter.title),
+            coreText(parameter.help),
             parameter.example,
             parameter.key?.rawValue ?? "",
-            parameter.group.title
+            coreText(parameter.group.title)
         ].joined(separator: " ").lowercased()
         return haystack.contains(needle)
     }
@@ -54,7 +54,7 @@ struct ParameterPickerView: View {
                 ForEach(groups, id: \.self) { group in
                     let items = parameters(in: group)
                     if !items.isEmpty {
-                        Section(group.title) {
+                        Section(coreText(group.title)) {
                             ForEach(items) { parameter in
                                 Button {
                                     onPick(parameter)
@@ -97,7 +97,7 @@ struct ParameterPickerView: View {
     private func row(_ parameter: ContainerParameter) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Text(parameter.title)
+                Text(coreText(parameter.title))
                     .font(.callout)
                     .foregroundStyle(parameter.risky ? SteadTheme.attention : Color.primary)
                 if let key = parameter.key {

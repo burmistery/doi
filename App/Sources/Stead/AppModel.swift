@@ -1805,10 +1805,13 @@ final class AppModel {
         if isCancellation(error) { return L("error.cancelled") }
         // Отказ проверки уже сформулирован словами для человека (например,
         // образ собран для другой архитектуры) — переписывать его незачем.
-        if let draft = error as? ServiceDraftError { return draft.description }
+        // Переведённые отказы приходят сообщением: их рендерим на языке приложения.
+        if let draft = error as? ServiceDraftError {
+            return draft.message.map(coreText) ?? draft.description
+        }
         // Значение расширенного параметра не прошло проверку: текст уже
-        // называет параметр по-человечески.
-        if let option = error as? ContainerOptionError { return option.description }
+        // называет параметр по-человечески, а язык выбираем здесь.
+        if let option = error as? ContainerOptionError { return coreText(option.detail) }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
@@ -2080,7 +2083,8 @@ final class AppModel {
     /// показываем: карточка отвечает на вопрос «что задано», а не «что есть».
     static func optionsSummary(_ options: ContainerOptions?) -> String? {
         guard let options else { return nil }
-        let labels = options.assignedKeys.compactMap { options.shortLabel(for: $0) }
+        // Подписи ядро отдаёт сообщениями: слова выбираются на текущем языке.
+        let labels = options.assignedKeys.compactMap { options.shortLabel(for: $0) }.map(coreText)
         guard !labels.isEmpty else { return nil }
         let shown = labels.prefix(2).joined(separator: ", ")
         let rest = labels.count - min(labels.count, 2)
@@ -4343,7 +4347,9 @@ final class AppModel {
     /// Текст отказа скачивания. Отказ проверки (`amd64`-образ, кривой ввод) уже
     /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
     private static func downloadFailure(reference: String, error: Error) -> String {
-        if let draft = error as? ServiceDraftError { return draft.description }
+        if let draft = error as? ServiceDraftError {
+            return draft.message.map(coreText) ?? draft.description
+        }
         let reason = Self.reason(for: error)
         if let registry = error as? RegistryError { return registry.description }
         // `/distribution` молчал (закрытый реестр, старый API), а демон при

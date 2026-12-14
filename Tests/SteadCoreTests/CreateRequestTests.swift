@@ -257,7 +257,7 @@ final class CreateRequestTests: XCTestCase {
             guard case .badValue(let option, _, _)? = error as? ContainerOptionError else {
                 return XCTFail("ожидали отказ по параметру, пришло: \(error)")
             }
-            XCTAssertEqual(option, "Лимит процессора")
+            XCTAssertEqual(option.key, "container.param.cpus.title")
         }
     }
 

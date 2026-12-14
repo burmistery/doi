@@ -201,12 +201,31 @@ final class ServiceDraftTests: XCTestCase {
             guard case .badOption(let option, let reason)? = error as? ServiceDraftError else {
                 return XCTFail("ожидали отказ по параметру, пришло: \(error)")
             }
-            XCTAssertEqual(option, "DNS-серверы")
-            XCTAssertFalse(reason.isEmpty)
-            // Текст для человека: имя параметра и значение, без сырого Docker.
-            let text = "\(error)"
-            XCTAssertTrue(text.contains("DNS-серверы"), text)
-            XCTAssertTrue(text.contains("не-адрес"), text)
+            // Имя параметра и причина (вместе со значением) — ключи каталога:
+            // текст выберет приложение.
+            XCTAssertEqual(option.key, "container.param.dns.title")
+            XCTAssertEqual(reason.key, "container.option.error.value")
+            XCTAssertEqual(reason.values.first, .text("не-адрес"))
+        }
+    }
+
+    /// Отказ параметра приходит формой сообщения: его можно показать на языке
+    /// приложения, а не только по-русски, как остальные отказы формы.
+    func testBadOptionHasAMessageForTheScreen() {
+        let draft = ServiceDraft(image: "nginx", options: ContainerOptions(dns: ["не-адрес"]))
+        XCTAssertThrowsError(try draft.makeService(id: "x")) { error in
+            guard let message = (error as? ServiceDraftError)?.message else {
+                return XCTFail("у отказа параметра нет сообщения: \(error)")
+            }
+            XCTAssertEqual(message.key, "service.draft.badOption")
+            // Параметр и причина (со значением) — вложенные сообщения.
+            XCTAssertEqual(message.values.count, 2)
+            guard case .message(let option)? = message.values.first,
+                  case .message(let detail)? = message.values.last else {
+                return XCTFail("ожидали вложенные сообщения: \(message.values)")
+            }
+            XCTAssertEqual(option.key, "container.param.dns.title")
+            XCTAssertEqual(detail.key, "container.option.error.value")
         }
     }
 

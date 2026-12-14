@@ -123,7 +123,8 @@ final class NetworkTests: XCTestCase {
         let host = try ContainerOptions(network: "HOST").validated()
         XCTAssertEqual(host.network, "host")
         XCTAssertTrue(host.isSet(.network))
-        XCTAssertEqual(host.shortLabel(for: .network), "сеть host")
+        XCTAssertEqual(host.shortLabel(for: .network)?.key, "container.option.network.label")
+        XCTAssertEqual(host.shortLabel(for: .network)?.placeholders, ["host"])
 
         XCTAssertEqual(try ContainerOptions(network: "  ").validated().network, nil)
         XCTAssertEqual(try ContainerOptions(network: "bridge").validated().network, "bridge")
@@ -134,7 +135,7 @@ final class NetworkTests: XCTestCase {
                 guard case ContainerOptionError.badValue(let option, let value, _) = error else {
                     return XCTFail("ожидалась ошибка значения, а не \(error)")
                 }
-                XCTAssertEqual(option, "Сеть")
+                XCTAssertEqual(option.key, "container.param.network.title")
                 XCTAssertEqual(value, bad)
             }
         }

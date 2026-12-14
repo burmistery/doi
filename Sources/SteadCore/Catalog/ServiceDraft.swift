@@ -69,7 +69,11 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     /// Образ собран для другой архитектуры: ссылка на образ, архитектура.
     case unsupportedArchitecture(String, String)
     /// Расширенный параметр не прошёл проверку: название параметра, причина.
-    case badOption(String, String)
+    ///
+    /// Оба значения — ``LocalizedMessage``: значение не прошло проверку в ядре,
+    /// а слова выбирает приложение (`message` в `coreText`). Остальные отказы
+    /// формы пока строки — их переезд в каталог отдельная карточка.
+    case badOption(option: LocalizedMessage, reason: LocalizedMessage)
     /// Сохранение не удалось по причине, которая не относится к полю формы:
     /// имя поля здесь было бы враньём (диск, состояние контейнера).
     case couldNotSave(String)
@@ -92,7 +96,9 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "в имени есть перенос строки или невидимый символ. Убери его: имя в карточке идёт одной строкой"
         case .badOption(let option, let reason):
             // Имя параметра обязательно: без него «неверное значение» не найти.
-            return "параметр «\(option)»: \(reason)"
+            // Приложение рендерит `message` на своём языке; здесь — русский,
+            // потому что `description` не знает языка приложения.
+            return Self.render(Self.badOptionMessage(option: option, reason: reason))
         case .couldNotSave(let reason):
             return reason
         case .unsupportedArchitecture(let image, let architecture):
@@ -102,6 +108,29 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
             return "образ «\(image)» не запустится на iPhone: он собран для \(architecture). "
                 + "Возьми arm64-вариант образа или подожди: эмуляцию мы ещё не добавили"
         }
+    }
+
+    /// Готовое сообщение для экрана на языке приложения: `nil` — случай ещё не
+    /// переведён и остаётся строкой в `description`.
+    ///
+    /// Пока переведён только отказ параметра: остальные случаи переезжают в
+    /// каталог отдельной карточкой, и до тех пор приложение показывает
+    /// `description`.
+    public var message: LocalizedMessage? {
+        guard case .badOption(let option, let reason) = self else { return nil }
+        return Self.badOptionMessage(option: option, reason: reason)
+    }
+
+    private static func badOptionMessage(
+        option: LocalizedMessage,
+        reason: LocalizedMessage
+    ) -> LocalizedMessage {
+        LocalizedMessage("service.draft.badOption", .message(option), .message(reason))
+    }
+
+    /// Текст на языке-источнике: `description` языка приложения не знает.
+    private static func render(_ message: LocalizedMessage) -> String {
+        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
     }
 }
 
@@ -168,7 +197,7 @@ extension ServiceDraft {
                 let value = try options.validated()
                 validatedOptions = value.isEmpty ? nil : value
             } catch let error as ContainerOptionError {
-                throw ServiceDraftError.badOption(error.optionName, error.detail)
+                throw ServiceDraftError.badOption(option: error.optionName, reason: error.detail)
             }
         }
 

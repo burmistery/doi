@@ -178,8 +178,12 @@ final class TerminologyTests: XCTestCase {
         }
 
         for parameter in ContainerParameterCatalog.all {
-            texts.append(("параметр \(parameter.id): название", parameter.title))
-            texts.append(("параметр \(parameter.id): подсказка", parameter.help))
+            texts.append(("параметр \(parameter.id): название", render(parameter.title)))
+            texts.append(("параметр \(parameter.id): подсказка", render(parameter.help)))
+            texts.append(("параметр \(parameter.id): подсказка с припиской", render(parameter.helpWithHint)))
+        }
+        for group in ContainerParameter.Group.allCases {
+            texts.append(("группа параметров \(group.rawValue)", render(group.title)))
         }
 
         let urlErrors = [
