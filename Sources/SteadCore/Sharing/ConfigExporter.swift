@@ -25,28 +25,38 @@ public enum ConfigExporter {
         appVersion: String? = nil,
         now: Date = Date()
     ) -> ServiceConfigFile {
-        let environment = environmentKeys(of: service, includeSecrets: includeSecrets)
         return ServiceConfigFile(
             exportedAt: Self.timestamp(now),
             appVersion: appVersion,
             secrets: includeSecrets ? .include : .omit,
-            service: .init(
-                displayName: service.resolvedDisplayName,
-                image: service.image,
-                imageDigest: imageDigest,
-                registry: service.registry,
-                ports: service.ports,
-                volumes: service.volumes,
-                environment: environment,
-                memoryMB: service.memoryLimitMB,
-                interactive: service.interactive,
-                hardStop: service.hardStop,
-                shell: service.shell,
-                // Группа не переносится: она живёт отдельным файлом и ссылается
-                // на идентификаторы сервисов этого устройства.
-                group: nil,
-                options: service.options
-            )
+            service: recipe(for: service, includeSecrets: includeSecrets)
+        )
+    }
+
+    /// Рецепт сервиса — та часть файла, которая одинакова у одиночного файла и у
+    /// группы: участник группы уезжает ровно в том же виде.
+    ///
+    /// Группа не переносится: она живёт отдельным файлом и ссылается на
+    /// идентификаторы сервисов этого устройства.
+    public static func recipe(
+        for service: CatalogService,
+        imageDigest: String? = nil,
+        includeSecrets: Bool = false
+    ) -> ServiceConfigFile.Service {
+        ServiceConfigFile.Service(
+            displayName: service.resolvedDisplayName,
+            image: service.image,
+            imageDigest: imageDigest,
+            registry: service.registry,
+            ports: service.ports,
+            volumes: service.volumes,
+            environment: environmentKeys(of: service, includeSecrets: includeSecrets),
+            memoryMB: service.memoryLimitMB,
+            interactive: service.interactive,
+            hardStop: service.hardStop,
+            shell: service.shell,
+            group: nil,
+            options: service.options
         )
     }
 
