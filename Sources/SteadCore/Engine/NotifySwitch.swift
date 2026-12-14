@@ -26,20 +26,20 @@ public enum NotifySwitch {
     /// Что показать после нажатия: положение тумблера и пояснение под строкой.
     public struct Outcome: Equatable, Sendable {
         public let isEnabled: Bool
-        public let explanation: String?
+        public let explanation: LocalizedMessage?
 
-        public init(isEnabled: Bool, explanation: String?) {
+        public init(isEnabled: Bool, explanation: LocalizedMessage?) {
             self.isEnabled = isEnabled
             self.explanation = explanation
         }
     }
 
     /// Куда идти за разрешением. Путь системный, поэтому и записан как путь.
-    public static let deniedExplanation = """
-        Уведомления запрещены в настройках iOS. Разреши их: Настройки → Stead → \
-        Уведомления → «Разрешить уведомления». Пока запрет стоит, Stead не сможет \
-        сообщить о приостановке Docker.
-        """
+    ///
+    /// Ключ, а не готовая строка: на английском экране русский текст — это баг
+    /// (``LocalizedMessage``), а путь «Настройки → Stead → Уведомления» от
+    /// языка не зависит.
+    public static let deniedExplanation = LocalizedMessage.text("settings.background.notify.denied")
 
     public static func apply(enabled: Bool, permission: Permission) -> Outcome {
         Outcome(

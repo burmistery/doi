@@ -3894,7 +3894,7 @@ final class AppModel {
 
     /// Пояснение под строкой: почему тумблер не включается. `nil` — объяснять
     /// нечего (разрешено или ещё не спрашивали).
-    private(set) var notifyExplanation: String?
+    private(set) var notifyExplanation: LocalizedMessage?
 
     func setNotifyOnPause(_ enabled: Bool) async {
         notifyLog.notice("switch → \(enabled, privacy: .public)")

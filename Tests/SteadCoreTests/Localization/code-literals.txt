@@ -93,7 +93,6 @@ Sources/SteadCore/Engine/GuestStall.swift	\\(seconds) с
 Sources/SteadCore/Engine/GuestStall.swift	гость: soft lockup — \\(what); ядро гостя не получало процессор
 Sources/SteadCore/Engine/MemoryBudget.swift	занято \\(used) МБ из \\(available) МБ
 Sources/SteadCore/Engine/MemoryBudget.swift	нужно \\(needed) МБ, доступно \\(available) МБ; не помещаются: \\(names)
-Sources/SteadCore/Engine/NotifySwitch.swift	Уведомления запрещены в настройках iOS. Разреши их: Настройки → Stead → \\\n        Уведомления → «Разрешить уведомления». Пока запрет стоит, Stead не сможет \\\n        сообщить о приостановке Docker.
 Sources/SteadCore/Engine/RestoreResume.swift	QMP не отвечает \\(seconds) с после восстановления
 Sources/SteadCore/Engine/RestoreResume.swift	гость не вышел из паузы: query-status=\\(status) после \\(attempts) команд cont
 Sources/SteadCore/Engine/RestoreResume.swift	гость после восстановления в состоянии \\(status) — продолжать нечем

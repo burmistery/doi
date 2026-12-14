@@ -181,7 +181,7 @@ final class TerminologyTests: XCTestCase {
         for reason in [ColdBootReason.noSnapshot, .appUpdated, .qemuChanged, .guestImageChanged, .resourcesChanged] {
             texts.append(("причина холодного старта \(reason.rawValue)", reason.description))
         }
-        texts.append(("пояснение про уведомления", NotifySwitch.deniedExplanation))
+        texts.append(("пояснение про уведомления", render(NotifySwitch.deniedExplanation)))
 
         let failures: [BootFailure.Kind] = [
             .engineExited(code: 1, signal: nil),

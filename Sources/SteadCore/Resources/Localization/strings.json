@@ -4173,6 +4173,10 @@
       "ru": "Уведомлять о приостановке",
       "en": "Notify when paused"
     },
+    "settings.background.notify.denied": {
+      "ru": "Уведомления запрещены в настройках iOS. Разреши их: Настройки → Stead → Уведомления → «Разрешить уведомления». Пока запрет стоит, Stead не сможет сообщить о приостановке Docker.",
+      "en": "Notifications are turned off in iOS Settings. Allow them: Settings → Stead → Notifications → “Allow Notifications”. While they stay off, Stead cannot tell you that Docker was paused."
+    },
     "settings.background.openSystemSettings": {
       "ru": "Открыть настройки iOS",
       "en": "Open iOS Settings"

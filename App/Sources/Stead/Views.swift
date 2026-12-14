@@ -2939,7 +2939,7 @@ struct SettingsView: View {
                     }
                 if let explanation = model.notifyExplanation {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(explanation)
+                        Text(coreText(explanation))
                             .font(.footnote)
                             .foregroundStyle(SteadTheme.secondaryText)
                         Button(L("settings.background.openSystemSettings")) {

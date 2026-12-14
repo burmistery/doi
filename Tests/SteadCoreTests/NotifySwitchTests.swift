@@ -45,10 +45,20 @@ final class NotifySwitchTests: XCTestCase {
 
     func testExplanationSaysWhereToFixIt() {
         let text = NotifySwitch.deniedExplanation
+            .text(using: StringsCatalog.bundled(), language: "ru")
         XCTAssertTrue(text.contains("Настройки"))
         XCTAssertTrue(text.contains("Уведомления"))
         // Не техническая строка в лицо пользователю.
         XCTAssertFalse(text.lowercased().contains("unauthorized"))
         XCTAssertFalse(text.contains("UNUserNotificationCenter"))
+    }
+
+    func testExplanationIsTranslated() {
+        // Английский экран не должен показывать русский текст: у пояснения
+        // про уведомления есть ключ каталога, а не литерал в коде.
+        let en = NotifySwitch.deniedExplanation
+            .text(using: StringsCatalog.bundled(), language: "en")
+        XCTAssertFalse(en.contains("Уведомления"), en)
+        XCTAssertTrue(en.contains("Settings"), en)
     }
 }
