@@ -20,22 +20,31 @@ public enum MiniYAML {
     }
 }
 
-public enum MiniYAMLError: Error, Equatable, CustomStringConvertible {
+public enum MiniYAMLError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case tabIndentation(line: Int)
     case badIndentation(line: Int)
     case syntax(line: Int, text: String)
     case unresolvedAlias(String)
     case unbalancedFlow(String)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
-        case .tabIndentation(let line): return "табуляция в отступе, строка \(line)"
-        case .badIndentation(let line): return "непонятный отступ, строка \(line)"
-        case .syntax(let line, let text): return "не удалось разобрать строку \(line): \(text)"
-        case .unresolvedAlias(let name): return "ссылка на неизвестный якорь: *\(name)"
-        case .unbalancedFlow(let text): return "незакрытая скобка в \(text)"
+        case .tabIndentation(let line):
+            return LocalizedMessage("yaml.error.tab.indentation", .number(line))
+        case .badIndentation(let line):
+            return LocalizedMessage("yaml.error.bad.indentation", .number(line))
+        case .syntax(let line, let text):
+            return LocalizedMessage("yaml.error.syntax", .number(line), .text(text))
+        case .unresolvedAlias(let name):
+            return LocalizedMessage("yaml.error.unknown.alias", .text(name))
+        case .unbalancedFlow(let text):
+            return LocalizedMessage("yaml.error.unbalanced", .text(text))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 private struct YAMLLine {

@@ -945,6 +945,46 @@
       "ru": "Рабочий каталог",
       "en": "Working directory"
     },
+    "compose.error.empty": {
+      "ru": "compose-файл пуст",
+      "en": "the compose file is empty"
+    },
+    "compose.error.interpolation": {
+      "ru": "ошибка подстановки переменных: %@",
+      "en": "variable substitution failed: %@"
+    },
+    "compose.error.no.services": {
+      "ru": "в compose-файле нет секции services",
+      "en": "the compose file has no services section"
+    },
+    "compose.error.not.a.mapping": {
+      "ru": "compose-файл должен быть словарём верхнего уровня",
+      "en": "the compose file must be a top-level mapping"
+    },
+    "compose.error.port": {
+      "ru": "некорректная запись порта %@ в сервисе %@",
+      "en": "invalid port entry %@ in service %@"
+    },
+    "compose.error.service.not.a.mapping": {
+      "ru": "сервис %@ должен быть словарём",
+      "en": "service %@ must be a mapping"
+    },
+    "compose.error.volume": {
+      "ru": "некорректная запись тома %@ в сервисе %@",
+      "en": "invalid volume entry %@ in service %@"
+    },
+    "compose.substitution.bad.expression": {
+      "ru": "непонятное выражение ${%@}",
+      "en": "unclear expression ${%@}"
+    },
+    "compose.substitution.required": {
+      "ru": "переменная %@ обязательна, но не задана",
+      "en": "variable %@ is required but not set"
+    },
+    "compose.substitution.unterminated": {
+      "ru": "незакрытая подстановка в «%@»",
+      "en": "unterminated substitution in “%@”"
+    },
     "container.removal.failed": {
       "ru": "Docker не смог удалить контейнер",
       "en": "Docker could not remove the container"
@@ -3672,6 +3712,26 @@
     "volumes.unused.title": {
       "ru": "Убрать лишние папки с данными?",
       "en": "Remove extra data folders?"
+    },
+    "yaml.error.bad.indentation": {
+      "ru": "непонятный отступ, строка %d",
+      "en": "unclear indentation, line %d"
+    },
+    "yaml.error.syntax": {
+      "ru": "не удалось разобрать строку %d: %@",
+      "en": "could not parse line %d: %@"
+    },
+    "yaml.error.tab.indentation": {
+      "ru": "табуляция в отступе, строка %d",
+      "en": "tab in the indentation, line %d"
+    },
+    "yaml.error.unbalanced": {
+      "ru": "незакрытая скобка в %@",
+      "en": "unbalanced bracket in %@"
+    },
+    "yaml.error.unknown.alias": {
+      "ru": "ссылка на неизвестный якорь: *%@",
+      "en": "reference to an unknown anchor: *%@"
     }
   },
   "version": 1
