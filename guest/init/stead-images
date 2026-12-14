@@ -1,0 +1,63 @@
+#!/sbin/openrc-run
+# Образы с iPhone: OCI-склад приложения, смонтированный в гостя через 9p
+# только для чтения.
+#
+# QEMU передаёт каталог `Store/oci` как
+# `-virtfs local,path=…,mount_tag=steadimg,security_model=none,readonly=on`.
+# В ядре гостя 9p — модули (`9p`, `9pnet`, `9pnet_virtio`), в initramfs их
+# нет, поэтому грузим их здесь после switch_root.
+#
+# Если шары нет (старый QEMU без -virtfs, Linux-смоук без неё) или склад
+# пуст/битый — служба ничего не ломает и завершается успешно: гость
+# поднимается, образы в Docker импортирует приложение прежним путём
+# (`docker load`).
+description="OCI image store from iPhone (9p read-only)"
+
+depend() {
+    need localmount
+    need stead-data
+    before stead-docker
+}
+
+say() {
+    echo "stead: $*" >>/dev/console 2>&1
+}
+
+start() {
+    modprobe 9pnet_virtio >/dev/null 2>&1
+    modprobe 9pnet >/dev/null 2>&1
+    modprobe 9p >/dev/null 2>&1
+    mkdir -p /mnt/steadimg
+    ebegin "монтирую 9p-шару steadimg (ro)"
+    if mount -t 9p -o trans=virtio,version=9p2000.L,ro,access=any,msize=262144 steadimg /mnt/steadimg; then
+        eend 0
+        say "9p-шара steadimg смонтирована (ro) в /mnt/steadimg"
+        if touch /mnt/steadimg/.stead-write-test 2>/dev/null; then
+            rm -f /mnt/steadimg/.stead-write-test 2>/dev/null
+            say "ошибка: запись в 9p-шару steadimg прошла, а должна быть запрещена"
+        else
+            say "9p-шара steadimg: запись запрещена (ro)"
+        fi
+        if [ ! -f /mnt/steadimg/index.json ] || [ ! -f /mnt/steadimg/oci-layout ]; then
+            say "9p-шара steadimg: нет OCI-расклада (index.json/oci-layout) — fallback на docker load"
+            umount /mnt/steadimg 2>/dev/null
+            return 0
+        fi
+        if /usr/local/bin/stead-images-import prepare; then
+            say "образы: блобы с 9p подготовлены (bind-mount в content store)"
+        else
+            say "образы: подготовка блобов с 9p не удалась — fallback на docker load"
+            umount /mnt/steadimg 2>/dev/null
+        fi
+        return 0
+    fi
+    eend 1
+    say "9p-шара steadimg не смонтирована — образы через docker load"
+    return 0
+}
+
+stop() {
+    /usr/local/bin/stead-images-import cleanup 2>/dev/null || true
+    umount /mnt/steadimg 2>/dev/null
+    return 0
+}

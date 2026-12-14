@@ -68,6 +68,10 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path);
 /// Следующий `stead_qemu_start` поднимется из файла состояния (`-incoming`).
 void stead_qemu_set_restore_source(const char *path);
 
+/// Каталог OCI-склада на телефоне для гостя: QEMU отдаёт его через
+/// virtio-9p только для чтения (`mount_tag=steadimg`). NULL или "" — без шары.
+void stead_qemu_set_share_directory(const char *path);
+
 /// Отменяет восстановление: следующий старт будет обычной загрузкой.
 void stead_qemu_clear_restore_source(void);
 

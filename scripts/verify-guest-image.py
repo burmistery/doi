@@ -132,6 +132,8 @@ def main():
             "stead-status": ("/etc/init.d/stead-status", True),
             "stead-control": ("/etc/init.d/stead-control", True),
             "stead-control-handler": ("/usr/local/bin/stead-control-handler", True),
+            "stead-images": ("/etc/init.d/stead-images", True),
+            "stead-images-import": ("/usr/local/bin/stead-images-import", True),
         }
         for source_name, (target_path, executable) in sorted(destinations.items()):
             source_path = os.path.join(init_dir, source_name)
@@ -170,7 +172,7 @@ def main():
                       f"{service} требует dev, и служба dev есть в /etc/init.d")
 
         # 3. Запуск dockerd: наш stead-docker в default, штатного docker нет.
-        for service in ("stead-data", "stead-docker", "stead-status", "stead-lockdown", "stead-control"):
+        for service in ("stead-data", "stead-docker", "stead-status", "stead-lockdown", "stead-control", "stead-images"):
             info = stat_of(image, f"/etc/runlevels/default/{service}")
             ok = info is not None and "Type: symlink" in info \
                 and f"/etc/init.d/{service}" in info
@@ -209,8 +211,16 @@ def main():
             check("remount,ro" in lockdown_script,
                   "stead-lockdown переводит корень в ro по remount")
 
+        check(docker_script is not None and "stead-images" in docker_script
+              and "stead-images-import" in docker_script,
+              "stead-docker подключает образы с 9p до запуска dockerd")
+        root_cs = stat_of(image, "/var/lib/containerd")
+        check(root_cs is not None and "Type: symlink" in root_cs
+              and "/var/lib/docker/containerd" in root_cs,
+              "/var/lib/containerd — симлинк на /var/lib/docker/containerd (vdb)")
+
         # 5. Бинари движка на месте.
-        for binary in ("/usr/bin/dockerd", "/usr/bin/containerd"):
+        for binary in ("/usr/bin/dockerd", "/usr/bin/containerd", "/usr/bin/ctr"):
             info = stat_of(image, binary)
             check(info is not None and "Type: regular" in info, f"в образе есть {binary}")
     finally:
