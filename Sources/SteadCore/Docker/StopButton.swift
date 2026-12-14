@@ -14,7 +14,9 @@ import Foundation
 /// 3. `forceReady` — мягкая не уложилась в ``softGrace`` секунд, та же кнопка
 ///    предлагает SIGKILL. Автоматически не добиваем: решает человек;
 /// 4. `forcing` — SIGKILL отправлен, ждём выхода;
-/// 5. `stopped` — контейнер встал, кнопка снова «Запустить».
+/// 5. `failed` — ни SIGKILL, ни `rm -f` не помогли: та же кнопка предлагает
+///    «Пересоздать», а рядом словами стоит причина;
+/// 6. `stopped` — контейнер встал, кнопка снова «Запустить».
 ///
 /// Переходы — чистая функция от времени, поэтому их можно проверить без
 /// устройства и без движка (`StopButtonTests`).
@@ -27,6 +29,8 @@ public enum StopButton: Equatable, Sendable {
     case forceReady(since: Date)
     /// SIGKILL отправлен, ждём, пока контейнер встанет.
     case forcing
+    /// Не встал даже принудительно: нажатие — «Пересоздать».
+    case failed(StopRefusal)
     /// Контейнер остановлен: кнопка предлагает запуск.
     case stopped
 
@@ -38,6 +42,8 @@ public enum StopButton: Equatable, Sendable {
         case start
         case stop
         case force
+        /// Удалить контейнер и создать заново из настроек сервиса.
+        case recreate
     }
 
     /// Ступень на момент `now`: после ``softGrace`` секунд мягкая остановка
@@ -50,17 +56,23 @@ public enum StopButton: Equatable, Sendable {
 
     /// Нажимать ли кнопку сейчас: пока идёт остановка — нечего, предложение
     /// принудительной доступно, как и запуск/обычная остановка.
+    ///
+    /// «Не удалось остановить» — тоже доступное предложение: единственный
+    /// выход из него — пересоздание, и кнопка должна работать.
     public var isEnabled: Bool {
         switch self {
-        case .stop, .forceReady, .stopped: return true
+        case .stop, .forceReady, .stopped, .failed: return true
         case .stopping, .forcing: return false
         }
     }
 
     /// Остановка идёт прямо сейчас (мягкая или принудительная).
+    ///
+    /// Отказ принудительной остановки тоже здесь: контейнер мог остаться
+    /// работающим, и показывать его «остановленным» нельзя.
     public var isStopping: Bool {
         switch self {
-        case .stopping, .forceReady, .forcing: return true
+        case .stopping, .forceReady, .forcing, .failed: return true
         case .stop, .stopped: return false
         }
     }
@@ -70,6 +82,7 @@ public enum StopButton: Equatable, Sendable {
         switch self {
         case .stop: return .stop
         case .forceReady: return .force
+        case .failed: return .recreate
         case .stopped: return .start
         case .stopping, .forcing: return .stop
         }
@@ -84,6 +97,7 @@ public enum StopButton: Equatable, Sendable {
             return LocalizedMessage("stop.title.stopping", .number(Self.seconds(since, now)))
         case .forceReady: return .text("stop.title.force")
         case .forcing: return .text("stop.title.forcing")
+        case .failed: return .text("stop.title.recreate")
         case .stopped: return .text("stop.title.start")
         }
     }
@@ -95,26 +109,34 @@ public enum StopButton: Equatable, Sendable {
         case .stopping: return .text("stop.status.waiting")
         case .forceReady: return LocalizedMessage("stop.status.grace", .number(Int(Self.softGrace)))
         case .forcing: return .text("stop.title.forcing")
+        case .failed(let refusal):
+            return LocalizedMessage("stop.status.failed", .message(refusal.message))
         case .stop, .stopped: return nil
         }
     }
 
     /// Подсказка про принудительную остановку: одна строка, не алерт — данные
     /// внутри могут не сохраниться, и об этом надо сказать до нажатия.
+    ///
+    /// У «Пересоздать» подсказка другая и главное в ней: папки с данными
+    /// остаются, удаляется только контейнер.
     public var hint: LocalizedMessage? {
         switch self {
         case .forceReady: return .text("stop.hint.data")
+        case .failed: return .text("stop.hint.recreate")
         case .stopping, .forcing, .stop, .stopped: return nil
         }
     }
 
-    /// Значок кнопки: привычная «стоп» до остановки, молния — принудительная.
+    /// Значок кнопки: привычная «стоп» до остановки, молния — принудительная,
+    /// круговые стрелки — пересоздание.
     public var symbol: String {
         switch self {
         case .stop: return "stop.circle.fill"
         case .stopping: return "stop.circle.fill"
         case .forceReady: return "bolt.circle.fill"
         case .forcing: return "bolt.circle.fill"
+        case .failed: return "arrow.triangle.2.circlepath"
         case .stopped: return "play.circle.fill"
         }
     }

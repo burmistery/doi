@@ -90,6 +90,15 @@ protocol EngineHosting: Sendable {
     func signal(containerID: String, signal: String) async throws
     /// Убивает контейнер сразу.
     func kill(containerID: String) async throws
+    /// Удаляет контейнер даже убитым: `docker rm -f`, без предварительной
+    /// остановки и без повторов. Шаг эскалации принудительной остановки.
+    func removeContainerForced(containerID: String) async throws
+    /// Работает ли контейнер. `false` — его нет или он стоит: для остановки это
+    /// одно и то же. Вызов ограничен сроком: по нему ждут кнопку и карточку.
+    func isContainerRunning(containerID: String) async throws -> Bool
+    /// Отвечает ли демон вообще (`GET /_ping`). Молчащий демон — это отказ
+    /// среды, а не контейнера: лечится перезапуском движка.
+    func pingDaemon() async throws
 
     /// Запускает уже существующий контейнер, без пересоздания.
     func startExisting(containerID: String) async throws
@@ -207,6 +216,11 @@ struct StubEngineHost: EngineHosting {
     func stopOnly(containerID: String, graceSeconds: Int) async throws {}
     func signal(containerID: String, signal: String) async throws {}
     func kill(containerID: String) async throws {}
+    func removeContainerForced(containerID: String) async throws {}
+    /// Контейнеров у заглушки нет — значит, и работающих нет.
+    func isContainerRunning(containerID: String) async throws -> Bool { false }
+    /// Демона нет: «не отвечает» — честный ответ заглушки.
+    func pingDaemon() async throws { throw QEMUEngineHost.HostError.engineNotStarted }
     func startExisting(containerID: String) async throws {}
     func logs(containerID: String, tail: Int) async throws -> String { "" }
     func images() async throws -> [ImageSummary] { [] }

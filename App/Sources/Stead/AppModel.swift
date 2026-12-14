@@ -1868,6 +1868,12 @@ final class AppModel {
         // называет параметр по-человечески, а язык выбираем здесь.
         if let option = error as? ContainerOptionError { return coreText(option.detail) }
         let ns = error as NSError
+        // Срок вызова истёк по нашим часам: это «демон молчит», а не «сеть
+        // отказала». Слова говорят про срок — по нему видно, что ждать больше
+        // нечего (`t_94b07ddc`).
+        if let timeout = error as? CallTimeout {
+            return L("error.docker.call.timeout", Int(timeout.seconds.rounded()))
+        }
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut:
@@ -2913,6 +2919,10 @@ final class AppModel {
         // его карточка и порт остаются скрытыми, пока демон не подтвердит, что
         // контейнера нет (`t_b2002cb4`).
         containers = removals.filter(fetched)
+        // Отказ принудительной остановки не вечен: контейнер мог встать сам или
+        // его сняли извне. Демон ответил — правда известна, и держать на
+        // карточке «Не удалось остановить» незачем (`t_94b07ddc`).
+        clearSettledStopFailures()
         // Демон ответил — значит среда жива, и «на паузе» больше не правда.
         isSuspended = false
         // Список пришёл от демона — это ответ, даже если `/version` отдельно не
@@ -4901,10 +4911,31 @@ final class AppModel {
 
         // `docker stop` сам добил бы контейнер через `t` секунд, и принудительная
         // ступень была бы обманом: посылаем тот же сигнал, но без добивания.
+        //
+        // Попытка пишется в журнал и здесь: команда, код и время — иначе по
+        // записям видно только принудительную ступень, а мягкая молчит
+        // (`t_94b07ddc`).
+        let signalStarted = Date()
         do {
             try await host.signal(containerID: containerID, signal: signal)
+            recordStopAttempt(
+                StopAttempt(
+                    command: "kill --signal \(signal)",
+                    outcome: .ok,
+                    seconds: Date().timeIntervalSince(signalStarted)
+                ),
+                serviceID: service.id
+            )
         } catch {
             record(L("journal.signal.undelivered", signal, error), for: service.id)
+            recordStopAttempt(
+                StopAttempt(
+                    command: "kill --signal \(signal)",
+                    outcome: ForceStop.outcome(for: error, callTimeout: StopButton.softGrace),
+                    seconds: Date().timeIntervalSince(signalStarted)
+                ),
+                serviceID: service.id
+            )
         }
 
         if await waitForExit(containerID: containerID, timeout: StopButton.softGrace) {
@@ -4918,8 +4949,15 @@ final class AppModel {
         await refreshEngineState()
     }
 
-    /// Принудительная остановка: SIGKILL. Доступна только после того, как
-    /// мягкая не уложилась в срок, — кнопка сама это предлагает.
+    /// Принудительная остановка: SIGKILL → `rm -f` → проверка движка.
+    ///
+    /// Раньше здесь было три дефекта сразу (`t_94b07ddc`): `kill` шёл через
+    /// `retrying` пять раз, каждый вызов ждал ответа демона до десяти минут
+    /// (предел сессии), `rm -f` не пробовали вовсе, а неудачу глушил `try?` —
+    /// карточка говорила «остановлен», контейнер продолжал работать, и
+    /// следующий опрос статуса вставал в ту же очередь: «Docker не отвечает»
+    /// навсегда. Теперь каждая ступень ограничена сроком, эскалация встроена, а
+    /// отказ доходит до человека причиной и кнопкой «Пересоздать».
     func forceStopService(_ service: CatalogService) async {
         guard var session = stopSessions[service.id],
               case .forceReady = session.button.advanced(at: Date()) else { return }
@@ -4927,9 +4965,78 @@ final class AppModel {
         stopSessions[service.id] = session
         record(L("journal.stop.forced"), for: service.id)
         note(L("journal.service.stopping.forced", service.resolvedDisplayName))
-        try? await host.kill(containerID: session.containerID)
-        _ = await waitForExit(containerID: session.containerID, timeout: 5)
-        finishStop(service, forced: true)
+
+        let containerID = session.containerID
+        let host = self.host
+        let stop = ForceStop(
+            kill: { try await host.kill(containerID: containerID) },
+            remove: { try await host.removeContainerForced(containerID: containerID) },
+            isRunning: { try await host.isContainerRunning(containerID: containerID) },
+            ping: { try await host.pingDaemon() }
+        )
+        let report = await stop.run()
+        // Журнал ведётся по каждой попытке: команда, код и время. Без него
+        // «не удалось остановить» — утверждение без доказательства.
+        for attempt in report.attempts {
+            recordStopAttempt(attempt, serviceID: service.id)
+        }
+
+        switch report.verdict {
+        case .stopped:
+            finishStop(service, forced: true)
+        case .failed(let refusal):
+            // Карточка больше не «останавливается»: остановка провалилась.
+            // Кнопка предлагает единственный выход — пересоздание.
+            stopSessions[service.id]?.button = .failed(refusal)
+            record(L("journal.stop.failed", coreText(refusal.message)), for: service.id)
+            note(L("journal.service.stop.failed", service.resolvedDisplayName, coreText(refusal.message)))
+            if refusal.needsEngineRestart {
+                await restartEngineAfterFailedStop(service)
+            } else {
+                // Демон отвечает — значит правду о контейнере можно узнать.
+                await refreshEngineState()
+            }
+        }
+    }
+
+    /// Строка журнала об одной попытке остановки: команда, код и время.
+    private func recordStopAttempt(_ attempt: StopAttempt, serviceID: String) {
+        record(
+            L(
+                "journal.stop.attempt",
+                attempt.command,
+                coreText(attempt.code),
+                String(format: "%.1f", attempt.seconds)
+            ),
+            for: serviceID
+        )
+    }
+
+    /// Демон не отвечает вовсе: перезапуск движка, а не «Docker не отвечает»
+    /// навсегда.
+    ///
+    /// Проверка движка уже сделана (`ForceStop` спросил `ping`): сюда попадаем
+    /// только когда молчит сам демон. Среда поднимается заново — данные в
+    /// папках живут на диске гостя и это переживают.
+    private func restartEngineAfterFailedStop(_ service: CatalogService) async {
+        record(L("journal.stop.engine.restart"), for: service.id)
+        note(L("journal.engine.restart.after.stop"))
+        toast = L("toast.engine.restart.after.stop")
+        // Журнал сохраняем: строки попыток — единственный след того, на чём
+        // именно встала остановка.
+        await restart(resetAutomaticBudget: false)
+    }
+
+    /// Снимает «Не удалось остановить» с тех сервисов, чей контейнер уже не
+    /// работает: снимок демона — доказательство, а старая причина — нет.
+    private func clearSettledStopFailures() {
+        for (serviceID, session) in stopSessions {
+            guard case .failed = session.button else { continue }
+            let stillRunning = containers.contains { $0.id == session.containerID && $0.state.isRunning }
+            guard !stillRunning else { continue }
+            stopSessions[serviceID] = nil
+            record(L("journal.container.stopped"), for: serviceID)
+        }
     }
 
     /// Завершает остановку: сессия снимается, карточка получает правду.
@@ -4953,17 +5060,21 @@ final class AppModel {
 
     /// Ждёт, пока контейнер перестанет работать: опрос раз в полсекунды.
     /// `false` — не дождались за `timeout` секунд (значит, нужен SIGKILL).
+    ///
+    /// Срок проверяется до опроса, а сам опрос ограничен по времени: раньше
+    /// зависший демон держал `containers()` до десяти минут, и «мягкая
+    /// остановка» превращалась в вечное ожидание вместо перехода к
+    /// принудительной (`t_94b07ddc`).
     private func waitForExit(containerID: String, timeout: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
-        while true {
+        while Date() < deadline {
             // Отказ демона — не выход контейнера: ждём дальше и не врём карточке.
-            if let fetched = try? await host.containers(),
-               !fetched.contains(where: { $0.id == containerID && $0.state.isRunning }) {
+            if (try? await host.isContainerRunning(containerID: containerID)) == false {
                 return true
             }
-            if Date() >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(500))
         }
+        return false
     }
 
     // MARK: - Docker по требованию: выключение по последнему контейнеру

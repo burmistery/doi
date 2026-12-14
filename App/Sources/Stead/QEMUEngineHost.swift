@@ -239,7 +239,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             }
         }
         guard let current else { return [] }
-        return try await current.listContainers()
+        // Срок обязателен: по этому вызову обновляется список карточек. Зависший
+        // демон не должен держать экран десять минут (`t_94b07ddc`).
+        return try await current.listContainers(deadline: Self.statusCallTimeout)
     }
 
     /// Создаёт сеть группы, если её нет.
@@ -445,22 +447,75 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     func stopOnly(containerID: String, graceSeconds: Int) async throws {
         let client = try await connectedClient()
         try await retrying {
-            try await client.stopContainer(id: containerID, timeoutSeconds: graceSeconds)
+            // Срок — сам грационный срок плюс запас на ответ: `docker stop`
+            // добивает контейнер через `t` секунд, и ждать дольше этого срока
+            // значит держать кнопку на зависшем демоне.
+            try await client.stopContainer(
+                id: containerID,
+                timeoutSeconds: graceSeconds,
+                deadline: TimeInterval(graceSeconds) + Self.stopCallTimeout
+            )
         }
     }
 
+    /// Сколько сверх грационного срока ждём ответа на `stop`.
+    static let stopCallTimeout: TimeInterval = 10
+
+    /// Убивает контейнер сразу.
+    ///
+    /// Один вызов, без повторов: принудительная остановка должна отвечать
+    /// быстро, а повтор — дело эскалации (`rm -f`, ``ForceStop``). Пять попыток
+    /// по сроку вызова держали карточку минутами (`t_94b07ddc`).
     func kill(containerID: String) async throws {
         let client = try await connectedClient()
-        try await retrying { try await client.killContainer(id: containerID) }
+        try await client.killContainer(id: containerID, deadline: Self.stopCallTimeout)
     }
 
     /// Мягкая остановка: стоп-сигнал процессам контейнера, без добивания.
     /// `docker stop` сам убил бы контейнер через `t` секунд — тогда человек не
     /// успел бы решить, добивать ли, и вторая ступень кнопки была бы обманом.
+    ///
+    /// Тоже один вызов со сроком: кнопка ждёт ответа десять секунд, а не
+    /// полсотни.
     func signal(containerID: String, signal: String) async throws {
         let client = try await connectedClient()
-        try await retrying { try await client.killContainer(id: containerID, signal: signal) }
+        try await client.killContainer(id: containerID, signal: signal, deadline: Self.stopCallTimeout)
     }
+
+    /// Удаляет контейнер даже убитым: `docker rm -f`, один вызов.
+    ///
+    /// Отличается от ``removeService(containerID:dropVolumes:)`` тем, что не
+    /// пытается сначала остановить контейнер и не повторяет пять раз: это шаг
+    /// эскалации, и его исход нужен сразу.
+    func removeContainerForced(containerID: String) async throws {
+        let client = try await connectedClient()
+        try await client.removeContainer(
+            id: containerID,
+            force: true,
+            volumes: false,
+            deadline: Self.stopCallTimeout
+        )
+    }
+
+    /// Работает ли контейнер: один `docker ps` с коротким сроком.
+    ///
+    /// `false` — контейнера нет или он стоит: для остановки это одно и то же.
+    func isContainerRunning(containerID: String) async throws -> Bool {
+        let client = try await connectedClient()
+        let containers = try await client.listContainers(deadline: Self.statusCallTimeout)
+        guard let container = containers.first(where: { $0.id == containerID }) else { return false }
+        return container.state.isRunning
+    }
+
+    /// Отвечает ли демон вообще (`GET /_ping`).
+    func pingDaemon() async throws {
+        let client = try await connectedClient()
+        try await client.ping(deadline: Self.statusCallTimeout)
+    }
+
+    /// Срок опроса статуса: `docker ps` под TCI отвечает секунды, а зависший
+    /// демон не должен подвешивать опрос на десять минут.
+    static let statusCallTimeout: TimeInterval = 15
 
     func startExisting(containerID: String) async throws {
         let client = try await connectedClient()

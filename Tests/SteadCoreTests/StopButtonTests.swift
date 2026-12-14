@@ -128,4 +128,41 @@ final class StopButtonTests: XCTestCase {
         XCTAssertEqual(StopButton.forceReady(since: start).symbol, "bolt.circle.fill")
         XCTAssertEqual(StopButton.stopped.symbol, "play.circle.fill")
     }
+
+    // MARK: - «Не удалось остановить» → «Пересоздать»
+
+    /// Отказ принудительной остановки — это не «остановлен» и не мёртвая
+    /// кнопка: единственный выход, пересоздание, должен быть нажимаемым.
+    func testFailedStopOffersRecreate() {
+        let state = StopButton.failed(.stillRunning)
+        XCTAssertEqual(state.title(at: start), .text("stop.title.recreate"))
+        XCTAssertEqual(state.action, .recreate)
+        XCTAssertTrue(state.isEnabled)
+        XCTAssertEqual(state.symbol, "arrow.triangle.2.circlepath")
+        // Карточка не смеет показывать контейнер остановленным: он мог остаться
+        // работающим.
+        XCTAssertTrue(state.isStopping)
+    }
+
+    /// Статус называет причину, а не просто «не удалось»: причина — то, по чему
+    /// человек решает, жать ли «Пересоздать».
+    func testFailedStatusNamesTheReason() {
+        let refusal = StopRefusal.refused(command: "rm -f", status: 500)
+        XCTAssertEqual(
+            StopButton.failed(refusal).status(at: start),
+            LocalizedMessage("stop.status.failed", .message(refusal.message))
+        )
+    }
+
+    /// Подсказка «Пересоздать» обещает главное: папки с данными остаются.
+    func testRecreateHintPromisesDataIsKept() {
+        XCTAssertEqual(StopButton.failed(.engineNotAnswering).hint, .text("stop.hint.recreate"))
+    }
+
+    /// Время отказа не превращает его обратно в «принудительную»: причина
+    /// остаётся на месте, пока её не уберут.
+    func testFailureDoesNotAdvanceByItself() {
+        let state = StopButton.failed(.stillRunning)
+        XCTAssertEqual(state.advanced(at: at(600)), state)
+    }
 }

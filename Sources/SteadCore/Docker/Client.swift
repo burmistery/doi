@@ -9,19 +9,28 @@ public struct DockerRequest: Hashable, Sendable {
     public var query: [String: String]
     public var body: Data?
     public var headers: [String: String]
+    /// Жёсткий срок ответа в секундах. `nil` — общий предел сессии (десять
+    /// минут): он нужен скачиванию крупных образов, а не остановке.
+    ///
+    /// Срок ставится и в самом запросе (транспорт закроет соединение), и гонкой
+    /// в ``DockerClient``: зависший демон не должен держать кнопку минутами
+    /// (`t_94b07ddc`).
+    public var deadline: TimeInterval?
 
     public init(
         method: String,
         path: String,
         query: [String: String] = [:],
         body: Data? = nil,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        deadline: TimeInterval? = nil
     ) {
         self.method = method
         self.path = path
         self.query = query
         self.body = body
         self.headers = headers
+        self.deadline = deadline
     }
 }
 
@@ -112,20 +121,27 @@ public struct DockerClient: Sendable {
         self.retryPause = retryPause
     }
 
-    public func ping() async throws {
-        let response = try await transport.send(DockerRequest(method: "GET", path: "/_ping"))
-        guard response.status == 200 else {
-            throw DockerClientError.unexpectedStatus(
-                code: response.status,
-                message: String(data: response.body, encoding: .utf8) ?? ""
-            )
+    public func ping(deadline: TimeInterval? = nil) async throws {
+        let request = DockerRequest(method: "GET", path: "/_ping", deadline: deadline)
+        try await withDeadline(deadline) {
+            let response = try await self.transport.send(request)
+            guard response.status == 200 else {
+                throw DockerClientError.unexpectedStatus(
+                    code: response.status,
+                    message: String(data: response.body, encoding: .utf8) ?? ""
+                )
+            }
         }
     }
 
-    public func listContainers(all: Bool = true) async throws -> [ContainerSummary] {
-        let response = try await transport.send(
-            DockerRequest(method: "GET", path: "/containers/json", query: ["all": all ? "1" : "0"])
+    public func listContainers(all: Bool = true, deadline: TimeInterval? = nil) async throws -> [ContainerSummary] {
+        let request = DockerRequest(
+            method: "GET",
+            path: "/containers/json",
+            query: ["all": all ? "1" : "0"],
+            deadline: deadline
         )
+        let response = try await withDeadline(deadline) { try await self.transport.send(request) }
         return try decode([ContainerSummary].self, from: response)
     }
 
@@ -382,14 +398,14 @@ public struct DockerClient: Sendable {
         try await expectNoContent(DockerRequest(method: "POST", path: "/containers/\(id)/start"))
     }
 
-    public func stopContainer(id: String, timeoutSeconds: Int = 10) async throws {
-        try await expectNoContent(
-            DockerRequest(
-                method: "POST",
-                path: "/containers/\(id)/stop",
-                query: ["t": String(timeoutSeconds)]
-            )
+    public func stopContainer(id: String, timeoutSeconds: Int = 10, deadline: TimeInterval? = nil) async throws {
+        let request = DockerRequest(
+            method: "POST",
+            path: "/containers/\(id)/stop",
+            query: ["t": String(timeoutSeconds)],
+            deadline: deadline
         )
+        try await withDeadline(deadline) { try await self.expectNoContent(request) }
     }
 
     /// Список томов демона.
@@ -468,24 +484,33 @@ public struct DockerClient: Sendable {
     /// `docker kill` по умолчанию. Мягкая остановка — это `TERM` без
     /// последующего автоматического SIGKILL: `docker stop` добил бы контейнер
     /// сам через `t` секунд, а нам нужно сначала спросить человека.
-    public func killContainer(id: String, signal: String? = nil) async throws {
+    public func killContainer(id: String, signal: String? = nil, deadline: TimeInterval? = nil) async throws {
         var query: [String: String] = [:]
         if let signal { query["signal"] = signal }
-        try await expectNoContent(
-            DockerRequest(method: "POST", path: "/containers/\(id)/kill", query: query)
+        let request = DockerRequest(
+            method: "POST",
+            path: "/containers/\(id)/kill",
+            query: query,
+            deadline: deadline
         )
+        try await withDeadline(deadline) { try await self.expectNoContent(request) }
     }
 
     /// Удаляет контейнер. `volumes` сносит и анонимные тома контейнера — это
     /// и есть «сбросить данные».
-    public func removeContainer(id: String, force: Bool = false, volumes: Bool = false) async throws {
-        try await expectNoContent(
-            DockerRequest(
-                method: "DELETE",
-                path: "/containers/\(id)",
-                query: ["force": force ? "1" : "0", "v": volumes ? "1" : "0"]
-            )
+    public func removeContainer(
+        id: String,
+        force: Bool = false,
+        volumes: Bool = false,
+        deadline: TimeInterval? = nil
+    ) async throws {
+        let request = DockerRequest(
+            method: "DELETE",
+            path: "/containers/\(id)",
+            query: ["force": force ? "1" : "0", "v": volumes ? "1" : "0"],
+            deadline: deadline
         )
+        try await withDeadline(deadline) { try await self.expectNoContent(request) }
     }
 
     /// Выполняет команду в работающем контейнере и возвращает её вывод.
@@ -588,6 +613,21 @@ public struct DockerClient: Sendable {
         }
     }
 
+    /// Вызов демона с жёстким сроком.
+    ///
+    /// Срок идёт в двух местах сразу: в запросе (транспорт закроет соединение)
+    /// и гонкой здесь (сработает, даже если транспорт срок игнорирует). Без
+    /// этого зависший демон держал запрос до общего предела сессии — десять
+    /// минут, — и кнопка «Остановить принудительно» висела вместе с ним
+    /// (`t_94b07ddc`).
+    private func withDeadline<T: Sendable>(
+        _ deadline: TimeInterval?,
+        _ body: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        guard let deadline else { return try await body() }
+        return try await CallDeadline.run(seconds: deadline, body)
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, from response: DockerResponse) throws -> T {
         guard (200...299).contains(response.status) else {
             throw DockerClientError.unexpectedStatus(
@@ -641,13 +681,20 @@ public struct LoopbackDockerTransport: DockerTransport {
     /// отвечает десятками секунд. Дефолтные 60 с обрывали запуск сервиса.
     /// Десять минут на запрос — потолок для скачивания крупного образа
     /// (`ubuntu`, `debian`) без ложного таймаута; час на всю операцию.
+    ///
+    /// Это потолок сессии, а не срок конкретного вызова: короткие операции
+    /// (остановка, убийство, удаление, опрос статуса) приходят со своим сроком
+    /// в запросе — иначе зависший демон держал бы кнопку все десять минут.
     public static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 600
+        configuration.timeoutIntervalForRequest = sessionRequestTimeout
         configuration.timeoutIntervalForResource = 3600
         configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
     }
+
+    /// Предел запроса по умолчанию — для передач, где ответа ждут минутами.
+    public static let sessionRequestTimeout: TimeInterval = 600
 
     public func send(_ request: DockerRequest) async throws -> DockerResponse {
         let urlRequest = try makeRequest(request)
@@ -700,6 +747,9 @@ public struct LoopbackDockerTransport: DockerTransport {
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = request.method
         urlRequest.httpBody = request.body
+        // Срок вызова, если он задан: остановка и опрос статуса не должны ждать
+        // ответа зависшего демона все десять минут сессии (`t_94b07ddc`).
+        urlRequest.timeoutInterval = request.deadline ?? Self.sessionRequestTimeout
         for (key, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }

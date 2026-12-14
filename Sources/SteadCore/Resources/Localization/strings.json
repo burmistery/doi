@@ -1657,6 +1657,10 @@
       "ru": "Docker не смог выполнить действие. Попробуй ещё раз или открой «Подробности».",
       "en": "Docker could not perform the action. Try again or open “Details”."
     },
+    "error.docker.call.timeout": {
+      "ru": "Docker не ответил за %d с — движку нужен перезапуск",
+      "en": "Docker did not answer within %d s — the engine needs a restart"
+    },
     "error.docker.no.answer.layers": {
       "ru": "Docker не отвечает. Крупный образ качается минутами — при повторе уже скачанные слои не качаются.",
       "en": "Docker is not responding. A large image takes minutes to download — retrying does not re-download layers that already arrived."
@@ -2525,6 +2529,10 @@
       "ru": "заменён новым запуском",
       "en": "replaced by a new run"
     },
+    "journal.engine.restart.after.stop": {
+      "ru": "остановка не удалась, а демон не отвечает — перезапускаю движок",
+      "en": "the stop failed and the daemon is not answering — restarting the engine"
+    },
     "journal.error": {
       "ru": "ошибка: %@",
       "en": "error: %@"
@@ -3005,6 +3013,10 @@
       "ru": "сервис %@: не удалось запустить — %@",
       "en": "service %@: could not start — %@"
     },
+    "journal.service.stop.failed": {
+      "ru": "сервис %@: не удалось остановить — %@",
+      "en": "service %@: could not stop it — %@"
+    },
     "journal.service.stopped": {
       "ru": "сервис %@: остановлен",
       "en": "service %@: stopped"
@@ -3080,6 +3092,18 @@
     "journal.stop.forced": {
       "ru": "принудительная остановка (SIGKILL)",
       "en": "forced stop (SIGKILL)"
+    },
+    "journal.stop.attempt": {
+      "ru": "остановка: %@ → %@, %@ с",
+      "en": "stop: %@ → %@, %@ s"
+    },
+    "journal.stop.engine.restart": {
+      "ru": "демон не отвечает даже на удаление контейнера — перезапускаю движок",
+      "en": "the daemon does not answer even to the removal — restarting the engine"
+    },
+    "journal.stop.failed": {
+      "ru": "не удалось остановить: %@",
+      "en": "could not stop it: %@"
     },
     "journal.stop.soft": {
       "ru": "мягкая остановка: %@ контейнеру %@",
@@ -4369,9 +4393,49 @@
       "ru": "не удалось записать %@: %@",
       "en": "failed to write %@: %@"
     },
+    "stop.code.no.connection": {
+      "ru": "связь оборвалась",
+      "en": "the connection dropped"
+    },
+    "stop.code.ok": {
+      "ru": "выполнено",
+      "en": "done"
+    },
+    "stop.code.status": {
+      "ru": "код %d",
+      "en": "code %d"
+    },
+    "stop.code.timeout": {
+      "ru": "нет ответа за %d с",
+      "en": "no answer within %d s"
+    },
     "stop.hint.data": {
       "ru": "данные внутри могут не сохраниться",
       "en": "data inside may not be saved"
+    },
+    "stop.hint.recreate": {
+      "ru": "пересоздать — значит убрать контейнер и создать его заново из настроек сервиса; папки с данными остаются на месте",
+      "en": "recreating removes the container and builds it again from the service settings; data folders stay in place"
+    },
+    "stop.refusal.engineNotAnswering": {
+      "ru": "Docker не отвечает даже на удаление контейнера — дело в среде, а не в контейнере",
+      "en": "Docker does not answer even the container removal — the problem is in the environment, not the container"
+    },
+    "stop.refusal.noAnswer": {
+      "ru": "«%@» не ответило за %d с",
+      "en": "“%@” did not answer within %d s"
+    },
+    "stop.refusal.refused": {
+      "ru": "docker отказал «%@»: код %d",
+      "en": "docker refused “%@”: code %d"
+    },
+    "stop.refusal.stillRunning": {
+      "ru": "контейнер не вышел даже после SIGKILL",
+      "en": "the container did not exit even after SIGKILL"
+    },
+    "stop.status.failed": {
+      "ru": "Не удалось остановить: %@",
+      "en": "Could not stop it: %@"
     },
     "stop.status.grace": {
       "ru": "не остановился за %d с",
@@ -4388,6 +4452,10 @@
     "stop.title.forcing": {
       "ru": "Останавливается принудительно…",
       "en": "Force stopping…"
+    },
+    "stop.title.recreate": {
+      "ru": "Пересоздать",
+      "en": "Recreate"
     },
     "stop.title.start": {
       "ru": "Запустить",
@@ -4444,6 +4512,10 @@
     "toast.download.cancelled": {
       "ru": "Скачивание отменено",
       "en": "Download cancelled"
+    },
+    "toast.engine.restart.after.stop": {
+      "ru": "Docker не отвечал — перезапускаю среду, чтобы контейнер можно было пересоздать",
+      "en": "Docker was not answering — restarting the environment so the container can be recreated"
     },
     "toast.start.cancelled": {
       "ru": "Запуск отменён",

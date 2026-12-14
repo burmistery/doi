@@ -1201,7 +1201,14 @@ struct ServiceCardView: View {
         } else if let stop {
             // Остановка идёт: та же кнопка тикает секундами и на десятой
             // секунде становится принудительной — второй кнопки не появляется.
-            StopActionButton(state: stop, onStop: stopTap, onForce: onForceStop)
+            // Отказ остановки делает её «Пересоздать»: удалить контейнер и
+            // собрать заново из настроек сервиса (`t_94b07ddc`).
+            StopActionButton(
+                state: stop,
+                onStop: stopTap,
+                onForce: onForceStop,
+                onRecreate: onRecreate
+            )
         } else if busy {
             // Пока идёт запуск, кнопка отменяет его: человек может передумать,
             // пока качается образ или создаётся контейнер.
@@ -1406,6 +1413,8 @@ struct ServiceCardView: View {
         case .stopping: return L("card.status.stopping")
         case .forceReady: return L("card.status.forceReady", Int(StopButton.softGrace))
         case .forcing: return L("card.status.forcing")
+        case .failed(let refusal):
+            return coreText(LocalizedMessage("stop.status.failed", .message(refusal.message)))
         case .stopped: return L("card.status.stopped")
         case .stop: return nil
         }
@@ -1421,12 +1430,17 @@ private struct StopActionButton: View {
     let state: StopButton
     let onStop: () -> Void
     let onForce: () -> Void
+    let onRecreate: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: anchor, by: 1)) { context in
             let current = state.advanced(at: context.date)
             Button {
-                if current.action == .force { onForce() } else { onStop() }
+                switch current.action {
+                case .force: onForce()
+                case .recreate: onRecreate()
+                case .stop, .start: onStop()
+                }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: current.symbol)
@@ -1453,13 +1467,13 @@ private struct StopActionButton: View {
     private var anchor: Date {
         switch state {
         case .stopping(let since), .forceReady(let since): return since
-        case .stop, .forcing, .stopped: return Date()
+        case .stop, .forcing, .stopped, .failed: return Date()
         }
     }
 
     private func tint(_ current: StopButton) -> Color {
         switch current {
-        case .forceReady, .forcing: return SteadTheme.attentionText
+        case .forceReady, .forcing, .failed: return SteadTheme.attentionText
         case .stopped: return SteadTheme.runningText
         case .stop, .stopping: return SteadTheme.failedText
         }
