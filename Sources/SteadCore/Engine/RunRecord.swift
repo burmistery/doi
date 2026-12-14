@@ -309,12 +309,12 @@ extension RunRecord {
     }
 
     /// Снимок был и не подошёл: среда загружена с нуля, и это сказано вслух.
-    public static func restoreDiscarded(reason: String) -> RunRecord {
+    public static func restoreDiscarded(reason: LocalizedMessage) -> RunRecord {
         RunRecord(
             code: .restoreDiscarded,
-            message: .untranslated(SnapshotPolicy.incompatibleMessage),
+            message: SnapshotPolicy.incompatibleMessage,
             source: SnapshotFiles.stateName,
-            detail: .untranslated(reason)
+            detail: reason
         )
     }
 

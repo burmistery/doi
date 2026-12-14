@@ -12,6 +12,13 @@ import XCTest
 /// приложение снова снимало 350 МБ. Поэтому «после восстановления — пропуск»
 /// здесь не пожелание, а утверждение теста.
 final class SnapshotFreshnessTests: XCTestCase {
+    /// Строка журнала по-русски: ядро отдаёт ключ и аргументы, слова выбирает
+    /// приложение.
+    private func ruText(_ message: LocalizedMessage?) -> String {
+        guard let message else { return "" }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     // MARK: - Флаг «состояние менялось»
 
     func testNewSessionStartsDirty() {
@@ -71,7 +78,7 @@ final class SnapshotFreshnessTests: XCTestCase {
         )
         XCTAssertFalse(decision.saves)
         XCTAssertEqual(
-            decision.journalLine,
+            ruText(decision.journalLine),
             "snapshot.save: пропуск, причина=снимок только что восстановлен — перезаписывать нечего"
         )
     }
@@ -97,7 +104,7 @@ final class SnapshotFreshnessTests: XCTestCase {
         XCTAssertFalse(decision.saves)
         // Требование владельца дословно: по этой строке видно, что записи не
         // было не из-за отказа.
-        XCTAssertEqual(decision.journalLine, "snapshot.save: пропуск, причина=состояние не менялось")
+        XCTAssertEqual(ruText(decision.journalLine), "snapshot.save: пропуск, причина=состояние не менялось")
     }
 
     func testLeavingScreenSavesWhenSnapshotIsGone() {
@@ -119,11 +126,11 @@ final class SnapshotFreshnessTests: XCTestCase {
         for line in [
             SnapshotJournal.saveSkippedUnchanged(),
             SnapshotJournal.saveSkippedRestored(),
-            SnapshotJournal.saveSkipped("Docker ещё не готов", code: "engine-not-ready"),
+            SnapshotJournal.saveSkipped(.untranslated("Docker ещё не готов"), code: "engine-not-ready"),
         ] {
             XCTAssertTrue(
-                line.hasPrefix("snapshot.save: пропуск, причина="),
-                "единый формат пропуска: \(line)"
+                ruText(line).hasPrefix("snapshot.save: пропуск, причина="),
+                "единый формат пропуска: \(ruText(line))"
             )
         }
     }
@@ -137,8 +144,9 @@ final class SnapshotFreshnessTests: XCTestCase {
             .settings,
             .command,
         ] {
-            XCTAssertFalse(change.description.isEmpty)
-            XCTAssertFalse(change.description.contains(change.rawValue), "описание — словами, а не кодом")
+            let text = ruText(change.message)
+            XCTAssertFalse(text.isEmpty)
+            XCTAssertFalse(text.contains(change.rawValue), "описание — словами, а не кодом")
         }
     }
 }

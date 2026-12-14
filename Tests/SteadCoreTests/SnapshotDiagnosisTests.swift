@@ -13,6 +13,9 @@ final class SnapshotDiagnosisTests: XCTestCase {
         guard let message else { return nil }
         return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
     }
+
+    /// То же, но строкой: там, где сообщение обязано быть.
+    private func ruText(_ message: LocalizedMessage?) -> String { ru(message) ?? "" }
     private let fingerprint = RuntimeFingerprint(
         appVersion: "1.0",
         qemuVersion: "qemu-189421488",
@@ -62,7 +65,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         partialBytes: Int64? = nil,
         manifest: SnapshotManifest?,
         manifestError: String? = nil,
-        lastSaveFailure: String? = nil,
+        lastSaveFailure: LocalizedMessage? = nil,
         freeMB: Int? = nil,
         stateLooksValid: Bool = true
     ) -> SnapshotDiagnosis {
@@ -89,23 +92,23 @@ final class SnapshotDiagnosisTests: XCTestCase {
             fileMigrationEngine,
             stateBytes: nil,
             manifest: nil,
-            lastSaveFailure: "QMP не ответил на команду"
+            lastSaveFailure: .untranslated("QMP не ответил на команду")
         )
         XCTAssertFalse(diagnosis.isRestorable)
         XCTAssertEqual(
             diagnosis.primary,
-            .noStateFile(lastSaveFailure: "QMP не ответил на команду")
+            .noStateFile(lastSaveFailure: .untranslated("QMP не ответил на команду"))
         )
-        let technical = try? XCTUnwrap(diagnosis.technical)
-        XCTAssertTrue(technical?.contains("vmstate.bin отсутствует") == true)
-        XCTAssertTrue(technical?.contains("QMP не ответил на команду") == true)
+        let technical = ruText(diagnosis.technical)
+        XCTAssertTrue(technical.contains("vmstate.bin отсутствует"))
+        XCTAssertTrue(technical.contains("QMP не ответил на команду"))
     }
 
     func testMissingStateFileWithoutAttemptIsAFirstLaunch() {
         let diagnosis = diagnose(fileMigrationEngine, stateBytes: nil, manifest: nil)
         XCTAssertEqual(diagnosis.primary, .noStateFile(lastSaveFailure: nil))
         XCTAssertEqual(
-            ru(diagnosis.notice),
+            ruText(diagnosis.notice),
             "Восстановление недоступно: сохранённого состояния ещё нет"
         )
     }
@@ -122,9 +125,9 @@ final class SnapshotDiagnosisTests: XCTestCase {
             diagnosis.primary,
             .partialStateOnly(bytes: 512_000_000, lastSaveFailure: nil)
         )
-        XCTAssertTrue(diagnosis.technical?.contains("512 МБ") == true)
+        XCTAssertTrue(ruText(diagnosis.technical).contains("512 МБ"))
         XCTAssertEqual(
-            ru(diagnosis.notice),
+            ruText(diagnosis.notice),
             "Восстановление недоступно: прошлое сохранение оборвалось на середине"
         )
     }
@@ -137,12 +140,12 @@ final class SnapshotDiagnosisTests: XCTestCase {
             stateBytes: nil,
             partialBytes: 64_000_000,
             manifest: nil,
-            lastSaveFailure: "код=bg-expired; система не дала фонового времени на запись"
+            lastSaveFailure: .untranslated("код=bg-expired; система не дала фонового времени на запись")
         )
         XCTAssertEqual(diagnosis.primary?.code, "interrupted")
-        let technical = try? XCTUnwrap(diagnosis.technical)
-        XCTAssertTrue(technical?.contains("64 МБ") == true)
-        XCTAssertTrue(technical?.contains("bg-expired") == true)
+        let technical = ruText(diagnosis.technical)
+        XCTAssertTrue(technical.contains("64 МБ"))
+        XCTAssertTrue(technical.contains("bg-expired"))
     }
 
     func testEmptyStateFileIsNamedAsEmpty() {
@@ -192,7 +195,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             diagnosis.saveBlockers,
             [.savevmNeedsQcow2(disks: ["guest.img", "docker-data.img"])]
         )
-        let line = SnapshotJournal.saveRefused(diagnosis.saveBlockers[0])
+        let line = ruText(SnapshotJournal.saveRefused(diagnosis.saveBlockers[0]))
         XCTAssertTrue(line.hasPrefix("snapshot.save: отказ — код=need-qcow2; "))
         XCTAssertTrue(line.contains("qcow2"))
     }
@@ -210,7 +213,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             manifest: manifest(fingerprint: other)
         )
         XCTAssertEqual(diagnosis.primary, .stale(.appUpdated))
-        XCTAssertEqual(ru(diagnosis.notice), "Восстановление недоступно: приложение обновилось")
+        XCTAssertEqual(ruText(diagnosis.notice), "Восстановление недоступно: приложение обновилось")
     }
 
     // MARK: - Снимок, снятый посреди загрузки
@@ -227,7 +230,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         XCTAssertEqual(diagnosis.primary, .snapshotNotValid)
         XCTAssertEqual(diagnosis.primary?.code, "invalid-mark")
         XCTAssertEqual(
-            ru(diagnosis.notice),
+            ruText(diagnosis.notice),
             "Восстановление недоступно: сохранённое состояние снято до готовности"
         )
         XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true, "такой файл обязан удаляться")
@@ -247,7 +250,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             .disksMismatch(snapshot: ["guest.img"], current: ["guest.img", "docker-data.img"])
         )
         XCTAssertEqual(diagnosis.primary?.code, "disks-changed")
-        XCTAssertTrue(diagnosis.technical?.contains("docker-data.img") == true)
+        XCTAssertTrue(ruText(diagnosis.technical).contains("docker-data.img"))
         XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true)
     }
 
@@ -263,7 +266,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         XCTAssertEqual(diagnosis.primary, .corruptState(bytes: 4096))
         XCTAssertEqual(diagnosis.primary?.code, "corrupt-state")
         XCTAssertTrue(diagnosis.primary?.warrantsDiscard == true)
-        XCTAssertEqual(ru(diagnosis.notice), "Восстановление недоступно: сохранённое состояние испорчено")
+        XCTAssertEqual(ruText(diagnosis.notice), "Восстановление недоступно: сохранённое состояние испорчено")
     }
 
     /// Обрезанный или подменённый файл: размер не тот, что записан при снятии.
@@ -288,7 +291,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
         let diagnosis = diagnose(noRestore, stateBytes: 4096, manifest: manifest())
         XCTAssertEqual(
             diagnosis.primary,
-            .engineCannotRestore("нет -incoming/-loadvm в командной строке")
+            .engineCannotRestore(.untranslated("нет -incoming/-loadvm в командной строке"))
         )
         XCTAssertEqual(diagnosis.saveBlockers, [.engineCannotSave])
     }
@@ -308,13 +311,16 @@ final class SnapshotDiagnosisTests: XCTestCase {
     /// Все причины, какие бывают: на экране не должно быть внутренних слов.
     private var everyBlocker: [SnapshotBlocker] {
         [
-            .engineCannotRestore("нет пути"),
+            .engineCannotRestore(.untranslated("нет пути")),
             .savevmNeedsQcow2(disks: ["guest.img"]),
             .engineCannotSave,
-            .noStateFile(lastSaveFailure: "QMP не ответил"),
+            .noStateFile(lastSaveFailure: .untranslated("QMP не ответил")),
             .noStateFile(lastSaveFailure: nil),
             .partialStateOnly(bytes: 123, lastSaveFailure: nil),
-            .partialStateOnly(bytes: 123, lastSaveFailure: "код=write-failed; запись оборвалась"),
+            .partialStateOnly(
+                bytes: 123,
+                lastSaveFailure: .untranslated("код=write-failed; запись оборвалась")
+            ),
             .emptyStateFile(bytes: 0),
             .corruptState(bytes: 4096),
             .sizeMismatch(expected: 350_000_000, actual: 4096),
@@ -330,8 +336,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
             .snapshotNotValid,
             .disksMismatch(snapshot: ["guest.img"], current: ["guest.img", "docker-data.img"]),
             .noSpace(freeMB: 10, neededMB: 20),
-            .saveFailed("timeout"),
-            .engineRefused("QEVM"),
+            .saveFailed(.untranslated("timeout")),
+            .engineRefused(.untranslated("QEVM")),
         ]
     }
 
@@ -342,7 +348,7 @@ final class SnapshotDiagnosisTests: XCTestCase {
             "abort", "raw", "qcow2", "vmstate",
         ]
         for blocker in everyBlocker {
-            let human = ru(blocker.human)?.lowercased() ?? ""
+            let human = ruText(blocker.human).lowercased()
             for word in forbidden {
                 XCTAssertFalse(
                     human.contains(word),
@@ -356,8 +362,8 @@ final class SnapshotDiagnosisTests: XCTestCase {
         for blocker in everyBlocker {
             let diagnosis = SnapshotDiagnosis(restoreBlockers: [blocker])
             XCTAssertEqual(
-                ru(diagnosis.notice),
-                "Восстановление недоступно: \(ru(blocker.human) ?? "")"
+                ruText(diagnosis.notice),
+                "Восстановление недоступно: \(ruText(blocker.human))"
             )
         }
     }
@@ -366,64 +372,70 @@ final class SnapshotDiagnosisTests: XCTestCase {
         // Начало съёмки пишется **до** вызова движка: иначе убийство посреди
         // записи 350 МБ оставляет журнал молчащим (запуск #102, 13.12).
         XCTAssertTrue(
-            SnapshotJournal.saveStarted("уход в фон, пишу состояние машины")
+            ruText(SnapshotJournal.saveStarted(.untranslated("уход в фон, пишу состояние машины")))
                 .hasPrefix("snapshot.save: начинаю — уход в фон")
         )
         XCTAssertTrue(
-            SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4)
+            ruText(SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4))
                 .hasPrefix("snapshot.save: ok — состояние снято, vmstate.bin, 1024 МБ за 3.4 с")
         )
         // Приёмка карточки: успех виден по `snapshot.save: ok`, пропуск — по
         // `snapshot.save: пропуск, причина=…`. Два токена, не пять.
         XCTAssertTrue(
-            SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4)
+            ruText(SnapshotJournal.saved(file: "vmstate.bin", bytes: 1_024_000_000, seconds: 3.4))
                 .hasPrefix("snapshot.save: ok — ")
         )
         XCTAssertTrue(
-            SnapshotJournal.saveFailed(.timeout, detail: "QMP не ответил")
+            ruText(SnapshotJournal.saveFailed(.timeout, detail: .untranslated("QMP не ответил")))
                 .hasPrefix("snapshot.save: отказ — код=timeout; ")
         )
         // Пропуск называется одним словом и с причиной: владелец ищет в
         // журнале `snapshot.save: пропуск`, а не пять разных формулировок.
         XCTAssertEqual(
-            SnapshotJournal.saveSkipped("Docker ещё не готов", code: "engine-not-ready"),
+            ruText(SnapshotJournal.saveSkipped(
+                .untranslated("Docker ещё не готов"),
+                code: "engine-not-ready"
+            )),
             "snapshot.save: пропуск, причина=Docker ещё не готов (код=engine-not-ready)"
         )
         XCTAssertEqual(
-            SnapshotJournal.saveSkipped("каталог Docker недоступен"),
+            ruText(SnapshotJournal.saveSkipped(.untranslated("каталог Docker недоступен"))),
             "snapshot.save: пропуск, причина=каталог Docker недоступен"
         )
         XCTAssertTrue(
-            SnapshotJournal.restored(file: "vmstate.bin")
+            ruText(SnapshotJournal.restored(file: "vmstate.bin"))
                 .hasPrefix("snapshot.restore: состояние поднято из vmstate.bin")
         )
         // Перезаход доказан: демон ответил, и время названо — это не «старт».
         XCTAssertTrue(
-            SnapshotJournal.restoreSucceeded(file: "vmstate.bin", seconds: 51)
+            ruText(SnapshotJournal.restoreSucceeded(file: "vmstate.bin", seconds: 51))
                 .hasPrefix("snapshot.restore: ok — состояние поднято из vmstate.bin, до ответа демона 51 с")
         )
         XCTAssertTrue(
-            SnapshotJournal.restoreRefused(.partialStateOnly(bytes: 10, lastSaveFailure: nil))
+            ruText(SnapshotJournal.restoreRefused(.partialStateOnly(bytes: 10, lastSaveFailure: nil)))
                 .hasPrefix("snapshot.restore: отказ — код=interrupted; есть только недописанный")
         )
         // Сирота прошлой записи: убрана перед новой попыткой, а не
         // переиспользована частично записанной.
         XCTAssertTrue(
-            SnapshotJournal.stalePartialRemoved(bytes: 64_000_000)
+            ruText(SnapshotJournal.stalePartialRemoved(bytes: 64_000_000))
                 .hasPrefix("snapshot.save: убираю недописанный vmstate.bin.part (64 МБ)")
         )
         // Повтор после отказа — один автоматический, и он назван в журнале.
         XCTAssertTrue(
-            SnapshotJournal.saveRetry(.writeFailed, attempt: 2, of: 2)
+            ruText(SnapshotJournal.saveRetry(.writeFailed, attempt: 2, of: 2))
                 .hasPrefix("snapshot.save: повтор — код=write-failed; попытка 2 из 2")
         )
         // На старте `interrupted` — не приговор: `.part` убрали и смотрим снова.
         XCTAssertTrue(
-            SnapshotJournal.restoreRetry(afterRemoving: 64_000_000, reason: "код=write-failed")
+            ruText(SnapshotJournal.restoreRetry(
+                afterRemoving: 64_000_000,
+                reason: .untranslated("код=write-failed")
+            ))
                 .hasPrefix("snapshot.restore: повтор — недописанный vmstate.bin.part (64 МБ) удалён")
         )
         XCTAssertTrue(
-            SnapshotJournal.coldBoot(.noStateFile(lastSaveFailure: nil))
+            ruText(SnapshotJournal.coldBoot(.noStateFile(lastSaveFailure: nil)))
                 .hasPrefix("boot.cold: причина — код=no-state; файла состояния нет")
         )
     }
@@ -444,11 +456,15 @@ final class SnapshotDiagnosisTests: XCTestCase {
         try Data(repeating: 7, count: 4096).write(to: store.partialURL)
         XCTAssertEqual(store.partialBytes, 4096)
 
-        store.writeAttempt(SnapshotAttempt(result: .failed, reason: "migrate: отказано", at: Date(timeIntervalSince1970: 1)))
+        store.writeAttempt(SnapshotAttempt(
+            result: .failed,
+            reason: .untranslated("migrate: отказано"),
+            at: Date(timeIntervalSince1970: 1)
+        ))
         let attempt = try XCTUnwrap(store.loadAttempt())
         XCTAssertEqual(attempt.result, .failed)
-        XCTAssertEqual(attempt.reason, "migrate: отказано")
-        XCTAssertEqual(attempt.failureReason, "migrate: отказано")
+        XCTAssertEqual(attempt.reason, .untranslated("migrate: отказано"))
+        XCTAssertEqual(ruText(attempt.failureReason), "migrate: отказано")
 
         store.writeAttempt(SnapshotAttempt(result: .saved, bytes: 10, seconds: 1.5))
         XCTAssertNil(store.loadAttempt()?.failureReason)
@@ -456,6 +472,6 @@ final class SnapshotDiagnosisTests: XCTestCase {
 
     func testSkippedAttemptStillHasReasonForNextLaunch() {
         let attempt = SnapshotAttempt(result: .skipped)
-        XCTAssertEqual(attempt.failureReason, "попытки не было")
+        XCTAssertEqual(ruText(attempt.failureReason), "попытки не было")
     }
 }

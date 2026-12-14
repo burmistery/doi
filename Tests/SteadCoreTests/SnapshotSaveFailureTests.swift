@@ -21,6 +21,12 @@ final class SnapshotSaveFailureTests: XCTestCase {
         XCTAssertNotEqual(text, message.key, "у ключа «\(message.key)» нет строки в каталоге")
         return text
     }
+    /// Текст без проверки ключа: причина от движка переводить нечего, и её
+    /// текст совпадает с ключом (`untranslated`).
+    private func plain(_ message: LocalizedMessage) -> String {
+        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     /// Все причины, какие бывают. Новый случай в движке обязан попасть сюда:
     /// без этого он молча станет `unknown` и «причина не названа».
     private let everyFailure: [SnapshotSaveFailure] = [
@@ -32,7 +38,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
     func testEveryFailureHasCodeTechnicalAndHumanText() {
         for failure in everyFailure {
             XCTAssertFalse(failure.rawValue.isEmpty, "у \(failure) нет кода")
-            XCTAssertFalse(failure.technical.isEmpty, "у \(failure) нет текста для журнала")
+            XCTAssertFalse(ru(failure.technical).isEmpty, "у \(failure) нет текста для журнала")
             XCTAssertFalse(ru(failure.human).isEmpty, "у \(failure) нет текста для экрана")
         }
     }
@@ -85,8 +91,8 @@ final class SnapshotSaveFailureTests: XCTestCase {
         let error = SnapshotSaveError(.timeout, detail: "состояние снимается дольше 25 с")
         XCTAssertEqual(error.code, "timeout")
         XCTAssertEqual(error.detail, "состояние снимается дольше 25 с")
-        XCTAssertTrue(error.description.hasPrefix("timeout: "))
-        XCTAssertTrue(error.description.contains("состояние снимается дольше 25 с"))
+        XCTAssertTrue(ru(error.message).hasPrefix("timeout: "))
+        XCTAssertTrue(ru(error.message).contains("состояние снимается дольше 25 с"))
     }
 
     /// Атомарная замена не удалась: `errno` обязан стать кодом причины, а не
@@ -96,7 +102,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
         #if canImport(Glibc) || canImport(Darwin)
         XCTAssertEqual(SnapshotCommitError(errorNumber: ENOSPC).failure, .noSpace)
         XCTAssertEqual(SnapshotCommitError(errorNumber: EACCES).failure, .writeFailed)
-        let described = SnapshotCommitError(errorNumber: ENOSPC).description
+        let described = ru(SnapshotCommitError(errorNumber: ENOSPC).message)
         XCTAssertTrue(described.hasPrefix("не удалось заменить файл состояния: "))
         XCTAssertTrue(described.contains("errno \(ENOSPC)"))
         #endif
@@ -104,9 +110,12 @@ final class SnapshotSaveFailureTests: XCTestCase {
 
     /// Журнал: код первым, затем причина, затем ответ движка.
     func testSaveFailedLineCarriesCodeAndDetail() {
-        let line = SnapshotJournal.saveFailed(.noSpace, detail: "No space left on device")
+        let line = SnapshotJournal.saveFailed(
+            .noSpace,
+            detail: .untranslated("No space left on device")
+        )
         XCTAssertEqual(
-            line,
+            ru(line),
             "snapshot.save: отказ — код=no-space; на диске не хватило места под файл состояния"
                 + " (No space left on device)"
         )
@@ -130,42 +139,42 @@ final class SnapshotSaveFailureTests: XCTestCase {
         let attempt = try XCTUnwrap(store.loadAttempt())
         XCTAssertEqual(attempt.code, "timeout")
         XCTAssertEqual(
-            attempt.failureReason,
+            ru(try XCTUnwrap(attempt.failureReason)),
             "код=timeout; Docker не дописал файл состояния за отведённое время"
         )
     }
 
     /// Старая запись без кода читается: причина есть, метки нет.
     func testAttemptWithoutCodeStillReadable() {
-        let attempt = SnapshotAttempt(result: .failed, reason: "migrate: отказано")
-        XCTAssertEqual(attempt.failureReason, "migrate: отказано")
+        let attempt = SnapshotAttempt(result: .failed, reason: .untranslated("migrate: отказано"))
+        XCTAssertEqual(plain(try XCTUnwrap(attempt.failureReason)), "migrate: отказано")
     }
 
     /// Каждая причина проверки из ядра тоже имеет код — и он попадает в строку.
     func testEveryBlockerCodeReachesJournal() {
         let blockers: [SnapshotBlocker] = [
-            .engineCannotRestore("нет пути"),
+            .engineCannotRestore(.untranslated("нет пути")),
             .savevmNeedsQcow2(disks: ["guest.img"]),
             .engineCannotSave,
             .noStateFile(lastSaveFailure: nil),
-            .partialStateOnly(bytes: 1024, lastSaveFailure: "код=timeout; недописан"),
+            .partialStateOnly(bytes: 1024, lastSaveFailure: .untranslated("код=timeout; недописан")),
             .emptyStateFile(bytes: 0),
             .stateWithoutManifest,
             .unreadableManifest("bad json"),
             .stale(.appUpdated),
             .noSpace(freeMB: 10, neededMB: 20),
-            .saveFailed("timeout"),
-            .engineRefused("QEVM"),
+            .saveFailed(.untranslated("timeout")),
+            .engineRefused(.untranslated("QEVM")),
         ]
         var codes: [String] = []
         for blocker in blockers {
             XCTAssertFalse(blocker.code.isEmpty, "у \(blocker) нет кода")
             codes.append(blocker.code)
-            let save = SnapshotJournal.saveRefused(blocker)
+            let save = ru(SnapshotJournal.saveRefused(blocker))
             XCTAssertTrue(save.hasPrefix("snapshot.save: отказ — код=\(blocker.code); "))
-            let restore = SnapshotJournal.restoreRefused(blocker)
+            let restore = ru(SnapshotJournal.restoreRefused(blocker))
             XCTAssertTrue(restore.hasPrefix("snapshot.restore: отказ — код=\(blocker.code); "))
-            let cold = SnapshotJournal.coldBoot(blocker)
+            let cold = ru(SnapshotJournal.coldBoot(blocker))
             XCTAssertTrue(cold.hasPrefix("boot.cold: причина — код=\(blocker.code); "))
         }
         XCTAssertEqual(Set(codes).count, codes.count, "коды причин проверки повторяются: \(codes)")

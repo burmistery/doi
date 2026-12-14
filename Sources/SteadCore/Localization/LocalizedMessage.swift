@@ -138,6 +138,15 @@ public protocol LocalizedMessageError: Error {
 }
 
 public extension LocalizedMessage {
+    /// Сообщение из ошибки: у ошибки ядра — её текст, у чужой — как есть.
+    ///
+    /// Нужно там, где причина приходит как `Error`, а уходит в журнал или в
+    /// «Подробности»: у `RestoreStall` и `SnapshotCommitError` есть ключи, у
+    /// брошенного движком текста — нет, и переводить его нечего.
+    static func of(_ error: Error) -> LocalizedMessage {
+        (error as? any LocalizedMessageError)?.message ?? .untranslated("\(error)")
+    }
+
     /// Строка, у которой нет каталога под рукой: ключ вместо текста.
     ///
     /// Так ядро отдаёт сообщение для тех, кто не умеет его рендерить (сырой

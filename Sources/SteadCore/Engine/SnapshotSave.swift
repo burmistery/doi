@@ -58,21 +58,22 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         self = SnapshotSaveFailure(rawValue: token.lowercased()) ?? .unknown
     }
 
-    /// Для журнала запусков: что именно случилось.
-    public var technical: String {
+    /// Для журнала запусков: что именно случилось. Ключ и аргументы — слова
+    /// выбирает экран, на языке записи.
+    public var technical: LocalizedMessage {
         switch self {
-        case .timeout: return "Docker не дописал файл состояния за отведённое время"
-        case .noSpace: return "на диске не хватило места под файл состояния"
-        case .engineRefused: return "Docker отказал снимать состояние"
-        case .engineGone: return "Docker завершился до съёмки состояния"
-        case .writeFailed: return "запись файла состояния оборвалась"
-        case .needsQcow2: return "сохранение требует qcow2, а диски в format=raw"
-        case .backgroundExpired: return "система не дала фонового времени на запись"
-        case .busy: return "прошлая съёмка состояния ещё идёт"
-        case .engineStale: return "Docker прошлого запуска ещё не остановлен"
-        case .cancelled: return "съёмка состояния отменена"
-        case .monitorGone: return "QMP-монитор не принимает подключение — движок не отвечает" // ui-ok: журнал
-        case .unknown: return "Docker не назвал причину"
+        case .timeout: return .text("journal.snapshot.save.timeout")
+        case .noSpace: return .text("journal.snapshot.save.no.space")
+        case .engineRefused: return .text("journal.snapshot.save.refused")
+        case .engineGone: return .text("journal.snapshot.save.engine.gone")
+        case .writeFailed: return .text("journal.snapshot.save.write.failed")
+        case .needsQcow2: return .text("journal.snapshot.save.needs.qcow2")
+        case .backgroundExpired: return .text("journal.snapshot.save.background")
+        case .busy: return .text("journal.snapshot.save.busy")
+        case .engineStale: return .text("journal.snapshot.save.stale")
+        case .cancelled: return .text("journal.snapshot.save.cancelled")
+        case .monitorGone: return .text("journal.snapshot.save.monitor.gone")
+        case .unknown: return .text("journal.snapshot.save.unknown")
         }
     }
 
@@ -100,7 +101,7 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
 /// Текст движка нужен в журнале («Device is writable but does not support
 /// snapshots»), а код — для решения, что показать человеку. Хранить одно без
 /// другого значит терять либо причину, либо доказательство.
-public struct SnapshotSaveError: Error, Equatable, Sendable, CustomStringConvertible {
+public struct SnapshotSaveError: Error, Equatable, Sendable, LocalizedMessageError {
     public var failure: SnapshotSaveFailure
     /// Ответ движка как есть; `nil` — движок промолчал.
     public var detail: String?
@@ -113,9 +114,15 @@ public struct SnapshotSaveError: Error, Equatable, Sendable, CustomStringConvert
     /// Код причины — тот, что попадает в журнал запусков.
     public var code: String { failure.rawValue }
 
-    public var description: String {
-        guard let detail, !detail.isEmpty else { return "\(code): \(failure.technical)" }
-        return "\(code): \(failure.technical) (\(detail))"
+    /// Текст для экрана и «Подробностей»: код, причина словами и ответ движка.
+    public var message: LocalizedMessage {
+        let base = LocalizedMessage(
+            "journal.snapshot.save.error",
+            .text(code),
+            .message(failure.technical)
+        )
+        guard let detail, !detail.isEmpty else { return base }
+        return LocalizedMessage("journal.snapshot.save.error.detail", .message(base), .text(detail))
     }
 }
 
@@ -125,14 +132,14 @@ public struct SnapshotSaveError: Error, Equatable, Sendable, CustomStringConvert
 /// Ей тоже можно отказать (кончилось место, каталог исчез), и тогда причина
 /// обязана попасть в журнал кодом, а не «unknown»: иначе непонятно, повторять
 /// попытку или разбираться с диском.
-public struct SnapshotCommitError: Error, Equatable, Sendable, CustomStringConvertible {
+public struct SnapshotCommitError: Error, Equatable, Sendable, LocalizedMessageError {
     /// `errno` от `rename(2)`.
     public var errorNumber: Int32
     /// Что не сошлось, если дело не в переименовании: например, движок
     /// «дописал» файл, который не является состоянием QEMU.
-    public var reason: String?
+    public var reason: LocalizedMessage?
 
-    public init(errorNumber: Int32, reason: String? = nil) {
+    public init(errorNumber: Int32, reason: LocalizedMessage? = nil) {
         self.errorNumber = errorNumber
         self.reason = reason
     }
@@ -147,9 +154,15 @@ public struct SnapshotCommitError: Error, Equatable, Sendable, CustomStringConve
         return .writeFailed
     }
 
-    public var description: String {
-        if let reason, !reason.isEmpty { return reason }
+    /// Текст для журнала и «Подробностей»: `errno` остаётся кодом, пояснение
+    /// вокруг него переводится.
+    public var message: LocalizedMessage {
+        if let reason { return reason }
         let text = String(cString: strerror(errorNumber))
-        return "не удалось заменить файл состояния: \(text) (errno \(errorNumber))"
+        return LocalizedMessage(
+            "journal.snapshot.commit.failed",
+            .text(text),
+            .number(Int(errorNumber))
+        )
     }
 }

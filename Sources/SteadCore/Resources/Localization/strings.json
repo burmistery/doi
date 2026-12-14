@@ -5032,6 +5032,350 @@
     "config.import.conflict.title": {
       "ru": "Что сделать с существующим",
       "en": "What to do with the existing one"
+    },
+    "journal.cold.reason.app.updated": {
+      "ru": "приложение обновилось",
+      "en": "the app was updated"
+    },
+    "journal.cold.reason.docker.changed": {
+      "ru": "изменился Docker",
+      "en": "Docker changed"
+    },
+    "journal.cold.reason.disks.changed": {
+      "ru": "изменился набор дисков",
+      "en": "the disk set changed"
+    },
+    "journal.cold.reason.image.changed": {
+      "ru": "изменился гостевой образ",
+      "en": "the guest image changed"
+    },
+    "journal.cold.reason.invalid": {
+      "ru": "состояние снято не из готового Docker",
+      "en": "the state was taken from a Docker that was not ready"
+    },
+    "journal.cold.reason.no.snapshot": {
+      "ru": "сохранённого состояния ещё нет",
+      "en": "there is no saved state yet"
+    },
+    "journal.cold.reason.resources.changed": {
+      "ru": "изменились ресурсы Docker",
+      "en": "Docker resources changed"
+    },
+    "journal.restore.guest.state": {
+      "ru": "гость после восстановления в состоянии %@ — продолжать нечем",
+      "en": "the guest is %@ after the restore — there is no way forward"
+    },
+    "journal.restore.no.answer": {
+      "ru": "QMP не отвечает %@ после восстановления",
+      "en": "QMP did not answer for %@ after the restore"
+    },
+    "journal.restore.still.loading": {
+      "ru": "состояние не загрузилось за %@ (query-status так и не сменился)",
+      "en": "the state did not load within %@ (query-status never changed)"
+    },
+    "journal.restore.stuck.in.pause": {
+      "ru": "гость не вышел из паузы: query-status=%@ после %d команд cont",
+      "en": "the guest did not leave the paused state: query-status=%@ after %d cont commands"
+    },
+    "journal.snapshot.absent": {
+      "ru": "снимка нет — загрузка с нуля",
+      "en": "there is no snapshot — booting from scratch"
+    },
+    "journal.snapshot.attempt.no.reason": {
+      "ru": "причина не записана",
+      "en": "no reason was recorded"
+    },
+    "journal.snapshot.attempt.none": {
+      "ru": "попытки не было",
+      "en": "there was no attempt"
+    },
+    "journal.snapshot.attempt.reason": {
+      "ru": "код=%@; %@",
+      "en": "code=%@; %@"
+    },
+    "journal.snapshot.blocker.save.failed": {
+      "ru": "снятие состояния не удалось: %@",
+      "en": "saving the state failed: %@"
+    },
+    "journal.snapshot.capture.containers": {
+      "ru": "список контейнеров не читается — состояние не снимается",
+      "en": "the container list cannot be read — the state is not saved"
+    },
+    "journal.snapshot.capture.no.version": {
+      "ru": "Docker не ответил на /version — состояние не снимается",
+      "en": "Docker did not answer /version — the state is not saved"
+    },
+    "journal.snapshot.capture.not.ready": {
+      "ru": "Docker не готов (%@)",
+      "en": "Docker is not ready (%@)"
+    },
+    "journal.snapshot.capture.paused.early": {
+      "ru": "гость на паузе, но Docker ни разу не ответил: пауза посреди загрузки",
+      "en": "the guest is paused, but Docker never answered: the pause happened mid-boot"
+    },
+    "journal.snapshot.change.command": {
+      "ru": "выполнена команда в контейнере",
+      "en": "a command ran inside a container"
+    },
+    "journal.snapshot.change.containers": {
+      "ru": "изменены контейнеры",
+      "en": "containers changed"
+    },
+    "journal.snapshot.change.images": {
+      "ru": "изменены образы",
+      "en": "images changed"
+    },
+    "journal.snapshot.change.settings": {
+      "ru": "изменены настройки",
+      "en": "settings changed"
+    },
+    "journal.snapshot.change.volumes": {
+      "ru": "изменены папки с данными",
+      "en": "data folders changed"
+    },
+    "journal.snapshot.cold.boot": {
+      "ru": "boot.cold: причина — код=%@; %@",
+      "en": "boot.cold: reason — code=%@; %@"
+    },
+    "journal.snapshot.commit.failed": {
+      "ru": "не удалось заменить файл состояния: %@ (errno %d)",
+      "en": "could not replace the state file: %@ (errno %d)"
+    },
+    "journal.snapshot.corrupt": {
+      "ru": "файл состояния повреждён (%@, магии QEVM нет)",
+      "en": "the state file is damaged (%@, no QEVM magic)"
+    },
+    "journal.snapshot.disks.mismatch": {
+      "ru": "набор дисков не совпадает: в снимке (%@), сейчас (%@)",
+      "en": "the disk set does not match: the snapshot has (%@), now (%@)"
+    },
+    "journal.snapshot.disks.unknown": {
+      "ru": "набор неизвестен",
+      "en": "the set is unknown"
+    },
+    "journal.snapshot.empty": {
+      "ru": "файл состояния пуст (%@)",
+      "en": "the state file is empty (%@)"
+    },
+    "journal.snapshot.engine.cannot.save": {
+      "ru": "Docker не снимает состояние машины",
+      "en": "Docker does not save the machine state"
+    },
+    "journal.snapshot.engine.refused": {
+      "ru": "Docker отказал при восстановлении: %@",
+      "en": "Docker refused the restore: %@"
+    },
+    "journal.snapshot.incompatible": {
+      "ru": "состояние несовместимо, Docker загружена заново",
+      "en": "the state is incompatible, Docker was loaded from scratch"
+    },
+    "journal.snapshot.incompatible.reason": {
+      "ru": "состояние несовместимо, Docker загружена заново (%@)",
+      "en": "the state is incompatible, Docker was loaded from scratch (%@)"
+    },
+    "journal.snapshot.manifest.unreadable": {
+      "ru": "отпечаток %@ не читается: %@",
+      "en": "the %@ fingerprint cannot be read: %@"
+    },
+    "journal.snapshot.need.qcow2": {
+      "ru": "диски в format=raw (%@): savevm на raw отказывает, нужен qcow2",
+      "en": "the disks are format=raw (%@): savevm refuses raw disks, qcow2 is required"
+    },
+    "journal.snapshot.no.manifest": {
+      "ru": "файл состояния есть, а отпечатка %@ нет",
+      "en": "the state file is there, but the %@ fingerprint is missing"
+    },
+    "journal.snapshot.no.restore.path": {
+      "ru": "Docker не поднимает состояние из файла: %@",
+      "en": "Docker cannot restore state from a file: %@"
+    },
+    "journal.snapshot.no.space": {
+      "ru": "мало места под файл состояния: нужно %@, свободно %@",
+      "en": "not enough room for the state file: %@ needed, %@ free"
+    },
+    "journal.snapshot.no.state": {
+      "ru": "файла состояния нет (%@ отсутствует)",
+      "en": "there is no state file (%@ is missing)"
+    },
+    "journal.snapshot.no.state.last": {
+      "ru": "файла состояния нет (%@ отсутствует); прошлая попытка сохранить: %@",
+      "en": "there is no state file (%@ is missing); the last save attempt: %@"
+    },
+    "journal.snapshot.not.valid": {
+      "ru": "снимок снят не из готового Docker (в отпечатке нет valid: true)",
+      "en": "the snapshot was not taken from a ready Docker (the fingerprint has no valid: true)"
+    },
+    "journal.snapshot.partial": {
+      "ru": "есть только недописанный %@ (%@): снятие состояния не закончилось",
+      "en": "only an unfinished %@ is left (%@): saving the state did not finish"
+    },
+    "journal.snapshot.partial.last": {
+      "ru": "%@; прошлая попытка: %@",
+      "en": "%@; the earlier attempt: %@"
+    },
+    "journal.snapshot.partial.not.state": {
+      "ru": "%@ не похож на состояние Docker: %@, магии QEVM нет",
+      "en": "%@ does not look like Docker state: %@, no QEVM magic"
+    },
+    "journal.snapshot.restore.ok.resumed": {
+      "ru": "snapshot.restore: ok (paused→cont, status=running)",
+      "en": "snapshot.restore: ok (paused→cont, status=running)"
+    },
+    "journal.snapshot.restore.ok.running": {
+      "ru": "snapshot.restore: ok (running)",
+      "en": "snapshot.restore: ok (running)"
+    },
+    "journal.snapshot.restore.ok.trail": {
+      "ru": "%@; query-status: %@",
+      "en": "%@; query-status: %@"
+    },
+    "journal.snapshot.restore.refused": {
+      "ru": "snapshot.restore: отказ — код=%@; %@",
+      "en": "snapshot.restore: refused — code=%@; %@"
+    },
+    "journal.snapshot.restore.retry": {
+      "ru": "snapshot.restore: повтор — недописанный %@ (%@) удалён, проверяю снова",
+      "en": "snapshot.restore: retry — the unfinished %@ (%@) was removed, checking again"
+    },
+    "journal.snapshot.restore.retry.reason": {
+      "ru": "%@; было: %@",
+      "en": "%@; it was: %@"
+    },
+    "journal.snapshot.restore.stalled": {
+      "ru": "snapshot.restore: отказ — код=%@; %@",
+      "en": "snapshot.restore: refused — code=%@; %@"
+    },
+    "journal.snapshot.restore.succeeded": {
+      "ru": "snapshot.restore: ok — состояние поднято из %@, до ответа демона %@",
+      "en": "snapshot.restore: ok — state restored from %@, the daemon answered after %@"
+    },
+    "journal.snapshot.restore.unsupported": {
+      "ru": "нет пути загрузки состояния",
+      "en": "there is no state load path"
+    },
+    "journal.snapshot.restored": {
+      "ru": "snapshot.restore: состояние поднято из %@",
+      "en": "snapshot.restore: state restored from %@"
+    },
+    "journal.snapshot.restored.state": {
+      "ru": "состояние восстановлено из снимка",
+      "en": "the state was restored from the snapshot"
+    },
+    "journal.snapshot.save.background": {
+      "ru": "система не дала фонового времени на запись",
+      "en": "the system gave no background time to write"
+    },
+    "journal.snapshot.save.busy": {
+      "ru": "прошлая съёмка состояния ещё идёт",
+      "en": "the previous state save is still running"
+    },
+    "journal.snapshot.save.cancelled": {
+      "ru": "съёмка состояния отменена",
+      "en": "the state save was cancelled"
+    },
+    "journal.snapshot.save.engine.gone": {
+      "ru": "Docker завершился до съёмки состояния",
+      "en": "Docker exited before the state was saved"
+    },
+    "journal.snapshot.save.error": {
+      "ru": "%@: %@",
+      "en": "%@: %@"
+    },
+    "journal.snapshot.save.error.detail": {
+      "ru": "%@ (%@)",
+      "en": "%@ (%@)"
+    },
+    "journal.snapshot.save.failed": {
+      "ru": "snapshot.save: отказ — код=%@; %@",
+      "en": "snapshot.save: refused — code=%@; %@"
+    },
+    "journal.snapshot.save.failed.detail": {
+      "ru": "%@ (%@)",
+      "en": "%@ (%@)"
+    },
+    "journal.snapshot.save.monitor.gone": {
+      "ru": "QMP-монитор не принимает подключение — движок не отвечает",
+      "en": "the QMP monitor refuses connections — the engine does not answer"
+    },
+    "journal.snapshot.save.needs.qcow2": {
+      "ru": "сохранение требует qcow2, а диски в format=raw",
+      "en": "saving requires qcow2, and the disks are format=raw"
+    },
+    "journal.snapshot.save.no.space": {
+      "ru": "на диске не хватило места под файл состояния",
+      "en": "there was no disk space for the state file"
+    },
+    "journal.snapshot.save.refused": {
+      "ru": "snapshot.save: отказ — код=%@; %@",
+      "en": "snapshot.save: refused — code=%@; %@"
+    },
+    "journal.snapshot.save.retry": {
+      "ru": "snapshot.save: повтор — код=%@; попытка %d из %d",
+      "en": "snapshot.save: retry — code=%@; attempt %d of %d"
+    },
+    "journal.snapshot.save.skipped": {
+      "ru": "snapshot.save: пропуск, причина=%@",
+      "en": "snapshot.save: skipped, reason=%@"
+    },
+    "journal.snapshot.save.skipped.code": {
+      "ru": "%@ (код=%@)",
+      "en": "%@ (code=%@)"
+    },
+    "journal.snapshot.save.skipped.restored": {
+      "ru": "snapshot.save: пропуск, причина=снимок только что восстановлен — перезаписывать нечего",
+      "en": "snapshot.save: skipped, reason=the snapshot was just restored — there is nothing to rewrite"
+    },
+    "journal.snapshot.save.skipped.unchanged": {
+      "ru": "snapshot.save: пропуск, причина=состояние не менялось",
+      "en": "snapshot.save: skipped, reason=the state has not changed"
+    },
+    "journal.snapshot.save.stale": {
+      "ru": "Docker прошлого запуска ещё не остановлен",
+      "en": "the Docker of the previous run is not stopped yet"
+    },
+    "journal.snapshot.save.stale.partial": {
+      "ru": "snapshot.save: убираю недописанный %@ (%@) — прошлая запись оборвалась",
+      "en": "snapshot.save: removing the unfinished %@ (%@) — the previous write was cut short"
+    },
+    "journal.snapshot.save.started": {
+      "ru": "snapshot.save: начинаю — %@",
+      "en": "snapshot.save: starting — %@"
+    },
+    "journal.snapshot.save.timeout": {
+      "ru": "Docker не дописал файл состояния за отведённое время",
+      "en": "Docker did not finish the state file in time"
+    },
+    "journal.snapshot.save.unknown": {
+      "ru": "Docker не назвал причину",
+      "en": "Docker gave no reason"
+    },
+    "journal.snapshot.save.write.failed": {
+      "ru": "запись файла состояния оборвалась",
+      "en": "the state file write was cut short"
+    },
+    "journal.snapshot.saved": {
+      "ru": "snapshot.save: ok — состояние снято, %@, %@ за %@",
+      "en": "snapshot.save: ok — the state was saved, %@, %@ in %@"
+    },
+    "journal.snapshot.size.mismatch": {
+      "ru": "размер файла состояния не тот, что при снятии: было %@, сейчас %@",
+      "en": "the state file size differs from the one recorded on save: %@ before, %@ now"
+    },
+    "journal.snapshot.stale": {
+      "ru": "состояние снято другой сборкой: %@",
+      "en": "the state was saved by a different build: %@"
+    },
+    "unit.bytes": {
+      "ru": "%@ байт",
+      "en": "%@ bytes"
+    },
+    "unit.megabytes": {
+      "ru": "%@ МБ",
+      "en": "%@ MB"
+    },
+    "unit.seconds": {
+      "ru": "%@ с",
+      "en": "%@ s"
     }
   },
   "version": 1

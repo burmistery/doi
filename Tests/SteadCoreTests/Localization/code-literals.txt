@@ -105,10 +105,6 @@ Sources/SteadCore/Engine/GuestStall.swift	\\(seconds) с
 Sources/SteadCore/Engine/GuestStall.swift	гость: soft lockup — \\(what); ядро гостя не получало процессор
 Sources/SteadCore/Engine/MemoryBudget.swift	занято \\(used) МБ из \\(available) МБ
 Sources/SteadCore/Engine/MemoryBudget.swift	нужно \\(needed) МБ, доступно \\(available) МБ; не помещаются: \\(names)
-Sources/SteadCore/Engine/RestoreResume.swift	QMP не отвечает \\(seconds) с после восстановления
-Sources/SteadCore/Engine/RestoreResume.swift	гость не вышел из паузы: query-status=\\(status) после \\(attempts) команд cont
-Sources/SteadCore/Engine/RestoreResume.swift	гость после восстановления в состоянии \\(status) — продолжать нечем
-Sources/SteadCore/Engine/RestoreResume.swift	состояние не загрузилось за \\(seconds) с (query-status так и не сменился)
 Sources/SteadCore/Engine/RunLog.swift	не остановился
 Sources/SteadCore/Engine/RunLog.swift	не отвечает
 Sources/SteadCore/Engine/RunLog.swift	не поднялась
@@ -133,80 +129,6 @@ Sources/SteadCore/Engine/RunRecord.swift	подробности:
 Sources/SteadCore/Engine/RunRecord.swift	процесс Docker завершился
 Sources/SteadCore/Engine/RunRecord.swift	процесс Docker остановлен
 Sources/SteadCore/Engine/RunRecord.swift	файл образа Docker пуст
-Sources/SteadCore/Engine/Snapshot.swift	\\(SnapshotFiles.partialName) не похож на состояние Docker: \\(bytes) байт, магии QEVM нет
-Sources/SteadCore/Engine/Snapshot.swift	изменились ресурсы Docker
-Sources/SteadCore/Engine/Snapshot.swift	изменился Docker
-Sources/SteadCore/Engine/Snapshot.swift	изменился гостевой образ
-Sources/SteadCore/Engine/Snapshot.swift	изменился набор дисков
-Sources/SteadCore/Engine/Snapshot.swift	код=\\(code); \\(text)
-Sources/SteadCore/Engine/Snapshot.swift	попытки не было
-Sources/SteadCore/Engine/Snapshot.swift	приложение обновилось
-Sources/SteadCore/Engine/Snapshot.swift	причина не записана
-Sources/SteadCore/Engine/Snapshot.swift	снимка нет — загрузка с нуля
-Sources/SteadCore/Engine/Snapshot.swift	состояние восстановлено из снимка
-Sources/SteadCore/Engine/Snapshot.swift	состояние несовместимо, Docker загружена заново
-Sources/SteadCore/Engine/Snapshot.swift	состояние снято не из готового Docker
-Sources/SteadCore/Engine/Snapshot.swift	сохранённого состояния ещё нет
-Sources/SteadCore/Engine/SnapshotCapture.swift	Docker не готов (\\(state))
-Sources/SteadCore/Engine/SnapshotCapture.swift	Docker не ответил на /version — состояние не снимается
-Sources/SteadCore/Engine/SnapshotCapture.swift	гость на паузе, но Docker ни разу не ответил: пауза посреди загрузки
-Sources/SteadCore/Engine/SnapshotCapture.swift	список контейнеров не читается — состояние не снимается
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	(код=\\(code))
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	))): savevm на raw отказывает, нужен qcow2
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	; было: \\(reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	Docker не поднимает состояние из файла: \\(reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	Docker не снимает состояние машины
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	Docker отказал при восстановлении: \\(reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	\\(head); прошлая попытка: \\(last)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	boot.cold: причина — код=\\(blocker.code); \\(blocker.technical)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: ok — состояние поднято из \\(file), до ответа демона \\(seconds) с
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: отказ — код=\\(blocker.code); \\(blocker.technical)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: отказ — код=\\(stall.code); \\(stall.reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: повтор — недописанный \\(SnapshotFiles.partialName) (\\(bytes / 1_000_000) МБ) удалён, проверяю снова
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.restore: состояние поднято из \\(file)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: ok — состояние снято, \\(file), \\(megabytes) МБ за \\(took) с
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: начинаю — \\(reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: отказ — код=\\(blocker.code); \\(blocker.technical)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: отказ — код=\\(failure.rawValue); \\(failure.technical)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: повтор — код=\\(failure.rawValue); попытка \\(attempt) из \\(total)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: пропуск, причина=\\(reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: пропуск, причина=снимок только что восстановлен — перезаписывать нечего
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: пропуск, причина=состояние не менялось
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	snapshot.save: убираю недописанный \\(SnapshotFiles.partialName) (\\(bytes / 1_000_000) МБ) — прошлая запись оборвалась
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	диски в format=raw (\\(disks.joined(separator:
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	есть только недописанный vmstate.bin.part (\\(bytes / 1_000_000) МБ): снятие состояния не закончилось
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	мало места под файл состояния: нужно \\(neededMB) МБ, свободно \\(freeMB) МБ
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	набор дисков не совпадает: в снимке (\\(before)), сейчас (\\(current.joined(separator:
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	набор неизвестен
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	нет пути загрузки состояния
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	отпечаток vmstate.json не читается: \\(reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	размер файла состояния не тот, что при снятии: было \\(expected) байт, сейчас \\(actual)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	снимок снят не из готового Docker (в отпечатке нет valid: true)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	снятие состояния не удалось: \\(reason)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	состояние снято другой сборкой: \\(reason.description)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файл состояния есть, а отпечатка vmstate.json нет
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файл состояния повреждён (\\(bytes) байт, магии QEVM нет)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файл состояния пуст (\\(bytes) байт)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файла состояния нет (vmstate.bin отсутствует)
-Sources/SteadCore/Engine/SnapshotDiagnosis.swift	файла состояния нет (vmstate.bin отсутствует); прошлая попытка сохранить: \\(last)
-Sources/SteadCore/Engine/SnapshotFreshness.swift	выполнена команда в контейнере
-Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены контейнеры
-Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены настройки
-Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены образы
-Sources/SteadCore/Engine/SnapshotFreshness.swift	изменены папки с данными
-Sources/SteadCore/Engine/SnapshotSave.swift	Docker завершился до съёмки состояния
-Sources/SteadCore/Engine/SnapshotSave.swift	Docker не дописал файл состояния за отведённое время
-Sources/SteadCore/Engine/SnapshotSave.swift	Docker не назвал причину
-Sources/SteadCore/Engine/SnapshotSave.swift	Docker отказал снимать состояние
-Sources/SteadCore/Engine/SnapshotSave.swift	Docker прошлого запуска ещё не остановлен
-Sources/SteadCore/Engine/SnapshotSave.swift	QMP-монитор не принимает подключение — движок не отвечает
-Sources/SteadCore/Engine/SnapshotSave.swift	запись файла состояния оборвалась
-Sources/SteadCore/Engine/SnapshotSave.swift	на диске не хватило места под файл состояния
-Sources/SteadCore/Engine/SnapshotSave.swift	не удалось заменить файл состояния: \\(text) (errno \\(errorNumber))
-Sources/SteadCore/Engine/SnapshotSave.swift	прошлая съёмка состояния ещё идёт
-Sources/SteadCore/Engine/SnapshotSave.swift	система не дала фонового времени на запись
-Sources/SteadCore/Engine/SnapshotSave.swift	сохранение требует qcow2, а диски в format=raw
-Sources/SteadCore/Engine/SnapshotSave.swift	съёмка состояния отменена
 Sources/SteadCore/Engine/StartBlock.swift	Docker загружается
 Sources/SteadCore/Engine/StartBlock.swift	Docker на паузе
 Sources/SteadCore/Engine/StartBlock.swift	Docker не запустился

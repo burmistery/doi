@@ -12,6 +12,12 @@ import XCTest
 /// шва (`stead_qemu_start` отказывает при живом экземпляре), на Linux оно не
 /// исполняется и проверяется только на устройстве.
 final class SnapshotRestoreTests: XCTestCase {
+    /// Текст сообщения ядра по-русски: слова выбирает приложение.
+    private func ruText(_ message: LocalizedMessage?) -> String {
+        guard let message else { return "" }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     private let fingerprint = RuntimeFingerprint(
         appVersion: "1.0",
         qemuVersion: "qemu-189421488",
@@ -78,7 +84,10 @@ final class SnapshotRestoreTests: XCTestCase {
         )
         XCTAssertEqual(decision, .coldBoot(reason: .qemuChanged))
         XCTAssertFalse(decision.isRestore)
-        XCTAssertEqual(SnapshotPolicy.note(for: decision), "состояние несовместимо, Docker загружена заново (изменился Docker)")
+        XCTAssertEqual(
+            ruText(SnapshotPolicy.note(for: decision)),
+            "состояние несовместимо, Docker загружена заново (изменился Docker)"
+        )
     }
 
     func testChangedResourcesAlsoGiveColdBoot() {
@@ -105,9 +114,9 @@ final class SnapshotRestoreTests: XCTestCase {
     }
 
     func testDiscardedSnapshotIsSaidOutLoudInJournal() {
-        let row = RunRecord.restoreDiscarded(reason: ColdBootReason.qemuChanged.description)
+        let row = RunRecord.restoreDiscarded(reason: ColdBootReason.qemuChanged.message)
         XCTAssertEqual(row.code, .restoreDiscarded)
-        XCTAssertEqual(row.message, .untranslated(SnapshotPolicy.incompatibleMessage))
+        XCTAssertEqual(row.message, SnapshotPolicy.incompatibleMessage)
         XCTAssertTrue(row.detailsLine().contains("code=RUN-RESTORE-DISCARDED"))
     }
 
@@ -268,7 +277,7 @@ final class SnapshotRestoreTests: XCTestCase {
             let commit = error as? SnapshotCommitError
             XCTAssertNotNil(commit)
             XCTAssertEqual(commit?.failure, .writeFailed)
-            XCTAssertTrue(commit?.description.contains("QEVM") == true)
+            XCTAssertTrue(ruText(commit?.message).contains("QEVM"))
         }
         // Прежний снимок на месте: неудачная замена не имеет права его снести.
         XCTAssertEqual(try Data(contentsOf: store.stateURL), Data("QEVM-old".utf8))

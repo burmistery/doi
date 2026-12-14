@@ -81,17 +81,17 @@ public struct SnapshotCapability: Equatable, Sendable {
 /// `openspec/specs/ui-terminology/spec.md`).
 public enum SnapshotBlocker: Equatable, Sendable {
     /// Движок не поднимает состояние из файла: пути восстановления нет вовсе.
-    case engineCannotRestore(String)
+    case engineCannotRestore(LocalizedMessage)
     /// `savevm` на дисках, которые снапшоты не поддерживают.
     case savevmNeedsQcow2(disks: [String])
     /// Движок состояние не снимает вовсе.
     case engineCannotSave
     /// Ни готового файла состояния, ни недописанного нет.
-    case noStateFile(lastSaveFailure: String?)
+    case noStateFile(lastSaveFailure: LocalizedMessage?)
     /// Есть только `.part`: снятие оборвалось на середине. `lastSaveFailure` —
     /// чем кончилась прошлая попытка, если она успела записать причину: без неё
     /// `interrupted` выглядел приговором без объяснения.
-    case partialStateOnly(bytes: Int64, lastSaveFailure: String?)
+    case partialStateOnly(bytes: Int64, lastSaveFailure: LocalizedMessage?)
     /// Файл состояния есть, но пуст.
     case emptyStateFile(bytes: Int64)
     /// Файл состояния есть, но это не состояние QEMU: нет магии `QEVM`.
@@ -115,55 +115,99 @@ public enum SnapshotBlocker: Equatable, Sendable {
     /// Места под файл состояния не хватает.
     case noSpace(freeMB: Int, neededMB: Int)
     /// Прошлая попытка снять состояние провалилась — с причиной от движка.
-    case saveFailed(String)
+    case saveFailed(LocalizedMessage)
     /// Движок отказал при старте из файла состояния.
-    case engineRefused(String)
+    case engineRefused(LocalizedMessage)
 
     /// Для журнала запусков: формат, файл, байты — всё, что нужно разбирать.
     ///
     /// Первым в строке идёт ``code`` — он не меняется вместе с формулировкой,
     /// поэтому по журналу можно считать причины, не разбирая русский текст.
-    public var technical: String {
+    /// Слова берутся из каталога на языке записи: техническая часть (код
+    /// движка, путь, `errno`) приезжает аргументом как есть.
+    public var technical: LocalizedMessage {
         switch self {
         case .engineCannotRestore(let reason):
-            return "Docker не поднимает состояние из файла: \(reason)"
+            return LocalizedMessage("journal.snapshot.no.restore.path", .message(reason))
         case .savevmNeedsQcow2(let disks):
-            return "диски в format=raw (\(disks.joined(separator: ", "))): savevm на raw отказывает, нужен qcow2"
+            return LocalizedMessage(
+                "journal.snapshot.need.qcow2",
+                .text(disks.joined(separator: ", "))
+            )
         case .engineCannotSave:
-            return "Docker не снимает состояние машины"
+            return .text("journal.snapshot.engine.cannot.save")
         case .noStateFile(let last):
-            guard let last, !last.isEmpty else {
-                return "файла состояния нет (vmstate.bin отсутствует)"
+            guard let last else {
+                return LocalizedMessage("journal.snapshot.no.state", .text(SnapshotFiles.stateName))
             }
-            return "файла состояния нет (vmstate.bin отсутствует); прошлая попытка сохранить: \(last)"
+            return LocalizedMessage(
+                "journal.snapshot.no.state.last",
+                .text(SnapshotFiles.stateName),
+                .message(last)
+            )
         case .partialStateOnly(let bytes, let last):
-            let head = "есть только недописанный vmstate.bin.part (\(bytes / 1_000_000) МБ): снятие состояния не закончилось"
-            guard let last, !last.isEmpty else { return head }
-            return "\(head); прошлая попытка: \(last)"
+            let head = LocalizedMessage(
+                "journal.snapshot.partial",
+                .text(SnapshotFiles.partialName),
+                .message(Self.megabytes(bytes))
+            )
+            guard let last else { return head }
+            return LocalizedMessage("journal.snapshot.partial.last", .message(head), .message(last))
         case .emptyStateFile(let bytes):
-            return "файл состояния пуст (\(bytes) байт)"
+            return LocalizedMessage("journal.snapshot.empty", .message(Self.bytes(bytes)))
         case .corruptState(let bytes):
-            return "файл состояния повреждён (\(bytes) байт, магии QEVM нет)"
+            return LocalizedMessage("journal.snapshot.corrupt", .message(Self.bytes(bytes)))
         case .sizeMismatch(let expected, let actual):
-            return "размер файла состояния не тот, что при снятии: было \(expected) байт, сейчас \(actual)"
+            return LocalizedMessage(
+                "journal.snapshot.size.mismatch",
+                .message(Self.bytes(expected)),
+                .message(Self.bytes(actual))
+            )
         case .stateWithoutManifest:
-            return "файл состояния есть, а отпечатка vmstate.json нет"
+            return LocalizedMessage(
+                "journal.snapshot.no.manifest",
+                .text(SnapshotFiles.manifestName)
+            )
         case .unreadableManifest(let reason):
-            return "отпечаток vmstate.json не читается: \(reason)"
+            return LocalizedMessage(
+                "journal.snapshot.manifest.unreadable",
+                .text(SnapshotFiles.manifestName),
+                .text(reason)
+            )
         case .stale(let reason):
-            return "состояние снято другой сборкой: \(reason.description)"
+            return LocalizedMessage("journal.snapshot.stale", .message(reason.message))
         case .snapshotNotValid:
-            return "снимок снят не из готового Docker (в отпечатке нет valid: true)"
+            return .text("journal.snapshot.not.valid")
         case .disksMismatch(let snapshot, let current):
-            let before = snapshot.isEmpty ? "набор неизвестен" : snapshot.joined(separator: ", ")
-            return "набор дисков не совпадает: в снимке (\(before)), сейчас (\(current.joined(separator: ", ")))"
+            let before: LocalizedMessage = snapshot.isEmpty
+                ? .text("journal.snapshot.disks.unknown")
+                : .text(snapshot.joined(separator: ", "))
+            return LocalizedMessage(
+                "journal.snapshot.disks.mismatch",
+                .message(before),
+                .text(current.joined(separator: ", "))
+            )
         case .noSpace(let freeMB, let neededMB):
-            return "мало места под файл состояния: нужно \(neededMB) МБ, свободно \(freeMB) МБ"
+            return LocalizedMessage(
+                "journal.snapshot.no.space",
+                .message(Self.megabytes(Int64(neededMB) * 1_000_000)),
+                .message(Self.megabytes(Int64(freeMB) * 1_000_000))
+            )
         case .saveFailed(let reason):
-            return "снятие состояния не удалось: \(reason)"
+            return LocalizedMessage("journal.snapshot.save.failed", .message(reason))
         case .engineRefused(let reason):
-            return "Docker отказал при восстановлении: \(reason)"
+            return LocalizedMessage("journal.snapshot.engine.refused", .message(reason))
         }
+    }
+
+    /// Размер словами: «64 МБ». Единица — отдельный ключ, а не хвост у числа.
+    static func megabytes(_ bytes: Int64) -> LocalizedMessage {
+        LocalizedMessage("unit.megabytes", .number(Int(bytes / 1_000_000)))
+    }
+
+    /// Байты словами: «4096 байт».
+    static func bytes(_ value: Int64) -> LocalizedMessage {
+        LocalizedMessage("unit.bytes", .number(Int(value)))
     }
 
     /// Машинный код причины — один на каждый случай, без текста.
@@ -293,7 +337,7 @@ public struct SnapshotDiagnosis: Equatable, Sendable {
     }
 
     /// Техническая причина для журнала и «Подробностей».
-    public var technical: String? { primary?.technical }
+    public var technical: LocalizedMessage? { primary?.technical }
 }
 
 /// Правило «восстанавливаться или грузиться с нуля» — вместе с причиной.
@@ -312,7 +356,7 @@ public enum SnapshotGate {
         requestedMemoryMB: Int,
         requestedCPUCount: Int,
         requestedDiskSizeGB: Int,
-        lastSaveFailure: String? = nil,
+        lastSaveFailure: LocalizedMessage? = nil,
         freeMB: Int? = nil,
         /// Похож ли файл состояния на состояние QEMU (магия `QEVM`). Файл,
         /// который не читается движком, — не снимок, даже если размер сходится.
@@ -334,7 +378,9 @@ public enum SnapshotGate {
 
         var restore: [SnapshotBlocker] = []
         if !capability.canRestore {
-            restore.append(.engineCannotRestore(capability.restoreUnsupportedReason ?? "нет пути загрузки состояния"))
+            let reason = capability.restoreUnsupportedReason.map(LocalizedMessage.untranslated)
+                ?? .text("journal.snapshot.restore.unsupported")
+            restore.append(.engineCannotRestore(reason))
         }
         switch (stateBytes, partialBytes) {
         case (nil, nil):
@@ -392,17 +438,21 @@ public enum SnapshotGate {
 /// заставляет читать весь журнал, чтобы понять, чего не хватило — места,
 /// времени или поддержки в движке.
 public enum SnapshotJournal {
-    public static func saved(file: String, bytes: Int64, seconds: Double) -> String {
-        let megabytes = bytes / 1_000_000
-        let took = String(format: "%.1f", seconds)
-        // `ok` — тот же токен, что у `snapshot.restore: ok`: приёмка карточки
-        // ищет успех по нему, а не по свободной формулировке. «Состояние снято»
-        // осталось: по этим словам строку находят прежние разборы и QA-кейсы.
-        return "snapshot.save: ok — состояние снято, \(file), \(megabytes) МБ за \(took) с"
+    public static func saved(file: String, bytes: Int64, seconds: Double) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.saved",
+            .text(file),
+            .message(SnapshotBlocker.megabytes(bytes)),
+            .message(LocalizedMessage("unit.seconds", .text(String(format: "%.1f", seconds))))
+        )
     }
 
-    public static func saveRefused(_ blocker: SnapshotBlocker) -> String {
-        "snapshot.save: отказ — код=\(blocker.code); \(blocker.technical)"
+    public static func saveRefused(_ blocker: SnapshotBlocker) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.save.refused",
+            .text(blocker.code),
+            .message(blocker.technical)
+        )
     }
 
     /// Начало съёмки: пишется **до** вызова движка.
@@ -413,16 +463,22 @@ public enum SnapshotJournal {
     /// вовсе, и «снимка нет» было бы не отличить от «снимок не снимали».
     /// Поэтому начало попытки называется заранее, а на следующем старте
     /// причину называют по оставшемуся `vmstate.bin.part`.
-    public static func saveStarted(_ reason: String) -> String {
-        "snapshot.save: начинаю — \(reason)"
+    public static func saveStarted(_ reason: LocalizedMessage) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.save.started", .message(reason))
     }
 
     /// Запись не удалась по причине от движка или от системы.
-    public static func saveFailed(_ failure: SnapshotSaveFailure, detail: String? = nil) -> String {
-        var line = "snapshot.save: отказ — код=\(failure.rawValue); \(failure.technical)"
-        guard let detail, !detail.isEmpty else { return line }
-        line += " (\(detail))"
-        return line
+    public static func saveFailed(
+        _ failure: SnapshotSaveFailure,
+        detail: LocalizedMessage? = nil
+    ) -> LocalizedMessage {
+        let line = LocalizedMessage(
+            "journal.snapshot.save.failed",
+            .text(failure.rawValue),
+            .message(failure.technical)
+        )
+        guard let detail else { return line }
+        return LocalizedMessage("journal.snapshot.save.failed.detail", .message(line), .message(detail))
     }
 
     /// Пропуск с причиной: `snapshot.save: пропуск, причина=…`.
@@ -431,50 +487,69 @@ public enum SnapshotJournal {
     /// нечего. Формат один на все пропуски, потому что владелец ищет причину по
     /// слову `пропуск`, а не по пяти разным формулировкам. Машинный код (если он
     /// есть) идёт в скобках: по нему считают, чего именно не хватило.
-    public static func saveSkipped(_ reason: String, code: String? = nil) -> String {
-        var line = "snapshot.save: пропуск, причина=\(reason)"
+    public static func saveSkipped(_ reason: LocalizedMessage, code: String? = nil) -> LocalizedMessage {
+        let line = LocalizedMessage("journal.snapshot.save.skipped", .message(reason))
         guard let code, !code.isEmpty else { return line }
-        return line + " (код=\(code))"
+        return LocalizedMessage("journal.snapshot.save.skipped.code", .message(line), .text(code))
     }
 
     /// Сразу после восстановления состояние писать нечего: снимок только что
     /// был. Строка нужна как доказательство — иначе «записи нет» неотличимо от
     /// «запись не сработала».
-    public static func saveSkippedRestored() -> String {
-        "snapshot.save: пропуск, причина=снимок только что восстановлен — перезаписывать нечего"
+    public static func saveSkippedRestored() -> LocalizedMessage {
+        .text("journal.snapshot.save.skipped.restored")
     }
 
     /// Состояние не менялось с последнего снимка: ни контейнеров, ни образов, ни
     /// томов, ни настроек. Уход в фон в этом случае не пишет 350 МБ.
-    public static func saveSkippedUnchanged() -> String {
-        "snapshot.save: пропуск, причина=состояние не менялось"
+    public static func saveSkippedUnchanged() -> LocalizedMessage {
+        .text("journal.snapshot.save.skipped.unchanged")
     }
 
     /// Перед новой съёмкой убран недописанный файл прошлой попытки.
     ///
     /// Пишется всегда, когда такой файл был: иначе «попытка не удалась» и
     /// «попытки не было» снова сливаются в одно.
-    public static func stalePartialRemoved(bytes: Int64) -> String {
-        "snapshot.save: убираю недописанный \(SnapshotFiles.partialName) (\(bytes / 1_000_000) МБ) — прошлая запись оборвалась"
+    public static func stalePartialRemoved(bytes: Int64) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.save.stale.partial",
+            .text(SnapshotFiles.partialName),
+            .message(SnapshotBlocker.megabytes(bytes))
+        )
     }
 
     /// Повтор съёмки после отказа: он один, и он назван в журнале, чтобы по
     /// логу было видно — приложение пыталось, а не сдалось.
-    public static func saveRetry(_ failure: SnapshotSaveFailure, attempt: Int, of total: Int) -> String {
-        "snapshot.save: повтор — код=\(failure.rawValue); попытка \(attempt) из \(total)"
+    public static func saveRetry(
+        _ failure: SnapshotSaveFailure,
+        attempt: Int,
+        of total: Int
+    ) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.save.retry",
+            .text(failure.rawValue),
+            .number(attempt),
+            .number(total)
+        )
     }
 
     /// На старте: `.part` — сирота, из неё не восстановиться, но и приговором
     /// она быть не должна. Убрали и проверили ещё раз.
-    public static func restoreRetry(afterRemoving bytes: Int64, reason: String?) -> String {
-        var line = "snapshot.restore: повтор — недописанный \(SnapshotFiles.partialName) (\(bytes / 1_000_000) МБ) удалён, проверяю снова"
-        guard let reason, !reason.isEmpty else { return line }
-        line += "; было: \(reason)"
-        return line
+    public static func restoreRetry(
+        afterRemoving bytes: Int64,
+        reason: LocalizedMessage?
+    ) -> LocalizedMessage {
+        let line = LocalizedMessage(
+            "journal.snapshot.restore.retry",
+            .text(SnapshotFiles.partialName),
+            .message(SnapshotBlocker.megabytes(bytes))
+        )
+        guard let reason else { return line }
+        return LocalizedMessage("journal.snapshot.restore.retry.reason", .message(line), .message(reason))
     }
 
-    public static func restored(file: String) -> String {
-        "snapshot.restore: состояние поднято из \(file)"
+    public static func restored(file: String) -> LocalizedMessage {
+        LocalizedMessage("journal.snapshot.restored", .text(file))
     }
 
     /// Гость после восстановления действительно выполняется.
@@ -485,20 +560,28 @@ public enum SnapshotJournal {
     /// которому правило признало восстановление доказанным: разбор журнала
     /// ищет его буквально. За ним идёт `query-status` по шагам — след, а не
     /// обещание.
-    public static func restoreOK(_ report: RestoreResumeReport) -> String {
-        let head: String = switch report.way {
+    public static func restoreOK(_ report: RestoreResumeReport) -> LocalizedMessage {
+        let head: LocalizedMessage = switch report.way {
         case .running:
-            "snapshot.restore: ok (running)"
+            .text("journal.snapshot.restore.ok.running")
         case .resumedFromPause:
-            "snapshot.restore: ok (paused→cont, status=running)"
+            .text("journal.snapshot.restore.ok.resumed")
         }
         guard !report.trail.isEmpty else { return head }
-        return head + "; query-status: " + report.trail.joined(separator: " → ")
+        return LocalizedMessage(
+            "journal.snapshot.restore.ok.trail",
+            .message(head),
+            .text(report.trail.joined(separator: " → "))
+        )
     }
 
     /// Гость не пошёл: причина с кодом и уликой из QMP.
-    public static func restoreStalled(_ stall: RestoreStall) -> String {
-        "snapshot.restore: отказ — код=\(stall.code); \(stall.reason)"
+    public static func restoreStalled(_ stall: RestoreStall) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.restore.stalled",
+            .text(stall.code),
+            .message(stall.reason)
+        )
     }
 
     /// Восстановление доказано: демон ответил, и вот сколько это заняло.
@@ -506,15 +589,27 @@ public enum SnapshotJournal {
     /// Отдельная строка от `restored` (решение) и от `итог:` (запись запуска):
     /// по `snapshot.restore: ok` видно, что перезаход действительно обошёлся без
     /// холодной загрузки, а секунды — это «до ответа демона», а не «до старта».
-    public static func restoreSucceeded(file: String, seconds: Int) -> String {
-        "snapshot.restore: ok — состояние поднято из \(file), до ответа демона \(seconds) с"
+    public static func restoreSucceeded(file: String, seconds: Int) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.restore.succeeded",
+            .text(file),
+            .message(LocalizedMessage("unit.seconds", .number(seconds)))
+        )
     }
 
-    public static func restoreRefused(_ blocker: SnapshotBlocker) -> String {
-        "snapshot.restore: отказ — код=\(blocker.code); \(blocker.technical)"
+    public static func restoreRefused(_ blocker: SnapshotBlocker) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.restore.refused",
+            .text(blocker.code),
+            .message(blocker.technical)
+        )
     }
 
-    public static func coldBoot(_ blocker: SnapshotBlocker) -> String {
-        "boot.cold: причина — код=\(blocker.code); \(blocker.technical)"
+    public static func coldBoot(_ blocker: SnapshotBlocker) -> LocalizedMessage {
+        LocalizedMessage(
+            "journal.snapshot.cold.boot",
+            .text(blocker.code),
+            .message(blocker.technical)
+        )
     }
 }

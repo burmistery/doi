@@ -179,7 +179,7 @@ final class TerminologyTests: XCTestCase {
             texts.append(("итог запуска \(reason.rawValue)", render(reason.label)))
         }
         for reason in [ColdBootReason.noSnapshot, .appUpdated, .qemuChanged, .guestImageChanged, .resourcesChanged] {
-            texts.append(("причина холодного старта \(reason.rawValue)", reason.description))
+            texts.append(("причина холодного старта \(reason.rawValue)", render(reason.message)))
         }
         texts.append(("пояснение про уведомления", render(NotifySwitch.deniedExplanation)))
 

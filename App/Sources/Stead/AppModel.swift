@@ -537,7 +537,7 @@ final class AppModel {
                 // Восстановление не поднялось: файл состояния непригоден.
                 // Оставлять его нельзя — следующий старт упал бы так же, и
                 // приложение застряло бы на «Среда не запустилась».
-                let reason = "\(error)"
+                let reason = LocalizedMessage.of(error)
                 SnapshotStore(directory: stateURL.deletingLastPathComponent()).discard()
                 snapshotDiagnosis = SnapshotDiagnosis(
                     restoreBlockers: [.engineRefused(reason)],
@@ -673,8 +673,8 @@ final class AppModel {
     /// Технические причины — для «Подробностей»: формат, файл, байты.
     var snapshotDetails: String? {
         guard let diagnosis = snapshotDiagnosis, !diagnosis.isRestorable else { return nil }
-        var lines = diagnosis.restoreBlockers.map(\.technical)
-        lines += diagnosis.saveBlockers.map { L("journal.save.blocker", $0.technical) }
+        var lines = diagnosis.restoreBlockers.map { coreText($0.technical) }
+        lines += diagnosis.saveBlockers.map { L("journal.save.blocker", coreText($0.technical)) }
         return lines.joined(separator: "\n")
     }
 
@@ -687,11 +687,11 @@ final class AppModel {
             lines.append(L("journal.restore.state.present"))
         } else {
             for blocker in diagnosis.restoreBlockers {
-                lines.append(L("journal.failure", blocker.technical))
+                lines.append(L("journal.failure", coreText(blocker.technical)))
             }
         }
         for blocker in diagnosis.saveBlockers {
-            lines.append(L("journal.save.blocker", blocker.technical))
+            lines.append(L("journal.save.blocker", coreText(blocker.technical)))
         }
         return lines
     }
@@ -742,7 +742,7 @@ final class AppModel {
         restoreStartedAt = nil
         restoredFromSnapshot = false
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped(L("guest.dir.missing"), code: "no-directory"))
+            note(SnapshotJournal.saveSkipped(.text("guest.dir.missing"), code: "no-directory"))
             return nil
         }
         let diagnosis = makeDiagnosis(store: store)
@@ -837,15 +837,15 @@ final class AppModel {
         case idle
 
         /// Слова для строки `snapshot.save: начинаю — …`.
-        var journalReason: String {
+        var journalReason: LocalizedMessage {
             switch self {
             case .basePoint:
                 // «откат» набран кириллицей: в журнале это слово для человека.
-                return L("journal.snapshot.base.point")
+                return .text("journal.snapshot.base.point")
             case .background:
-                return L("journal.snapshot.background")
+                return .text("journal.snapshot.background")
             case .idle:
-                return L("journal.snapshot.shutdown")
+                return .text("journal.snapshot.shutdown")
             }
         }
     }
@@ -880,7 +880,7 @@ final class AppModel {
         phase known: SnapshotCaptureGate.Phase? = nil
     ) async {
         guard let store = snapshotStore else {
-            note(SnapshotJournal.saveSkipped(L("guest.dir.missing"), code: "no-directory"))
+            note(SnapshotJournal.saveSkipped(.text("guest.dir.missing"), code: "no-directory"))
             return
         }
         // Времени не дали — это не «снимали и не вышло», а «не начинали».
@@ -986,7 +986,7 @@ final class AppModel {
                 let failure = typed?.failure
                     ?? (error as? SnapshotCommitError)?.failure
                     ?? .unknown
-                let detail = typed?.detail ?? "\(error)"
+                let detail: LocalizedMessage = typed?.detail.map { .untranslated($0) } ?? .of(error)
                 store.writeAttempt(
                     SnapshotAttempt(
                         result: .failed,
@@ -1885,6 +1885,12 @@ final class AppModel {
             runLog.append(line)
         }
         NSLog("Stead: %@", line)
+    }
+
+    /// Строка журнала, собранная ядром: ключ и аргументы рендерит `coreText`,
+    /// поэтому в журнал и в syslog уходит текст на текущем языке.
+    func note(_ message: LocalizedMessage) {
+        note(coreText(message))
     }
 
     /// Начинает новый запуск движка: свой номер, свой файл журнала.

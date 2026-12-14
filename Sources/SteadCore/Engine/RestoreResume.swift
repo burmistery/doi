@@ -44,22 +44,32 @@ public enum RestoreStall: Error, Equatable, Sendable {
     }
 
     /// Причина словами: её видит человек и по ней ищут в журнале.
-    public var reason: String {
+    public var reason: LocalizedMessage {
         switch self {
         case .noAnswer(let seconds):
-            "QMP не отвечает \(seconds) с после восстановления"
+            LocalizedMessage(
+                "journal.restore.no.answer",
+                .message(LocalizedMessage("unit.seconds", .number(seconds)))
+            )
         case .stillLoading(let seconds):
-            "состояние не загрузилось за \(seconds) с (query-status так и не сменился)"
+            LocalizedMessage(
+                "journal.restore.still.loading",
+                .message(LocalizedMessage("unit.seconds", .number(seconds)))
+            )
         case .stuckInPause(let status, let attempts):
-            "гость не вышел из паузы: query-status=\(status) после \(attempts) команд cont"
+            LocalizedMessage(
+                "journal.restore.stuck.in.pause",
+                .text(status),
+                .number(attempts)
+            )
         case .guestState(let status):
-            "гость после восстановления в состоянии \(status) — продолжать нечем"
+            LocalizedMessage("journal.restore.guest.state", .text(status))
         }
     }
 }
 
-extension RestoreStall: CustomStringConvertible {
-    public var description: String { reason }
+extension RestoreStall: LocalizedMessageError {
+    public var message: LocalizedMessage { reason }
 }
 
 /// Что сделали и что видели: строка журнала собирается из этого.

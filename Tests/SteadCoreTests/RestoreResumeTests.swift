@@ -16,6 +16,12 @@ import XCTest
 final class RestoreResumeTests: XCTestCase {
     private let began = Date(timeIntervalSince1970: 1_000)
 
+    /// Причина словами — на языке-источнике: ядро отдаёт ключ и аргументы.
+    private func ruText(_ message: LocalizedMessage?) -> String {
+        guard let message else { return "" }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     private func limits(
         load: TimeInterval = 30,
         answer: TimeInterval = 30,
@@ -84,7 +90,7 @@ final class RestoreResumeTests: XCTestCase {
         XCTAssertEqual(stall, .stuckInPause(status: "paused", attempts: 2))
         XCTAssertEqual(stall?.code, "paused")
         XCTAssertEqual(
-            stall?.reason,
+            ruText(stall?.reason),
             "гость не вышел из паузы: query-status=paused после 2 команд cont"
         )
     }
@@ -132,24 +138,24 @@ final class RestoreResumeTests: XCTestCase {
     /// Строка журнала — то, по чему владелец и разбор понимают, что сделали.
     func testJournalLinesSayWhatHappened() {
         XCTAssertEqual(
-            SnapshotJournal.restoreOK(RestoreResumeReport(way: .running, trail: ["running"])),
+            ruText(SnapshotJournal.restoreOK(RestoreResumeReport(way: .running, trail: ["running"]))),
             "snapshot.restore: ok (running); query-status: running"
         )
         XCTAssertEqual(
-            SnapshotJournal.restoreOK(RestoreResumeReport(
+            ruText(SnapshotJournal.restoreOK(RestoreResumeReport(
                 way: .resumedFromPause,
                 trail: ["paused", "cont #1", "running"]
-            )),
+            ))),
             "snapshot.restore: ok (paused→cont, status=running); query-status: paused → cont #1 → running"
         )
         // Без следа строка всё равно называет результат: разбор журнала ищет
         // `status=running`, а не пустые скобки.
         XCTAssertEqual(
-            SnapshotJournal.restoreOK(RestoreResumeReport(way: .resumedFromPause)),
+            ruText(SnapshotJournal.restoreOK(RestoreResumeReport(way: .resumedFromPause))),
             "snapshot.restore: ok (paused→cont, status=running)"
         )
         XCTAssertEqual(
-            SnapshotJournal.restoreStalled(.stuckInPause(status: "paused", attempts: 3)),
+            ruText(SnapshotJournal.restoreStalled(.stuckInPause(status: "paused", attempts: 3))),
             "snapshot.restore: отказ — код=paused; гость не вышел из паузы: query-status=paused после 3 команд cont"
         )
     }

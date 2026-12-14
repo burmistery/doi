@@ -99,7 +99,7 @@ public enum StartDecision: Equatable, Sendable {
     }
 }
 
-public enum ColdBootReason: String, Equatable, Sendable, CustomStringConvertible {
+public enum ColdBootReason: String, Equatable, Sendable {
     case noSnapshot
     case appUpdated
     case qemuChanged
@@ -112,15 +112,19 @@ public enum ColdBootReason: String, Equatable, Sendable, CustomStringConvertible
     /// QEMU: состояние поднимать не на чем.
     case disksChanged
 
-    public var description: String {
+    /// Причина для журнала: ключ и аргументы, слова — из каталога.
+    ///
+    /// `description` у причины нет намеренно: случайная интерполяция показала
+    /// бы ключ, а не текст, и это видно на ревью (``LocalizedMessage``).
+    public var message: LocalizedMessage {
         switch self {
-        case .noSnapshot: return "сохранённого состояния ещё нет"
-        case .appUpdated: return "приложение обновилось"
-        case .qemuChanged: return "изменился Docker"
-        case .guestImageChanged: return "изменился гостевой образ"
-        case .resourcesChanged: return "изменились ресурсы Docker"
-        case .snapshotInvalid: return "состояние снято не из готового Docker"
-        case .disksChanged: return "изменился набор дисков"
+        case .noSnapshot: return .text("journal.cold.reason.no.snapshot")
+        case .appUpdated: return .text("journal.cold.reason.app.updated")
+        case .qemuChanged: return .text("journal.cold.reason.docker.changed")
+        case .guestImageChanged: return .text("journal.cold.reason.image.changed")
+        case .resourcesChanged: return .text("journal.cold.reason.resources.changed")
+        case .snapshotInvalid: return .text("journal.cold.reason.invalid")
+        case .disksChanged: return .text("journal.cold.reason.disks.changed")
         }
     }
 }
@@ -160,8 +164,9 @@ public struct SnapshotAttempt: Equatable, Sendable, Codable {
     }
 
     public var result: Result
-    /// Причина отказа или пропуска — техническим текстом, как сказал движок.
-    public var reason: String?
+    /// Причина отказа или пропуска — сообщением ядра: слова выбирает экран,
+    /// техническая часть движка едет аргументом как есть.
+    public var reason: LocalizedMessage?
     /// Машинный код причины: `timeout`, `no-space`, `interrupted`, … — по нему
     /// следующий запуск называет причину, не разбирая текст.
     public var code: String?
@@ -171,7 +176,7 @@ public struct SnapshotAttempt: Equatable, Sendable, Codable {
 
     public init(
         result: Result,
-        reason: String? = nil,
+        reason: LocalizedMessage? = nil,
         code: String? = nil,
         bytes: Int64? = nil,
         seconds: Double? = nil,
@@ -185,15 +190,40 @@ public struct SnapshotAttempt: Equatable, Sendable, Codable {
         self.at = at
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case result, reason, code, bytes, seconds, at
+    }
+
+    /// Чтение с оглядкой на прежний формат: тогда причина была готовой русской
+    /// строкой, и такой файл обязан читаться — иначе после обновления «прошлая
+    /// попытка» исчезла бы и отказ снова стал бы молчаливым.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        result = try container.decode(Result.self, forKey: .result)
+        if let message = try? container.decodeIfPresent(LocalizedMessage.self, forKey: .reason) {
+            reason = message
+        } else if let text = try? container.decodeIfPresent(String.self, forKey: .reason) {
+            reason = .untranslated(text)
+        } else {
+            reason = nil
+        }
+        code = try container.decodeIfPresent(String.self, forKey: .code)
+        bytes = try container.decodeIfPresent(Int64.self, forKey: .bytes)
+        seconds = try container.decodeIfPresent(Double.self, forKey: .seconds)
+        at = try container.decode(Date.self, forKey: .at)
+    }
+
     /// Причина для журнала: `nil`, если попытка удалась.
     ///
     /// Код идёт первым: `код=timeout; движок не дописал файл состояния`. Старые
     /// записи без кода читаются как есть — они и есть причина, просто без метки.
-    public var failureReason: String? {
+    public var failureReason: LocalizedMessage? {
         guard result != .saved else { return nil }
-        let text = reason ?? (result == .skipped ? "попытки не было" : "причина не записана")
+        let text = reason ?? (result == .skipped
+            ? .text("journal.snapshot.attempt.none")
+            : .text("journal.snapshot.attempt.no.reason"))
         guard let code, !code.isEmpty else { return text }
-        return "код=\(code); \(text)"
+        return LocalizedMessage("journal.snapshot.attempt.reason", .text(code), .message(text))
     }
 }
 
@@ -205,8 +235,9 @@ public enum SnapshotPolicy {
     /// запись, карточка `t_16fb7504`); на экран идёт сообщение с ключом.
     public static let incompatible = LocalizedMessage.text("snapshot.incompatible")
 
-    /// Текст записи журнала: формат журнала живёт отдельной карточкой.
-    public static let incompatibleMessage = "состояние несовместимо, Docker загружена заново"
+    /// Текст записи журнала: ключ и слова каталога, формат журнала живёт
+    /// отдельной карточкой.
+    public static let incompatibleMessage = LocalizedMessage.text("journal.snapshot.incompatible")
 
     /// Решение с учётом того, что манифест без файла состояния — не снимок:
     /// файл могли не дописать, и восстанавливаться из него нечем.
@@ -231,14 +262,17 @@ public enum SnapshotPolicy {
     }
 
     /// Текст для журнала запусков: восстановление или почему его не было.
-    public static func note(for decision: StartDecision) -> String {
+    public static func note(for decision: StartDecision) -> LocalizedMessage {
         switch decision {
         case .restoreSnapshot:
-            return "состояние восстановлено из снимка"
+            return .text("journal.snapshot.restored.state")
         case .coldBoot(.noSnapshot):
-            return "снимка нет — загрузка с нуля"
+            return .text("journal.snapshot.absent")
         case .coldBoot(let reason):
-            return "\(incompatibleMessage) (\(reason.description))"
+            return LocalizedMessage(
+                "journal.snapshot.incompatible.reason",
+                .message(reason.message)
+            )
         }
     }
 
@@ -398,7 +432,11 @@ public struct SnapshotStore: Sendable {
         guard bytes >= SnapshotStateFormat.minimumBytes, SnapshotStateFormat.looksLikeState(partialURL) else {
             throw SnapshotCommitError(
                 errorNumber: EINVAL,
-                reason: "\(SnapshotFiles.partialName) не похож на состояние Docker: \(bytes) байт, магии QEVM нет"
+                reason: LocalizedMessage(
+                    "journal.snapshot.partial.not.state",
+                    .text(SnapshotFiles.partialName),
+                    .message(SnapshotBlocker.bytes(bytes))
+                )
             )
         }
         if rename(partialURL.path, stateURL.path) != 0 {

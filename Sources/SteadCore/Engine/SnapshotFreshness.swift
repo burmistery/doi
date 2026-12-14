@@ -36,13 +36,13 @@ public struct SnapshotFreshness: Equatable, Sendable {
 
         /// Слова для журнала: `snapshot.save: начинаю — …` их не повторяет, но
         /// в разборе видно, чем именно состояние изменили.
-        public var description: String {
+        public var message: LocalizedMessage {
             switch self {
-            case .containers: return "изменены контейнеры"
-            case .images: return "изменены образы"
-            case .volumes: return "изменены папки с данными"
-            case .settings: return "изменены настройки"
-            case .command: return "выполнена команда в контейнере"
+            case .containers: return .text("journal.snapshot.change.containers")
+            case .images: return .text("journal.snapshot.change.images")
+            case .volumes: return .text("journal.snapshot.change.volumes")
+            case .settings: return .text("journal.snapshot.change.settings")
+            case .command: return .text("journal.snapshot.change.command")
             }
         }
     }
@@ -95,9 +95,9 @@ public enum SnapshotSavePolicy {
         public var saves: Bool
         /// Строка журнала о пропуске. `nil` — пропускать нечего или причина уже
         /// названа вызывающим (`snapshot.save: начинаю — …`).
-        public var journalLine: String?
+        public var journalLine: LocalizedMessage?
 
-        public init(saves: Bool, journalLine: String? = nil) {
+        public init(saves: Bool, journalLine: LocalizedMessage? = nil) {
             self.saves = saves
             self.journalLine = journalLine
         }

@@ -29,9 +29,9 @@ public enum SnapshotCaptureGate {
         /// Машинный код для журнала (`snapshot.save: пропущен — код=…`).
         public var code: String
         /// Причина словами: она же попадает в журнал запусков.
-        public var reason: String
+        public var reason: LocalizedMessage
 
-        public init(code: String, reason: String) {
+        public init(code: String, reason: LocalizedMessage) {
             self.code = code
             self.reason = reason
         }
@@ -60,13 +60,13 @@ public enum SnapshotCaptureGate {
             guard dockerAnswers else {
                 return Refusal(
                     code: Code.dockerNotAnswering,
-                    reason: "Docker не ответил на /version — состояние не снимается"
+                    reason: .text("journal.snapshot.capture.no.version")
                 )
             }
             guard containersReadable else {
                 return Refusal(
                     code: Code.containersUnreadable,
-                    reason: "список контейнеров не читается — состояние не снимается"
+                    reason: .text("journal.snapshot.capture.containers")
                 )
             }
             return nil
@@ -74,14 +74,14 @@ public enum SnapshotCaptureGate {
             guard wasReady else {
                 return Refusal(
                     code: Code.engineNotReady,
-                    reason: "гость на паузе, но Docker ни разу не ответил: пауза посреди загрузки"
+                    reason: .text("journal.snapshot.capture.paused.early")
                 )
             }
             return nil
         case .notReady(let state):
             return Refusal(
                 code: Code.engineNotReady,
-                reason: "Docker не готов (\(state))"
+                reason: LocalizedMessage("journal.snapshot.capture.not.ready", .text(state))
             )
         }
     }
