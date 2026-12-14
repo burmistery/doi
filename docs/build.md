@@ -55,9 +55,13 @@ Xcode.xip скачивается с developer.apple.com бесплатным App
 # один раз
 xtool sdk install ~/Downloads/Xcode_26.xip
 
-# сборка
-./scripts/build-ios.sh
+# сборка и установка на телефон одной командой
+./scripts/install.sh
 ```
+
+Установка на телефон — только `./scripts/install.sh`; скрипт собирает `.ipa`,
+подписывает его, сам выбирает USB или Wi-Fi и приложение не открывает
+(подробно — `docs/ios-device.md`).
 
 Оговорки, которые надо знать до того, как вкладываться в этот путь:
 

@@ -80,7 +80,7 @@
 «Среда не запустилась: не удалось загрузить движок:
 `libqemu-aarch64-softmmu.dylib` (no such file)». Ровно это видно на
 `docs/ci/device-containers.png`. Полный бандл собирается локально:
-`./scripts/prepare-guest.sh && ./scripts/fetch-engine.sh && ./scripts/ios.sh deploy`.
+`./scripts/prepare-guest.sh && ./scripts/fetch-engine.sh && ./scripts/install.sh`.
 
 ## Что нужно от человека
 

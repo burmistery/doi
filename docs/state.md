@@ -13,8 +13,9 @@
 общается с ним по Docker API через `127.0.0.1:23750`. Ни один сервис не требует
 внешнего сервера.
 
-Сборка и установка — с Linux: `./scripts/test.sh` → `./scripts/ios.sh build` →
-`./scripts/deploy-signed.sh`.
+Сборка и установка — с Linux одной командой: `./scripts/install.sh` (сам
+собирает `.ipa`, подписывает, ставит по USB или Wi-Fi и не открывает приложение).
+Тесты ядра — `./scripts/test.sh`, сборка приложения на хосте — `./scripts/ios.sh build`.
 
 ## Экраны
 

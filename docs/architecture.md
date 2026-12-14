@@ -120,7 +120,7 @@ autofill, «Поделиться», читалка) нельзя повтори�
 | `guest/build.sh` | сборка гостевого образа |
 | `scripts/fetch-frameworks.sh` | сборка QEMU для iOS (macOS) |
 | `Tests/SteadCoreTests/` | 23 файла тестов ядра — поведение, а не «компилируется» |
-| `scripts/` | проверка и устройство: `test.sh`, `ios.sh`, `devcheck.py`, `qa-walk.py` |
+| `scripts/` | сборка, установка и проверки: `test.sh`, `ios.sh`, `install.sh`, `a11y-labels.py`, `l10n-audit.py` |
 
 ## Чего нельзя
 

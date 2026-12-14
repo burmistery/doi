@@ -9,8 +9,8 @@ import SteadCore
 import UIKit
 #endif
 
-/// os.Logger, а не NSLog: при запуске через `developer dvt launch` NSLog пишет
-/// в stderr и в syslog не попадает — по логам видно только системные фреймворки.
+/// os.Logger, а не NSLog: NSLog пишет в stderr и в syslog не попадает — по
+/// логам видно только системные фреймворки.
 private let guestLog = Logger(subsystem: "dev.stead.app", category: "guest")
 
 /// Вкладки корневого экрана. Живут в модели, а не только в `RootView`: отказ

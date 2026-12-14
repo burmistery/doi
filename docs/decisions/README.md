@@ -65,7 +65,7 @@
 | [0010](0010-images-and-volumes-outside-docker.md) | образы — OCI на iPhone, `docker-data.img` — стираемый кэш, образ грузится по требованию | 2026-12-13 | заменено №11 |
 | [0011](0011-storage-layout-by-owner.md) | метаданные — на iPhone, единственная распакованная копия образов — в docker на диске-образе, тома — монтированием | 2026-12-13 | принято |
 | [0012](0012-https-real-certificates-backlog.md) | HTTPS: самоподписанный CA отложен, «честный» сертификат (DNS-01/туннель) ждёт ответов владельца | 2026-12-14 | принято |
-| [0013](0013-device-mode-flag.md) | доступ к iPhone решает файл `~/.hermes/stead-device-mode`; гейт один — `scripts/device_gate.py` | 2026-12-13 | принято |
+| [0013](0013-device-mode-flag.md) | доступ к iPhone решает файл `~/.hermes/stead-device-mode`; гейт один — `scripts/device_gate.py` | 2026-12-13 | отменено 14.12 (`t_d67a7ba8`) |
 
 ## Что пока не зафиксировано
 

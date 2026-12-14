@@ -1,7 +1,9 @@
 # 0013 — доступ к iPhone решает файл режима, а гейт один
 
 - Дата: 2026-12-13
-- Статус: принято
+- Статус: отменено 2026-12-14 (`t_d67a7ba8`): тестовые скрипты и гейт удалены
+  из репозитория; осталась одна команда установки `./scripts/install.sh`,
+  которая приложение не запускает. Ниже — исходное решение для истории.
 - Решает: владелец (`chief` фиксирует)
 
 ## Контекст
@@ -86,7 +88,7 @@
 - карточки `t_ed59120b` (флаг, чекер, журнал, тесты) и `t_e59da55d` (один механизм:
   файл главный, переменная — ручной вход; обёртка бинаря посажена на тот же гейт);
 - разбор инцидента — `docs/qa/2026-12-13-who-touched-device.md` (`t_ee82bf54`);
-- реализация — `scripts/device_gate.py`, обёртка — `scripts/pymobiledevice3-shim.sh`,
-  установка — `scripts/install-device-gate.sh`, тесты — `scripts/test-device-mode.sh`
-  (входит в `scripts/test.sh`), инструкция — `docs/device-mode.md`;
+- реализация (удалена `t_d67a7ba8`) — `scripts/device_gate.py`, обёртка
+  `scripts/pymobiledevice3-shim.sh`, установка `scripts/install-device-gate.sh`,
+  тесты `scripts/test-device-mode.sh`; инструкция `docs/device-mode.md` тоже удалена;
 - прежний гейт `STEAD_DEVICE_OK` — теперь второй, ручной вход того же `device_gate.py`.

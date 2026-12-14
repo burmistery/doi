@@ -131,35 +131,21 @@ shasum -a 256 -c /tmp/ci-art/Stead-unsigned.ipa.sha256
 
 ## Подпись и установка на iPhone (Linux-хост)
 
-Скачанный `.ipa` не подписан — iOS его не поставит. Подпись тем же ключом,
-которым подписывается локальная сборка (`xtool auth login` +
-`scripts/deploy-signed.sh`):
+Скачанный `.ipa` не подписан — iOS его не поставит. Проще всего собрать и
+поставить приложение с Linux-хоста одной командой:
 
 ```sh
-set -e
-ART=/tmp/ci-art
-WORK=/tmp/ci-sign
-rm -rf "$WORK" && mkdir -p "$WORK"
-cd "$WORK"
-unzip -q "$ART/Stead-unsigned.ipa"          # Payload/Stead.app
-
-cp ~/xtool-identity/embedded.mobileprovision Payload/Stead.app/
-~/.local/bin/rcodesign sign \
-    --pem-file ~/xtool-identity/identity.pem \
-    -e ~/xtool-identity/entitlements.plist \
-    Payload/Stead.app
-
-rm -f Stead-signed.ipa
-zip -qry -y Stead-signed.ipa Payload
-~/.local/bin/xtool install --usb Stead-signed.ipa
+./scripts/install.sh
 ```
 
-Дальше — как обычно: `./scripts/ios.sh launch`, `./scripts/ios.sh shot`,
-`./scripts/ios.sh pid`. Установленное приложение называется
-`XTL-GNWR3RGYB2.dev.stead.app` (xtool приписывает префикс команды).
+Она собирает `.ipa`, подписывает его рекурсивно (вместе с dylib'ами движка),
+сама выбирает USB или Wi-Fi и не открывает приложение после установки.
+Установленное приложение называется `XTL-GNWR3RGYB2.dev.stead.app` (xtool
+приписывает префикс команды).
 
-Установка требует: телефон подключён по USB, экран разблокирован, режим
-разработчика включён, `usbmuxd` запущен.
+Для установки нужны: `xtool`, подпись в `~/xtool-identity`, телефон
+разблокирован, режим разработчика включён, `usbmuxd` запущен (USB) или
+телефон в той же сети (Wi-Fi). Подробно — `docs/ios-device.md`.
 
 ## Что этот артефакт НЕ содержит
 
@@ -172,7 +158,7 @@ zip -qry -y Stead-signed.ipa Payload
 Значит: артефакт из CI доказывает, что **код собирается с нуля** и что
 интерфейс запускается, но полноценно поднять контейнеры на нём нельзя.
 Полный бандл (с движком и образом) собирается локально:
-`./scripts/prepare-guest.sh && ./scripts/fetch-engine.sh && ./scripts/ios.sh deploy`.
+`./scripts/prepare-guest.sh && ./scripts/fetch-engine.sh && ./scripts/ios.sh build`.
 
 Версия в CI-сборке (`CFBundleShortVersionString` = `1.0`, сборка `1`) почти
 совпадает с локальной (`1.0.0 (1)`), поэтому «на глаз» артефакт не отличить.
