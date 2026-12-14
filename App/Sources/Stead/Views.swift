@@ -2079,7 +2079,7 @@ struct ImagesView: View {
     private func imageAccessibilityLabel(_ image: ImageSummary) -> String {
         var parts = [image.repoTags.first.map(shortReference) ?? L("images.a11y.noTag")]
         if let download = model.download(rowID: image.id) {
-            parts.append(DownloadStatus.short(download))
+            parts.append(coreText(DownloadStatus.short(download)))
         } else if image.sizeBytes > 0 {
             parts.append(ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file))
         } else {
@@ -2606,7 +2606,7 @@ struct VolumesView: View {
     /// размер. У папок без хозяина — кнопка удаления прямо на карточке.
     /// Подпись карточки папки для VoiceOver: имя, кто создал, размер.
     private func volumeAccessibilityLabel(_ row: VolumeRow) -> String {
-        var parts = [L("volumes.a11y.folder", row.title), row.originText, row.sizeText]
+        var parts = [L("volumes.a11y.folder", coreText(row.title)), coreText(row.originText), coreText(row.sizeText)]
         if selecting {
             parts.append(selected.contains(row.id) ? L("card.a11y.selected") : L("card.a11y.notSelected"))
         }

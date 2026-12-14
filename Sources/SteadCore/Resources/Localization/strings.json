@@ -3677,10 +3677,6 @@
       "ru": "в имени есть перенос строки или невидимый символ. Убери его: имя в карточке идёт одной строкой",
       "en": "the name contains a line break or an invisible character. Remove it: the card shows the name on one line"
     },
-    "service.draft.option": {
-      "ru": "параметр «%@»: %@",
-      "en": "parameter “%@”: %@"
-    },
     "service.draft.port": {
       "ru": "порт «%@»: %@",
       "en": "port “%@”: %@"
