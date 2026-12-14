@@ -180,11 +180,6 @@ do_prepare() {
         done
         [ "$missing" = 0 ] || continue
         for hex in $blobs_here; do
-            if ! mount_blob "$hex"; then
-                say "образы: не удалось подключить блоб sha256:$hex с 9p-шары"
-                cleanup_all
-                return 1
-            fi
             blobs_total=$((blobs_total + 1))
         done
         n=$((n + 1))
@@ -200,10 +195,9 @@ do_prepare() {
         cleanup_all
         return 1
     fi
-    mounted_count="$(wc -l <"$STATE/mounted" | tr -d ' ')"
     printf '%s\n' "$n" >"$STATE/count"
     : >"$STATE/ready"
-    say "образы: блобы на 9p подключены (bind-mount: $mounted_count, образов: $n)"
+    say "образы: расклад на 9p проверен (образов: $n, блобов: $blobs_total)"
     return 0
 }
 
@@ -229,7 +223,103 @@ do_import() {
         return 0
     fi
 
+    # Порядок прототипа A+: полный импорт расклада с 9p создаёт записи
+    # content store в meta.db (без них containerd не отдаёт слои при
+    # распаковке), затем скопированные блобы заменяются bind-mount'ами с ro
+    # 9p-шары — на диске гостя остаются только метаданные.
     started="$(date +%s)"
+    du_before="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
+    tarfile="/tmp/stead-images-full.$$.tar"
+    stage="/tmp/stead-images-idx.$$"
+    mkdir -p "$stage" || return 0
+    printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[' >"$stage/index.json"
+    sep=""
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        desc="$(cat "$STATE/img.$i.desc" 2>/dev/null)"
+        ref="$(cat "$STATE/img.$i.ref" 2>/dev/null)"
+        canon="$(canonical_ref "$ref")"
+        newdesc="$(printf '%s' "$desc" | sed "s|\"org.opencontainers.image.ref.name\":\"[^\"]*\"|\"org.opencontainers.image.ref.name\":\"$canon\"|")"
+        printf '%s%s' "$sep" "$newdesc" >>"$stage/index.json"
+        sep=","
+    done
+    printf ']}' >>"$stage/index.json"
+    if ! tar -cf "$tarfile" -C "$OCI" oci-layout blobs -C "$stage" index.json 2>/dev/null; then
+        say "образы: не собрался tar расклада с 9p — fallback на docker load"
+        rm -f "$tarfile"
+        rm -rf "$stage"
+        return 0
+    fi
+    rm -rf "$stage"
+    out="$($CTR images import --no-unpack "$tarfile" 2>&1)"
+    rc=$?
+    rm -f "$tarfile"
+    if [ "$rc" -ne 0 ]; then
+        say "образы: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300) — fallback на docker load"
+        return 0
+    fi
+    say "образы: метаданные и блобы импортированы за $(( $(date +%s) - started )) с"
+
+    # Останавливаем containerd и подменяем скопированные блобы bind-mount'ами.
+    p="$(pidof containerd 2>/dev/null || true)"
+    [ -n "$p" ] && kill -TERM $p 2>/dev/null
+    w=0
+    while pidof containerd >/dev/null 2>&1 && [ "$w" -lt 60 ]; do sleep 1; w=$((w + 1)); done
+    sync
+    mkdir -p "$BLOBS" "$STATE/backup"
+    mounted=0
+    swap_failed=0
+    for src in "$OCI"/blobs/sha256/*; do
+        [ -f "$src" ] || continue
+        hex="${src##*/}"
+        case "$hex" in *[!0-9a-f]*|"") continue ;; esac
+        [ "${#hex}" -eq 64 ] || continue
+        dst="$BLOBS/$hex"
+        bak="$STATE/backup/$hex"
+        if [ -f "$dst" ]; then
+            mv -f "$dst" "$bak" || { swap_failed=1; break; }
+        fi
+        : >"$dst" || { swap_failed=1; break; }
+        if mount --bind "$src" "$dst" 2>/dev/null || mount -o bind "$src" "$dst" 2>/dev/null; then
+            printf '%s\n' "$dst" >>"$STATE/mounted"
+            mounted=$((mounted + 1))
+        else
+            rm -f "$dst"
+            [ -f "$bak" ] && mv -f "$bak" "$dst"
+            swap_failed=1
+            break
+        fi
+    done
+    if [ "$swap_failed" != 0 ]; then
+        say "образы: не удалось заменить блобы bind-mount'ами — оставляю копии"
+        cleanup_mounts
+        for bak in "$STATE"/backup/*; do
+            [ -f "$bak" ] && mv -f "$bak" "$BLOBS/${bak##*/}"
+        done
+    else
+        for bak in "$STATE"/backup/*; do
+            [ -f "$bak" ] && rm -f "$bak"
+        done
+        say "образы: блобы на 9p подключены (bind-mount: $mounted)"
+    fi
+    rm -rf "$STATE/backup"
+    /usr/bin/containerd >>/var/log/containerd.log 2>&1 &
+    w=0
+    while [ "$w" -lt 180 ]; do
+        if [ -S "$CTR_SOCK" ] && socat /dev/null "UNIX-CONNECT:$CTR_SOCK" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 1
+        w=$((w + 1))
+    done
+    elapsed=$(( $(date +%s) - started ))
+    content_count="$($CTR content ls -q 2>/dev/null | wc -l | tr -d ' ')"
+    du_after="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
+    du_docker_after="$(du -sb /var/lib/docker 2>/dev/null | awk '{print $1}')"
+    say "образы: content-записей в containerd: ${content_count:-0}; du -sb /var/lib/docker/containerd ${du_before:-0} -> ${du_after:-0} Б; /var/lib/docker ${du_docker_after:-0} Б"
+    say "образы: подключено $mounted блобов за $elapsed с"
+    say "образы: готово"
+    return 0
+
     du_before="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
     du_docker_before="$(du -sb /var/lib/docker 2>/dev/null | awk '{print $1}')"
     vda_before="$(disk_written vda)"
