@@ -4470,8 +4470,8 @@
       "en": "No container of group “%@” started: %@."
     },
     "shortcut.toast.queued": {
-      "ru": "Среда загружается — запуск пойдёт сразу после готовности",
-      "en": "The environment is loading — the start will run as soon as it is ready"
+      "ru": "Docker загружается — запуск пойдёт сразу после готовности",
+      "en": "Docker is loading — the start will run as soon as it is ready"
     },
     "shortcut.toast.waiting.engine": {
       "ru": "Поднимаю Docker и запускаю",
@@ -4538,8 +4538,8 @@
       "en": "Share group"
     },
     "group.share.explain": {
-      "ru": "Файл группы: имя, порядок участников и настройки контейнеров. Образы и содержимое томов не переносятся — их скачает и создаст принимающая сторона.",
-      "en": "The group file: name, member order and container settings. Images and volume contents are not transferred — the receiving side downloads and creates them."
+      "ru": "Файл группы: имя, порядок участников и настройки контейнеров. Образы и содержимое папок с данными не переносятся — их скачает и создаст принимающая сторона.",
+      "en": "The group file: name, member order and container settings. Images and data folder contents are not transferred — the receiving side downloads and creates them."
     },
     "group.share.qr.too.big": {
       "ru": "Группа не влезает в QR-код. Отправьте файлом.",
@@ -4578,8 +4578,8 @@
       "en": "The name “%@” is taken — the group was created as “%@”."
     },
     "group.import.note.shared.volumes": {
-      "ru": "Общие тома: %@. Заведите их один раз — участники используют один том.",
-      "en": "Shared volumes: %@. Create them once — the members use one volume."
+      "ru": "Общие папки с данными: %@. Заведите их один раз — участники используют одну папку.",
+      "en": "Shared data folders: %@. Create them once — the members use one folder."
     },
     "group.import.note.no.network": {
       "ru": "Общая сеть группы была выключена. Включить её можно в меню группы.",
@@ -4636,6 +4636,10 @@
     "group.share.qr.note": {
       "ru": "В QR-коде — сам файл группы. Сканируйте любым приложением и вставьте текст в «Импорт группы».",
       "en": "The QR code holds the group file itself. Scan it with any app and paste the text into “Import group”."
+    },
+    "journal.group.imported": {
+      "ru": "группа «%@»: импортирована, участников %@",
+      "en": "group “%@”: imported, %@ members"
     }
   },
   "version": 1

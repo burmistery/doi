@@ -140,12 +140,12 @@ struct StartGroupIntent: AppIntent, Sendable {
     }
 }
 
-/// «Статус среды»: текст для условий в автоматизациях.
+/// «Статус Docker»: текст для условий в автоматизациях.
 ///
 /// Возвращает слова, а не код: в «Командах» результат показывается человеку и
 /// сравнивается в условиях, поэтому `ready`/`booting`/`failed` — с подписью.
 struct EnvironmentStatusIntent: AppIntent, Sendable {
-    static let title: LocalizedStringResource = "Статус среды Stead"
+    static let title: LocalizedStringResource = "Статус Docker Stead"
     static let description = IntentDescription(
         "Возвращает состояние Docker в Stead: готов, грузится или ошибка."
     )
@@ -189,10 +189,10 @@ struct SteadShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: EnvironmentStatusIntent(),
             phrases: [
-                "Статус среды \(.applicationName)",
-                "Environment status of \(.applicationName)",
+                "Статус Docker \(.applicationName)",
+                "Docker status of \(.applicationName)",
             ],
-            shortTitle: "Статус среды",
+            shortTitle: "Статус Docker",
             systemImageName: "gauge.with.dots.needle.bottom.50percent"
         )
     }
