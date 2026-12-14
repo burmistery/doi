@@ -84,26 +84,26 @@ public struct BootTicker: Equatable, Sendable {
         switch (mode, kind(at: now)) {
         case (.loading, .loading):
             guard stage != .kernel else {
-                return LocalizedMessage("boot.ticker.loading", .text(Elapsed.text(waited(at: now))))
+                return LocalizedMessage("boot.ticker.loading", .message(Elapsed.message(waited(at: now))))
             }
             return LocalizedMessage(
                 "boot.ticker.stage",
                 .message(stage.title),
-                .text(Elapsed.text(waited(at: now)))
+                .message(Elapsed.message(waited(at: now)))
             )
         case (.loading, .stalled):
             guard stage != .kernel else {
-                return LocalizedMessage("boot.ticker.stalled", .text(Elapsed.text(silent(at: now))))
+                return LocalizedMessage("boot.ticker.stalled", .message(Elapsed.message(silent(at: now))))
             }
             return LocalizedMessage(
                 "boot.ticker.stage.stalled",
                 .message(stage.title),
-                .text(Elapsed.text(silent(at: now)))
+                .message(Elapsed.message(silent(at: now)))
             )
         case (.restoring, .loading):
-            return LocalizedMessage("boot.ticker.restoring.loading", .text(Elapsed.text(waited(at: now))))
+            return LocalizedMessage("boot.ticker.restoring.loading", .message(Elapsed.message(waited(at: now))))
         case (.restoring, .stalled):
-            return LocalizedMessage("boot.ticker.restoring.stalled", .text(Elapsed.text(silent(at: now))))
+            return LocalizedMessage("boot.ticker.restoring.stalled", .message(Elapsed.message(silent(at: now))))
         }
     }
 
@@ -111,13 +111,13 @@ public struct BootTicker: Equatable, Sendable {
     public func badgeText(at now: Date) -> LocalizedMessage {
         switch (mode, kind(at: now)) {
         case (.loading, .loading):
-            return LocalizedMessage("boot.badge.loading", .text(Elapsed.text(waited(at: now))), .number(attempt))
+            return LocalizedMessage("boot.badge.loading", .message(Elapsed.message(waited(at: now))), .number(attempt))
         case (.loading, .stalled):
-            return LocalizedMessage("boot.badge.stalled", .text(Elapsed.text(silent(at: now))))
+            return LocalizedMessage("boot.badge.stalled", .message(Elapsed.message(silent(at: now))))
         case (.restoring, .loading):
-            return LocalizedMessage("boot.badge.restoring.loading", .text(Elapsed.text(waited(at: now))))
+            return LocalizedMessage("boot.badge.restoring.loading", .message(Elapsed.message(waited(at: now))))
         case (.restoring, .stalled):
-            return LocalizedMessage("boot.badge.restoring.stalled", .text(Elapsed.text(silent(at: now))))
+            return LocalizedMessage("boot.badge.restoring.stalled", .message(Elapsed.message(silent(at: now))))
         }
     }
 

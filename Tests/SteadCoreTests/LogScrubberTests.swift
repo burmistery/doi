@@ -9,6 +9,9 @@ import XCTest
 /// иначе секрет остаётся и на диске телефона, и на экране «Логи».
 final class LogScrubberTests: XCTestCase {
     private var folder: URL!
+    /// Чем приложение заменяет значение переменной среды: маркер приходит из
+    /// каталога (`L("log.masked")`) — ядро слова не выбирает.
+    private let marker = StringsCatalog.bundled().text("log.masked", language: StringsCatalog.sourceLanguage)
 
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory
@@ -28,7 +31,7 @@ final class LogScrubberTests: XCTestCase {
             "20:11:53 ← 201 за 0.1 с"
         ].joined(separator: "\n")
 
-        let result = LogScrubber.scrub(text)
+        let result = LogScrubber.scrub(text, marker: marker)
         let lines = result.text.components(separatedBy: "\n")
 
         XCTAssertEqual(result.changedLines, 1, "менять надо ровно строку с секретом")
@@ -42,7 +45,7 @@ final class LogScrubberTests: XCTestCase {
         // Идемпотентность: по файлу, очищенному в прошлый запуск, второй прогон
         // не должен ни менять текст, ни считать строки изменёнными.
         let text = "20:11:52 → POST /containers/create {\"Env\":[\"K=<скрыто>\"]}\n"
-        let result = LogScrubber.scrub(text)
+        let result = LogScrubber.scrub(text, marker: marker)
 
         XCTAssertTrue(result.isClean)
         XCTAssertEqual(result.text, text)
@@ -50,7 +53,7 @@ final class LogScrubberTests: XCTestCase {
 
     func testTrailingNewlineAndEmptyLinesArePreserved() {
         let text = "\n20:11:52 → POST /containers/create {\"Env\":[\"K=secret\"]}\n\n"
-        let result = LogScrubber.scrub(text)
+        let result = LogScrubber.scrub(text, marker: marker)
 
         XCTAssertEqual(result.changedLines, 1)
         XCTAssertTrue(result.text.hasSuffix("\n\n"), "хвост файла — не наше дело")
@@ -67,7 +70,7 @@ final class LogScrubberTests: XCTestCase {
         ].joined(separator: "\n")
         try text.write(to: url, atomically: true, encoding: .utf8)
 
-        let changed = try LogScrubber.scrubFile(at: url)
+        let changed = try LogScrubber.scrubFile(at: url, marker: marker)
 
         let after = try String(contentsOf: url, encoding: .utf8)
         XCTAssertEqual(changed, 1)
@@ -86,7 +89,7 @@ final class LogScrubberTests: XCTestCase {
         try text.write(to: url, atomically: true, encoding: .utf8)
         let before = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
 
-        let changed = try LogScrubber.scrubFile(at: url)
+        let changed = try LogScrubber.scrubFile(at: url, marker: marker)
 
         let after = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
         XCTAssertEqual(changed, 0)
@@ -96,6 +99,6 @@ final class LogScrubberTests: XCTestCase {
 
     func testMissingFileIsAnErrorTheCallerCanSwallow() {
         let url = folder.appendingPathComponent("нет-такого.log")
-        XCTAssertThrowsError(try LogScrubber.scrubFile(at: url))
+        XCTAssertThrowsError(try LogScrubber.scrubFile(at: url, marker: marker))
     }
 }

@@ -73,15 +73,30 @@ public struct Stopwatch: Equatable, Sendable {
 
 /// Время словами на экране: до минуты — «40 с», после — «1 мин 05 с».
 ///
-/// Секунды внутри минуты дополняются нулём: «1 мин 05 с» и «1 мин 15 с» одной
-/// ширины. Вместе с моноширинными цифрами (`monospacedDigit`) это даёт подпись,
-/// которая не дёргает вёрстку при смене значения.
+/// Секунды внутри минуты идут уже с нулём впереди: «1 мин 05 с» и «1 мин 15 с»
+/// одной ширины. Вместе с моноширинными цифрами (`monospacedDigit`) это даёт
+/// подпись, которая не дёргает вёрстку при смене значения.
+///
+/// Ноль впереди — это про ширину, а не про перевод: каталог не умеет `%02d`
+/// (он подставляет значение как есть), поэтому секунды дополняются
+/// `String(format:)` **до** подстановки — так же, как `%f` с точностью.
 public enum Elapsed {
-    public static func text(_ seconds: Int) -> String {
+    /// Время на текущем языке приложения (`coreText(...)`).
+    public static func message(_ seconds: Int) -> LocalizedMessage {
         let total = max(0, seconds)
-        if total < 60 { return "\(total) с" }
+        if total < 60 { return LocalizedMessage("elapsed.seconds", .number(total)) }
         let minutes = total / 60
-        if minutes < 60 { return String(format: "%d мин %02d с", minutes, total % 60) }
-        return String(format: "%d ч %02d мин", minutes / 60, minutes % 60)
+        if minutes < 60 {
+            return LocalizedMessage(
+                "elapsed.minutes",
+                .number(minutes),
+                .text(String(format: "%02d", total % 60))
+            )
+        }
+        return LocalizedMessage(
+            "elapsed.hours",
+            .number(minutes / 60),
+            .text(String(format: "%02d", minutes % 60))
+        )
     }
 }

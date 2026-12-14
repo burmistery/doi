@@ -16,11 +16,14 @@ public enum ContainerRuntimeState: String, Equatable, Sendable {
     /// «неизвестно», чем угадать.
     case unknown
 
-    public var title: String {
+    /// Подпись состояния на карточке: ключ каталога, а не слово.
+    ///
+    /// Слово выбирает приложение (`coreText(...)`): ядро не знает языка.
+    public var title: LocalizedMessage {
         switch self {
-        case .running: return "запущен"
-        case .stopped: return "остановлен"
-        case .unknown: return "неизвестно"
+        case .running: return .text("state.running.word")
+        case .stopped: return .text("state.not.running.word")
+        case .unknown: return .text("state.unknown.word")
         }
     }
 

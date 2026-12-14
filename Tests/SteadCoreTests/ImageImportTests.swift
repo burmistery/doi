@@ -10,6 +10,13 @@ import XCTest
 final class ImageImportTests: XCTestCase {
     private let reference = "nginx:alpine"
 
+    /// Текст сообщения ядра на языке-источнике: подпись статуса ядро отдаёт
+    /// ключом, слова выбирает приложение.
+    private func ru(_ message: LocalizedMessage?) -> String {
+        guard let message else { return "" }
+        return message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+    }
+
     // MARK: - Три случая проверки
 
     func testImageInEngineStartsWithoutImport() {
@@ -96,7 +103,7 @@ final class ImageImportTests: XCTestCase {
     func testStatusLoadedWhenEngineConfirms() {
         let status = ImageImport.status(reference: reference, engine: [reference], stored: [reference])
         XCTAssertEqual(status.phase, .loaded)
-        XCTAssertEqual(status.title, "в хранилище · в Docker")
+        XCTAssertEqual(status.title, .text("images.presence.both"))
         XCTAssertTrue(status.inStore)
         XCTAssertTrue(status.inDocker)
         XCTAssertFalse(status.canDownload)
@@ -106,7 +113,7 @@ final class ImageImportTests: XCTestCase {
     func testStatusStoredWhenOnlyOnPhone() {
         let status = ImageImport.status(reference: reference, engine: [], stored: [reference])
         XCTAssertEqual(status.phase, .stored)
-        XCTAssertEqual(status.title, "в хранилище")
+        XCTAssertEqual(status.title, .text("images.presence.store"))
         XCTAssertFalse(status.canDownload)
     }
 
@@ -118,7 +125,7 @@ final class ImageImportTests: XCTestCase {
             importState: .importing
         )
         XCTAssertEqual(status.phase, .importing)
-        XCTAssertEqual(status.title, "импортирую образ…")
+        XCTAssertEqual(status.title, .text("status.importing.image"))
         XCTAssertTrue(status.isImporting)
     }
 
@@ -140,7 +147,7 @@ final class ImageImportTests: XCTestCase {
             reference: reference, engine: [reference], stored: [reference], importState: .loaded
         )
         XCTAssertEqual(status.phase, .loaded)
-        XCTAssertEqual(status.title, "в хранилище · в Docker")
+        XCTAssertEqual(status.title, .text("images.presence.both"))
     }
 
     func testStatusFailedImportShowsReasonAndRetry() {
@@ -152,7 +159,12 @@ final class ImageImportTests: XCTestCase {
         )
         XCTAssertEqual(status.phase, .importFailed)
         XCTAssertEqual(status.failureReason, "archive/tar: invalid tar header")
-        XCTAssertEqual(status.title, "ошибка импорта: archive/tar: invalid tar header")
+        XCTAssertEqual(
+            status.title,
+            LocalizedMessage("images.import.failed", .text("archive/tar: invalid tar header"))
+        )
+        // Причина — ответ Docker как есть; переводится только фраза вокруг неё.
+        XCTAssertEqual(ru(status.title), "ошибка импорта: archive/tar: invalid tar header")
         XCTAssertTrue(status.canRetryImport)
         XCTAssertFalse(status.canDownload)
     }
@@ -174,7 +186,7 @@ final class ImageImportTests: XCTestCase {
     func testStatusIsSilentForEngineOnlyImage() {
         let status = ImageImport.status(reference: reference, engine: [reference], stored: [])
         XCTAssertEqual(status.phase, .loaded)
-        XCTAssertEqual(status.title, "в Docker")
+        XCTAssertEqual(status.title, .text("images.presence.docker"))
         XCTAssertFalse(status.inStore)
         XCTAssertTrue(status.inDocker)
     }

@@ -42,10 +42,11 @@ final class ContainerRuntimeTests: XCTestCase {
         )
     }
 
-    func testTitlesAreHuman() {
-        XCTAssertEqual(ContainerRuntimeState.running.title, "запущен")
-        XCTAssertEqual(ContainerRuntimeState.stopped.title, "остановлен")
-        XCTAssertEqual(ContainerRuntimeState.unknown.title, "неизвестно")
+    func testTitlesAreCatalogKeysNotWords() {
+        // Ядро отдаёт ключ: слово выбирает приложение по языку.
+        XCTAssertEqual(ContainerRuntimeState.running.title, .text("state.running.word"))
+        XCTAssertEqual(ContainerRuntimeState.stopped.title, .text("state.not.running.word"))
+        XCTAssertEqual(ContainerRuntimeState.unknown.title, .text("state.unknown.word"))
     }
 
     /// Править можно всё, кроме запущенного: настройки остановленного

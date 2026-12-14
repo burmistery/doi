@@ -2216,7 +2216,7 @@ struct ImagesView: View {
         } else {
             parts.append(L("images.size.unknown"))
         }
-        if let title = model.imageStatus(for: image).title { parts.append(title) }
+        if let title = model.imageStatus(for: image).title { parts.append(coreText(title)) }
         if selecting {
             parts.append(selected.contains(image.id) ? L("card.a11y.selected") : L("card.a11y.notSelected"))
         }
@@ -2253,7 +2253,7 @@ struct ImagesView: View {
             // не рисуются двумя разными строками.
             if let title = status.title {
                 HStack(spacing: 8) {
-                    Text(title)
+                    Text(coreText(title))
                         .font(.caption2)
                         .foregroundStyle(status.canRetryImport ? AnyShapeStyle(SteadTheme.attention) : AnyShapeStyle(.secondary))
                         .lineLimit(2)

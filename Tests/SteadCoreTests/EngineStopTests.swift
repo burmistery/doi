@@ -13,7 +13,8 @@ final class EngineStopTests: XCTestCase {
     }
 
     func testTimeoutIsNamedHonestly() {
-        XCTAssertEqual(EngineStop.timeoutMessage(), "Docker не остановился (таймаут 5 с)")
+        // Ядро отдаёт ключ и предел; слова выбирает приложение.
+        XCTAssertEqual(EngineStop.timeoutMessage(), .number("engine.stop.timeout", 5))
     }
 
     func testSecondEngineIsRefusedWhileFirstIsAlive() {
@@ -25,8 +26,13 @@ final class EngineStopTests: XCTestCase {
 
     func testRefusalTellsTheHumanWhatToDo() throws {
         let refusal = try XCTUnwrap(EngineStop.refusal(previousEngineRunning: true))
-        XCTAssertTrue(refusal.contains("не остановился"), refusal)
-        XCTAssertTrue(refusal.contains("Закройте приложение") || refusal.contains("закройте приложение"), refusal)
+        // Отказ — одна строка каталога: причина и совет не склеиваются из двух
+        // кусков, иначе перевод не смог бы поменять их порядок.
+        XCTAssertEqual(refusal.key, "engine.stop.refusal")
+        let text = refusal.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
+        XCTAssertTrue(text.contains("не остановился"), text)
+        XCTAssertTrue(text.contains("поток QEMU"), "отказ объясняет, что именно держит порты: \(text)")
+        XCTAssertTrue(text.contains("закройте приложение"), text)
         XCTAssertNil(EngineStop.refusal(previousEngineRunning: false), "живого Docker нет — отказ не нужен")
     }
 }

@@ -18,8 +18,10 @@ public enum EngineStop {
     public static let timeout: TimeInterval = 5
 
     /// Честная строка для экрана и журнала: движок не вышел за предел.
-    public static func timeoutMessage(timeout: TimeInterval = timeout) -> String {
-        "Docker не остановился (таймаут \(Int(timeout)) с)"
+    ///
+    /// Ключ и число, а не слова: приложение подставит текст на своём языке.
+    public static func timeoutMessage(timeout: TimeInterval = timeout) -> LocalizedMessage {
+        LocalizedMessage("engine.stop.timeout", .number(Int(timeout)))
     }
 
     /// Второй QEMU в том же процессе поднять нельзя: он занял бы те же порты
@@ -36,10 +38,11 @@ public enum EngineStop {
     /// его нечем — второго движка в этом процессе не поднять. Поэтому фраза
     /// остаётся, но с объяснением, что именно произошло: «перезапустите» здесь
     /// было бы обещанием, которого приложение не выполнит.
-    public static func refusal(previousEngineRunning: Bool) -> String? {
+    ///
+    /// Отказ — одна строка каталога (`engine.stop.refusal`), а не склейка
+    /// «причина» + «совет»: перевод иначе не смог бы поменять порядок частей.
+    public static func refusal(previousEngineRunning: Bool) -> LocalizedMessage? {
         guard !mayStartAnother(previousEngineRunning: previousEngineRunning) else { return nil }
-        return timeoutMessage()
-            + ": поток QEMU ещё держит порты, второй Docker в этом процессе не поднять"
-            + " — закройте приложение и откройте заново"
+        return LocalizedMessage("engine.stop.refusal", .number(Int(timeout)))
     }
 }

@@ -97,7 +97,8 @@ final class DisplayNameTests: XCTestCase {
             "web-a3f1"
         )
         let hint = DisplayNameRule.emptyHint(displayName: "", image: "nginx", dockerName: "web-a3f1")
-        XCTAssertTrue(hint.contains("web-a3f1"), hint)
+        XCTAssertEqual(hint.key, "params.name.placeholder.empty")
+        XCTAssertEqual(hint.placeholders, ["web-a3f1"], "имя подставляется как есть, а не переводится")
     }
 
     // MARK: - Длина и невидимые символы

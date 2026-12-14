@@ -5,6 +5,50 @@
   ],
   "sourceLanguage": "ru",
   "strings": {
+    "a11y.pair.dot.attention": {
+      "ru": "точка «ждёт»",
+      "en": "“waiting” dot"
+    },
+    "a11y.pair.dot.failed": {
+      "ru": "точка «упал»",
+      "en": "“failed” dot"
+    },
+    "a11y.pair.dot.running": {
+      "ru": "точка «запущен»",
+      "en": "“running” dot"
+    },
+    "a11y.pair.dot.stopped": {
+      "ru": "точка «остановлен»",
+      "en": "“stopped” dot"
+    },
+    "a11y.pair.label.attention": {
+      "ru": "подпись «ждёт»",
+      "en": "“waiting” label"
+    },
+    "a11y.pair.label.start": {
+      "ru": "подпись «Запустить»",
+      "en": "“Start” label"
+    },
+    "a11y.pair.label.stop": {
+      "ru": "подпись «Остановить»",
+      "en": "“Stop” label"
+    },
+    "a11y.pair.primary.on.background": {
+      "ru": "основной текст на фоне",
+      "en": "primary text on the background"
+    },
+    "a11y.pair.primary.on.card": {
+      "ru": "основной текст на карточке",
+      "en": "primary text on a card"
+    },
+    "a11y.pair.secondary.on.background": {
+      "ru": "второстепенный текст на фоне",
+      "en": "secondary text on the background"
+    },
+    "a11y.pair.secondary.on.card": {
+      "ru": "второстепенный текст на карточке",
+      "en": "secondary text on a card"
+    },
     "alert.action.title": {
       "ru": "Не удалось выполнить действие",
       "en": "Action failed"
@@ -201,6 +245,14 @@
       "ru": "Логи запуска №%d",
       "en": "Launch Log #%d"
     },
+    "budget.exceeds": {
+      "ru": "нужно %d МБ, доступно %d МБ; не помещаются: %@",
+      "en": "%d MB needed, %d MB available; they do not fit: %@"
+    },
+    "budget.fits": {
+      "ru": "занято %d МБ из %d МБ",
+      "en": "%d MB used of %d MB"
+    },
     "bytes.kb": {
       "ru": "%d КБ",
       "en": "%d KB"
@@ -210,8 +262,8 @@
       "en": "%d MB"
     },
     "bytes.mb.decimal": {
-      "ru": "%.1f МБ",
-      "en": "%.1f MB"
+      "ru": "%@ МБ",
+      "en": "%@ MB"
     },
     "card.a11y.hint": {
       "ru": "Двойное касание — открыть журнал. Действия — в роторе «Действия».",
@@ -1513,6 +1565,10 @@
       "ru": "размер уточняется",
       "en": "the size is being refined"
     },
+    "download.for.service": {
+      "ru": "для «%@»",
+      "en": "for “%@”"
+    },
     "download.hint.slow": {
       "ru": "медленное соединение — возможно, мобильная сеть",
       "en": "slow connection — possibly a cellular network"
@@ -1532,6 +1588,18 @@
     "download.resume": {
       "ru": "Продолжить",
       "en": "Resume"
+    },
+    "elapsed.hours": {
+      "ru": "%d ч %@ мин",
+      "en": "%d h %@ min"
+    },
+    "elapsed.minutes": {
+      "ru": "%d мин %@ с",
+      "en": "%d min %@ s"
+    },
+    "elapsed.seconds": {
+      "ru": "%d с",
+      "en": "%d s"
     },
     "engine.action.restart": {
       "ru": "Перезапустить Docker",
@@ -1684,6 +1752,14 @@
     "engine.status.open": {
       "ru": "Открыть состояние Docker",
       "en": "Open Docker status"
+    },
+    "engine.stop.refusal": {
+      "ru": "Docker не остановился (таймаут %d с): поток QEMU ещё держит порты, второй Docker в этом процессе не поднять — закройте приложение и откройте заново",
+      "en": "Docker did not stop (timeout %d s): the QEMU thread still holds the ports, a second Docker cannot be started in this process — quit the app and open it again"
+    },
+    "engine.stop.timeout": {
+      "ru": "Docker не остановился (таймаут %d с)",
+      "en": "Docker did not stop (timeout %d s)"
     },
     "engine.unknown.error": {
       "ru": "неизвестная ошибка",
@@ -1997,6 +2073,22 @@
       "ru": "с другого устройства: %@",
       "en": "from another device: %@"
     },
+    "https.failure.certificate": {
+      "ru": "Сертификат не собрался: DER не читается системой",
+      "en": "The certificate could not be built: the system cannot read the DER"
+    },
+    "https.failure.crypto": {
+      "ru": "Ключи: %@ (%@)",
+      "en": "Keys: %@ (%@)"
+    },
+    "https.failure.identity": {
+      "ru": "Пара «сертификат + ключ» не собралась (%@)",
+      "en": "The certificate + key pair could not be built (%@)"
+    },
+    "https.failure.profile": {
+      "ru": "Профиль конфигурации не записался",
+      "en": "The configuration profile was not written"
+    },
     "https.no.address": {
       "ru": "пока нет https-адреса",
       "en": "no https address yet"
@@ -2020,6 +2112,22 @@
     "https.status": {
       "ru": "Статус",
       "en": "Status"
+    },
+    "https.step.key.create": {
+      "ru": "создание ключа",
+      "en": "creating the key"
+    },
+    "https.step.public.key": {
+      "ru": "открытый ключ",
+      "en": "public key"
+    },
+    "https.step.public.key.export": {
+      "ru": "экспорт открытого ключа",
+      "en": "exporting the public key"
+    },
+    "https.step.sign": {
+      "ru": "подпись",
+      "en": "signature"
     },
     "https.title": {
       "ru": "HTTPS для контейнеров",
@@ -2345,6 +2453,10 @@
       "ru": "Нужны контейнерам",
       "en": "Needed by containers"
     },
+    "images.import.failed": {
+      "ru": "ошибка импорта: %@",
+      "en": "import failed: %@"
+    },
     "images.import.retry": {
       "ru": "Повторить импорт",
       "en": "Retry Import"
@@ -2356,6 +2468,18 @@
     "images.missing.section": {
       "ru": "Нужно скачать",
       "en": "Needs Download"
+    },
+    "images.presence.both": {
+      "ru": "в хранилище · в Docker",
+      "en": "in the store · in Docker"
+    },
+    "images.presence.docker": {
+      "ru": "в Docker",
+      "en": "in Docker"
+    },
+    "images.presence.store": {
+      "ru": "в хранилище",
+      "en": "in the store"
     },
     "images.search.prompt": {
       "ru": "Имя образа",

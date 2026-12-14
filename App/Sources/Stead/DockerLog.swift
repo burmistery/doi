@@ -34,7 +34,7 @@ final class LoggingDockerTransport: DockerTransport {
                 .joined(separator: "&")
         let body = request.body.flatMap { String(data: $0, encoding: .utf8) }
         // Значения переменных среды в телах не пишем: видно имена, не пароли.
-        let shown = body.map { Self.oneLine(LogMasking.maskEnvironment(in: $0), limit: 400) }
+        let shown = body.map { Self.oneLine(LogMasking.maskEnvironment(in: $0, marker: L("log.masked")), limit: 400) }
         record("→ \(request.method) \(request.path)\(query)\(shown.map { " " + $0 } ?? "")")
 
         let started = Date()
@@ -42,7 +42,7 @@ final class LoggingDockerTransport: DockerTransport {
             let response = try await inner.send(request)
             let seconds = Date().timeIntervalSince(started)
             let full = String(decoding: response.body, as: UTF8.self)
-            let text = Self.oneLine(LogMasking.maskEnvironment(in: full), limit: 800)
+            let text = Self.oneLine(LogMasking.maskEnvironment(in: full, marker: L("log.masked")), limit: 800)
             record(String(format: "← %d за %.1f с %@", response.status, seconds, text))
             return response
         } catch {
@@ -87,7 +87,7 @@ final class LoggingDockerTransport: DockerTransport {
             return []
         }
         return text.split(separator: "\n").suffix(lines)
-            .map { LogMasking.maskEnvironment(in: String($0)) }
+            .map { LogMasking.maskEnvironment(in: String($0), marker: L("log.masked")) }
     }
 
     /// Чистит накопленный журнал на старте приложения.
@@ -102,7 +102,7 @@ final class LoggingDockerTransport: DockerTransport {
         lock.lock()
         defer { lock.unlock() }
         do {
-            let changed = try LogScrubber.scrubFile(at: url)
+            let changed = try LogScrubber.scrubFile(at: url, marker: L("log.masked"))
             if changed > 0 {
                 logger.notice("журнал запросов: скрыто значений окружения в строках \(changed)")
             }

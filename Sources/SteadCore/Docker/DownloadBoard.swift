@@ -106,8 +106,12 @@ public struct ImageDownload: Equatable, Sendable, Codable, Identifiable {
     public var failure: LocalizedMessage? { state == .failed ? message : nil }
 
     /// Кто начал скачивание: словами, а не служебным «вручную».
-    public var sourceLabel: String {
-        serviceTitle.isEmpty ? "по запросу" : "для «\(serviceTitle)»"
+    ///
+    /// Имя сервиса — данные человека и подставляется как есть.
+    public var sourceLabel: LocalizedMessage {
+        serviceTitle.isEmpty
+            ? .text("download.on.request")
+            : LocalizedMessage("download.for.service", .text(serviceTitle))
     }
 
     /// Принимает снимок прогресса.

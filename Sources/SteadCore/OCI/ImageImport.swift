@@ -56,7 +56,7 @@ public struct ImageStatus: Equatable, Sendable {
 
     public var phase: Phase
     /// Подпись для строки списка. `nil` — говорить нечего (образа нет нигде).
-    public var title: String?
+    public var title: LocalizedMessage?
     /// Причина отказа импорта — только у `.importFailed`.
     public var failureReason: String?
     /// Образ лежит в хранилище iPhone.
@@ -66,7 +66,7 @@ public struct ImageStatus: Equatable, Sendable {
 
     public init(
         phase: Phase,
-        title: String?,
+        title: LocalizedMessage?,
         failureReason: String? = nil,
         inStore: Bool = false,
         inDocker: Bool = false
@@ -87,16 +87,16 @@ public struct ImageStatus: Equatable, Sendable {
 
     /// Признаки места словами: «в хранилище», «в Docker» или оба.
     /// `nil` — образа нет нигде.
-    public var presence: String? {
+    public var presence: LocalizedMessage? {
         ImageStatus.presence(inStore: inStore, inDocker: inDocker)
     }
 
     /// Те же слова без строки списка: ими пользуются и правила, и интерфейс.
-    public static func presence(inStore: Bool, inDocker: Bool) -> String? {
+    public static func presence(inStore: Bool, inDocker: Bool) -> LocalizedMessage? {
         switch (inStore, inDocker) {
-        case (true, true): return "в хранилище · в Docker"
-        case (true, false): return "в хранилище"
-        case (false, true): return "в Docker"
+        case (true, true): return .text("images.presence.both")
+        case (true, false): return .text("images.presence.store")
+        case (false, true): return .text("images.presence.docker")
         case (false, false): return nil
         }
     }
@@ -178,7 +178,8 @@ public enum ImageImport {
         case .failed(let reason):
             return ImageStatus(
                 phase: .importFailed,
-                title: "ошибка импорта: \(reason)",
+                // Причина — ответ Docker как есть; переводится только фраза.
+                title: LocalizedMessage("images.import.failed", .text(reason)),
                 failureReason: reason,
                 inStore: inStore,
                 inDocker: false
@@ -186,7 +187,7 @@ public enum ImageImport {
         case .importing:
             return ImageStatus(
                 phase: .importing,
-                title: "импортирую образ…",
+                title: .text("status.importing.image"),
                 inStore: inStore,
                 inDocker: false
             )
@@ -198,7 +199,12 @@ public enum ImageImport {
         guard inStore else {
             return ImageStatus(phase: .missing, title: nil)
         }
-        return ImageStatus(phase: .stored, title: "в хранилище", inStore: true, inDocker: false)
+        return ImageStatus(
+            phase: .stored,
+            title: .text("images.presence.store"),
+            inStore: true,
+            inDocker: false
+        )
     }
 
     /// Что импортировать сразу после готовности среды.

@@ -216,7 +216,7 @@ final class AccessibilityTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(
                     ratio,
                     pair.minimum,
-                    "\(schemeName): \(pair.name) \(pair.color.hex) на \(pair.background.hex) — \(String(format: "%.2f", ratio)):1"
+                    "\(schemeName): \(pair.name.key) \(pair.color.hex) на \(pair.background.hex) — \(String(format: "%.2f", ratio)):1"
                 )
             }
         }

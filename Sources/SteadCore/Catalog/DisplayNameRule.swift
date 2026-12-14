@@ -56,8 +56,14 @@ public enum DisplayNameRule {
     }
 
     /// Подпись под пустым полем имени: «Пусто — будет показано `memos-e6de`».
-    public static func emptyHint(displayName: String, image: String, dockerName: String?) -> String {
+    ///
+    /// Само имя — данные: оно подставляется как есть, переводится только фраза.
+    public static func emptyHint(
+        displayName: String,
+        image: String,
+        dockerName: String?
+    ) -> LocalizedMessage {
         let name = fallback(displayName: displayName, image: image, dockerName: dockerName)
-        return "Пусто — будет показано «\(name)»"
+        return LocalizedMessage("params.name.placeholder.empty", .text(name))
     }
 }

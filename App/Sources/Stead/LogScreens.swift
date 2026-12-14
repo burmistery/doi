@@ -388,7 +388,7 @@ struct LogsScreen: View {
     static func duration(_ seconds: TimeInterval) -> String {
         // Формат один на всё приложение: «40 с», «1 мин 05 с». Ширина подписи
         // не скачет от смены значения — см. `Elapsed`.
-        Elapsed.text(Int(seconds.rounded()))
+        coreText(Elapsed.message(Int(seconds.rounded())))
     }
 }
 
@@ -426,7 +426,7 @@ struct StateFactsView: View {
         if let id = model.runLog.currentRunID, let run = model.runLog.run(id: id) {
             if run.endedAt == nil {
                 TickingText(anchor: run.startedAt) { now in
-                    L("logs.row.running", id, Elapsed.text(Int(run.duration(now: now))))
+                    L("logs.row.running", id, coreText(Elapsed.message(Int(run.duration(now: now)))))
                 }
                 .monospacedDigit()
             } else {

@@ -25,33 +25,34 @@ final class StopwatchTests: XCTestCase {
     // MARK: - Формат подписи
 
     func testFormatStaysShortUntilMinute() {
-        XCTAssertEqual(Elapsed.text(0), "0 с")
-        XCTAssertEqual(Elapsed.text(9), "9 с")
-        XCTAssertEqual(Elapsed.text(40), "40 с")
-        XCTAssertEqual(Elapsed.text(59), "59 с")
+        XCTAssertEqual(Elapsed.message(0), .number("elapsed.seconds", 0))
+        XCTAssertEqual(ru(Elapsed.message(0)), "0 с")
+        XCTAssertEqual(ru(Elapsed.message(9)), "9 с")
+        XCTAssertEqual(ru(Elapsed.message(40)), "40 с")
+        XCTAssertEqual(ru(Elapsed.message(59)), "59 с")
     }
 
     func testFormatSwitchesToMinutesWithPaddedSeconds() {
-        XCTAssertEqual(Elapsed.text(60), "1 мин 00 с")
-        XCTAssertEqual(Elapsed.text(65), "1 мин 05 с")
-        XCTAssertEqual(Elapsed.text(119), "1 мин 59 с")
-        XCTAssertEqual(Elapsed.text(600), "10 мин 00 с")
+        XCTAssertEqual(ru(Elapsed.message(60)), "1 мин 00 с")
+        XCTAssertEqual(ru(Elapsed.message(65)), "1 мин 05 с")
+        XCTAssertEqual(ru(Elapsed.message(119)), "1 мин 59 с")
+        XCTAssertEqual(ru(Elapsed.message(600)), "10 мин 00 с")
     }
 
     func testFormatHours() {
-        XCTAssertEqual(Elapsed.text(3600), "1 ч 00 мин")
-        XCTAssertEqual(Elapsed.text(3720), "1 ч 02 мин")
+        XCTAssertEqual(ru(Elapsed.message(3600)), "1 ч 00 мин")
+        XCTAssertEqual(ru(Elapsed.message(3720)), "1 ч 02 мин")
     }
 
     func testFormatDoesNotGrowByDigitsInsideMinute() {
         // Секунды внутри минуты — два знака у всех значений: ширина подписи не
         // скачет, а с моноширинными цифрами не дёргаются и сами знаки.
-        let widths = Set((0...59).map { Elapsed.text(60 + $0).count })
+        let widths = Set((0...59).map { ru(Elapsed.message(60 + $0)).count })
         XCTAssertEqual(widths.count, 1, "ширина «N мин SS с» должна быть одинаковой, а получилась \(widths)")
     }
 
     func testNegativeIsClampedToZero() {
-        XCTAssertEqual(Elapsed.text(-5), "0 с")
+        XCTAssertEqual(ru(Elapsed.message(-5)), "0 с")
         XCTAssertEqual(Stopwatch(startedAt: start).seconds(at: at(-30)), 0)
     }
 

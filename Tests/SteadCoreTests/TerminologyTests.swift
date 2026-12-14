@@ -173,7 +173,7 @@ final class TerminologyTests: XCTestCase {
         for state in [EngineState.preparing, .booting, .paused, .failed, .stopped] {
             if let hint = StartBlock.of(state).hint { texts.append(("подсказка кнопки \(state)", hint)) }
         }
-        texts.append(("остановка по таймауту", EngineStop.timeoutMessage()))
+        texts.append(("остановка по таймауту", render(EngineStop.timeoutMessage())))
         texts.append(("перезапуск после отказа", BootResume.AutoRestart().label(attempt: 1)))
         for reason in RunEndReason.allCases {
             texts.append(("итог запуска \(reason.rawValue)", render(reason.label)))

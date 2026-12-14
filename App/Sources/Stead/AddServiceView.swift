@@ -152,11 +152,11 @@ struct ServiceFormView: View {
     /// Что покажется вместо пустого имени: `memos-e6de` — то самое имя, которое
     /// человек увидит в списке и карточке.
     private var emptyNameHint: String {
-        DisplayNameRule.emptyHint(
+        coreText(DisplayNameRule.emptyHint(
             displayName: displayName,
             image: image,
             dockerName: editing?.resolvedName
-        )
+        ))
     }
 
     /// Образ не введён: без него сохранять нечего — и «Сохранить» недоступна.
@@ -256,7 +256,7 @@ struct ServiceFormView: View {
                     // Причина запрета стоит сразу после кнопки «Сохранить» на
                     // глаза: серая кнопка без объяснения выглядит поломкой.
                     Section {
-                        LabeledContent(L("common.state"), value: state.title)
+                        LabeledContent(L("common.state"), value: coreText(state.title))
                         Text(stateNote)
                             .font(.footnote)
                             .foregroundStyle(isLocked ? SteadTheme.failed : SteadTheme.secondaryText)

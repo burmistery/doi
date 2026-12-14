@@ -187,7 +187,7 @@ struct DownloadBlock: View {
             }
             TimelineView(.periodic(from: download.started, by: 1)) { context in
                 let seconds = Int(context.date.timeIntervalSince(download.started))
-                Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
+                Text(verbatim: "\(Self.clock(seconds)) · \(coreText(download.sourceLabel))")
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
             }

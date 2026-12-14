@@ -10,12 +10,17 @@ import Foundation
 /// читают при разборе проблем — имена переменных там полезны, значения нет.
 /// Поэтому в записанном теле остаётся `"Env":["STEAD_PROBE=<скрыто>"]`.
 public enum LogMasking {
-    /// Заменяет значение каждой переменной среды на `<скрыто>`.
+    /// Заменяет значение каждой переменной среды на `marker`.
+    ///
+    /// `marker` передаёт тот, кто знает язык: приложение — `L("log.masked")`
+    /// (на экране «Логи» это видимая человеку подпись), тест — свой образец.
+    /// По умолчанию маркера нет намеренно: слово на русском в ядре означало бы
+    /// «выбрано за приложение».
     ///
     /// Трогает только массивы под ключом `"Env"`: остальное тело (имя образа,
     /// порты, команда) остаётся как было, иначе журнал перестал бы отвечать на
     /// вопрос «что приложение попросило у демона».
-    public static func maskEnvironment(in text: String) -> String {
+    public static func maskEnvironment(in text: String, marker: String) -> String {
         var result = ""
         var rest = Substring(text)
         while let key = rest.range(of: "\"Env\"") {
@@ -27,10 +32,10 @@ public enum LogMasking {
             // Тело в журнале обрезано по длине: незакрытый массив тоже прячем,
             // иначе в файле остаётся половина секрета.
             guard let close = closingBracket(in: rest) else {
-                result += maskElements(String(rest))
+                result += maskElements(String(rest), marker: marker)
                 return result
             }
-            result += maskElements(String(rest[rest.startIndex..<close]))
+            result += maskElements(String(rest[rest.startIndex..<close]), marker: marker)
             result += "]"
             rest = rest[rest.index(after: close)...]
         }
@@ -62,8 +67,8 @@ public enum LogMasking {
     }
 
     /// Содержимое массива: у каждого строкового литерала значение после первого
-    /// `=` заменяется на `<скрыто>`.
-    private static func maskElements(_ inside: String) -> String {
+    /// `=` заменяется на `marker`.
+    private static func maskElements(_ inside: String, marker: String) -> String {
         var result = ""
         var element = ""
         var inString = false
@@ -77,7 +82,7 @@ public enum LogMasking {
                     escaped = true
                 } else if character == "\"" {
                     inString = false
-                    result += "\"" + masked(element) + "\""
+                    result += "\"" + masked(element, marker: marker) + "\""
                     element = ""
                 } else {
                     element.append(character)
@@ -92,13 +97,13 @@ public enum LogMasking {
         // Обрезанный хвост (тело в журнале ограничено по длине) закрываем сами:
         // иначе видно половину секрета.
         if inString {
-            result += "\"" + masked(element)
+            result += "\"" + masked(element, marker: marker)
         }
         return result
     }
 
-    private static func masked(_ element: String) -> String {
+    private static func masked(_ element: String, marker: String) -> String {
         guard let equals = element.firstIndex(of: "=") else { return element }
-        return element[...equals] + "<скрыто>"
+        return element[...equals] + marker
     }
 }

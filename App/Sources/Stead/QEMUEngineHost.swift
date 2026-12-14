@@ -189,7 +189,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                     self.instance = nil
                     client = nil
                     throw HostError.startFailed(
-                        message.isEmpty ? EngineStop.timeoutMessage() : message
+                        message.isEmpty ? coreText(EngineStop.timeoutMessage()) : message
                     )
                 }
             }

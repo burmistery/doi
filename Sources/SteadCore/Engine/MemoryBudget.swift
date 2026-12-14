@@ -48,7 +48,7 @@ public struct SectionBudget: Equatable, Sendable {
     }
 }
 
-public enum BudgetVerdict: Equatable, Sendable, CustomStringConvertible {
+public enum BudgetVerdict: Equatable, Sendable {
     case fits(usedMB: Int, availableMB: Int)
     case exceeds(neededMB: Int, availableMB: Int, offenders: [String])
 
@@ -57,13 +57,22 @@ public enum BudgetVerdict: Equatable, Sendable, CustomStringConvertible {
         return false
     }
 
-    public var description: String {
+    /// Текст для экрана: ключ и числа, слова выбирает приложение.
+    ///
+    /// Имена сервисов, которые не помещаются, остаются как есть — это данные
+    /// человека, а не интерфейс.
+    public var message: LocalizedMessage {
         switch self {
         case .fits(let used, let available):
-            return "занято \(used) МБ из \(available) МБ"
+            return LocalizedMessage("budget.fits", .number(used), .number(available))
         case .exceeds(let needed, let available, let offenders):
             let names = offenders.joined(separator: ", ")
-            return "нужно \(needed) МБ, доступно \(available) МБ; не помещаются: \(names)"
+            return LocalizedMessage(
+                "budget.exceeds",
+                .number(needed),
+                .number(available),
+                .text(names)
+            )
         }
     }
 }

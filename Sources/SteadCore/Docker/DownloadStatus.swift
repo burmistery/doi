@@ -50,8 +50,8 @@ public enum DownloadStatus {
             return LocalizedMessage(
                 "download.short.layer.bytes",
                 .message(layer),
-                .text(megabytes(snapshot.downloadedBytes)),
-                .text(megabytes(snapshot.totalBytes))
+                .message(megabytes(snapshot.downloadedBytes)),
+                .message(megabytes(snapshot.totalBytes))
             )
         case .extracting:
             return .text("download.state.extracting")
@@ -121,8 +121,8 @@ public enum DownloadStatus {
             // нечего, числа совпадают (28 из 28), а не «27 из 28 при 96 %».
             parts.append(LocalizedMessage(
                 "download.fact.downloaded",
-                .text(megabytes(snapshot.downloadedBytes)),
-                .text(megabytes(snapshot.totalBytes))
+                .message(megabytes(snapshot.downloadedBytes)),
+                .message(megabytes(snapshot.totalBytes))
             ))
         }
         if snapshot.layersKnown > 0 {
@@ -142,7 +142,7 @@ public enum DownloadStatus {
             ))
         }
         if download.state == .running, snapshot.hasEstimate {
-            parts.append(.text(speed(snapshot.bytesPerSecond)))
+            parts.append(speed(snapshot.bytesPerSecond))
             if let seconds = snapshot.secondsRemaining {
                 parts.append(LocalizedMessage("download.fact.remaining", .message(remaining(seconds))))
             }
@@ -166,7 +166,7 @@ public enum DownloadStatus {
         var text = LocalizedMessage("download.summary.elapsed", .text(clock(seconds)))
         let average = download.averageBytesPerSecond()
         if average > 0 {
-            text = LocalizedMessage("download.summary.average", .message(text), .text(speed(average)))
+            text = LocalizedMessage("download.summary.average", .message(text), .message(speed(average)))
         }
         return text
     }
@@ -212,8 +212,11 @@ public enum DownloadStatus {
     }
 
     /// «3.4 МБ/с», «870 КБ/с».
-    public static func speed(_ bytesPerSecond: Double) -> String {
-        "\(megabytes(Int64(max(0, bytesPerSecond))))/с"
+    public static func speed(_ bytesPerSecond: Double) -> LocalizedMessage {
+        LocalizedMessage(
+            "rate.mb.per.second",
+            .message(megabytes(Int64(max(0, bytesPerSecond))))
+        )
     }
 
     /// «~12 с», «~2 мин», «~1 ч 5 мин».
@@ -250,11 +253,20 @@ public enum DownloadStatus {
         return snapshot.phase == .starting
     }
 
-    public static func megabytes(_ bytes: Int64) -> String {
+    /// «3 МБ», «3.4 МБ», «870 КБ».
+    ///
+    /// Дробное число форматируется до подстановки: каталог не умеет `%f` с
+    /// точностью, а шаблон `%@` принимает уже готовую строку.
+    public static func megabytes(_ bytes: Int64) -> LocalizedMessage {
         let mb = Double(bytes) / (1024 * 1024)
-        if mb >= 10 { return "\(Int(mb.rounded())) МБ" }
-        if mb >= 1 { return String(format: "%.1f МБ", mb) }
-        return "\(max(0, Int(Double(bytes) / 1024))) КБ"
+        if mb >= 10 { return LocalizedMessage("bytes.mb", .number(Int(mb.rounded()))) }
+        if mb >= 1 {
+            return LocalizedMessage("bytes.mb.decimal", .text(String(format: "%.1f", mb)))
+        }
+        return LocalizedMessage(
+            "bytes.kb",
+            .number(max(0, Int(Double(bytes) / 1024)))
+        )
     }
 
     /// Сколько ждать до первых байтов: объём уже известен из манифеста, а

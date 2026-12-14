@@ -27,16 +27,19 @@ public enum LogScrubber {
 
     /// Прячет значения переменных среды в каждой строке журнала.
     ///
+    /// `marker` — то, чем заменяется значение (приложение передаёт
+    /// `L("log.masked")`): без него чистка и запись дали бы разные слова.
+    ///
     /// Построчно, а не по всему тексту сразу: в строке журнала тело запроса уже
     /// сплющено (`⏎` вместо переводов строк), а разбор по строкам не даёт
     /// одной битой строке испортить соседние. Перевод строки в конце файла
     /// сохраняется как был.
-    public static func scrub(_ text: String) -> Result {
+    public static func scrub(_ text: String, marker: String) -> Result {
         // Быстрый выход: в чистом журнале ключа нет, разбирать нечего.
         guard text.contains("\"Env\"") else { return Result(text: text, changedLines: 0) }
         var changed = 0
         let lines = text.components(separatedBy: "\n").map { line -> String in
-            let masked = LogMasking.maskEnvironment(in: line)
+            let masked = LogMasking.maskEnvironment(in: line, marker: marker)
             if masked != line { changed += 1 }
             return masked
         }
@@ -52,10 +55,10 @@ public enum LogScrubber {
     /// Чистый файл не переписывается вовсе: лишняя запись на старте приложения
     /// дёргала бы mtime и мешала отличать «журнал писался» от «журнал открыли».
     @discardableResult
-    public static func scrubFile(at url: URL) throws -> Int {
+    public static func scrubFile(at url: URL, marker: String) throws -> Int {
         let data = try Data(contentsOf: url)
         guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return 0 }
-        let result = scrub(text)
+        let result = scrub(text, marker: marker)
         guard !result.isClean, let cleaned = result.text.data(using: .utf8) else { return 0 }
         try replaceContents(of: url, with: cleaned)
         return result.changedLines

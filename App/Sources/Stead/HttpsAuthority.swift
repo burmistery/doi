@@ -33,15 +33,17 @@ enum HttpsAuthority {
         var errorDescription: String? {
             switch self {
             case let .keychain(step, status):
+                // Имя записи в Keychain — технический адрес, не текст: он и
+                // остаётся как есть.
                 return "Keychain: \(step) (\(status))"
             case let .crypto(step, status):
-                return "Ключи: \(step) (\(status))"
+                return L("https.failure.crypto", step, status)
             case .certificate:
-                return "Сертификат не собрался: DER не читается системой"
+                return L("https.failure.certificate")
             case let .identity(status):
-                return "Пара «сертификат + ключ» не собралась (\(status))"
+                return L("https.failure.identity", status)
             case .profile:
-                return "Профиль конфигурации не записался"
+                return L("https.failure.profile")
             }
         }
     }
@@ -171,7 +173,7 @@ enum HttpsAuthority {
             ],
         ]
         guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error) else {
-            throw Failure.crypto("создание ключа", code(of: error))
+            throw Failure.crypto(L("https.step.key.create"), code(of: error))
         }
         return key
     }
@@ -213,11 +215,11 @@ enum HttpsAuthority {
 
     private static func publicKeyBytes(of key: SecKey) throws -> Data {
         guard let publicKey = SecKeyCopyPublicKey(key) else {
-            throw Failure.crypto("открытый ключ", errSecParam)
+            throw Failure.crypto(L("https.step.public.key"), errSecParam)
         }
         var error: Unmanaged<CFError>?
         guard let data = SecKeyCopyExternalRepresentation(publicKey, &error) as Data? else {
-            throw Failure.crypto("экспорт открытого ключа", code(of: error))
+            throw Failure.crypto(L("https.step.public.key.export"), code(of: error))
         }
         return data
     }
@@ -230,7 +232,7 @@ enum HttpsAuthority {
             data as CFData,
             &error
         ) as Data? else {
-            throw Failure.crypto("подпись", code(of: error))
+            throw Failure.crypto(L("https.step.sign"), code(of: error))
         }
         return signature
     }

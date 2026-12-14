@@ -4737,7 +4737,7 @@ final class AppModel {
             parts.append(coreText(summary))
         }
         if let snapshot = record.snapshot {
-            parts.append(L("journal.downloaded", DownloadStatus.megabytes(snapshot.downloadedBytes)))
+            parts.append(L("journal.downloaded", coreText(DownloadStatus.megabytes(snapshot.downloadedBytes))))
         }
         note(L("journal.image.downloaded", reference, parts.joined(separator: ", ")))
         downloadStageSince[reference] = nil
@@ -5759,7 +5759,7 @@ final class AppModel {
         let id = containerID(for: service) ?? bindings[service.id]?.containerID
         for step in plan.steps {
             guard step != .createContainer, let id else { break }
-            servicePhases[service.id] = step.phase
+            servicePhases[service.id] = coreText(step.phase)
             switch step {
             case .stopRemnant:
                 try? await host.stopOnly(containerID: id, graceSeconds: 3)
@@ -5768,7 +5768,7 @@ final class AppModel {
             case .createContainer, .startExisting:
                 break
             }
-            record(L("journal.step.done", step.phase), for: service.id)
+            record(L("journal.step.done", coreText(step.phase)), for: service.id)
         }
         bindings[service.id] = nil
         saveBindings()
@@ -5808,7 +5808,7 @@ final class AppModel {
             config: ContainerConfig(service: service),
             remnant: remnant(of: service)
         )
-        servicePhases[service.id] = plan.steps.first?.phase
+        servicePhases[service.id] = plan.steps.first.map { coreText($0.phase) }
         record(L("journal.reset.restarting"), for: service.id)
         note(L("journal.service.reset", service.resolvedDisplayName))
         await startService(service)
@@ -5831,7 +5831,7 @@ final class AppModel {
         let state = runtimeState(serviceID: id)
         guard state.allowsSettingsEdit else {
             throw ServiceDraftError.couldNotSave(
-                L("error.container.running.stop.first", state.title)
+                L("error.container.running.stop.first", coreText(state.title))
             )
         }
         let previous = customServices[index]

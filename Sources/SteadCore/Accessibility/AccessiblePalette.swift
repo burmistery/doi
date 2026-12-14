@@ -164,22 +164,25 @@ public enum Palette: Sendable {
 
     /// Текст на поверхности карточки и на фоне экрана — оба случая проверяются:
     /// карточка лежит на фоне, но её собственная поверхность другая.
-    public static func pairs(_ scheme: Scheme) -> [(name: String, color: RGBColor, background: RGBColor, minimum: Double)] {
+    ///
+    /// Имя пары — ключ каталога, а не слово: подпись видна в отчёте проверки
+    /// контраста, а он должен читаться на языке приложения.
+    public static func pairs(_ scheme: Scheme) -> [(name: LocalizedMessage, color: RGBColor, background: RGBColor, minimum: Double)] {
         [
-            ("основной текст на карточке", scheme.primaryText, scheme.surface, WCAG.bodyText),
-            ("основной текст на фоне", scheme.primaryText, scheme.background, WCAG.bodyText),
-            ("второстепенный текст на карточке", scheme.secondaryText, scheme.surface, WCAG.bodyText),
-            ("второстепенный текст на фоне", scheme.secondaryText, scheme.background, WCAG.bodyText),
-            ("точка «запущен»", scheme.running, scheme.surface, WCAG.graphics),
-            ("точка «ждёт»", scheme.attention, scheme.surface, WCAG.graphics),
-            ("точка «упал»", scheme.failed, scheme.surface, WCAG.graphics),
-            ("точка «остановлен»", scheme.stoppedDot, scheme.surface, WCAG.graphics),
+            (.text("a11y.pair.primary.on.card"), scheme.primaryText, scheme.surface, WCAG.bodyText),
+            (.text("a11y.pair.primary.on.background"), scheme.primaryText, scheme.background, WCAG.bodyText),
+            (.text("a11y.pair.secondary.on.card"), scheme.secondaryText, scheme.surface, WCAG.bodyText),
+            (.text("a11y.pair.secondary.on.background"), scheme.secondaryText, scheme.background, WCAG.bodyText),
+            (.text("a11y.pair.dot.running"), scheme.running, scheme.surface, WCAG.graphics),
+            (.text("a11y.pair.dot.attention"), scheme.attention, scheme.surface, WCAG.graphics),
+            (.text("a11y.pair.dot.failed"), scheme.failed, scheme.surface, WCAG.graphics),
+            (.text("a11y.pair.dot.stopped"), scheme.stoppedDot, scheme.surface, WCAG.graphics),
             // Подпись кнопки действия лежит на плашке того же тона, поэтому
             // фон пары — не поверхность карточки, а смесь тона с поверхностью:
             // на ней контраст ниже, чем на чистом фоне.
-            ("подпись «Запустить»", scheme.runningText, WCAG.blend(scheme.runningText, over: scheme.surface, opacity: 0.14), WCAG.bodyText),
-            ("подпись «Остановить»", scheme.failedText, WCAG.blend(scheme.failedText, over: scheme.surface, opacity: 0.14), WCAG.bodyText),
-            ("подпись «ждёт»", scheme.attentionText, WCAG.blend(scheme.attentionText, over: scheme.surface, opacity: 0.14), WCAG.bodyText),
+            (.text("a11y.pair.label.start"), scheme.runningText, WCAG.blend(scheme.runningText, over: scheme.surface, opacity: 0.14), WCAG.bodyText),
+            (.text("a11y.pair.label.stop"), scheme.failedText, WCAG.blend(scheme.failedText, over: scheme.surface, opacity: 0.14), WCAG.bodyText),
+            (.text("a11y.pair.label.attention"), scheme.attentionText, WCAG.blend(scheme.attentionText, over: scheme.surface, opacity: 0.14), WCAG.bodyText),
         ]
     }
 }

@@ -66,12 +66,15 @@ public enum RecoveryStep: String, CaseIterable, Equatable, Sendable {
     case startExisting
 
     /// Что видно на карточке, пока шаг идёт.
-    public var phase: String {
+    ///
+    /// Ключ каталога `status.*`: слова выбирает приложение, ядро хранит только
+    /// адрес строки.
+    public var phase: LocalizedMessage {
         switch self {
-        case .stopRemnant: return "останавливаю остаток…"
-        case .removeRemnant: return "убираю остаток…"
-        case .createContainer: return "создаю контейнер…"
-        case .startExisting: return "запускаю контейнер…"
+        case .stopRemnant: return .text("status.stopping.remnant")
+        case .removeRemnant: return .text("status.removing.remnant")
+        case .createContainer: return .text("status.creating.container")
+        case .startExisting: return .text("status.starting.container")
         }
     }
 }
