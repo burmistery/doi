@@ -33,7 +33,6 @@ struct ContainersView: View {
     @State private var logsFor: AppModel.ServiceCard?
     @State private var pendingDelete: AppModel.ServiceCard?
     @State private var pendingBatchDelete: [AppModel.ServiceCard] = []
-    @State private var pendingCancelStart: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
     /// Импорт настроек сервиса из файла: разбор, показ «что будет создано» и
@@ -174,17 +173,19 @@ struct ContainersView: View {
             phase: model.phase(for: card.id)
                 ?? downloadPhase(for: card)
                 ?? (model.isBusy(serviceID: card.id) ? L("containers.phase.starting") : nil),
+            start: model.startButton(serviceID: card.id),
             stop: model.stopButton(serviceID: card.id),
             onStart: {
                 if let service = liveCard(cardID)?.service { model.start(service) }
             },
+            onCancelStart: {
+                if let service = liveCard(cardID)?.service { model.cancelStart(service) }
+            },
             onStop: {
                 guard let live = liveCard(cardID), let service = live.service else { return }
-                // Пока идёт запуск, кнопка означает «отменить запуск» — и это
-                // только через подтверждение: раньше второе нажатие молча
-                // убирало контейнер вместе с томами.
+                // Пока идёт запуск, кнопка означает «отменить запуск».
                 if model.isBusy(serviceID: service.id) {
-                    pendingCancelStart = live
+                    model.cancelStart(service)
                 } else {
                     Task { await model.stopService(service) }
                 }
@@ -453,21 +454,6 @@ struct ContainersView: View {
             Button(L("common.cancel"), role: .cancel) { pendingBatchDelete = [] }
         } message: {
             Text(L("containers.delete.batch.message", pendingBatchDelete.map(\.name).joined(separator: ", ")))
-        }
-        .confirmationDialog(
-            L("containers.cancelStart.title"),
-            isPresented: isPresent(pendingCancelStart, clearing: { pendingCancelStart = nil }),
-            titleVisibility: .visible,
-            presenting: pendingCancelStart
-        ) { card in
-            Button(L("containers.cancelStart.confirm"), role: .destructive) {
-                guard let service = card.service else { return }
-                pendingCancelStart = nil
-                model.cancelStart(service)
-            }
-            Button(L("common.continue"), role: .cancel) { pendingCancelStart = nil }
-        } message: { _ in
-            Text(L("containers.cancelStart.message"))
         }
         .confirmationDialog(
             L("common.resetData.confirm"),
@@ -830,10 +816,15 @@ struct ServiceCardView: View {
     /// бы как «отменить запуск».
     let recovering: Bool
     let phase: String?
+    /// Идёт операция запуска: та же кнопка — «Отменить» с секундомером, рядом
+    /// этап. `nil` — операции нет.
+    let start: StartButton?
     /// Идёт остановка: одна кнопка превращается из «Остановить» в
     /// «Остановить принудительно». `nil` — остановки нет.
     let stop: StopButton?
     let onStart: () -> Void
+    /// Отменить запуск на любом этапе — от подъёма движка до старта контейнера.
+    let onCancelStart: () -> Void
     let onStop: () -> Void
     /// Принудительная остановка: SIGKILL после того, как мягкая не уложилась
     /// в 10 секунд.
@@ -1021,7 +1012,7 @@ struct ServiceCardView: View {
         .accessibilityActionIf(canStartFromCard, named: L("card.start"), startTap)
         .accessibilityActionIf(canStopFromCard, named: L("card.stop"), stopTap)
         .accessibilityActionIf(canForceStop, named: L("card.forceStop"), onForceStop)
-        .accessibilityActionIf(busy && !recovering, named: L("containers.cancelStart.confirm"), stopTap)
+        .accessibilityActionIf(canCancelStartFromCard, named: L("start.title.cancel"), onCancelStart)
         .accessibilityActionIf(startBlockHint != nil, named: L("card.a11y.whyBlocked")) {
             showBlocked(startBlockHint ?? "")
         }
@@ -1215,11 +1206,18 @@ struct ServiceCardView: View {
                 onForce: onForceStop,
                 onRecreate: onRecreate
             )
-        } else if busy {
-            // Пока идёт запуск, кнопка отменяет его: человек может передумать,
-            // пока качается образ или создаётся контейнер.
-            actionLabel(L("containers.cancelStart.confirm"), symbol: "xmark.circle.fill",
-                        tint: SteadTheme.failedText, action: stopTap)
+        } else if let start {
+            // Любая операция запуска (движок, скачивание, проверка, импорт,
+            // создание, старт) — та же кнопка «Отменить» с секундомером.
+            StartActionButton(
+                state: start,
+                startHint: startBlockHint,
+                startTint: card.startBlock.isAllowed
+                    ? SteadTheme.runningText
+                    : SteadTheme.secondaryText,
+                onStart: startTap,
+                onCancel: onCancelStart
+            )
         } else if card.isRunning {
             // Остановить можно только у готовой среды: пока гость поднимается,
             // демон не ответит и кнопке нечего делать. Серая, но не мёртвая —
@@ -1291,6 +1289,13 @@ struct ServiceCardView: View {
 
     private var canStopFromCard: Bool {
         card.isRunning && !busy && !recovering && stop == nil
+    }
+
+    /// «Отменить» в роторе действий: только пока операция идёт и кнопка
+    /// действительно нажимается (во время «Отменяется…» второй сигнал не шлём).
+    private var canCancelStartFromCard: Bool {
+        guard let start, start.isEnabled, !recovering else { return false }
+        return start.action == .cancel
     }
 
     /// Мягкая остановка не уложилась в срок — доступна принудительная.
@@ -1393,6 +1398,7 @@ struct ServiceCardView: View {
     /// не глаз на телефоне. Здесь только то, что знает экран, — подпись ступени
     /// остановки («не остановился за 10 с»).
     private var statusText: String {
+        if let startPhase { return startPhase }
         if let stopPhase { return stopPhase }
         if recovering { return phase ?? L("card.recreating") }
         if let phase { return phase }
@@ -1409,6 +1415,12 @@ struct ServiceCardView: View {
                 )
             )
         )
+    }
+
+    /// Этап запуска, ход отмены или итог «Запуск отменён».
+    private var startPhase: String? {
+        guard let start else { return nil }
+        return start.status(at: Date()).map(coreText)
     }
 
     /// Ступень остановки словами: подпись кнопки — секунды, строка статуса —
@@ -1482,6 +1494,68 @@ private struct StopActionButton: View {
         case .forceReady, .forcing, .failed: return SteadTheme.attentionText
         case .stopped: return SteadTheme.runningText
         case .stop, .stopping: return SteadTheme.failedText
+        }
+    }
+}
+
+/// Одна кнопка запуска: покой — «Запустить», любая операция — «Отменить» с
+/// секундомером (`Отменить · 2:14`), запрос отмены — «Отменяется…».
+///
+/// `TimelineView` тикает раз в секунду, поэтому секундомер идёт сам, а итог
+/// «Запуск отменён» сменяется обычным «Запустить» без опроса модели. Второй
+/// кнопки и скрытого меню нет: пока операция идёт, это та же кнопка.
+private struct StartActionButton: View {
+    let state: StartButton
+    /// Подсказка «почему запуск недоступен» — нужна только в покое.
+    let startHint: String?
+    let startTint: Color
+    let onStart: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: anchor, by: 1)) { context in
+            let current = state.advanced(at: context.date)
+            Button {
+                switch current.action {
+                case .start: onStart()
+                case .cancel: onCancel()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: current.symbol)
+                        .font(.caption)
+                    Text(coreText(current.title(at: context.date)))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(tint(current).opacity(0.14), in: Capsule())
+                .foregroundStyle(tint(current))
+            }
+            .buttonStyle(.plain)
+            .disabled(!current.isEnabled)
+            .accessibilityLabel(coreText(current.title(at: context.date)))
+            .accessibilityHint(current.action == .start ? (startHint ?? "") : "")
+        }
+    }
+
+    /// Метка тиков — начало операции или момент итога: секунда не съезжает от
+    /// перерисовки карточки.
+    private var anchor: Date {
+        switch state {
+        case .running(_, let since), .cancelling(let since): return since
+        case .cancelled(let at): return at
+        case .start: return Date()
+        }
+    }
+
+    private func tint(_ current: StartButton) -> Color {
+        switch current {
+        case .start: return startTint
+        case .running, .cancelling: return SteadTheme.failedText
+        case .cancelled: return SteadTheme.secondaryText
         }
     }
 }

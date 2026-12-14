@@ -418,7 +418,7 @@ final class AppModel {
             state: engineState,
             seconds: seconds,
             daemonAnswers: engineState != .ready || !daemonHealth.isDown,
-            operationInProgress: !busyServiceIDs.isEmpty,
+            operationInProgress: !busyServiceIDs.isEmpty || startOperations.hasRunningOperation,
             stoppingEngine: isStoppingEngine,
             failure: bootFailure.map { $0.headline }
                 ?? lastErrorLine.map { LocalizedMessage("core.text.as.is", .text($0)) }
@@ -1658,6 +1658,12 @@ final class AppModel {
                     await self?.refreshEngineState()
                     await self?.prepareGroupNetworks()
                     self?.importQueuedImagesAtEngineStart()
+                    // Запуск отменили, пока движок ещё поднимался: отсчёт простоя
+                    // начинается теперь, когда он готов (окно 60 с).
+                    if self?.idleStopWhenReady == true {
+                        self?.idleStopWhenReady = false
+                        await self?.scheduleIdleStop()
+                    }
                 }
                 return
             }
@@ -1838,6 +1844,9 @@ final class AppModel {
     /// в том же процессе поднять нельзя).
     private func bootFailed(_ failure: BootFailure) {
         stopDockerWait()
+        // Подъём не удался: отложенное выключение после отменённого запуска
+        // относится к другому, несостоявшемуся движку.
+        idleStopWhenReady = false
         bootTicker = nil
         engineRestartNote = nil
         dockerVersion = nil
@@ -2122,9 +2131,45 @@ final class AppModel {
     /// id сервиса, который стартует прямо сейчас (кнопка показывает спиннер).
     private(set) var busyServiceIDs: Set<String> = []
 
-    func isBusy(serviceID: String) -> Bool { busyServiceIDs.contains(serviceID) }
+    /// Операции запуска по сервисам: одна кнопка «Запустить ↔ Отменить» с
+    /// секундомером и этапом на всё время операции — от подъёма движка до
+    /// запуска контейнера, включая скачивание и импорт образа
+    /// (``StartOperationBoard``).
+    private var startOperations = StartOperationBoard()
+
+    func isBusy(serviceID: String) -> Bool {
+        busyServiceIDs.contains(serviceID) || startOperations.isRunning(serviceID: serviceID)
+    }
+
+    /// Кнопка запуска на карточке: `nil` — операции нет, карточка решает по
+    /// состоянию контейнера («Запустить» или «Остановить»).
+    ///
+    /// Ступень отдаётся как есть, без `advanced(at:)`: секунды тикают в карточке
+    /// (`TimelineView`), поэтому цифра идёт сама, а итог отмены сменяется
+    /// обычным состоянием без ожидания следующего опроса модели.
+    func startButton(serviceID: String) -> StartButton? {
+        startOperations.button(serviceID: serviceID)
+    }
     /// Запуски, которые идут прямо сейчас: по ним работает кнопка «отменить».
     private var startTasks: [String: Task<Void, Never>] = [:]
+    /// Чем кончилась попытка запуска: от этого зависит, звать ли «успел,
+    /// запущен» или «Запуск отменён» и останавливать ли движок по простою.
+    private enum LaunchOutcome {
+        /// Контейнер запущен (или уже был запущен).
+        case started
+        /// Отмена нажата человеком и принята: контейнер не запущен.
+        case cancelled
+        /// Ошибка запуска: причина уже на карточке (`startFailures`).
+        case failed
+        /// Образа нет нигде: человеку предложено скачать — операция ждёт ответа.
+        case awaitingDownload
+        /// Запуск ждёт импорта образа: сессия остаётся живой до конца импорта.
+        case importing
+    }
+    /// Движок поднимался ради отменённого запуска: когда он станет готов,
+    /// отсчёт простоя (``EngineDemand/idleStopDelay``) начнётся сам, чтобы
+    /// отвергнутая ВМ не осталась висеть включённой.
+    private var idleStopWhenReady = false
     /// «Скачать и запустить» из предложения: отдельная задача на сервис, чтобы
     /// удаление сервиса могло её отменить, а не ждать конца загрузки. Раньше она
     /// жила только внутри нажатия на кнопку алерта, и после удаления контейнера
@@ -3407,33 +3452,135 @@ final class AppModel {
 
     /// Запускает сервис в отдельной задаче, чтобы запуск можно было отменить.
     func start(_ service: CatalogService) {
-        guard !busyServiceIDs.contains(service.id) else { return }
+        guard !busyServiceIDs.contains(service.id), startTasks[service.id] == nil else { return }
+        // Уже идёт операция (например, скачивание или импорт): второй сессии и
+        // второго запуска не надо.
+        guard !startOperations.isRunning(serviceID: service.id) else { return }
+        let stage: StartStage = engineState == .ready ? .starting : .engine
+        startOperations.begin(serviceID: service.id, stage: stage, at: Date())
+        launchStartTask(service)
+    }
+
+    /// Продолжение запуска, который ждал импорта образа: та же сессия и тот же
+    /// секундомер, новый запуск не начинается.
+    private func continueStartAfterImport(_ service: CatalogService) {
+        guard !busyServiceIDs.contains(service.id), startTasks[service.id] == nil else { return }
+        startOperations.advance(serviceID: service.id, to: engineState == .ready ? .starting : .engine)
+        launchStartTask(service)
+    }
+
+    /// Одна задача запуска на сервис: её итог закрывает сессию и кнопку.
+    private func launchStartTask(_ service: CatalogService) {
         startTasks[service.id] = Task { [weak self] in
-            await self?.startService(service)
-            await MainActor.run { self?.startTasks[service.id] = nil }
+            guard let self else { return }
+            let outcome = await self.startService(service)
+            await MainActor.run {
+                self.completeStart(serviceID: service.id, outcome: outcome)
+                self.startTasks[service.id] = nil
+            }
         }
     }
 
-    /// Отменяет запуск: пользователь передумал, пока шло скачивание или создание.
+    /// Отменяет запуск: пользователь передумал, пока шло скачивание, импорт
+    /// или создание контейнера.
     ///
-    /// Отмена останавливает только работу приложения. Уже созданный контейнер и
-    /// его тома остаются в госте — убирать их отсюда нельзя: «передумал ждать»
-    /// не значит «удали данные», и раньше именно так и происходило
-    /// (`dropVolumes: true` без вопроса).
+    /// Кнопка одна и та же на всех этапах: состояние операции решает, что
+    /// именно прервать (``StartCancelTarget``). Отмена останавливает только
+    /// работу приложения и не удаляет папки с данными; итог «Запуск отменён»
+    /// приходит, когда этап действительно встал, а не в момент нажатия.
     func cancelStart(_ service: CatalogService) {
-        // Участник ещё в очереди пакетного запуска: убираем его до старта,
-        // освобождать слот не нужно — он его не занимал.
-        if let queued = batchQueue.firstIndex(of: service.id) {
-            batchQueue.remove(at: queued)
-            batchServices[service.id] = nil
+        let serviceID = service.id
+        switch startOperations.requestCancel(serviceID: serviceID, at: Date()) {
+        case .none:
+            return
+        case .queued:
+            // Участник ещё в очереди пакетного запуска: убираем его до старта,
+            // освобождать слот не нужно — он его не занимал.
+            if let queued = batchQueue.firstIndex(of: serviceID) {
+                batchQueue.remove(at: queued)
+                batchServices[serviceID] = nil
+            }
+            completeCancelledStart(serviceID)
+        case .launchTask:
+            startTasks[serviceID]?.cancel()
+            // Задачи уже нет (операция вернулась между этапами) — итог сразу.
+            if startTasks[serviceID] == nil { completeCancelledStart(serviceID) }
+        case .download:
+            let references = downloads.records
+                .filter { $0.serviceID == serviceID && $0.isRunning }
+                .map(\.reference)
+            guard !references.isEmpty else {
+                // Этап «проверка образа» идёт внутри задачи запуска, активной
+                // загрузки нет: отменяем задачу, как обычный этап запуска.
+                startTasks[serviceID]?.cancel()
+                if startTasks[serviceID] == nil { completeCancelledStart(serviceID) }
+                return
+            }
+            let hadTask = references.contains { downloadTasks[$0] != nil }
+            for reference in references { cancelDownload(reference, quiet: true) }
+            if !hadTask { completeCancelledStart(serviceID) }
+        case .importImage:
+            cancelImportWaiting(on: serviceID)
         }
-        startTasks[service.id]?.cancel()
-        startTasks[service.id] = nil
-        servicePhases[service.id] = nil
-        busyServiceIDs.remove(service.id)
-        record(L("journal.start.cancelled"), for: service.id)
-        note(L("journal.service.start.cancelled", service.resolvedDisplayName))
+    }
+
+    /// Задача запуска закончилась: кнопка получает итог, операция закрывается.
+    private func completeStart(serviceID: String, outcome: LaunchOutcome, at date: Date = Date()) {
+        switch outcome {
+        case .importing:
+            // Операция продолжается импортом: сессия и секундомер живут дальше.
+            return
+        case .awaitingDownload:
+            startOperations.clear(serviceID: serviceID)
+        case .started:
+            _ = startOperations.finish(serviceID: serviceID, running: true, failed: false, at: date)
+        case .failed:
+            _ = startOperations.finish(serviceID: serviceID, running: false, failed: true, at: date)
+        case .cancelled:
+            let result = startOperations.finish(serviceID: serviceID, running: false, failed: false, at: date)
+            if result == .cancelled { announceStartCancelled(serviceID, at: date) }
+        }
+    }
+
+    /// Отмена завершилась вне задачи запуска (очередь, скачивание, импорт).
+    private func completeCancelledStart(_ serviceID: String, at date: Date = Date()) {
+        let result = startOperations.finishCancelled(serviceID: serviceID, at: date)
+        guard result == .cancelled else { return }
+        announceStartCancelled(serviceID, at: date)
+    }
+
+    /// Итог отмены: журнал, лента, тост и возврат движка к обычному правилу
+    /// простоя. Ровно один раз на операцию — зовётся из завершения.
+    private func announceStartCancelled(_ serviceID: String, at date: Date) {
+        servicePhases[serviceID] = nil
+        record(L("journal.start.cancelled"), for: serviceID)
+        if let service = allServices.first(where: { $0.id == serviceID }) {
+            note(L("journal.service.start.cancelled", service.resolvedDisplayName))
+        }
         flash(L("toast.start.cancelled"))
+        // Итог «Запуск отменён» держится недолго: сообщение об уже случившемся
+        // не должно висеть на карточке до следующего действия.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(StartButton.cancelledGrace))
+            self?.startOperations.clearIfExpired(serviceID: serviceID, at: Date())
+        }
+        Task { [weak self] in
+            await self?.armIdleStopAfterCancelledStart()
+        }
+    }
+
+    /// Движок, поднятый только ради отменённого запуска, выключается по
+    /// обычному правилу — окно простоя 60 с (``EngineDemand/idleStopDelay``).
+    /// Если движок ещё поднимается, отсчёт начнётся, когда он станет готов.
+    private func armIdleStopAfterCancelledStart() async {
+        switch engineState {
+        case .ready:
+            await scheduleIdleStop()
+        case .preparing, .booting, .paused:
+            idleStopWhenReady = true
+        case .stopped, .failed:
+            break
+        }
     }
 
     /// Папки для путей, объявленных в образе как `VOLUME`, если человек их не
@@ -3527,10 +3674,10 @@ final class AppModel {
     /// Два шага обязательны оба: docker публикует порт внутри гостя (`-p`),
     /// QEMU — на телефоне (`hostfwd`). Пока не сделан второй, `http://127.0.0.1`
     /// отвечает отказом, поэтому адрес появляется только после публикации.
-    func startService(_ service: CatalogService) async {
+    private func startService(_ service: CatalogService) async -> LaunchOutcome {
         // Запусков может быть несколько сразу: каждый контейнер — своя
         // последовательность запросов к демону, и ждать чужой pull бессмысленно.
-        guard !busyServiceIDs.contains(service.id) else { return }
+        guard !busyServiceIDs.contains(service.id) else { return .started }
         serviceError = nil
         // Новая попытка — новая причина: старое «не удалось» на карточке
         // висело бы, пока идёт запуск.
@@ -3539,6 +3686,7 @@ final class AppModel {
         // Фаза ставится сразу: между нажатием и первым запросом проходит время,
         // и карточка успевала показать «остановлен».
         servicePhases[service.id] = L("status.starting")
+        startOperations.advance(serviceID: service.id, to: engineState == .ready ? .starting : .engine)
         defer {
             busyServiceIDs.remove(service.id)
         }
@@ -3549,15 +3697,13 @@ final class AppModel {
         cancelIdleStop(reason: L("journal.idle.cancelled.container"))
         if engineState != .ready {
             servicePhases[service.id] = L("status.docker.starting")
+            startOperations.advance(serviceID: service.id, to: .engine)
             record(L("journal.docker.off.starting"), for: service.id)
             note(L("journal.service.docker.off.starting", service.resolvedDisplayName))
             let ready = await ensureEngineReady()
             guard ready else {
                 servicePhases[service.id] = nil
-                if Task.isCancelled {
-                    note(L("journal.service.start.cancelled.docker", service.resolvedDisplayName))
-                    return
-                }
+                if Task.isCancelled { return .cancelled }
                 // Отказ среды — не отказ контейнера: карточка получает причину
                 // и «Повторить» (`EngineDemand.offersRetry`), а не «Пересоздать».
                 // Молчаливой очереди нет: человек видит, что Docker не поднялся.
@@ -3572,18 +3718,24 @@ final class AppModel {
                 flash(L("error.docker.start.failed", reason))
                 record(L("journal.docker.not.raised", reason), for: service.id)
                 note(L("journal.service.docker.not.raised", service.resolvedDisplayName, reason))
-                return
+                return .failed
             }
+            // Отмена могла прийти в тот же миг, когда движок уже ответил:
+            // запускать контейнер человек передумал, движок уйдёт по простою.
+            if Task.isCancelled { return .cancelled }
             record(L("journal.docker.ready.starting"), for: service.id)
             servicePhases[service.id] = L("status.starting")
+            startOperations.advance(serviceID: service.id, to: .starting)
         }
 
         do {
+            try Task.checkCancellation()
             // Свежий снимок гостя: он нужен и для портов, и для имён. Один
             // запрос на запуск, а не по одному на каждый порт.
             // Удалённый контейнер в этом снимке тоже не участвует: иначе номер,
             // который он держал, снова покажется занятым (`t_b2002cb4`).
             let live = removals.filter((try? await host.containers()) ?? containers)
+            try Task.checkCancellation()
             let livePorts = Set(live.flatMap { $0.publicPorts })
             // «80» значит «порт внутри контейнера 80»: на телефоне ему достаётся
             // первый свободный от 1024 (ниже — порты системы), а занятый номер
@@ -3643,7 +3795,9 @@ final class AppModel {
                binding.fingerprint == print,
                containers.contains(where: { $0.id == binding.containerID }) {
                 servicePhases[service.id] = L("status.starting.container")
+                startOperations.advance(serviceID: service.id, to: .starting)
                 record(L("journal.container.existing", String(binding.containerID.prefix(12))), for: service.id)
+                try Task.checkCancellation()
                 try await host.startExisting(containerID: binding.containerID)
                 markGuestChanged(.containers)
                 if let mapping = ports.first, networkPlan.mode.publishesPorts {
@@ -3676,11 +3830,12 @@ final class AppModel {
                 // становится «работает» сейчас, а не на следующем опросе.
                 daemonHealth.operationSucceeded()
                 servicePhases[service.id] = nil
-                return
+                return .started
             }
 
             try Task.checkCancellation()
             servicePhases[service.id] = L("status.creating.container")
+            startOperations.advance(serviceID: service.id, to: .creating)
             record(L("journal.container.creating", name, reference), for: service.id)
             note(L("journal.service.creating.container", service.resolvedDisplayName, reference))
 
@@ -3694,6 +3849,7 @@ final class AppModel {
                 containerName: name,
                 explicit: service.volumes
             )
+            try Task.checkCancellation()
 
             // Сначала просто создаём: образ может уже лежать в госте, и тогда в
             // сеть не идём вовсе. Если демон ответил «нет образа» — скачиваем и
@@ -3742,8 +3898,9 @@ final class AppModel {
                     record(L("journal.image.import.from.phone", reference), for: service.id)
                     note(L("journal.service.importing.image", service.resolvedDisplayName, reference))
                     servicePhases[service.id] = L("status.importing.image")
+                    startOperations.advance(serviceID: service.id, to: .importing)
                     importStoredImage(stored, thenStart: service.id)
-                    return
+                    return .importing
                 }
                 // Образа нет нигде: не качаем молча, а спрашиваем. Пользователь
                 // мог ошибиться в имени — тогда скачивание только добавит мусор.
@@ -3751,27 +3908,37 @@ final class AppModel {
                 // Архитектуру узнаём ещё до вопроса о скачивании: `amd64`-образ
                 // тянется сотнями мегабайт и падает на старте сырым текстом
                 // Docker. Отказ — словами и сразу, без похода в реестр за слоями.
+                startOperations.advance(serviceID: service.id, to: .digest)
                 try await ensureImageRunsOnPhone(reference: reference)
+                try Task.checkCancellation()
                 offerDownload(DownloadOffer(
                     reference: reference,
                     serviceID: service.id,
                     serviceTitle: service.resolvedDisplayName
                 ))
                 servicePhases[service.id] = nil
-                return
+                return .awaitingDownload
             }
 
-            // Пока качался образ и создавался контейнер, сервис могли удалить.
-            // Тогда контейнер — сирота: он «всё равно запустился» и висел в
-            // списке как «работает без сервиса», ни остановить, ни удалить
-            // (жалоба владельца, 13.12). Убираем его сразу и молча выходим:
-            // задача жизненного цикла не переживает свой объект.
-            if Task.isCancelled || !allServices.contains(where: { $0.id == service.id }) {
+            // Пока качался образ и создавался контейнер, сервис могли удалить
+            // или человек мог нажать «Отменить». Контейнер только что создан и
+            // запущен — его надо убрать, иначе он «всё равно запустился» и
+            // висел бы в списке работающим вопреки отмене. Папки с данными при
+            // отмене не трогаем: «передумал ждать» не значит «удали данные».
+            if Task.isCancelled {
+                try? await host.removeService(containerID: containerID, dropVolumes: false)
+                return .cancelled
+            }
+            if !allServices.contains(where: { $0.id == service.id }) {
                 try? await host.removeService(containerID: containerID, dropVolumes: true)
                 record(L("journal.service.removed.during.start"), for: service.id)
                 note(L("journal.service.removed.during.start.service", service.resolvedDisplayName))
-                return
+                return .cancelled
             }
+            // Контейнер уже создан и запущен: дальше — публикация порта и
+            // ожидание ответа сервиса. С этой точки запуск считается успевшим:
+            // отмена, пришедшая сейчас, даёт честное «успел, запущен».
+            startOperations.advance(serviceID: service.id, to: .starting)
             var hostPort: Int?
             var url: URL?
             if let mapping = ports.first(where: { $0.proto == .tcp }), networkPlan.mode.publishesPorts {
@@ -3785,6 +3952,7 @@ final class AppModel {
                 storePort(mapping.hostPort, for: service.id)
                 record(L("journal.port.forwarded", mapping.hostPort), for: service.id)
                 servicePhases[service.id] = L("status.waiting.service")
+                startOperations.advance(serviceID: service.id, to: .waiting)
                 if await probeReachability(serviceID: service.id, port: mapping.hostPort) {
                     record(L("journal.service.responding", mapping.hostPort), for: service.id)
                 } else {
@@ -3817,14 +3985,16 @@ final class AppModel {
             // состояния перестаёт сомневаться сразу, без ожидания опроса: демон
             // только что ответил делом (дефект 14.12, #114).
             daemonHealth.operationSucceeded()
+            servicePhases[service.id] = nil
+            return .started
         } catch is CancellationError {
-            note(L("journal.service.start.cancelled", service.resolvedDisplayName))
+            servicePhases[service.id] = nil
+            return .cancelled
         } catch {
-            // Отмена своей же операции — не ошибка: молчим, тост покажет вызывающий.
+            // Отмена своей же операции — не ошибка: молчим, тост покажет итог.
             guard !Self.isCancellation(error) else {
-                note(L("journal.service.start.cancelled", service.resolvedDisplayName))
                 servicePhases[service.id] = nil
-                return
+                return .cancelled
             }
             // Ошибка становится состоянием карточки, а не только тостом:
             // причина словами и журнал попытки остаются на месте, пока
@@ -3848,8 +4018,9 @@ final class AppModel {
             record(L("journal.error", error), for: service.id)
             note(L("journal.service.start.failed", service.resolvedDisplayName, coreText(failure.reason)))
             fail("\(service.resolvedDisplayName): \(coreText(failure.reason))", error: error)
+            servicePhases[service.id] = nil
+            return .failed
         }
-        servicePhases[service.id] = nil
     }
 
     /// Образы, которые скачиваются прямо сейчас: имя образа → название сервиса.
@@ -4720,6 +4891,9 @@ final class AppModel {
         let waitingService = downloads.record(reference)?.serviceID
         do {
             let stored = try await pullFromRegistry(reference: reference)
+            // Отмену могли нажать в последний миг: образ ещё не числится
+            // скачанным, импорт и запуск не начинаются.
+            try Task.checkCancellation()
             // Ключ набора — каноническая ссылка (см. `knownImages`).
             knownImages.insert(ImageName.key(reference))
             storedImages.removeAll { ImageName.same($0.reference, stored.reference) }
@@ -4732,6 +4906,9 @@ final class AppModel {
             // `скачано` → сразу `импортируется в Docker`. Если движок выключен,
             // импорт встанет в очередь и сработает при его старте — статус
             // «скачано, ждёт Docker» это и говорит.
+            if let waitingService {
+                startOperations.advance(serviceID: waitingService, to: .importing)
+            }
             importStoredImage(reference, thenStart: waitingService)
             await refreshEngineState()
             return
@@ -4739,6 +4916,8 @@ final class AppModel {
             guard !Self.isCancellation(error) else {
                 note(L("journal.image.cancelled", reference))
                 cancellationOutcome(reference)
+                // Отмена скачивания из карточки запуска: итог «Запуск отменён».
+                if let waitingService { completeCancelledStart(waitingService) }
                 return
             }
             note(L("journal.image.download.failed", reference, error))
@@ -4896,6 +5075,27 @@ final class AppModel {
             // сервиса нет, и «скачивание образа…» осталось бы на карточке
             // навсегда.
             servicePhases[service.id] = nil
+            return
+        }
+        // Одна операция на всё: скачивание, импорт и запуск идут с одной
+        // кнопкой «Отменить» и одним секундомером.
+        startOperations.begin(serviceID: service.id, stage: .digest, at: Date())
+    }
+
+    /// Этап запуска по снимку прогресса загрузки: те же фазы, что называет
+    /// блок загрузки, но словарём операции (`StartStage`).
+    private static func startStage(for snapshot: PullProgress) -> StartStage {
+        switch snapshot.phase {
+        case .starting:
+            return .digest
+        case .downloading:
+            return .downloading(downloaded: snapshot.downloadedBytes, total: snapshot.totalBytes)
+        case .extracting:
+            return .extracting
+        case .verifying:
+            return .verifying
+        case .registering:
+            return .saving
         }
     }
 
@@ -4907,6 +5107,11 @@ final class AppModel {
         // Этапы и параллельность — в журнал: по нему видно, сколько занял
         // каждый этап и качалось ли несколько слоёв сразу (`t_ba54b60d`).
         let now = Date()
+        // Тот же снимок двигает этап запуска, если образ качают ради сервиса:
+        // на карточке «скачиваю 120 из 377 МБ», а не безразмерное «загрузка».
+        if let serviceID = downloads.record(reference)?.serviceID {
+            startOperations.advance(serviceID: serviceID, to: Self.startStage(for: snapshot))
+        }
         let previous = downloads.record(reference)?.progress?.phase
         if previous != snapshot.phase {
             if let previous, let since = downloadStageSince[reference] {
@@ -5073,6 +5278,8 @@ final class AppModel {
     /// под TCI только мешают друг другу, а прогресс перестаёт быть понятным.
     private var importQueue: [String] = []
     private var importTask: Task<Void, Never>?
+    /// Какой импорт идёт прямо сейчас: по нему кнопка «Отменить» находит задачу.
+    private var importRunningReference: String?
     /// Чей запуск ждёт импорта: после `docker load` этот сервис запускается сам.
     private var importThenStart: [String: String] = [:]
 
@@ -5136,13 +5343,48 @@ final class AppModel {
         importStoredImage(reference)
     }
 
+    /// Отмена импорта, который ждёт запуск сервиса.
+    ///
+    /// Сигнал — отмена задачи импорта (``importTask``) и пропуск в очереди;
+    /// уборку архива и честный статус «не загружен» доводит `runImport`.
+    /// Прерывание самого `docker load` в госте и подчистка слоёв — механизм
+    /// движка (`t_b821febb`), здесь только проводка сигнала.
+    private func cancelImportWaiting(on serviceID: String) {
+        let references = importThenStart.filter { $0.value == serviceID }.map(\.key)
+        guard !references.isEmpty else {
+            // Импорт уже закончился, а запуск ещё не начался.
+            startTasks[serviceID]?.cancel()
+            if startTasks[serviceID] == nil { completeCancelledStart(serviceID) }
+            return
+        }
+        var waitsForTask = false
+        for reference in references {
+            if importRunningReference == reference {
+                importTask?.cancel()
+                waitsForTask = true
+            } else if let index = importQueue.firstIndex(of: reference) {
+                importQueue.remove(at: index)
+                importStates[reference] = .idle
+                importThenStart[reference] = nil
+            } else {
+                importThenStart[reference] = nil
+            }
+        }
+        if !waitsForTask && !importThenStart.values.contains(serviceID) {
+            completeCancelledStart(serviceID)
+        }
+    }
+
     private func pumpImportQueue() {
         guard importTask == nil, !importQueue.isEmpty else { return }
         let reference = importQueue.removeFirst()
+        importRunningReference = reference
         importTask = Task { [weak self] in
             await self?.runImport(reference)
-            self?.importTask = nil
-            self?.pumpImportQueue()
+            guard let self else { return }
+            self.importTask = nil
+            if self.importRunningReference == reference { self.importRunningReference = nil }
+            self.pumpImportQueue()
         }
     }
 
@@ -5156,11 +5398,16 @@ final class AppModel {
             // старте среды — очередь там и сработает. Чей запуск ждал образ, не
             // забываем: иначе контейнер не поднимется сам после старта Docker.
             importStates[reference] = .idle
-            if let serviceID { servicePhases[serviceID] = nil }
+            if let serviceID {
+                servicePhases[serviceID] = nil
+                // Операция ждёт движка, а не идёт: карточка не должна показывать
+                // «импортирую» и секундомер, который никогда не кончится.
+                startOperations.clear(serviceID: serviceID)
+            }
             note(L("journal.image.import.deferred", reference))
             return
         }
-        importThenStart[reference] = nil
+        if let serviceID { startOperations.advance(serviceID: serviceID, to: .importing) }
         let started = Date()
         var archive: URL?
         do {
@@ -5173,6 +5420,11 @@ final class AppModel {
                 try Self.makeImportArchive(layout: layout, reference: reference)
             }.value
             archive = file
+            // Отмену могли нажать, пока собирался архив: не грузим его в Docker.
+            try Task.checkCancellation()
+            if let serviceID, startOperations.isCancelling(serviceID: serviceID) {
+                throw CancellationError()
+            }
             note(L(
                 "journal.image.archive.built",
                 reference,
@@ -5193,6 +5445,27 @@ final class AppModel {
             defer { ticker.cancel() }
             let loadStarted = Date()
             try await host.importImage(archive: file, reference: reference)
+            // `docker load` успел до отмены: образ в Docker, но контейнер не
+            // запускаем — человек нажал «Отменить».
+            let cancelled = Task.isCancelled
+                || (serviceID.map { startOperations.isCancelling(serviceID: $0) } ?? false)
+            if cancelled {
+                importStates[reference] = .loaded
+                knownImages.insert(ImageName.key(reference))
+                engineImageTags.insert(ImageName.key(reference))
+                markGuestChanged(.images)
+                note(L("journal.image.import.cancelled", reference))
+                if let file = archive {
+                    try? FileManager.default.removeItem(at: file)
+                    archive = nil
+                }
+                importThenStart[reference] = nil
+                if let serviceID {
+                    servicePhases[serviceID] = nil
+                    completeCancelledStart(serviceID)
+                }
+                return
+            }
             importStates[reference] = .loaded
             knownImages.insert(ImageName.key(reference))
             engineImageTags.insert(ImageName.key(reference))
@@ -5213,18 +5486,39 @@ final class AppModel {
             await refreshEngineState()
             // Запуск, который ждал образ, продолжается сам: человек нажал
             // «Запустить», а не «запустить и потом ещё раз запустить».
+            importThenStart[reference] = nil
             if let serviceID, let service = allServices.first(where: { $0.id == serviceID }) {
+                if Task.isCancelled || startOperations.isCancelling(serviceID: serviceID) {
+                    completeCancelledStart(serviceID)
+                    return
+                }
                 note(L("journal.service.image.loaded", service.resolvedDisplayName))
-                start(service)
+                continueStartAfterImport(service)
             }
         } catch {
             if let archive { try? FileManager.default.removeItem(at: archive) }
+            if Self.isCancellation(error) || Task.isCancelled {
+                // Импорт прерван: недоимпортированный образ не числится
+                // загруженным, его снова можно импортировать. Прерывание
+                // `docker load` в госте и уборку слоёв доводит механизм
+                // движка (`t_b821febb`).
+                importStates[reference] = .idle
+                importThenStart[reference] = nil
+                note(L("journal.image.import.cancelled", reference))
+                if let serviceID {
+                    servicePhases[serviceID] = nil
+                    completeCancelledStart(serviceID)
+                }
+                return
+            }
             let reason = Self.reason(for: error)
             importStates[reference] = .failed(reason: reason)
             note(L("journal.image.import.failed", reference, reason))
+            importThenStart[reference] = nil
             if let serviceID {
                 servicePhases[serviceID] = nil
                 record(L("journal.import.failed", reason), for: serviceID)
+                _ = startOperations.finish(serviceID: serviceID, running: false, failed: true, at: Date())
             }
         }
     }
@@ -5982,7 +6276,7 @@ final class AppModel {
         stopSessions[service.id] = nil
         // Дальше — обычный запуск: он создаёт контейнер из той же записи
         // сервиса, поэтому конфиг совпадает с исходным.
-        await startService(service)
+        _ = await startService(service)
     }
 
     /// «Сбросить состояние»: убрать застрявшее состояние приложения и
@@ -6016,7 +6310,7 @@ final class AppModel {
         servicePhases[service.id] = plan.steps.first.map { coreText($0.phase) }
         record(L("journal.reset.restarting"), for: service.id)
         note(L("journal.service.reset", service.resolvedDisplayName))
-        await startService(service)
+        _ = await startService(service)
     }
 
     /// Обновляет пользовательский сервис и возвращает сохранённую запись.
@@ -6148,6 +6442,17 @@ final class AppModel {
         }
         busyServiceIDs.remove(serviceID)
         servicePhases[serviceID] = nil
+        // Кнопка запуска возвращается в покой без итоговой строки: сервиса
+        // больше нет, показывать «Запуск отменён» некому.
+        startOperations.clear(serviceID: serviceID)
+        // Импорт, который ждал этот запуск: гасим сигнал и убираем из очереди,
+        // чтобы `docker load` не шёл ради удалённого сервиса.
+        for reference in importThenStart.filter({ $0.value == serviceID }).map(\.key) {
+            if importRunningReference == reference { importTask?.cancel() }
+            if let index = importQueue.firstIndex(of: reference) { importQueue.remove(at: index) }
+            importThenStart[reference] = nil
+            importStates[reference] = .idle
+        }
         // Предложение скачать образ для этого сервиса больше не нужно.
         downloadOffers.removeAll { $0.serviceID == serviceID }
         // Загрузка, которая шла ради этого сервиса: останавливаем только если
@@ -6321,11 +6626,15 @@ final class AppModel {
     func startBatch(_ services: [CatalogService]) {
         for service in services {
             guard !busyServiceIDs.contains(service.id),
+                  !startOperations.isRunning(serviceID: service.id),
                   !hasLiveContainer(service.id),
                   !batchQueue.contains(service.id) else { continue }
             batchQueue.append(service.id)
             batchServices[service.id] = service
             servicePhases[service.id] = L("status.queued")
+            // Участник очереди — тоже запуск: на его карточке та же кнопка
+            // «Отменить», а нажатие убирает его из очереди.
+            startOperations.begin(serviceID: service.id, stage: .queued, at: Date())
         }
         pumpBatch()
     }
@@ -6342,10 +6651,13 @@ final class AppModel {
             guard let service = batchServices.removeValue(forKey: id) else { continue }
             batchRunning += 1
             servicePhases[service.id] = nil
+            startOperations.advance(serviceID: service.id, to: engineState == .ready ? .starting : .engine)
             startTasks[service.id] = Task { [weak self] in
-                await self?.startService(service)
+                guard let self else { return }
+                let outcome = await self.startService(service)
                 await MainActor.run { [weak self] in
                     guard let self else { return }
+                    self.completeStart(serviceID: service.id, outcome: outcome)
                     self.batchRunning = max(0, self.batchRunning - 1)
                     self.startTasks[service.id] = nil
                     self.pumpBatch()

@@ -5816,6 +5816,78 @@
     "unit.seconds": {
       "ru": "%@ с",
       "en": "%@ s"
+    },
+    "journal.image.import.cancelled": {
+      "ru": "образ %@: импорт отменён",
+      "en": "image %@: import cancelled"
+    },
+    "start.stage.creating": {
+      "ru": "создаю контейнер",
+      "en": "creating the container"
+    },
+    "start.stage.digest": {
+      "ru": "проверяю образ",
+      "en": "checking the image"
+    },
+    "start.stage.downloading": {
+      "ru": "скачиваю %@ из %@",
+      "en": "downloading %@ of %@"
+    },
+    "start.stage.downloading.unknown": {
+      "ru": "скачиваю %@",
+      "en": "downloading %@"
+    },
+    "start.stage.engine": {
+      "ru": "запускаю движок",
+      "en": "starting the engine"
+    },
+    "start.stage.extracting": {
+      "ru": "распаковываю образ",
+      "en": "extracting the image"
+    },
+    "start.stage.importing": {
+      "ru": "импортирую",
+      "en": "importing"
+    },
+    "start.stage.queued": {
+      "ru": "в очереди",
+      "en": "queued"
+    },
+    "start.stage.saving": {
+      "ru": "сохраняю образ",
+      "en": "saving the image"
+    },
+    "start.stage.starting": {
+      "ru": "запускаю контейнер",
+      "en": "starting the container"
+    },
+    "start.stage.verifying": {
+      "ru": "проверяю целостность",
+      "en": "verifying integrity"
+    },
+    "start.stage.waiting": {
+      "ru": "жду ответа сервиса",
+      "en": "waiting for the service"
+    },
+    "start.status.cancelled": {
+      "ru": "Запуск отменён",
+      "en": "Start cancelled"
+    },
+    "start.status.cancelling": {
+      "ru": "прерываю текущий этап…",
+      "en": "interrupting the current step…"
+    },
+    "start.title.cancel": {
+      "ru": "Отменить",
+      "en": "Cancel"
+    },
+    "start.title.cancel.timed": {
+      "ru": "Отменить · %@",
+      "en": "Cancel · %@"
+    },
+    "start.title.cancelling": {
+      "ru": "Отменяется…",
+      "en": "Cancelling…"
     }
   },
   "version": 1
