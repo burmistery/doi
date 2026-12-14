@@ -24,6 +24,7 @@ final class BootFailureTests: XCTestCase {
             .progressTimeout(seconds: 180),
             .stageTimeout(stage: .dockerd, seconds: 300),
             .tookTooLong(seconds: 600),
+            .outOfMemory(peakMB: 1500, guestMB: 1024),
             .unknown("—"),
         ]
         let catalog = StringsCatalog.bundled()
@@ -68,6 +69,18 @@ final class BootFailureTests: XCTestCase {
 
     /// Каталог переводит сообщение, но ядро его не читает: текст появляется
     /// только на стороне приложения.
+    func testMissedGuestMemoryIsNotInBudgetKeys() {
+        let failure = BootFailure(kind: .outOfMemory(peakMB: 1400, guestMB: 1024))
+        XCTAssertEqual(failure.headline.key, "boot.failure.out.of.memory")
+        XCTAssertEqual(
+            failure.headline.logText,
+            "boot.failure.out.of.memory(1400, 1024)"
+        )
+        XCTAssertEqual(failure.advice.key, "boot.advice.reduce.memory")
+        XCTAssertEqual(failure.endReason, .notReady)
+        XCTAssertEqual(RunRecord.failure(failure).code, .bootAborted)
+    }
+
     func testMessageRendersOnlyWithCatalog() {
         let failure = BootFailure(kind: .noSpace(freeMB: 120, neededMB: 2_800))
         XCTAssertNil(failure.detail)

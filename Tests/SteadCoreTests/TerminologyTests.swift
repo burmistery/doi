@@ -196,6 +196,7 @@ final class TerminologyTests: XCTestCase {
             .progressTimeout(seconds: 600),
             .stageTimeout(stage: .containerd, seconds: 300),
             .tookTooLong(seconds: 900),
+            .outOfMemory(peakMB: 1500, guestMB: 1024),
             .unknown("причина неизвестна"),
         ]
         for kind in failures {

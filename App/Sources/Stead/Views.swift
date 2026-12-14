@@ -2977,19 +2977,29 @@ struct SettingsView: View {
 
 struct ResourcesView: View {
     @Environment(AppModel.self) private var model
-    @State private var memoryMB: Double = 2048
+    @State private var memoryMB: Double = 768
     @State private var cpus: Double = 2
     @State private var showingWarning = false
+
+    /// Границы ползунка — бюджет устройства, а не «на глаз»: открытый экран
+    /// раньше показывал 2048 МБ при фактических 1024 и при применении отдавал
+    /// гостю больше, чем помещается под jetsam.
+    private var lowerMB: Double { Double(min(model.minGuestMemoryMB, model.maxGuestMemoryMB)) }
+    private var upperMB: Double { Double(max(model.maxGuestMemoryMB, model.minGuestMemoryMB)) }
 
     var body: some View {
         Form {
             Section(L("resources.memory.section")) {
-                Slider(value: $memoryMB, in: 1024...3072, step: 256) {
+                Slider(
+                    value: $memoryMB,
+                    in: lowerMB...max(upperMB, lowerMB + 1),
+                    step: Double(MemoryBudget.memoryStepMB)
+                ) {
                     Text(L("resources.memory.label"))
                 } minimumValueLabel: {
-                    Text(L("resources.memory.min")).font(.caption2)
+                    Text(L("resources.memory.value", Int(lowerMB))).font(.caption2)
                 } maximumValueLabel: {
-                    Text(L("resources.memory.max")).font(.caption2)
+                    Text(L("resources.memory.value", Int(upperMB))).font(.caption2)
                 }
                 LabeledContent(
                     L("resources.memory.selected"),
@@ -3012,6 +3022,11 @@ struct ResourcesView: View {
             }
         }
         .navigationTitle(L("resources.title"))
+        .onAppear {
+            memoryMB = Double(
+                min(max(model.budget.guestMemoryMB, model.minGuestMemoryMB), model.maxGuestMemoryMB)
+            )
+        }
         .alert(L("resources.restart.title"), isPresented: $showingWarning) {
             Button(L("common.cancel"), role: .cancel) {}
             Button(L("common.restart"), role: .destructive) {

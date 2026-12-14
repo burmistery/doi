@@ -45,6 +45,9 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
     case replaced
     /// Приложение закрыли, не остановив среду. Журнал оборван, не закрыт.
     case abandoned
+    /// Подъём прерван системой (jetsam): процесс убит без ошибки, журнал
+    /// остался открытым, а маркер подъёма — на диске.
+    case aborted
     /// Логи стёрты кнопкой «Очистить все логи».
     case cleared
     /// Docker выключен сам: работающих контейнеров не осталось
@@ -60,6 +63,7 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
         case .notReady: return .text("journal.end.notready")
         case .replaced: return .text("journal.end.replaced")
         case .abandoned: return .text("journal.end.abandoned")
+        case .aborted: return .text("journal.end.aborted")
         case .cleared: return .text("journal.end.cleared")
         case .idle: return .text("journal.end.idle")
         }
@@ -333,9 +337,24 @@ public final class RunLogStore {
 
     /// Дописывает строку в текущий запуск. Без открытого запуска или после
     /// очистки строка отбрасывается: писать её некуда и незачем.
+    ///
+    /// Файл на диске — и есть кольцевой буфер: строки не держим в памяти
+    /// (иначе подъём копил бы их в массиве вместе с журналом), а превышение
+    /// 20 МБ подрезает хвост (``enforceLimits``).
     public func append(_ text: String, at date: Date = Date()) {
         guard !silenced, let id = openRun, var entry = run(id: id) else { return }
-        let line = RunLogLine.format(id: id, at: date, text: text)
+        writeLine(text, to: &entry, at: date)
+        replace(entry)
+        // Растущий журнал проверяем по ходу: иначе «20 МБ» сработало бы только
+        // при следующем запуске, а текущий успел бы раздуться.
+        if entries.reduce(0, { $0 + $1.bytes }) > limits.maxBytes {
+            enforceLimits(at: date)
+        }
+    }
+
+    /// Пишет строку в файл конкретного запуска и обновляет его счётчики.
+    private func writeLine(_ text: String, to entry: inout RunLogEntry, at date: Date) {
+        let line = RunLogLine.format(id: entry.id, at: date, text: text)
         guard let data = (line + "\n").data(using: .utf8) else { return }
         let url = fileURL(entry.file)
         if let handle = try? FileHandle(forWritingTo: url) {
@@ -347,12 +366,6 @@ public final class RunLogStore {
         }
         entry.lines += 1
         entry.bytes += data.count
-        replace(entry)
-        // Растущий журнал проверяем по ходу: иначе «20 МБ» сработало бы только
-        // при следующем запуске, а текущий успел бы раздуться.
-        if entries.reduce(0, { $0 + $1.bytes }) > limits.maxBytes {
-            enforceLimits(at: date)
-        }
     }
 
     /// Дописывает строку, собранную ядром как сообщение: слова — на языке
@@ -407,6 +420,39 @@ public final class RunLogStore {
         save()
     }
 
+    /// Закрывает оборванный подъём как прерванный системой (jetsam).
+    ///
+    /// Отличие от ``closeAbandoned``: на диске остался маркер незавершённого
+    /// подъёма, то есть процесс убит посреди загрузки. В файл запуска пишутся
+    /// слова `boot: прервано системой (jetsam), пик памяти N МБ` и техническая
+    /// строка с кодом `BOOT-ABORTED`, чтобы вылет был виден в журнале, а не
+    /// выглядел как «ошибки нет».
+    public func closeAborted(at date: Date = Date(), peakMemoryMB: Int? = nil) {
+        guard openRun == nil else { return }
+        var changed = false
+        for index in entries.indices where entries[index].endedAt == nil {
+            var entry = entries[index]
+            entry.endedAt = max(date, entry.startedAt)
+            if let peakMemoryMB {
+                let peak = max(peakMemoryMB, 0)
+                let message = LocalizedMessage("journal.boot.aborted", .number(peak))
+                let record = RunRecord(
+                    code: .bootAborted,
+                    message: message,
+                    causeKey: "journal.boot.aborted"
+                )
+                writeLine(render(message), to: &entry, at: date)
+                writeLine(record.detailsLine(render: render), to: &entry, at: date)
+                entry.end = .aborted
+            } else {
+                entry.end = .abandoned
+            }
+            entries[index] = entry
+            changed = true
+        }
+        if changed { save() }
+    }
+
     // MARK: - Очистка и пределы
 
     /// Удаляет журналы всех запусков.
@@ -457,9 +503,12 @@ public final class RunLogStore {
             // Оставляем четверть предела, но не больше самого предела: при
             // малом лимите (проверка предела) «минимум 64 КБ» обнулял обрезку.
             let keep = min(limits.maxBytes, max(limits.maxBytes / 4, 16 * 1024))
-            entry.bytes = trimFile(entry.file, keepTail: keep)
-            entry.lines = lines(of: id).count
-            replace(entry)
+            if let trimmed = trimFile(entry.file, keepTail: keep) {
+                entry.bytes = trimmed.bytes
+                // Строки считаются по тому же хвосту, без чтения файла целиком.
+                entry.lines = trimmed.lines
+                replace(entry)
+            }
         }
 
         if !removed.isEmpty {
@@ -543,26 +592,28 @@ public final class RunLogStore {
     }
 
     /// Обрезает файл, оставляя последние `keepTail` байт целыми строками.
-    /// - Returns: новый размер файла.
-    private func trimFile(_ name: String, keepTail: Int) -> Int {
+    /// `nil` — файл уже не больше хвоста, трогать не нужно.
+    /// - Returns: новый размер файла и число строк в оставшемся хвосте.
+    private func trimFile(_ name: String, keepTail: Int) -> (bytes: Int, lines: Int)? {
         let url = fileURL(name)
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return 0 }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        guard size > UInt64(keepTail) else { return Int(size) }
+        guard size > UInt64(keepTail) else { return nil }
         let cut = UInt64(keepTail)
         try? handle.seek(toOffset: size - cut)
         guard var data = try? handle.readToEnd(), let text = String(data: data, encoding: .utf8) else {
-            return Int(size)
+            return nil
         }
         // Первая строка окна почти наверняка разрезана: выбрасываем её.
         if let newline = text.firstIndex(of: "\n") {
             data = Data(text[text.index(after: newline)...].utf8)
         }
-        guard let rewrite = try? FileHandle(forWritingTo: url) else { return Int(size) }
+        guard let rewrite = try? FileHandle(forWritingTo: url) else { return nil }
         defer { try? rewrite.close() }
         try? rewrite.truncate(atOffset: 0)
         try? rewrite.write(contentsOf: data)
-        return data.count
+        let lines = data.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
+        return (data.count, max(lines, 1))
     }
 }

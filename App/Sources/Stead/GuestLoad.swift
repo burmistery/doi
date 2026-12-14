@@ -3,6 +3,7 @@
 
 import Darwin
 import Foundation
+import os
 import SteadCore
 
 /// Нагрузка движка на телефоне: доля ёмкости процессора и занятая память.
@@ -27,6 +28,12 @@ struct GuestLoad {
     /// обращения, и попадает в `phys_footprint` вместе с самим приложением.
     /// Отсюда «использовано / всего»: знаменатель — бюджет гостя.
     static func residentMemoryMB() -> Int? {
+        residentMemoryBytes().map { Int($0 / 1_000_000) }
+    }
+
+    /// Занятая приложением память в байтах (`phys_footprint`): учитывает и
+    /// самого гостя, потому что RAM QEMU выделяется внутри процесса.
+    static func residentMemoryBytes() -> Int64? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(
             MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
@@ -37,7 +44,19 @@ struct GuestLoad {
             }
         }
         guard status == KERN_SUCCESS else { return nil }
-        return Int(info.phys_footprint / 1_000_000)
+        return Int64(info.phys_footprint)
+    }
+
+    /// Потолок памяти приложения до jetsam в байтах.
+    ///
+    /// `os_proc_available_memory()` отдаёт остаток бюджета на сейчас; прибавляем
+    /// уже занятое процессом и получаем предел, из которого считается RAM гостя.
+    /// `nil` — API не ответил (симулятор/старая ОС): тогда бюджет оценивается
+    /// консервативно от объёма ОЗУ.
+    static func appMemoryLimitBytes() -> Int64? {
+        let available = Int64(os_proc_available_memory())
+        guard available > 0 else { return nil }
+        return available + (residentMemoryBytes() ?? 0)
     }
 
     /// Сколько секунд процессора израсходовал процесс: user + system.

@@ -153,11 +153,14 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return UInt64(size)
     }
 
-    /// Хвост `qemu.log` для разбора причины.
+    /// Хвост `qemu.log` для разбора причины. Читается только последнее окно
+    /// файла: журнал дописывается, и `String(contentsOf:)` целиком давал бы пик
+    /// памяти тогда, когда он и так дорог.
     static func engineLogTail(lines: Int = 40) -> [String] {
-        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").suffix(lines).map(String.init)
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log") else {
+            return []
+        }
+        return FileTail.lines(of: url, lines: lines)
     }
 
     /// Перезагружает гостя, не пересоздавая движок: `system_reset`.

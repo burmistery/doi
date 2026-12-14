@@ -44,6 +44,9 @@ public struct BootFailure: Equatable, Sendable {
         case stageTimeout(stage: BootStage, seconds: Int)
         /// Среда подавала признаки жизни, но так и не стала готова.
         case tookTooLong(seconds: Int)
+        /// Не хватает памяти: прошлый подъём прерван системой (jetsam) или
+        /// выбранная RAM гостя не помещается в бюджет приложения.
+        case outOfMemory(peakMB: Int, guestMB: Int)
         /// Причину установить не удалось: остаётся хвост лога.
         case unknown(String)
     }
@@ -100,6 +103,12 @@ public struct BootFailure: Equatable, Sendable {
             )
         case .tookTooLong(let seconds):
             return LocalizedMessage("boot.failure.too.long", .message(Self.duration(seconds)))
+        case .outOfMemory(let peakMB, let guestMB):
+            return LocalizedMessage(
+                "boot.failure.out.of.memory",
+                .number(peakMB),
+                .number(guestMB)
+            )
         case .unknown:
             return .text("boot.failure.unknown")
         }
@@ -117,6 +126,8 @@ public struct BootFailure: Equatable, Sendable {
             return .text("boot.advice.data.disk")
         case .noSpace:
             return .text("boot.advice.space")
+        case .outOfMemory:
+            return .text("boot.advice.reduce.memory")
         case .unknown:
             return .text("boot.advice.unknown")
         }

@@ -77,6 +77,10 @@
       "ru": "Диск с данными не читается. Перезапуск не поможет — откройте «Настройки» и посмотрите размер файла в диагностике; удалять его не нужно.",
       "en": "The data disk is unreadable. Restarting will not help — open Settings and check the file size in diagnostics; there is no need to delete it."
     },
+    "boot.advice.reduce.memory": {
+      "ru": "уменьшите память Docker в «Настройках → Ресурсы» — приложение остановилось до того, как система убила его за нехватку памяти",
+      "en": "reduce Docker memory in Settings → Resources — the app stopped before the system killed it for running out of memory"
+    },
     "boot.advice.reset": {
       "ru": "Перезапуск не поможет: сбросьте Docker в «Настройках» — он распакуется из приложения заново. Данные на диске данных при этом сохранятся.",
       "en": "Restarting will not help: reset Docker in Settings — it will be unpacked from the app again. Data on the data disk is kept."
@@ -160,6 +164,10 @@
     "boot.failure.no.space": {
       "ru": "на телефоне не хватает места: свободно %d МБ, нужно %d МБ",
       "en": "not enough space on the phone: %d MB free, %d MB needed"
+    },
+    "boot.failure.out.of.memory": {
+      "ru": "не хватает памяти: пик %d МБ при RAM гостя %d МБ",
+      "en": "not enough memory: peak %d MB with %d MB guest RAM"
     },
     "boot.failure.process.code": {
       "ru": "процесс Docker завершился: код %d",
@@ -2605,6 +2613,38 @@
       "ru": "фон: время на паузу и запись состояния кончилось",
       "en": "background: time for the pause and the state write ran out"
     },
+    "journal.boot.aborted": {
+      "ru": "boot: прервано системой (jetsam), пик памяти %d МБ",
+      "en": "boot: interrupted by the system (jetsam), peak memory %d MB"
+    },
+    "journal.boot.aborted.giveup": {
+      "ru": "boot: повтор после нехватки памяти тоже прерван системой (пик %d МБ, RAM гостя %d МБ) — уменьшите память Docker",
+      "en": "boot: the retry after running out of memory was also interrupted by the system (peak %d MB, %d MB guest RAM) — reduce Docker memory"
+    },
+    "journal.boot.aborted.retry": {
+      "ru": "boot: прошлый подъём прерван системой (пик %d МБ); повторяю с меньшей RAM: %d → %d МБ",
+      "en": "boot: the previous start was interrupted by the system (peak %d MB); retrying with less RAM: %d → %d MB"
+    },
+    "journal.boot.budget": {
+      "ru": "boot: бюджет памяти — предел iOS %d МБ, резерв QEMU и приложения %d МБ, запас %d МБ, максимум RAM гостя %d МБ, выбрано %d МБ",
+      "en": "boot: memory budget — iOS limit %d MB, QEMU and app reserve %d MB, margin %d MB, max guest RAM %d MB, selected %d MB"
+    },
+    "journal.boot.memory.clamped": {
+      "ru": "boot: RAM гостя %d МБ вне бюджета — выбрано %d МБ",
+      "en": "boot: %d MB guest RAM is outside the budget — %d MB selected"
+    },
+    "journal.boot.memory.profile": {
+      "ru": "boot: память при подъёме — старт %d МБ, пик %d МБ, конец %d МБ, рост %@ МБ/мин",
+      "en": "boot: memory during start — start %d MB, peak %d MB, end %d MB, growth %@ MB/min"
+    },
+    "journal.boot.memory.refused": {
+      "ru": "boot: RAM гостя %d МБ не помещается в бюджет — максимум %d МБ; запуск остановлен до jetsam",
+      "en": "boot: %d MB guest RAM does not fit the budget — %d MB maximum; start stopped before jetsam"
+    },
+    "journal.boot.peak": {
+      "ru": "boot: пик памяти %d МБ",
+      "en": "boot: peak memory %d MB"
+    },
     "journal.boot.stage": {
       "ru": "этап подъёма: %d (%@)",
       "en": "boot stage: %d (%@)"
@@ -2768,6 +2808,10 @@
     "journal.end.abandoned": {
       "ru": "приложение закрыли",
       "en": "the app was closed"
+    },
+    "journal.end.aborted": {
+      "ru": "прервано системой (jetsam)",
+      "en": "interrupted by the system (jetsam)"
     },
     "journal.end.cleared": {
       "ru": "логи очищены",
@@ -2980,6 +3024,10 @@
     "journal.inactive.stop.guest": {
       "ru": "неактивен: останавливаю гостя до снимка сцены",
       "en": "inactive: stopping the guest before the scene snapshot"
+    },
+    "journal.log.trimmed": {
+      "ru": "boot: журнал %@ обрезан до хвоста (%d КБ)",
+      "en": "boot: log %@ trimmed to its tail (%d KB)"
     },
     "journal.network": {
       "ru": "сеть: %@",
@@ -4081,14 +4129,6 @@
       "ru": "Память",
       "en": "Memory"
     },
-    "resources.memory.max": {
-      "ru": "3 ГБ",
-      "en": "3 GB"
-    },
-    "resources.memory.min": {
-      "ru": "1 ГБ",
-      "en": "1 GB"
-    },
     "resources.memory.section": {
       "ru": "Память Docker",
       "en": "Docker memory"
@@ -4852,6 +4892,10 @@
     "toast.engine.restart.after.stop": {
       "ru": "Docker не отвечал — перезапускаю среду, чтобы контейнер можно было пересоздать",
       "en": "Docker was not answering — restarting the environment so the container can be recreated"
+    },
+    "toast.memory.retry": {
+      "ru": "Прошлый запуск прервала система за нехватку памяти — повторяю с памятью Docker %d МБ",
+      "en": "The system interrupted the last start for lack of memory — retrying with %d MB Docker memory"
     },
     "toast.start.cancelled": {
       "ru": "Запуск отменён",

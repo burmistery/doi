@@ -195,6 +195,7 @@ final class RunRecordTests: XCTestCase {
             (.mountFailed("/Guest/guest.img"), .bootMount),
             (.progressTimeout(seconds: 120), .bootTimeout),
             (.tookTooLong(seconds: 900), .bootTooLong),
+            (.outOfMemory(peakMB: 1500, guestMB: 1024), .bootAborted),
             (.unknown("что-то"), .failureUnknown)
         ]
         for (kind, expected) in cases {

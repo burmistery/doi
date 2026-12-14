@@ -25,6 +25,7 @@ final class BootEndReasonTests: XCTestCase {
             .mountFailed("/Guest/guest.img"),
             .progressTimeout(seconds: 180),
             .tookTooLong(seconds: 480),
+            .outOfMemory(peakMB: 1500, guestMB: 1024),
             .unknown("—"),
         ]
     }

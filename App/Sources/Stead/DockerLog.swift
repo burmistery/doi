@@ -83,11 +83,9 @@ final class LoggingDockerTransport: DockerTransport {
     /// при каком порядке событий. Маскирование идемпотентно, поэтому по
     /// очищенному файлу это ничего не меняет.
     static func tail(lines: Int) -> [String] {
-        guard let url = logURL(), let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return []
-        }
-        return text.split(separator: "\n").suffix(lines)
-            .map { LogMasking.maskEnvironment(in: String($0), marker: L("log.masked")) }
+        guard let url = logURL() else { return [] }
+        return FileTail.lines(of: url, lines: lines)
+            .map { LogMasking.maskEnvironment(in: $0, marker: L("log.masked")) }
     }
 
     /// Чистит накопленный журнал на старте приложения.

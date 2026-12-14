@@ -145,9 +145,13 @@ final class SnapshotTests: XCTestCase {
 
 final class BudgetTests: XCTestCase {
     func testDefaultGuestMemoryScalesWithDevice() {
-        XCTAssertEqual(DeviceProfile.defaultGuestMemoryMB(totalRAMBytes: 8_000_000_000), 2048)
-        XCTAssertEqual(DeviceProfile.defaultGuestMemoryMB(totalRAMBytes: 6_000_000_000), 1536)
-        XCTAssertEqual(DeviceProfile.defaultGuestMemoryMB(totalRAMBytes: 4_000_000_000), 1024)
+        // Бюджет вычитает резерв приложения (384 МБ) и запас (256 МБ) из
+        // потолка: 8 ГБ → 1536 − 640 = 896 → шаг 256 = 768 МБ; 6 ГБ → 1200 −
+        // 640 = 560 → 512 МБ. Раньше отдавали 2048 МБ — без резерва на QEMU,
+        // и гость упирался в jetsam.
+        XCTAssertEqual(DeviceProfile.defaultGuestMemoryMB(totalRAMBytes: 8_000_000_000), 768)
+        XCTAssertEqual(DeviceProfile.defaultGuestMemoryMB(totalRAMBytes: 6_000_000_000), 512)
+        XCTAssertEqual(DeviceProfile.defaultGuestMemoryMB(totalRAMBytes: 4_000_000_000), 512)
     }
 
     func testDeviceGate() {

@@ -57,6 +57,8 @@ public enum RunEventCode: String, Sendable, Equatable, CaseIterable {
     case bootTimeout = "BOOT-TIMEOUT"
     /// Среда подавала признаки жизни, но не стала готова.
     case bootTooLong = "BOOT-TOO-LONG"
+    /// Подъём прерван системой (jetsam): процесс исчез, не дописав журнал.
+    case bootAborted = "BOOT-ABORTED"
 }
 
 /// Запись о событии запуска: что случилось, под каким кодом и на каком
@@ -383,6 +385,7 @@ extension RunRecord {
         case .notReady: return .bootTooLong
         case .replaced: return .stopReplaced
         case .abandoned: return .stopAbandoned
+        case .aborted: return .bootAborted
         case .cleared: return .stopCleared
         case .idle: return .stopIdle
         }
@@ -401,6 +404,7 @@ extension RunRecord {
         case .progressTimeout: return .bootTimeout
         case .stageTimeout: return .bootTimeout
         case .tookTooLong: return .bootTooLong
+        case .outOfMemory: return .bootAborted
         case .unknown: return .failureUnknown
         }
     }
@@ -456,7 +460,8 @@ extension RunRecord {
         ("boot.failure.mount", .bootMount),
         ("boot.failure.progress.timeout", .bootTimeout),
         ("boot.failure.stage.timeout", .bootTimeout),
-        ("boot.failure.too.long", .bootTooLong)
+        ("boot.failure.too.long", .bootTooLong),
+        ("boot.failure.out.of.memory", .bootAborted)
     ]
 
     /// Старые русские подписи: журналы, записанные до выноса строк в каталог.

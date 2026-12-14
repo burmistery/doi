@@ -56,14 +56,23 @@ final class AppModel {
     var diagnostics: [String] = []
     /// Хвост лога Docker API: что приложение отправило демону и что он ответил.
     var dockerAPILog: [String] = []
-    /// Ход запуска текущего захода: то же, что пишется в журнал запуска, но в
-    /// памяти — для строк на главном экране. Файл журнала — источник правды для
-    /// экрана «Логи»: он переживает и уход в фон, и убийство приложения.
-    var launchLog: [String] = []
     /// Журналы запусков движка: файл на запуск, номера по возрастанию.
     /// Каталог — рядом с образами среды, поэтому `resetGuest` их не касается, а
     /// кнопка «Очистить все логи» не касается образов.
     let runLog: RunLogStore
+    /// Маркер незавершённого подъёма: переживает jetsam и по нему следующий
+    /// запуск понимает, что прошлый завершила система, а не человек.
+    private let bootAttempts: BootAttemptStore
+    /// Прерванный прошлый подъём, прочитанный при открытии приложения.
+    private var pendingAbortedBoot: BootAttempt?
+    /// Текущий подъём: в нём копится пик памяти для маркера.
+    private var currentBootAttempt: BootAttempt?
+    /// Профиль памяти подъёма: старт → пик → конец и рост, без копления строк.
+    private var bootMemoryProfile = MemoryProfile()
+    /// Следующий подъём — один автоматический повтор после jetsam.
+    private var automaticMemoryRetry = false
+    /// Выбранная RAM гостя переживает перезапуск приложения.
+    private static let guestMemoryDefaultsKey = "steadGuestMemoryMB"
     /// Когда демон последний раз ответил: по этому числу на диагностике видно,
     /// «молчит давно» или «молчит только что».
     private(set) var dockerLastOKAt: Date?
@@ -71,6 +80,12 @@ final class AppModel {
     var loadError: String?
     var budget: SectionBudget
     var device: DeviceProfile
+    /// Бюджет памяти устройства: потолок iOS минус резерв приложения и запас.
+    var memoryBudget: MemoryBudget { device.memoryBudget }
+    /// Границы ползунка RAM гостя: меньше минимума не поднимется, больше
+    /// бюджета — упрёмся в jetsam.
+    var minGuestMemoryMB: Int { MemoryBudget.minimumGuestMemoryMB }
+    var maxGuestMemoryMB: Int { min(memoryBudget.maxGuestMemoryMB, 3072) }
     private let host: EngineHosting
     /// Момент старта, который восстановил состояние машины: по нему считается
     /// «до готовности N с» для журнала запусков. `nil` — это была загрузка.
@@ -167,14 +182,20 @@ final class AppModel {
     init(host: EngineHosting = QEMUEngineHost(), device: DeviceProfile = .current) {
         self.host = host
         self.device = device
-        // Гостевая память: dockerd с containerd под эмуляцией съедает
-        // несколько сотен мегабайт, на 512 МБ демон стартует крайне медленно и
-        // упирается в OOM. 1 ГБ — проверенный минимум; больше выставляет
-        // пользователь на экране ресурсов.
-        self.budget = SectionBudget(guestMemoryMB: 1024)
-        let logsDirectory = (GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory)
-            .appendingPathComponent("logs", isDirectory: true)
+        // Гостевая память: явно по бюджету устройства, а не «на глаз» и не
+        // наоборот — весь потолок приложения. 1 ГБ оказался больше, чем можно:
+        // на устройстве процесс упирался в jetsam на исходе подъёма. Значение
+        // из прошлого выбора сохраняется, если оно есть.
+        let storedMemory = UserDefaults.standard.integer(forKey: Self.guestMemoryDefaultsKey)
+        let initialMemory = storedMemory > 0 ? storedMemory : device.memoryBudget.recommendedGuestMemoryMB
+        self.budget = SectionBudget(guestMemoryMB: initialMemory)
+        let guestDirectory = GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory
+        let logsDirectory = guestDirectory.appendingPathComponent("logs", isDirectory: true)
         self.runLog = RunLogStore(directory: logsDirectory, render: coreText)
+        let attemptStore = BootAttemptStore(
+            fileURL: guestDirectory.appendingPathComponent("boot-attempt.json")
+        )
+        self.bootAttempts = attemptStore
         self.isConfigured = Self.dockerConfiguredOnDisk()
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
@@ -192,10 +213,17 @@ final class AppModel {
         loadPorts()
         loadBindings()
         loadAdoptedVolumes()
-        // Прошлый процесс мог оставить запуск открытым (приложение убили, среду
-        // не остановив): закрываем причиной, иначе список вечно показывает
-        // «текущий» запуск, которого уже нет.
-        runLog.closeAbandoned()
+        // Прошлый процесс мог оставить подъём незавершённым. Если остался
+        // маркер — процесс убила система (jetsam) посреди загрузки: закрываем
+        // тот запуск кодом BOOT-ABORTED и пиком памяти. Без маркера это был
+        // свайп/закрытие приложения, среда не остановлена.
+        let previousAttempt = attemptStore.load()
+        self.pendingAbortedBoot = previousAttempt
+        if let previousAttempt {
+            runLog.closeAborted(at: Date(), peakMemoryMB: previousAttempt.peakMemoryMB)
+        } else {
+            runLog.closeAbandoned()
+        }
         // Прошлые запуски есть — значит, этот запуск мог быть восстановлением
         // из состояния, и причина холодного старта должна быть видна.
         hadPreviousRun = !runLog.runs.isEmpty
@@ -230,12 +258,98 @@ final class AppModel {
         launchStarted = true
         loadCatalog()
         note(L("journal.catalog.count", catalog.services.count))
+        // Прошлый подъём прервала система: решаем, повторять ли с меньшей RAM
+        // или честно сказать про нехватку памяти.
+        if let aborted = pendingAbortedBoot {
+            pendingAbortedBoot = nil
+            handleAbortedBoot(aborted)
+        }
         switch EngineDemand.onLaunch(configured: isConfigured) {
         case .idle:
             note(L("journal.docker.no.autostart"))
         case .setupBanner:
             note(L("journal.docker.not.configured"))
         }
+    }
+
+    /// Что делать после прерванного системой подъёма.
+    ///
+    /// Один повтор с меньшей RAM — исключение из правила «Docker не запускается
+    /// сам»: прошлый запуск был начат человеком, а не системой, и без повтора
+    /// он остался бы без объяснения. Второй раз вслепую не пробуем: показываем
+    /// сообщение и параметр, который надо уменьшить.
+    private func handleAbortedBoot(_ attempt: BootAttempt) {
+        let decision = BootRecovery.decide(
+            previous: attempt,
+            budget: device.memoryBudget,
+            fallbackMemoryMB: min(device.memoryBudget.recommendedGuestMemoryMB, budget.guestMemoryMB)
+        )
+        switch decision {
+        case .none:
+            break
+        case .retry(let previousMB, let newMB, let peak):
+            budget = SectionBudget(guestMemoryMB: newMB)
+            persistGuestMemory(newMB)
+            automaticMemoryRetry = true
+            note(L("journal.boot.aborted.retry", peak, previousMB, newMB))
+            toast = L("toast.memory.retry", newMB)
+            Task { [weak self] in
+                guard let self else { return }
+                await self.ensureEngineReady()
+            }
+        case .giveUp(let peak, let guestMB):
+            let failure = BootFailure(kind: .outOfMemory(peakMB: peak, guestMB: guestMB))
+            bootFailure = failure
+            engineState = .failed
+            loadError = coreText(failure.message)
+            note(L("journal.boot.aborted.giveup", peak, guestMB))
+            note(L("journal.failure", coreText(failure.headline)))
+            bootAttempts.clear()
+            automaticMemoryRetry = false
+        }
+    }
+
+    private func persistGuestMemory(_ memoryMB: Int) {
+        UserDefaults.standard.set(memoryMB, forKey: Self.guestMemoryDefaultsKey)
+    }
+
+    /// Оставляет от больших журналов хвост перед запуском движка: `qemu.log`
+    /// дописывается через stdout/stderr всего приложения, `console.log` пишет
+    /// гость. Файл на диске — кольцо: начало, которое уже не нужно, отрезается.
+    private func trimLargeLogs() {
+        let directory = GuestImage.guestDirectory()
+        if let url = directory?.appendingPathComponent("qemu.log"),
+           let bytes = FileTail.trim(url, limitBytes: 4 * 1024 * 1024, keepBytes: 512 * 1024) {
+            note(L("journal.log.trimmed", "qemu.log", Int(bytes / 1000)))
+        }
+        if let url = directory?.appendingPathComponent("console.log"),
+           let bytes = FileTail.trim(url, limitBytes: 8 * 1024 * 1024, keepBytes: 512 * 1024) {
+            note(L("journal.log.trimmed", "console.log", Int(bytes / 1000)))
+        }
+    }
+
+    /// Забывает маркер подъёма: он нужен только незавершённому подъёму.
+    private func clearBootAttempt() {
+        bootAttempts.clear()
+        currentBootAttempt = nil
+    }
+
+    /// Начинает маркер подъёма с текущим бюджетом памяти и стартовым замером.
+    private func beginBootAttempt() {
+        let baseline = GuestLoad.residentMemoryMB() ?? 0
+        let attempt = BootAttempt(
+            runID: runLog.currentRunID ?? 0,
+            startedAt: Date(),
+            guestMemoryMB: budget.guestMemoryMB,
+            peakMemoryMB: baseline,
+            currentMemoryMB: baseline > 0 ? baseline : nil,
+            isRetry: automaticMemoryRetry
+        )
+        automaticMemoryRetry = false
+        bootMemoryProfile.reset()
+        if baseline > 0 { bootMemoryProfile.record(baseline) }
+        bootAttempts.save(attempt)
+        currentBootAttempt = attempt
     }
 
     // MARK: - Docker по требованию
@@ -443,6 +557,30 @@ final class AppModel {
             return
         }
 
+        // Бюджет памяти — до запуска QEMU. Если RAM гостя не помещается (старое
+        // сохранённое значение, ручная правка, искусственное ограничение),
+        // приложение не запускает гостя вовсе: лучше сообщение, чем jetsam.
+        let budgetInfo = device.memoryBudget
+        note(L(
+            "journal.boot.budget",
+            budgetInfo.appLimitMB,
+            budgetInfo.hostReserveMB,
+            budgetInfo.safetyMarginMB,
+            budgetInfo.maxGuestMemoryMB,
+            budget.guestMemoryMB
+        ))
+        guard budgetInfo.fits(guestMemoryMB: budget.guestMemoryMB) else {
+            let failure = BootFailure(
+                kind: .outOfMemory(
+                    peakMB: GuestLoad.residentMemoryMB() ?? 0,
+                    guestMB: budget.guestMemoryMB
+                )
+            )
+            note(L("journal.boot.memory.refused", budget.guestMemoryMB, budgetInfo.maxGuestMemoryMB))
+            bootFailed(failure)
+            return
+        }
+
         // Восстановимся ли — считаем до журнала прошлого запуска: от этого
         // зависит, ждать ли 8 секунд ради читаемости лога. Требование владельца
         // «до готовности ≤10 с» эта пауза съела бы почти целиком.
@@ -496,9 +634,15 @@ final class AppModel {
         // систему с нуля девяносто секунд. (Состояние, счётчик и прогресс уже
         // переключены в начале подъёма.)
         let stateURL = prepareRestoreSource()
+        // Большие журналы перед стартом не держим целиком: хвост нужен для
+        // разбора, а остальное — лишние мегабайты на диске и при чтении.
+        trimLargeLogs()
         // Каждый подъём движка — новый номер запуска и новый файл журнала.
         beginRun()
         note(L("journal.docker.starting"))
+        // Маркер незавершённого подъёма: если процесс убьёт jetsam, следующий
+        // запуск увидит его и закроет журнал кодом BOOT-ABORTED с пиком памяти.
+        beginBootAttempt()
         do {
             try await host.start(budget: budget, restoreFrom: stateURL)
             bootStage = 1
@@ -629,6 +773,7 @@ final class AppModel {
                 notedGuestRestart = false
                 bootStage = 2
                 beginRun(L("run.restart.title"))
+                beginBootAttempt()
                 waitForDocker()
                 return
             } catch {
@@ -637,6 +782,7 @@ final class AppModel {
         }
         do {
             try await host.stop()
+            clearBootAttempt()
         } catch {
             // Движок не вышел за предел остановки: запустить новый в этом же
             // процессе нельзя (порты монитора и hostfwd), и `startIfNeeded`
@@ -652,9 +798,8 @@ final class AppModel {
         bootFailure = nil
         bootTicker = nil
         dockerVersion = nil
-        // Автоматический перезапуск не стирает экранный журнал: строки «почему
+        // Автоматический перезапуск не стирает журнал запусков: строки «почему
         // QMP не ответил» — то, ради чего человек смотрит «Диагностику».
-        if resetAutomaticBudget { launchLog.removeAll() }
         await startIfNeeded()
     }
 
@@ -1372,6 +1517,7 @@ final class AppModel {
             }
             attempts += 1
             let now = Date()
+            sampleBootMemory(at: now)
             let liveness = await host.engineLiveness()
             // `alive == nil` — движок ещё не заведён; это не смерть.
             let alive = liveness.alive ?? true
@@ -1483,6 +1629,9 @@ final class AppModel {
                         phase: .ready(dockerAnswers: true, containersReadable: containersReadable)
                     )
                 }
+                logBootMemoryProfile(at: Date())
+                clearBootAttempt()
+                bootMemoryProfile.reset()
                 bootTicker = nil
                 engineRestartNote = nil
                 bootFailure = nil
@@ -1614,16 +1763,48 @@ final class AppModel {
         GuestImage.guestDirectory()?.appendingPathComponent("qemu.log")
     }
 
+    /// Один замер памяти в профиль подъёма и в маркер незавершённого подъёма.
+    /// Маркер обновляется на каждом опросе (3 с): пик переживёт jetsam.
+    private func sampleBootMemory(at now: Date = Date()) {
+        guard let footprint = GuestLoad.residentMemoryMB() else { return }
+        bootMemoryProfile.record(footprint, at: now)
+        guard var attempt = currentBootAttempt else { return }
+        attempt.record(footprintMB: footprint)
+        currentBootAttempt = attempt
+        bootAttempts.save(attempt)
+    }
+
+    /// Итог профиля памяти в журнал: старт, пик, конец и рост в МБ/мин.
+    /// Числа позволяют по журналу отличить полку от линейной утечки.
+    private func logBootMemoryProfile(at now: Date = Date()) {
+        sampleBootMemory(at: now)
+        let peak = max(bootMemoryProfile.peakMB, currentBootAttempt?.peakMemoryMB ?? 0)
+        guard peak > 0 else { return }
+        note(L("journal.boot.peak", peak))
+        let start = bootMemoryProfile.firstMB ?? peak
+        let end = bootMemoryProfile.lastMB ?? peak
+        let growth = bootMemoryProfile.growthMBPerMinute()
+            .map { String(format: "%.1f", $0) } ?? "—"
+        note(L("journal.boot.memory.profile", start, peak, end, growth))
+    }
+
     /// Строки `qemu.log` с указанного смещения: только этот запуск, без хвоста
-    /// прошлого (файл дописывается).
+    /// прошлого (файл дописывается). Читается не больше последнего окна: при
+    /// большом файле весь хвост в памяти не нужен.
     private func engineLogLines(since offset: UInt64) -> [String] {
         guard let url = engineLogURL, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
         guard size > offset else { return [] }
-        try? handle.seek(toOffset: offset)
+        let window: UInt64 = 128 * 1024
+        let from = max(offset, size > window ? size - window : 0)
+        try? handle.seek(toOffset: from)
         let data = (try? handle.readToEnd()) ?? Data()
-        return String(decoding: data, as: UTF8.self).split(separator: "\n").suffix(400).map(String.init)
+        var lines = String(decoding: data, as: UTF8.self)
+            .split(separator: "\n")
+            .map(String.init)
+        if from > offset && !lines.isEmpty { lines.removeFirst() }
+        return Array(lines.suffix(400))
     }
 
     /// Хвост консоли гостя: последние ~2000 байт. Полная консоль на устройстве
@@ -1674,6 +1855,9 @@ final class AppModel {
         // 12:05 — причина была в госте, но в журнале её не было видно.
         note(L("journal.boot.stage", bootStage, bootStageName))
         if bootStage >= 1 { appendGuestLogTail() }
+        logBootMemoryProfile()
+        clearBootAttempt()
+        bootMemoryProfile.reset()
         runLog.end(failure.endReason)
         // Попытку останавливаем, но процесс движка НЕ убиваем: загрузку не
         // продолжает никто (VCPU на паузе), а живой QEMU нужен кнопке
@@ -1869,11 +2053,10 @@ final class AppModel {
     }
 
     /// Хвост `qemu.log`: QEMU пишет туда свои причины отказа, а сам при этом
-    /// вызывает exit() без крэш-лога.
+    /// вызывает exit() без крэш-лога. Читается только конечное окно файла.
     func appendEngineLog(lines: Int = 10) {
-        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-        for line in text.split(separator: "\n").suffix(lines) where !line.isEmpty {
+        guard let url = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log") else { return }
+        for line in FileTail.lines(of: url, lines: lines) where !line.isEmpty {
             note("qemu: " + line)
         }
     }
@@ -1888,14 +2071,21 @@ final class AppModel {
     /// В журнале строка получает номер запуска и время (`#12 10:40:31`): по
     /// скопированному куску видно, к какому подъёму он относится.
     func note(_ line: String) {
-        launchLog.append(line)
         if runLog.currentRunID == nil {
+            // До начала запуска копим только короткий хвост, а не весь журнал в
+            // памяти: длинный подъём не должен сам по себе съедать память.
+            if pendingRunLines.count >= Self.pendingRunLimit {
+                pendingRunLines.removeFirst(pendingRunLines.count - Self.pendingRunLimit + 1)
+            }
             pendingRunLines.append(line)
         } else {
             runLog.append(line)
         }
         NSLog("Stead: %@", line)
     }
+
+    /// Сколько строк держать в памяти до открытия запуска (файл журнала — на диске).
+    private static let pendingRunLimit = 200
 
     /// Строка журнала, собранная ядром: ключ и аргументы рендерит `coreText`,
     /// поэтому в журнал и в syslog уходит текст на текущем языке.
@@ -4209,6 +4399,7 @@ final class AppModel {
             logFailedPauses(outcome, limit: retry.attempts)
             noteGuestStalls()
             try? await host.stop()
+            clearBootAttempt()
             parkedInBackground = .unloaded
             engineState = .stopped
             readiness.forget()
@@ -5382,6 +5573,7 @@ final class AppModel {
         }
         endSnapshotBackgroundTask()
         try? await host.stop()
+        clearBootAttempt()
         appendEngineLog()
         runLog.end(.idle)
         parkedInBackground = .none
@@ -6290,7 +6482,6 @@ final class AppModel {
     /// системе, а настройки — в своих файлах; их этот вызов не касается.
     func clearAllLogs() {
         runLog.clearAll()
-        launchLog.removeAll()
         pendingRunLines.removeAll()
         dockerAPILog = []
         // Отметки «очищено» по файлам QEMU больше не нужны: журналы запусков
@@ -6372,9 +6563,9 @@ final class AppModel {
         }
 
         if let log = GuestImage.guestDirectory()?.appendingPathComponent("qemu.log"),
-           let text = try? String(contentsOf: log, encoding: .utf8), !text.isEmpty {
+           !FileTail.lines(of: log, lines: 6).isEmpty {
             lines.append("— qemu.log —")
-            lines.append(contentsOf: text.split(separator: "\n").suffix(6).map(String.init))
+            lines.append(contentsOf: FileTail.lines(of: log, lines: 6))
         }
 
         lines.append(L("diag.docker.dir.header"))
@@ -6438,6 +6629,7 @@ final class AppModel {
         cancelIdleStop()
         stopDockerWait()
         try? await host.stop()
+        clearBootAttempt()
         // Что QEMU успел сказать перед выходом — в журнал этого запуска, пока
         // файл ещё не переписан следующим.
         appendEngineLog()
@@ -6452,7 +6644,13 @@ final class AppModel {
     }
 
     func changeResources(memoryMB: Int, cpus: Int) {
-        budget = SectionBudget(guestMemoryMB: memoryMB)
+        let allowed = min(max(memoryMB, minGuestMemoryMB), maxGuestMemoryMB)
+        if allowed != memoryMB {
+            note(L("journal.boot.memory.clamped", memoryMB, allowed))
+        }
+        budget = SectionBudget(guestMemoryMB: allowed)
+        persistGuestMemory(allowed)
+        clearBootAttempt()
         engineState = .preparing
         // Движок пересоздаётся: ответы прежнего к новому не относятся.
         readiness.forget()
@@ -6463,6 +6661,7 @@ final class AppModel {
         stopDockerWait()
         // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
         beginRun(L("run.restart.resources.title"))
+        beginBootAttempt()
         Task {
             do {
                 try await host.restart(budget: budget, cpus: cpus)
@@ -6490,7 +6689,10 @@ extension DeviceProfile {
         return DeviceProfile(
             totalRAMBytes: Int64(memory),
             osMajorVersion: version,
-            modelIdentifier: "unknown"
+            modelIdentifier: "unknown",
+            // os_proc_available_memory() + занятое приложением: это предел до
+            // jetsam, из которого считается допустимая RAM гостя.
+            appMemoryLimitBytes: GuestLoad.appMemoryLimitBytes()
         )
     }
 }
