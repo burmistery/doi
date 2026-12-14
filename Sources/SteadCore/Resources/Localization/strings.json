@@ -4432,6 +4432,158 @@
     "config.import.conflict.title": {
       "ru": "Что сделать с существующим",
       "en": "What to do with the existing one"
+    },
+    "registry.browser.open": {
+      "ru": "Обзор реестра",
+      "en": "Browse registry"
+    },
+    "registry.browser.title": {
+      "ru": "Реестр образов",
+      "en": "Image registry"
+    },
+    "registry.browser.close": {
+      "ru": "Закрыть",
+      "en": "Close"
+    },
+    "registry.browser.back": {
+      "ru": "Назад",
+      "en": "Back"
+    },
+    "registry.browser.registry.section": {
+      "ru": "Адрес реестра",
+      "en": "Registry address"
+    },
+    "registry.browser.registry.placeholder": {
+      "ru": "docker.io, ghcr.io, свой реестр",
+      "en": "docker.io, ghcr.io, your own registry"
+    },
+    "registry.browser.registry.hint": {
+      "ru": "Адрес вписывается так же, как в имени образа: docker.io, ghcr.io, quay.io, registry.example.com:5000. Ручной ввод имени никуда не делся — браузер только подставляет готовую ссылку.",
+      "en": "The address is written the same way as in an image name: docker.io, ghcr.io, quay.io, registry.example.com:5000. Typing the name by hand still works — the browser only fills in a ready-made reference."
+    },
+    "registry.browser.search.section": {
+      "ru": "Поиск в Docker Hub",
+      "en": "Search Docker Hub"
+    },
+    "registry.browser.search.placeholder": {
+      "ru": "например, redis",
+      "en": "e.g. redis"
+    },
+    "registry.browser.search.action": {
+      "ru": "Найти",
+      "en": "Search"
+    },
+    "registry.browser.search.results": {
+      "ru": "Найдено",
+      "en": "Found"
+    },
+    "registry.browser.repository.placeholder": {
+      "ru": "имя репозитория: grafana/grafana",
+      "en": "repository name: grafana/grafana"
+    },
+    "registry.browser.repository.open": {
+      "ru": "Открыть репозиторий",
+      "en": "Open repository"
+    },
+    "registry.browser.catalog": {
+      "ru": "Список образов реестра",
+      "en": "Registry image list"
+    },
+    "registry.browser.catalog.results": {
+      "ru": "В реестре",
+      "en": "In the registry"
+    },
+    "registry.browser.manual": {
+      "ru": "Или введи имя репозитория вручную: список образов многие реестры не отдают даже с токеном.",
+      "en": "Or type the repository name by hand: many registries do not expose their image list even with a token."
+    },
+    "registry.browser.official": {
+      "ru": "официальный",
+      "en": "official"
+    },
+    "registry.browser.tags": {
+      "ru": "Теги",
+      "en": "Tags"
+    },
+    "registry.browser.tag.title": {
+      "ru": "Тег",
+      "en": "Tag"
+    },
+    "registry.browser.size": {
+      "ru": "Размер к скачиванию",
+      "en": "Download size"
+    },
+    "registry.browser.layers": {
+      "ru": "Слоёв",
+      "en": "Layers"
+    },
+    "registry.browser.digest": {
+      "ru": "Digest",
+      "en": "Digest"
+    },
+    "registry.browser.created": {
+      "ru": "Собран",
+      "en": "Built"
+    },
+    "registry.browser.platform": {
+      "ru": "Платформа",
+      "en": "Platform"
+    },
+    "registry.browser.platform.arm64": {
+      "ru": "arm64: образ запустится на этом iPhone",
+      "en": "arm64: this image runs on this iPhone"
+    },
+    "registry.browser.platform.other": {
+      "ru": "«%@»: на iPhone этот образ не запустится — нужен вариант arm64",
+      "en": "“%@”: this image will not run on the iPhone — an arm64 build is needed"
+    },
+    "registry.browser.download": {
+      "ru": "Скачать",
+      "en": "Download"
+    },
+    "registry.browser.choose": {
+      "ru": "Подставить в форму",
+      "en": "Use this image"
+    },
+    "registry.browser.loading": {
+      "ru": "Запрашиваю реестр…",
+      "en": "Asking the registry…"
+    },
+    "registry.browser.signIn": {
+      "ru": "Войти в реестр",
+      "en": "Sign in to the registry"
+    },
+    "registry.browser.retry": {
+      "ru": "Повторить",
+      "en": "Try again"
+    },
+    "registry.browser.noDescription.other": {
+      "ru": "Реестр «%@» не отдаёт ни описания, ни звёзд — это умеет только Docker Hub. Теги, размер и digest здесь настоящие.",
+      "en": "Registry “%@” provides neither a description nor stars — only Docker Hub does. Tags, size and digest here are real."
+    },
+    "registry.browser.empty.search": {
+      "ru": "По этому слову ничего не нашлось. Попробуй другое слово или введи имя репозитория вручную.",
+      "en": "Nothing found for this word. Try another one or type the repository name by hand."
+    },
+    "registry.browser.empty.catalog": {
+      "ru": "Реестр отдал пустой список образов. Введи имя репозитория вручную.",
+      "en": "The registry returned an empty image list. Type the repository name by hand."
+    },
+    "registry.browser.empty.tags": {
+      "ru": "У этого репозитория нет тегов.",
+      "en": "This repository has no tags."
+    },
+    "registry.browser.noArm64": {
+      "ru": "нет варианта arm64 — на iPhone не запустится",
+      "en": "no arm64 build — will not run on the iPhone"
+    },
+    "registry.browser.failed": {
+      "ru": "Не удалось получить ответ реестра: %@",
+      "en": "The registry did not answer: %@"
+    },
+    "registry.browser.about": {
+      "ru": "Об образе",
+      "en": "About the image"
     }
   },
   "version": 1

@@ -57,6 +57,8 @@ struct ServiceFormView: View {
     @State private var nameWasCut = false
     /// Сохранение идёт: кнопка ждёт, второе нажатие не создаёт второй сервис.
     @State private var saving = false
+    /// Открыт браузер образов: выбранный тег подставляется в поле образа.
+    @State private var showingBrowser = false
 
     init(editing: CatalogService? = nil, initialImage: String? = nil) {
         self.editing = editing
@@ -164,6 +166,12 @@ struct ServiceFormView: View {
         image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// С какого реестра начинать браузер: из уже набранного образа, иначе Hub.
+    private var browserRegistry: String? {
+        guard let name = RegistryReference.parse(image) else { return nil }
+        return RegistryCredentials.isDockerHub(name.registry) ? ImageName.dockerRegistry : name.registry
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -193,6 +201,17 @@ struct ServiceFormView: View {
                             }
                             .accessibilityLabel(L("service.form.image.pick.a11y"))
                         }
+                        // Браузер рядом с полем: имя всё так же можно набрать
+                        // руками, кнопка лишь помогает выбрать тег из реестра
+                        // (`t_c24baa31`).
+                        Button {
+                            showingBrowser = true
+                        } label: {
+                            Image(systemName: "square.grid.2x2")
+                                .foregroundStyle(.tint)
+                        }
+                        .accessibilityLabel(L("registry.browser.open"))
+                        .accessibilityIdentifier("service-form-browse")
                     }
                     // Причина, по которой «Сохранить» недоступна, — под полем, а
                     // не общим текстом в низу формы.
@@ -351,6 +370,13 @@ struct ServiceFormView: View {
             .sheet(isPresented: $showingParameters) {
                 ParameterPickerView(assigned: Set(selectedKeys)) { parameter in
                     add(parameter)
+                }
+            }
+            .sheet(isPresented: $showingBrowser) {
+                RegistryBrowserView(initialRegistry: browserRegistry) { reference in
+                    image = reference
+                    // Адрес реестра внутри ссылки: префикс формы он бы удвоил.
+                    registry = ""
                 }
             }
             .toolbar {

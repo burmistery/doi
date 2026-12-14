@@ -60,6 +60,10 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
     /// Реестр не пустил: закрытый образ или исчерпан лимит анонимов.
     case unauthorized(String)
     case notFound(String)
+    /// Репозитория нет в реестре: имя набрано с ошибкой или его удалили.
+    case repositoryNotFound(String)
+    /// Реестр не отдаёт список образов (`/v2/_catalog` закрыт или выключен).
+    case catalogUnavailable(String)
     /// Лимит скачиваний: у Docker Hub свой текст с номером предела и «войдите».
     case rateLimited(registry: String)
     case unexpectedStatus(code: Int, message: String)
@@ -101,6 +105,10 @@ public enum RegistryError: Error, Equatable, CustomStringConvertible {
             return "Этот образ в закрытом реестре — нужны учётные данные."
         case .notFound(let reference):
             return "образа «\(reference)» нет в реестре"
+        case .repositoryNotFound(let repository):
+            return "в реестре нет репозитория «\(repository)» — проверь имя"
+        case .catalogUnavailable(let registry):
+            return "реестр «\(registry)» не отдаёт список образов — введи имя репозитория вручную"
         case .rateLimited(let registry):
             if RegistryCredentials.isDockerHub(registry) {
                 return "Docker Hub: исчерпан лимит анонимных загрузок (100 за 6 часов). "
@@ -376,7 +384,9 @@ public struct RegistryClient: Sendable {
     // MARK: - Авторизация
 
     /// Чем подписан запрос к реестру.
-    private enum Authorization {
+    /// Вход в реестр. Открыт внутрь модуля: браузер каталога
+    /// (`RegistryBrowse`) ходит за токеном тем же путём, а не вторым.
+    enum Authorization {
         /// Токена нет: реестр пускает и так (или примет отказ в лицо).
         case anonymous
         /// Bearer-токен с сервиса авторизации (`auth.docker.io` и такие же).
@@ -418,7 +428,7 @@ public struct RegistryClient: Sendable {
     ///
     /// Отказ реестра (429 и `toomanyrequests`) выходит **на этом же ответе** и
     /// не повторяется: повтор — только для обрыва связи (`send`).
-    private func authorize(_ reference: RegistryReference) async throws -> Authorization {
+    func authorize(_ reference: RegistryReference) async throws -> Authorization {
         let credentials = credentialSource?.credentials(for: reference.registry)
         var probeHeaders: [String: String] = [:]
         if let credentials {
@@ -478,7 +488,16 @@ public struct RegistryClient: Sendable {
         if let service = challenge.parameters["service"] {
             items.append(URLQueryItem(name: "service", value: service))
         }
-        let scope = challenge.parameters["scope"] ?? "repository:\(reference.repository):pull"
+        // Scope — по запрошенному репозиторию, а не по копии из ответа реестра.
+        // ghcr.io присылает в `WWW-Authenticate` шаблон
+        // `repository:user/image:pull`: токен по нему не даёт доступа ни к чему,
+        // и **публичный** образ отвечает 403 (проверено 14.12.2026). Если реестр
+        // назвал в своём scope именно наш репозиторий — берём его: прав там
+        // может быть больше, чем один `pull`.
+        let requested = "repository:\(reference.repository):pull"
+        let scope = challenge.parameters["scope"].flatMap {
+            $0.contains(reference.repository) ? $0 : nil
+        } ?? requested
         items.append(URLQueryItem(name: "scope", value: scope))
         components.queryItems = items
         guard let tokenURL = components.url else {
@@ -516,7 +535,7 @@ public struct RegistryClient: Sendable {
     }
 
     /// Ответ реестра «не пущу»: лимит или закрытый образ.
-    private static func isRateLimit(_ response: RegistryResponse) -> Bool {
+    static func isRateLimit(_ response: RegistryResponse) -> Bool {
         if response.status == 429 { return true }
         let body = String(data: response.body, encoding: .utf8)?.lowercased() ?? ""
         return body.contains("toomanyrequests") || body.contains("too many requests")
@@ -525,7 +544,7 @@ public struct RegistryClient: Sendable {
     /// Запрос с повтором только на обрыв связи. Пауза растёт вдвое, попыток —
     /// `retry.attempts`, и на этом всё: восемь минут ожидания повторяются не
     /// должны (`t_0a098f2a`).
-    private func send(_ request: RegistryRequest) async throws -> RegistryResponse {
+    func send(_ request: RegistryRequest) async throws -> RegistryResponse {
         var attempt = 1
         while true {
             try Task.checkCancellation()

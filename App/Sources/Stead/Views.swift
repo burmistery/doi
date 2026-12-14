@@ -2299,6 +2299,8 @@ struct DownloadImageView: View {
 
     @State private var image = ""
     @State private var registry = ""
+    /// Открыт браузер образов: имя и адрес он подставляет в поля выше.
+    @State private var showingBrowser = false
 
     var body: some View {
         NavigationStack {
@@ -2309,6 +2311,14 @@ struct DownloadImageView: View {
                         .autocorrectionDisabled()
                         .lineLimit(1...3)
                         .font(.body.monospaced())
+                    // Браузер рядом с ручным вводом, а не вместо него: имя
+                    // по-прежнему можно набрать самому (`t_c24baa31`).
+                    Button {
+                        showingBrowser = true
+                    } label: {
+                        Label(L("registry.browser.open"), systemImage: "square.grid.2x2")
+                    }
+                    .accessibilityIdentifier("download-image-browse")
                 }
                 Section(L("download.registry.section")) {
                     TextField("docker.io, mirror.gcr.io", text: $registry, axis: .vertical)
@@ -2320,6 +2330,14 @@ struct DownloadImageView: View {
             }
             .navigationTitle(L("images.download.title"))
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showingBrowser) {
+                RegistryBrowserView(initialRegistry: browserRegistry) { reference in
+                    // Ссылка из браузера уже с адресом реестра — поле адреса
+                    // чистим, иначе адрес встанет дважды.
+                    image = reference
+                    registry = ""
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L("common.cancel")) { dismiss() }
@@ -2335,6 +2353,14 @@ struct DownloadImageView: View {
                 }
             }
         }
+    }
+
+    /// С какого реестра начинать браузер: из поля адреса, иначе — из имени.
+    private var browserRegistry: String? {
+        let host = registry.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !host.isEmpty { return host }
+        guard let name = RegistryReference.parse(image) else { return nil }
+        return RegistryCredentials.isDockerHub(name.registry) ? ImageName.dockerRegistry : name.registry
     }
 }
 
