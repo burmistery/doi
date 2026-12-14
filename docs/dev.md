@@ -132,8 +132,8 @@ StartBlockTests.swift:48: error: StartBlockTests.testHintsDifferPerState :
 
 `~/Projects/Stead` — рабочая копия владельца, а не место работы агентов и
 сборки. Сборка и тесты оттуда пишут `App/xtool`, `dist`, `.build` и кэши в его
-дерево; поэтому все входа сборки (`scripts/ios.sh`, `test.sh`, `build-ios.sh`,
-`prepare-guest.sh`, `fetch-engine.sh`, `fetch-frameworks.sh`,
+дерево; поэтому все входа сборки и установки (`scripts/ios.sh`, `scripts/install.sh`,
+`test.sh`, `build-ios.sh`, `prepare-guest.sh`, `fetch-engine.sh`, `fetch-frameworks.sh`,
 `ensure-guest-resources.sh`) начинаются с
 `scripts/guard-main-build.sh`: в основном дереве боту — отказ (код 2) с путём
 его собственного дерева, владельцу — предупреждение.

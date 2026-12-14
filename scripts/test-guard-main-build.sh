@@ -75,6 +75,7 @@ check_wired() { # $1 — имя, $2 — маркер нежелательног�
 check_wired "test.sh --fast" "== фаза: сборка" "$ROOT/scripts/test.sh" --fast
 check_wired "ios.sh build" "xtool dev build" "$ROOT/scripts/ios.sh" build
 check_wired "ensure-guest-resources.sh" "подхватил ресурсы" "$ROOT/scripts/ensure-guest-resources.sh"
+check_wired "install.sh" "xtool auth" "$ROOT/scripts/install.sh"
 
 if [ "$fails" -gt 0 ]; then
     printf 'FAIL: %s проверок упало\n' "$fails" >&2

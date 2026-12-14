@@ -17,6 +17,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IPA="$ROOT/dist/Stead.ipa"
 INSTALL_TIMEOUT=1200
 
+# Установка из основного дерева владельца пишет итоговый .ipa в его dist/:
+# боту — отказ, владельцу — предупреждение (docs/dev.md).
+"$ROOT/scripts/guard-main-build.sh"
+
 die()  { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*"; }
 
