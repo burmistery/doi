@@ -57,9 +57,9 @@ public struct ServiceDraft: Equatable, Sendable {
     }
 }
 
-public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
+public enum ServiceDraftError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case emptyImage
-    case badPort(String, String)
+    case badPort(String, LocalizedMessage)
     case badVolume(String)
     case badEnvironment(String)
     /// Имя на экране длиннее предела: сколько символов ввёл человек.
@@ -78,59 +78,54 @@ public enum ServiceDraftError: Error, Equatable, CustomStringConvertible {
     /// имя поля здесь было бы враньём (диск, состояние контейнера).
     case couldNotSave(String)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы. Слова выбирает приложение — в
+    /// ядре нет ни языка, ни каталога строк.
+    public var message: LocalizedMessage {
         switch self {
         case .emptyImage:
-            return "укажи образ, например nginx:alpine"
+            return .text("service.draft.image.required")
         case .badPort(let value, let reason):
-            return "порт «\(value)»: \(reason)"
+            return LocalizedMessage("service.draft.port", .text(value), .message(reason))
         case .badVolume(let value):
-            return "папка с данными «\(value)»: нужен вид имя:/путь внутри контейнера"
+            return LocalizedMessage("service.draft.volume", .text(value))
         case .badEnvironment(let value):
-            return "переменная «\(value)»: нужен вид КЛЮЧ=значение"
+            return LocalizedMessage("service.draft.environment", .text(value))
         case .displayNameTooLong(let length):
             // Текст у поля, не внизу: что не так и что сделать.
-            return "имя длиннее \(CatalogService.maxDisplayNameLength) символов (сейчас \(length)). "
-                + "Сократи его — остальное не влезет в карточку"
+            return LocalizedMessage(
+                "service.draft.name.too.long",
+                .number(CatalogService.maxDisplayNameLength),
+                .number(length)
+            )
         case .displayNameNotPrintable:
-            return "в имени есть перенос строки или невидимый символ. Убери его: имя в карточке идёт одной строкой"
+            return .text("service.draft.name.unprintable")
         case .badOption(let option, let reason):
             // Имя параметра обязательно: без него «неверное значение» не найти.
-            // Приложение рендерит `message` на своём языке; здесь — русский,
-            // потому что `description` не знает языка приложения.
-            return Self.render(Self.badOptionMessage(option: option, reason: reason))
+            return Self.badOptionMessage(option: option, reason: reason)
         case .couldNotSave(let reason):
-            return reason
+            // Причина пришла от вызывающего — она уже словами.
+            return LocalizedMessage("core.text.as.is", .text(reason))
         case .unsupportedArchitecture(let image, let architecture):
             // Коротко и без терминов Docker: что за образ, какая архитектура,
             // что делать. Эмуляции в продукте нет — это наше решение, и оно
             // называется вслух, чтобы отказ не выглядел поломкой.
-            return "образ «\(image)» не запустится на iPhone: он собран для \(architecture). "
-                + "Возьми arm64-вариант образа или подожди: эмуляцию мы ещё не добавили"
+            return LocalizedMessage(
+                "service.draft.architecture",
+                .text(image),
+                .text(architecture)
+            )
         }
     }
 
-    /// Готовое сообщение для экрана на языке приложения: `nil` — случай ещё не
-    /// переведён и остаётся строкой в `description`.
-    ///
-    /// Пока переведён только отказ параметра: остальные случаи переезжают в
-    /// каталог отдельной карточкой, и до тех пор приложение показывает
-    /// `description`.
-    public var message: LocalizedMessage? {
-        guard case .badOption(let option, let reason) = self else { return nil }
-        return Self.badOptionMessage(option: option, reason: reason)
-    }
+    /// Машинная запись для журнала и отладки: на экран её не ставят — там
+    /// `message` и каталог строк.
+    public var description: String { message.logText }
 
     private static func badOptionMessage(
         option: LocalizedMessage,
         reason: LocalizedMessage
     ) -> LocalizedMessage {
         LocalizedMessage("service.draft.badOption", .message(option), .message(reason))
-    }
-
-    /// Текст на языке-источнике: `description` языка приложения не знает.
-    private static func render(_ message: LocalizedMessage) -> String {
-        message.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage)
     }
 }
 
@@ -157,8 +152,13 @@ extension ServiceDraft {
         for raw in ports where !raw.trimmingCharacters(in: .whitespaces).isEmpty {
             do {
                 _ = try PortMapping.parse(raw)
+            } catch let reason as PortMappingError {
+                throw ServiceDraftError.badPort(raw, reason.message)
             } catch {
-                throw ServiceDraftError.badPort(raw, "\(error)")
+                throw ServiceDraftError.badPort(
+                    raw,
+                    LocalizedMessage("core.text.as.is", .text("\(error)"))
+                )
             }
             parsedPorts.append(raw.trimmingCharacters(in: .whitespaces))
         }

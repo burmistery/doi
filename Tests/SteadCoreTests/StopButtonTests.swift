@@ -19,33 +19,36 @@ final class StopButtonTests: XCTestCase {
     // MARK: - Подписи
 
     func testIdleTitleOffersSoftStop() {
-        XCTAssertEqual(StopButton.stop.title(at: start), "Остановить")
+        XCTAssertEqual(StopButton.stop.title(at: start), .text("stop.title.stop"))
         XCTAssertEqual(StopButton.stop.action, .stop)
         XCTAssertTrue(StopButton.stop.isEnabled)
     }
 
     func testStoppedTitleOffersStart() {
-        XCTAssertEqual(StopButton.stopped.title(at: start), "Запустить")
+        XCTAssertEqual(StopButton.stopped.title(at: start), .text("stop.title.start"))
         XCTAssertEqual(StopButton.stopped.action, .start)
         XCTAssertTrue(StopButton.stopped.isEnabled)
     }
 
     func testStoppingTitleCountsSeconds() {
         let state = StopButton.stopping(since: start)
-        XCTAssertEqual(state.title(at: at(0)), "Останавливается… 0 с")
-        XCTAssertEqual(state.title(at: at(7)), "Останавливается… 7 с")
+        XCTAssertEqual(state.title(at: at(0)), LocalizedMessage("stop.title.stopping", .number(0)))
+        XCTAssertEqual(state.title(at: at(7)), LocalizedMessage("stop.title.stopping", .number(7)))
         // Неполная секунда не округляется вверх: цифра не опережает время.
-        XCTAssertEqual(state.title(at: at(7.9)), "Останавливается… 7 с")
+        XCTAssertEqual(state.title(at: at(7.9)), LocalizedMessage("stop.title.stopping", .number(7)))
     }
 
     func testForceTitleIsOneButtonLabel() {
-        XCTAssertEqual(StopButton.forceReady(since: start).title(at: at(10)), "Остановить принудительно")
+        XCTAssertEqual(
+            StopButton.forceReady(since: start).title(at: at(10)),
+            .text("stop.title.force")
+        )
         XCTAssertEqual(StopButton.forceReady(since: start).action, .force)
     }
 
     func testForcingTitleSaysWhatIsHappening() {
-        XCTAssertEqual(StopButton.forcing.title(at: at(11)), "Останавливается принудительно…")
-        XCTAssertEqual(StopButton.forcing.status(at: at(11)), "Останавливается принудительно…")
+        XCTAssertEqual(StopButton.forcing.title(at: at(11)), .text("stop.title.forcing"))
+        XCTAssertEqual(StopButton.forcing.status(at: at(11)), .text("stop.title.forcing"))
     }
 
     // MARK: - Таймаут 10 секунд
@@ -62,7 +65,7 @@ final class StopButtonTests: XCTestCase {
         let later = state.advanced(at: at(StopButton.softGrace))
         XCTAssertEqual(later, .forceReady(since: start))
         XCTAssertTrue(later.isEnabled)
-        XCTAssertEqual(later.title(at: at(10)), "Остановить принудительно")
+        XCTAssertEqual(later.title(at: at(10)), .text("stop.title.force"))
     }
 
     func testGraceIsTenSeconds() {
@@ -99,7 +102,7 @@ final class StopButtonTests: XCTestCase {
 
     func testForceWarnsAboutUnsafeData() {
         let hint = StopButton.forceReady(since: start).hint
-        XCTAssertEqual(hint, "данные внутри могут не сохраниться")
+        XCTAssertEqual(hint, .text("stop.hint.data"))
     }
 
     func testSoftAndIdleStepsHaveNoWarning() {
@@ -111,8 +114,11 @@ final class StopButtonTests: XCTestCase {
     func testStatusExplainsSoftAttempt() {
         // Строка статуса не обещает SIGKILL раньше времени: он появится только
         // в подписи кнопки, когда человек сам решит добить.
-        XCTAssertEqual(StopButton.stopping(since: start).status(at: at(3)), "ждём завершения")
-        XCTAssertEqual(StopButton.forceReady(since: start).status(at: at(10)), "не остановился за 10 с")
+        XCTAssertEqual(StopButton.stopping(since: start).status(at: at(3)), .text("stop.status.waiting"))
+        XCTAssertEqual(
+            StopButton.forceReady(since: start).status(at: at(10)),
+            LocalizedMessage("stop.status.grace", .number(10))
+        )
         XCTAssertNil(StopButton.stop.status(at: start))
         XCTAssertNil(StopButton.stopped.status(at: start))
     }

@@ -214,9 +214,10 @@ final class RegistryClientTests: XCTestCase {
             XCTFail("образ только под amd64 должен быть отклонён")
         } catch {
             // Отказ словами, а не сырым JSON: видно архитектуру и что делать.
-            let text = String(describing: error)
-            XCTAssertTrue(text.contains("amd64"), text)
-            XCTAssertTrue(text.contains("arm64"), text)
+            let failure = try XCTUnwrap(error as? ServiceDraftError)
+            XCTAssertEqual(failure.message.key, "service.draft.architecture")
+            XCTAssertEqual(failure.message.values.last, .text("amd64"))
+            XCTAssertTrue(try XCTUnwrap(failure.message.values.first?.placeholder).contains(reference))
         }
         XCTAssertTrue(transport.downloads.isEmpty, "до скачивания слоёв дело доходить не должно")
         XCTAssertTrue(try layout.images().isEmpty)

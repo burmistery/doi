@@ -146,10 +146,16 @@ final class EngineDemandTests: XCTestCase {
 
     func testIdleStopLabelMatchesOwnerWording() {
         // Ровно те слова, что назвал владелец: «остановлю через N с».
-        XCTAssertEqual(EngineDemand.idleStopLabel(remaining: 60), "остановлю через 60 с")
-        XCTAssertEqual(EngineDemand.idleStopLabel(remaining: 1), "остановлю через 1 с")
+        XCTAssertEqual(
+            EngineDemand.idleStopLabel(remaining: 60),
+            LocalizedMessage("engine.idle.stop.remaining", .number(60))
+        )
+        XCTAssertEqual(
+            EngineDemand.idleStopLabel(remaining: 1),
+            LocalizedMessage("engine.idle.stop.remaining", .number(1))
+        )
         // Отсчёт кончился — это уже действие, а не ожидание.
-        XCTAssertEqual(EngineDemand.idleStopLabel(remaining: 0), "остановлю сейчас")
+        XCTAssertEqual(EngineDemand.idleStopLabel(remaining: 0), .text("engine.idle.stop.now"))
     }
 
     // MARK: - Отказ Docker при запуске контейнера
@@ -180,14 +186,17 @@ final class EngineDemandTests: XCTestCase {
     // MARK: - Строка состояния на всех вкладках
 
     func testStatusWordsMatchOwnerWording() {
-        XCTAssertEqual(EngineStatus.of(state: .ready).title, "Docker работает")
-        XCTAssertEqual(EngineStatus.of(state: .stopped).title, "Docker не запущен")
-        XCTAssertEqual(EngineStatus.of(state: .booting, seconds: 12).title, "Запускается… (12 с)")
-        XCTAssertEqual(EngineStatus.of(state: .preparing).title, "Запускается…")
-        XCTAssertEqual(EngineStatus.of(state: .ready, stoppingEngine: true).title, "Останавливается…")
+        XCTAssertEqual(EngineStatus.of(state: .ready).title, .text("engine.status.running"))
+        XCTAssertEqual(EngineStatus.of(state: .stopped).title, .text("engine.status.stopped"))
         XCTAssertEqual(
-            EngineStatus.of(state: .failed, failure: "нет места").title,
-            "Ошибка: нет места"
+            EngineStatus.of(state: .booting, seconds: 12).title,
+            LocalizedMessage("engine.status.starting.seconds", .number(12))
+        )
+        XCTAssertEqual(EngineStatus.of(state: .preparing).title, .text("engine.status.starting"))
+        XCTAssertEqual(EngineStatus.of(state: .ready, stoppingEngine: true).title, .text("engine.status.stopping"))
+        XCTAssertEqual(
+            EngineStatus.of(state: .failed, failure: .text("engine.failure.no.answer")).title,
+            LocalizedMessage("engine.status.failed", .message(.text("engine.failure.no.answer")))
         )
     }
 
@@ -195,15 +204,15 @@ final class EngineDemandTests: XCTestCase {
         // Индикатор отражает ответ демона, а не намерение интерфейса: «готово»
         // без ответа на запрос — это отказ, и он называется.
         let status = EngineStatus.of(state: .ready, daemonAnswers: false)
-        XCTAssertEqual(status, .failed(reason: "Docker не отвечает"))
+        XCTAssertEqual(status, .failed(reason: .text("engine.failure.no.answer")))
         XCTAssertFalse(status.isRunning)
     }
 
     func testFailedWithoutReasonStillExplains() {
         // Причина не названа — строка всё равно говорит, что случилось.
         let status = EngineStatus.of(state: .failed)
-        XCTAssertEqual(status.failureReason, "Docker не запустился")
-        XCTAssertTrue(status.title.hasPrefix("Ошибка: "))
+        XCTAssertEqual(status.failureReason, .text("engine.failure.not.started"))
+        XCTAssertEqual(status.title.key, "engine.status.failed")
     }
 
     func testStartButtonOnlyWhenEngineOff() {
@@ -212,7 +221,7 @@ final class EngineDemandTests: XCTestCase {
             .running,
             .starting(seconds: 3),
             .stopping,
-            .failed(reason: "отказ"),
+            .failed(reason: .text("engine.failure.not.started")),
             .paused
         ] {
             XCTAssertFalse(status.offersStart, "\(status) не предлагает запуск")

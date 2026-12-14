@@ -224,7 +224,10 @@ final class TerminologyTests: XCTestCase {
             URLError(.networkConnectionLost),
         ]
         for error in urlErrors {
-            texts.append(("причина удаления \(error.code.rawValue)", ContainerRemovalRules.reason(for: error)))
+            texts.append((
+                "причина удаления \(error.code.rawValue)",
+                render(ContainerRemovalRules.reason(for: error))
+            ))
         }
 
         var violations: [String] = []

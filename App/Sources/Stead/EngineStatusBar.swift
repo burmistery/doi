@@ -37,7 +37,7 @@ struct EngineStatusHeader: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("engineStatusBar")
-                .accessibilityLabel("Docker: \(model.engineStatus.title)")
+                .accessibilityLabel("Docker: \(coreText(model.engineStatus.title))")
                 .accessibilityHint("Открыть состояние Docker")
 
                 Spacer(minLength: 0)
@@ -74,11 +74,11 @@ struct EngineStatusHeader: View {
     @ViewBuilder
     private var statusText: some View {
         if let anchor = model.bootTickAnchor, case .starting = model.engineStatus {
-            TickingText(anchor: anchor) { _ in model.engineStatus.title }
+            TickingText(anchor: anchor) { _ in coreText(model.engineStatus.title) }
                 .font(.footnote.weight(.medium))
-                .accessibilityLabel("Docker: \(model.engineStatus.title)")
+                .accessibilityLabel("Docker: \(coreText(model.engineStatus.title))")
         } else {
-            Text(model.engineStatus.title)
+            Text(coreText(model.engineStatus.title))
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
         }
@@ -173,7 +173,7 @@ struct EngineStatusSheet: View {
             List {
                 Section {
                     LabeledContent("Состояние") {
-                        Text(model.engineStatus.title)
+                        Text(coreText(model.engineStatus.title))
                             .accessibilityIdentifier("engineStatusDetail")
                     }
                     LabeledContent(
@@ -187,7 +187,7 @@ struct EngineStatusSheet: View {
                         LabeledContent("Текущий запуск", value: "№\(running)")
                     }
                     if let failure = model.engineStatus.failureReason {
-                        Text(failure)
+                        Text(coreText(failure))
                             .font(.footnote)
                             .foregroundStyle(SteadTheme.failed)
                     }
@@ -204,7 +204,7 @@ struct EngineStatusSheet: View {
                 if let since = model.idleStopSince {
                     Section {
                         TickingText(anchor: since) { date in
-                            EngineDemand.idleStopLabel(remaining: model.idleStopRemaining(at: date) ?? 0)
+                            coreText(EngineDemand.idleStopLabel(remaining: model.idleStopRemaining(at: date) ?? 0))
                         }
                         .accessibilityIdentifier("idleStopCountdown")
                         .accessibilityLabel("Docker выключится по простою")

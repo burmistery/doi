@@ -109,9 +109,10 @@ final class DisplayNameTests: XCTestCase {
 
         let tooLong = String(repeating: "я", count: 65)
         let problem = try XCTUnwrap(DisplayNameRule.problem(tooLong))
-        // Текст для человека: предел и что сделать.
-        XCTAssertTrue(problem.contains("64"), problem)
-        XCTAssertTrue(problem.contains("Сократи"), problem)
+        // Текст для человека: предел, сколько ввёл и что сделать. Формулировку
+        // держит каталог, ядро — только ключ и числа.
+        XCTAssertEqual(problem.key, "service.draft.name.too.long")
+        XCTAssertEqual(problem.values, [.number(64), .number(65)])
 
         XCTAssertThrowsError(try ServiceDraft(image: "nginx", displayName: tooLong).makeService(id: "x")) {
             XCTAssertEqual($0 as? ServiceDraftError, .displayNameTooLong(65))

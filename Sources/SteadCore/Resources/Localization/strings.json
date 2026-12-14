@@ -1,10 +1,9 @@
 {
-  "version": 1,
-  "sourceLanguage": "ru",
   "languages": [
     "ru",
     "en"
   ],
+  "sourceLanguage": "ru",
   "strings": {
     "alert.action.title": {
       "ru": "Не удалось выполнить действие",
@@ -293,6 +292,34 @@
     "common.add": {
       "ru": "Добавить",
       "en": "Add"
+    },
+    "catalog.error.duplicate.id": {
+      "ru": "повторяющийся идентификатор сервиса: %@",
+      "en": "duplicate service id: %@"
+    },
+    "catalog.error.malformed": {
+      "ru": "каталог повреждён",
+      "en": "the catalog is corrupted"
+    },
+    "catalog.error.memory": {
+      "ru": "у сервиса %@ некорректный лимит памяти",
+      "en": "service %@ has an invalid memory limit"
+    },
+    "catalog.error.missing.field": {
+      "ru": "в записи каталога не хватает обязательного поля",
+      "en": "a required field is missing from the catalog entry"
+    },
+    "catalog.error.no.arm64": {
+      "ru": "у сервиса %@ нет сборки linux/arm64",
+      "en": "service %@ has no linux/arm64 build"
+    },
+    "catalog.error.port": {
+      "ru": "у сервиса %@ некорректный порт: %@",
+      "en": "service %@ has an invalid port: %@"
+    },
+    "catalog.error.port.taken": {
+      "ru": "сервис %@ повторно занимает порт %d",
+      "en": "service %@ takes port %d twice"
     },
     "common.cancel": {
       "ru": "Отмена",
@@ -918,6 +945,26 @@
       "ru": "Рабочий каталог",
       "en": "Working directory"
     },
+    "container.removal.failed": {
+      "ru": "Docker не смог удалить контейнер",
+      "en": "Docker could not remove the container"
+    },
+    "container.removal.in.progress": {
+      "ru": "контейнер ещё удаляется: повтори через пару секунд",
+      "en": "the container is still being removed: try again in a couple of seconds"
+    },
+    "container.removal.lost": {
+      "ru": "связь с Docker пропала",
+      "en": "the connection to Docker was lost"
+    },
+    "container.removal.no.answer": {
+      "ru": "Docker не отвечает",
+      "en": "Docker is not responding"
+    },
+    "container.removal.refused": {
+      "ru": "Docker не смог удалить контейнер: %@",
+      "en": "Docker could not remove the container: %@"
+    },
     "containers.add": {
       "ru": "Добавить сервис",
       "en": "Add service"
@@ -1121,6 +1168,10 @@
     "detail.a11y.terminalHint": {
       "ru": "Терминал выполняет одну команду за раз: интерактивные программы вроде vim и top здесь не работают.",
       "en": "The terminal runs one command at a time: interactive programs such as vim or top do not work here."
+    },
+    "core.text.as.is": {
+      "ru": "%@",
+      "en": "%@"
     },
     "detail.docker.empty": {
       "ru": "нет подходящих записей",
@@ -1585,6 +1636,94 @@
     "images.a11y.noTag": {
       "ru": "образ без тега",
       "en": "image without a tag"
+    },
+    "engine.failure.no.answer": {
+      "ru": "Docker не отвечает",
+      "en": "Docker is not responding"
+    },
+    "engine.failure.not.started": {
+      "ru": "Docker не запустился",
+      "en": "Docker did not start"
+    },
+    "engine.idle.stop.now": {
+      "ru": "остановлю сейчас",
+      "en": "shutting down now"
+    },
+    "engine.idle.stop.remaining": {
+      "ru": "остановлю через %d с",
+      "en": "shutting down in %d s"
+    },
+    "engine.status.failed": {
+      "ru": "Ошибка: %@",
+      "en": "Error: %@"
+    },
+    "engine.status.paused": {
+      "ru": "Docker на паузе",
+      "en": "Docker is paused"
+    },
+    "engine.status.running": {
+      "ru": "Docker работает",
+      "en": "Docker is running"
+    },
+    "engine.status.starting": {
+      "ru": "Запускается…",
+      "en": "Starting…"
+    },
+    "engine.status.starting.seconds": {
+      "ru": "Запускается… (%d с)",
+      "en": "Starting… (%d s)"
+    },
+    "engine.status.stopped": {
+      "ru": "Docker не запущен",
+      "en": "Docker is not running"
+    },
+    "engine.status.stopping": {
+      "ru": "Останавливается…",
+      "en": "Stopping…"
+    },
+    "group.color.blue": {
+      "ru": "синий",
+      "en": "blue"
+    },
+    "group.color.brown": {
+      "ru": "коричневый",
+      "en": "brown"
+    },
+    "group.color.indigo": {
+      "ru": "индиго",
+      "en": "indigo"
+    },
+    "group.color.olive": {
+      "ru": "оливковый",
+      "en": "olive"
+    },
+    "group.color.orange": {
+      "ru": "оранжевый",
+      "en": "orange"
+    },
+    "group.color.pink": {
+      "ru": "розовый",
+      "en": "pink"
+    },
+    "group.color.teal": {
+      "ru": "бирюзовый",
+      "en": "teal"
+    },
+    "group.color.violet": {
+      "ru": "фиолетовый",
+      "en": "violet"
+    },
+    "group.error.empty.name": {
+      "ru": "имя группы обязательно",
+      "en": "the group needs a name"
+    },
+    "group.error.name.taken": {
+      "ru": "имя «%@» уже занято другой группой",
+      "en": "the name “%@” is already taken by another group"
+    },
+    "group.error.not.found": {
+      "ru": "группа не найдена",
+      "en": "group not found"
     },
     "images.createContainer": {
       "ru": "Создать контейнер",
@@ -2822,6 +2961,22 @@
       "ru": "нужен токен: в Docker Hub это Personal Access Token",
       "en": "a token is required: on Docker Hub this is a Personal Access Token"
     },
+    "port.empty": {
+      "ru": "пустая запись порта",
+      "en": "empty port entry"
+    },
+    "port.malformed": {
+      "ru": "некорректная запись порта: %@",
+      "en": "invalid port entry: %@"
+    },
+    "port.protocol.unknown": {
+      "ru": "неизвестный протокол %@ в %@",
+      "en": "unknown protocol %@ in %@"
+    },
+    "port.ranges.unsupported": {
+      "ru": "диапазоны портов не поддерживаются: %@",
+      "en": "port ranges are not supported: %@"
+    },
     "resources.apply": {
       "ru": "Применить",
       "en": "Apply"
@@ -3122,6 +3277,38 @@
       "ru": "Папки с данными",
       "en": "Data folders"
     },
+    "service.draft.architecture": {
+      "ru": "образ «%@» не запустится на iPhone: он собран для %@. Возьми arm64-вариант образа или подожди: эмуляцию мы ещё не добавили",
+      "en": "the image “%@” will not run on the iPhone: it is built for %@. Use an arm64 variant of the image or wait: we have not added emulation yet"
+    },
+    "service.draft.environment": {
+      "ru": "переменная «%@»: нужен вид КЛЮЧ=значение",
+      "en": "variable “%@”: the form KEY=value is required"
+    },
+    "service.draft.image.required": {
+      "ru": "укажи образ, например nginx:alpine",
+      "en": "specify an image, for example nginx:alpine"
+    },
+    "service.draft.name.too.long": {
+      "ru": "имя длиннее %d символов (сейчас %d). Сократи его — остальное не влезет в карточку",
+      "en": "the name is longer than %d characters (%d now). Shorten it — the rest will not fit the card"
+    },
+    "service.draft.name.unprintable": {
+      "ru": "в имени есть перенос строки или невидимый символ. Убери его: имя в карточке идёт одной строкой",
+      "en": "the name contains a line break or an invisible character. Remove it: the card shows the name on one line"
+    },
+    "service.draft.option": {
+      "ru": "параметр «%@»: %@",
+      "en": "parameter “%@”: %@"
+    },
+    "service.draft.port": {
+      "ru": "порт «%@»: %@",
+      "en": "port “%@”: %@"
+    },
+    "service.draft.volume": {
+      "ru": "папка с данными «%@»: нужен вид имя:/путь внутри контейнера",
+      "en": "data folder “%@”: the form name:/path-in-container is required"
+    },
     "settings.address.cellular": {
       "ru": "Мобильная сеть",
       "en": "Cellular network"
@@ -3302,6 +3489,38 @@
       "ru": "не удалось записать %@: %@",
       "en": "failed to write %@: %@"
     },
+    "stop.hint.data": {
+      "ru": "данные внутри могут не сохраниться",
+      "en": "data inside may not be saved"
+    },
+    "stop.status.grace": {
+      "ru": "не остановился за %d с",
+      "en": "it did not stop in %d s"
+    },
+    "stop.status.waiting": {
+      "ru": "ждём завершения",
+      "en": "waiting for it to finish"
+    },
+    "stop.title.force": {
+      "ru": "Остановить принудительно",
+      "en": "Force stop"
+    },
+    "stop.title.forcing": {
+      "ru": "Останавливается принудительно…",
+      "en": "Force stopping…"
+    },
+    "stop.title.start": {
+      "ru": "Запустить",
+      "en": "Start"
+    },
+    "stop.title.stop": {
+      "ru": "Остановить",
+      "en": "Stop"
+    },
+    "stop.title.stopping": {
+      "ru": "Останавливается… %d с",
+      "en": "Stopping… %d s"
+    },
     "tab.containers": {
       "ru": "Контейнеры",
       "en": "Containers"
@@ -3454,5 +3673,6 @@
       "ru": "Убрать лишние папки с данными?",
       "en": "Remove extra data folders?"
     }
-  }
+  },
+  "version": 1
 }

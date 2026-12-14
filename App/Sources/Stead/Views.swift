@@ -1263,7 +1263,7 @@ struct ServiceCardView: View {
     private var statusHint: String? {
         if let failure = card.failure { return failure }
         if let blockedHint { return blockedHint }
-        if let hint = stop?.hint { return hint }
+        if let hint = stop?.hint { return coreText(hint) }
         if let reason = card.stoppedReason { return reason }
         return nil
     }
@@ -1371,7 +1371,7 @@ private struct StopActionButton: View {
                 HStack(spacing: 4) {
                     Image(systemName: current.symbol)
                         .font(.caption)
-                    Text(current.title(at: context.date))
+                    Text(coreText(current.title(at: context.date)))
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
@@ -1383,8 +1383,8 @@ private struct StopActionButton: View {
             }
             .buttonStyle(.plain)
             .disabled(!current.isEnabled)
-            .accessibilityLabel(current.title(at: context.date))
-            .accessibilityHint(current.hint ?? "")
+            .accessibilityLabel(coreText(current.title(at: context.date)))
+            .accessibilityHint(current.hint.map(coreText) ?? "")
         }
     }
 

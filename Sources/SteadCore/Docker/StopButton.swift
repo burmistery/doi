@@ -77,32 +77,33 @@ public enum StopButton: Equatable, Sendable {
 
     /// Подпись на кнопке. Счёт секунд — от `since`, поэтому подпись не зависит
     /// от того, как часто модель перечитывает состояние.
-    public func title(at now: Date) -> String {
+    public func title(at now: Date) -> LocalizedMessage {
         switch self {
-        case .stop: return "Остановить"
-        case .stopping(let since): return "Останавливается… \(Self.seconds(since, now)) с"
-        case .forceReady: return "Остановить принудительно"
-        case .forcing: return "Останавливается принудительно…"
-        case .stopped: return "Запустить"
+        case .stop: return .text("stop.title.stop")
+        case .stopping(let since):
+            return LocalizedMessage("stop.title.stopping", .number(Self.seconds(since, now)))
+        case .forceReady: return .text("stop.title.force")
+        case .forcing: return .text("stop.title.forcing")
+        case .stopped: return .text("stop.title.start")
         }
     }
 
     /// Строка статуса рядом с кнопкой. `nil` — состояние называют другие поля
     /// карточки (запуск, остановлен, причина выхода).
-    public func status(at now: Date) -> String? {
+    public func status(at now: Date) -> LocalizedMessage? {
         switch self {
-        case .stopping: return "ждём завершения"
-        case .forceReady: return "не остановился за \(Int(Self.softGrace)) с"
-        case .forcing: return "Останавливается принудительно…"
+        case .stopping: return .text("stop.status.waiting")
+        case .forceReady: return LocalizedMessage("stop.status.grace", .number(Int(Self.softGrace)))
+        case .forcing: return .text("stop.title.forcing")
         case .stop, .stopped: return nil
         }
     }
 
     /// Подсказка про принудительную остановку: одна строка, не алерт — данные
     /// внутри могут не сохраниться, и об этом надо сказать до нажатия.
-    public var hint: String? {
+    public var hint: LocalizedMessage? {
         switch self {
-        case .forceReady: return "данные внутри могут не сохраниться"
+        case .forceReady: return .text("stop.hint.data")
         case .stopping, .forcing, .stop, .stopped: return nil
         }
     }

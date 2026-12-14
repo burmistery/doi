@@ -146,7 +146,7 @@ struct ServiceFormView: View {
     private var nameProblem: String? {
         let text = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        return DisplayNameRule.problem(text)
+        return DisplayNameRule.problem(text).map(coreText)
     }
 
     /// Что покажется вместо пустого имени: `memos-e6de` — то самое имя, которое
@@ -971,22 +971,22 @@ struct ServiceFormView: View {
         }
         switch draftError {
         case .emptyImage, .unsupportedArchitecture:
-            return FieldProblem(field: .image, message: "\(draftError)")
+            return FieldProblem(field: .image, message: coreText(draftError))
         case .badPort:
-            return FieldProblem(field: .ports, message: "\(draftError)")
+            return FieldProblem(field: .ports, message: coreText(draftError))
         case .badVolume:
-            return FieldProblem(field: .volumes, message: "\(draftError)")
+            return FieldProblem(field: .volumes, message: coreText(draftError))
         case .badEnvironment:
-            return FieldProblem(field: .environment, message: "\(draftError)")
+            return FieldProblem(field: .environment, message: coreText(draftError))
         case .badOption:
             // Отказ параметра ядро отдаёт сообщением: рендерим на языке приложения.
-            return FieldProblem(field: .options, message: draftError.message.map(coreText) ?? "\(draftError)")
+            return FieldProblem(field: .options, message: coreText(draftError))
         case .displayNameTooLong, .displayNameNotPrintable:
-            return FieldProblem(field: .name, message: "\(draftError)")
+            return FieldProblem(field: .name, message: coreText(draftError))
         case .couldNotSave:
             return FieldProblem(
                 field: .general,
-                message: L("service.form.save.failed", draftError)
+                message: L("service.form.save.failed", coreText(draftError))
             )
         }
     }

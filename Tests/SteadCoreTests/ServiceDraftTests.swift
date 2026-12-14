@@ -118,11 +118,10 @@ final class ServiceDraftTests: XCTestCase {
             XCTAssertEqual(architecture, "amd64")
             // Текст для человека: образ, архитектура, что делать. Без сырого
             // Docker и без «no matching manifest».
-            let text = "\(error)"
-            XCTAssertTrue(text.contains("hello-world:latest"), text)
-            XCTAssertTrue(text.contains("amd64"), text)
-            XCTAssertTrue(text.contains("arm64"), text)
-            XCTAssertFalse(text.lowercased().contains("manifest"), text)
+            XCTAssertEqual(
+                (error as? ServiceDraftError)?.message,
+                LocalizedMessage("service.draft.architecture", .text(image), .text(architecture))
+            )
         }
     }
 

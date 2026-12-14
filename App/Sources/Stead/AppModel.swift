@@ -270,7 +270,8 @@ final class AppModel {
             seconds: seconds,
             daemonAnswers: engineState != .ready || readiness.isConfirmed,
             stoppingEngine: isStoppingEngine,
-            failure: bootFailure.map { coreText($0.headline) } ?? lastErrorLine
+            failure: bootFailure.map { $0.headline }
+                ?? lastErrorLine.map { LocalizedMessage("core.text.as.is", .text($0)) }
         )
     }
 
@@ -1809,9 +1810,7 @@ final class AppModel {
         // Отказ проверки уже сформулирован словами для человека (например,
         // образ собран для другой архитектуры) — переписывать его незачем.
         // Переведённые отказы приходят сообщением: их рендерим на языке приложения.
-        if let draft = error as? ServiceDraftError {
-            return draft.message.map(coreText) ?? draft.description
-        }
+        if let draft = error as? ServiceDraftError { return coreText(draft.message) }
         // Значение расширенного параметра не прошло проверку: текст уже
         // называет параметр по-человечески, а язык выбираем здесь.
         if let option = error as? ContainerOptionError { return coreText(option.detail) }
@@ -2553,7 +2552,7 @@ final class AppModel {
     /// Чем закончилась попытка удаления.
     private enum RemovalStep: Sendable, Equatable {
         case removed
-        case failed(String)
+        case failed(LocalizedMessage)
     }
 
     /// Чем закончилось ожидание удаления: ответ или молчание дольше предела.
@@ -2651,7 +2650,7 @@ final class AppModel {
             failDelete(
                 id: id,
                 title: title,
-                reason: L("error.docker.not.answering"),
+                reason: .text("container.removal.no.answer"),
                 serviceID: serviceID,
                 dropVolumes: dropVolumes
             )
@@ -2687,7 +2686,7 @@ final class AppModel {
             containers = before
             removals.unmark(id)
             saveCachedContainers()
-            note(L("journal.container.remove.reason", String(id.prefix(12)), reason))
+            note(L("journal.container.remove.reason", String(id.prefix(12)), coreText(reason)))
             failDelete(id: id, title: title, reason: reason, serviceID: serviceID, dropVolumes: dropVolumes)
             return false
         }
@@ -2697,12 +2696,12 @@ final class AppModel {
     private func failDelete(
         id: String,
         title: String?,
-        reason: String,
+        reason: LocalizedMessage,
         serviceID: String?,
         dropVolumes: Bool
     ) {
         if let serviceID {
-            servicePhases[serviceID] = L("status.remove.failed", reason)
+            servicePhases[serviceID] = L("status.remove.failed", coreText(reason))
         }
         deleteFailure = DeleteFailure(
             id: id,
@@ -2721,12 +2720,13 @@ final class AppModel {
     struct DeleteFailure: Identifiable, Equatable {
         var id: String
         var title: String
-        var reason: String
+        var reason: LocalizedMessage
         var containerID: String
         var serviceID: String?
         var dropVolumes: Bool
 
-        var message: String { "«\(title)»: \(reason)" }
+        /// Строка диалога: подпись карточки (имя как есть) и причина словами.
+        var message: String { "«\(title)»: \(coreText(reason))" }
     }
 
     /// Последняя неудача удаления — показывается диалогом с «Повторить».
@@ -4350,9 +4350,7 @@ final class AppModel {
     /// Текст отказа скачивания. Отказ проверки (`amd64`-образ, кривой ввод) уже
     /// говорит, что не так и что делать, — не заворачиваем его в «не удалось».
     private static func downloadFailure(reference: String, error: Error) -> String {
-        if let draft = error as? ServiceDraftError {
-            return draft.message.map(coreText) ?? draft.description
-        }
+        if let draft = error as? ServiceDraftError { return coreText(draft.message) }
         let reason = Self.reason(for: error)
         if let registry = error as? RegistryError { return registry.description }
         // `/distribution` молчал (закрытый реестр, старый API), а демон при

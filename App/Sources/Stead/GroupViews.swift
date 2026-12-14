@@ -91,7 +91,9 @@ struct GroupBlockView<Card: View>: View {
                                 onColor(color)
                             } label: {
                                 Label(
-                                    color == group.color ? "\(color.title) ✓" : color.title,
+                                    color == group.color
+                                        ? "\(coreText(color.title)) ✓"
+                                        : coreText(color.title),
                                     systemImage: "circle.fill"
                                 )
                             }
@@ -243,7 +245,7 @@ struct GroupPickerView: View {
             onDone()
             dismiss()
         } catch {
-            self.error = "\(error)"
+            self.error = coreText(error)
         }
     }
 
@@ -254,7 +256,7 @@ struct GroupPickerView: View {
             onDone()
             dismiss()
         } catch {
-            self.error = "\(error)"
+            self.error = coreText(error)
         }
     }
 }

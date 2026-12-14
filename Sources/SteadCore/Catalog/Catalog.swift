@@ -325,7 +325,7 @@ public struct Catalog: Equatable, Sendable {
     }
 }
 
-public enum CatalogError: Error, Equatable, CustomStringConvertible {
+public enum CatalogError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case malformed
     case missingField
     case duplicateID(String)
@@ -334,17 +334,26 @@ public enum CatalogError: Error, Equatable, CustomStringConvertible {
     case badPort(String, String)
     case duplicateHostPort(String, Int)
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    ///
+    /// Сообщения каталога видит тот, кто правит `catalog.yaml`, — поэтому они
+    /// называют поле и идентификатор сервиса, а не «ошибка загрузки».
+    public var message: LocalizedMessage {
         switch self {
-        case .malformed: return "каталог повреждён"
-        case .missingField: return "в записи каталога не хватает обязательного поля"
-        case .duplicateID(let id): return "повторяющийся идентификатор сервиса: \(id)"
-        case .noARM64(let id): return "у сервиса \(id) нет сборки linux/arm64"
-        case .badMemory(let id): return "у сервиса \(id) некорректный лимит памяти"
-        case .badPort(let id, let raw): return "у сервиса \(id) некорректный порт: \(raw)"
-        case .duplicateHostPort(let id, let port): return "сервис \(id) повторно занимает порт \(port)"
+        case .malformed: return .text("catalog.error.malformed")
+        case .missingField: return .text("catalog.error.missing.field")
+        case .duplicateID(let id): return LocalizedMessage("catalog.error.duplicate.id", .text(id))
+        case .noARM64(let id): return LocalizedMessage("catalog.error.no.arm64", .text(id))
+        case .badMemory(let id): return LocalizedMessage("catalog.error.memory", .text(id))
+        case .badPort(let id, let raw):
+            return LocalizedMessage("catalog.error.port", .text(id), .text(raw))
+        case .duplicateHostPort(let id, let port):
+            return LocalizedMessage("catalog.error.port.taken", .text(id), .number(port))
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 public extension Catalog {

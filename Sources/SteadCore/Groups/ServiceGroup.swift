@@ -20,16 +20,16 @@ public enum GroupColor: String, Codable, CaseIterable, Sendable {
     case olive
 
     /// Подпись для меню и озвучки: цвет — не единственный признак группы.
-    public var title: String {
+    public var title: LocalizedMessage {
         switch self {
-        case .blue: return "синий"
-        case .indigo: return "индиго"
-        case .violet: return "фиолетовый"
-        case .pink: return "розовый"
-        case .orange: return "оранжевый"
-        case .teal: return "бирюзовый"
-        case .brown: return "коричневый"
-        case .olive: return "оливковый"
+        case .blue: return .text("group.color.blue")
+        case .indigo: return .text("group.color.indigo")
+        case .violet: return .text("group.color.violet")
+        case .pink: return .text("group.color.pink")
+        case .orange: return .text("group.color.orange")
+        case .teal: return .text("group.color.teal")
+        case .brown: return .text("group.color.brown")
+        case .olive: return .text("group.color.olive")
         }
     }
 
@@ -103,21 +103,25 @@ public struct ServiceGroup: Codable, Equatable, Sendable, Identifiable {
 
 /// Ошибки правил групп: тексты видит пользователь в форме, поэтому они короткие
 /// и называют виновника.
-public enum ServiceGroupError: Error, Equatable, CustomStringConvertible {
+public enum ServiceGroupError: Error, Equatable, CustomStringConvertible, LocalizedMessageError {
     case emptyName
     case nameTaken(String)
     case groupNotFound
 
-    public var description: String {
+    /// Текст для человека: ключ и аргументы, слова выбирает приложение.
+    public var message: LocalizedMessage {
         switch self {
         case .emptyName:
-            return "имя группы обязательно"
+            return .text("group.error.empty.name")
         case .nameTaken(let name):
-            return "имя «\(name)» уже занято другой группой"
+            return LocalizedMessage("group.error.name.taken", .text(name))
         case .groupNotFound:
-            return "группа не найдена"
+            return .text("group.error.not.found")
         }
     }
+
+    /// Машинная запись для журнала и отладки.
+    public var description: String { message.logText }
 }
 
 /// Правила групп: проверка имени, цвет новой группы, состав.

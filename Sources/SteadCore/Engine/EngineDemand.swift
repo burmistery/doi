@@ -87,8 +87,10 @@ public enum EngineDemand {
     /// Владелец: «пока идёт окно, в окне «Состояние» показывать «остановлю
     /// через N с» с кнопкой «Остановить сейчас»». Слова живут здесь, чтобы
     /// экран не придумывал свою формулировку того же отсчёта.
-    public static func idleStopLabel(remaining: Int) -> String {
-        remaining > 0 ? "остановлю через \(remaining) с" : "остановлю сейчас"
+    public static func idleStopLabel(remaining: Int) -> LocalizedMessage {
+        remaining > 0
+            ? LocalizedMessage("engine.idle.stop.remaining", .number(remaining))
+            : .text("engine.idle.stop.now")
     }
 
     // MARK: - Отказ Docker при запуске контейнера
@@ -193,7 +195,7 @@ public enum EngineStatus: Equatable, Sendable {
     case starting(seconds: Int?)
     /// Docker выключается: пауза, снимок состояния, выход движка.
     case stopping
-    case failed(reason: String)
+    case failed(reason: LocalizedMessage)
 
     /// - Parameters:
     ///   - state: состояние движка, которым живёт приложение.
@@ -207,12 +209,12 @@ public enum EngineStatus: Equatable, Sendable {
         seconds: Int? = nil,
         daemonAnswers: Bool = true,
         stoppingEngine: Bool = false,
-        failure: String? = nil
+        failure: LocalizedMessage? = nil
     ) -> EngineStatus {
         if stoppingEngine { return .stopping }
         switch state {
         case .ready:
-            return daemonAnswers ? .running : .failed(reason: "Docker не отвечает")
+            return daemonAnswers ? .running : .failed(reason: .text("engine.failure.no.answer"))
         case .stopped:
             return .stopped
         case .paused:
@@ -220,26 +222,26 @@ public enum EngineStatus: Equatable, Sendable {
         case .preparing, .booting:
             return .starting(seconds: seconds)
         case .failed:
-            return .failed(reason: failure ?? "Docker не запустился")
+            return .failed(reason: failure ?? .text("engine.failure.not.started"))
         }
     }
 
     /// Строка индикатора — ровно те слова, что назвал владелец.
-    public var title: String {
+    public var title: LocalizedMessage {
         switch self {
         case .running:
-            return "Docker работает"
+            return .text("engine.status.running")
         case .stopped:
-            return "Docker не запущен"
+            return .text("engine.status.stopped")
         case .paused:
-            return "Docker на паузе"
+            return .text("engine.status.paused")
         case .starting(let seconds):
-            guard let seconds else { return "Запускается…" }
-            return "Запускается… (\(seconds) с)"
+            guard let seconds else { return .text("engine.status.starting") }
+            return LocalizedMessage("engine.status.starting.seconds", .number(seconds))
         case .stopping:
-            return "Останавливается…"
+            return .text("engine.status.stopping")
         case .failed(let reason):
-            return "Ошибка: \(reason)"
+            return LocalizedMessage("engine.status.failed", .message(reason))
         }
     }
 
@@ -253,7 +255,7 @@ public enum EngineStatus: Equatable, Sendable {
     public var isRunning: Bool { self == .running }
 
     /// Причина отказа для окна «Состояние»: `nil` — отказа нет.
-    public var failureReason: String? {
+    public var failureReason: LocalizedMessage? {
         if case .failed(let reason) = self { return reason }
         return nil
     }

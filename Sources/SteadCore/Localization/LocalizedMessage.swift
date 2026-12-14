@@ -128,6 +128,15 @@ public struct LocalizedMessage: Equatable, Hashable, Sendable {
     }
 }
 
+/// Ошибка ядра, у которой есть человеческий текст: ключ и аргументы.
+///
+/// Приложение приводит такую ошибку к строке тем же путём, что и остальные
+/// сообщения ядра (`coreText`), а `CustomStringConvertible` остаётся для журнала
+/// и отладки — на экран машинная запись не попадает.
+public protocol LocalizedMessageError: Error {
+    var message: LocalizedMessage { get }
+}
+
 public extension LocalizedMessage {
     /// Строка, у которой нет каталога под рукой: ключ вместо текста.
     ///

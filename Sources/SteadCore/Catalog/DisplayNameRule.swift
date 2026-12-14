@@ -25,13 +25,15 @@ public enum DisplayNameRule {
         return (String(raw.prefix(maxLength)), true)
     }
 
-    /// Что не так с именем: человеческий текст или `nil`, если имя годится.
-    public static func problem(_ raw: String) -> String? {
+    /// Что не так с именем: сообщение ядра или `nil`, если имя годится.
+    public static func problem(_ raw: String) -> LocalizedMessage? {
         do {
             try CatalogService.validateDisplayName(raw)
             return nil
+        } catch let error as ServiceDraftError {
+            return error.message
         } catch {
-            return "\(error)"
+            return LocalizedMessage("core.text.as.is", .text("\(error)"))
         }
     }
 
