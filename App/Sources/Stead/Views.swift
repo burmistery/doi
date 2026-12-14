@@ -2427,6 +2427,7 @@ struct VolumesView: View {
 /// Настройки приложения: среда, логи, диагностика, очистка — по разделам.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(Localization.self) private var localization
     @State private var presence = LocalNetwork.presence()
 
     var body: some View {
@@ -2434,8 +2435,22 @@ struct SettingsView: View {
         // его состояние и экран идут от одного значения. Своя копия (@State или
         // замыкание `get` от модели) отставала, и тумблер выглядел мёртвым.
         @Bindable var model = model
+        @Bindable var localization = localization
         List {
-            Section("Адрес телефона") {
+            // Язык — первым: это единственная настройка, которая меняет весь
+            // остальной экран, и искать её в конце списка незачем.
+            Section {
+                Picker(L("settings.language.section"), selection: $localization.preference) {
+                    ForEach(localization.options) { option in
+                        Text(localization.title(for: option)).tag(option)
+                    }
+                }
+                Text(L("settings.language.hint"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(L("settings.address.section")) {
                 if let wifi = presence.wifiAddress {
                     LabeledContent("Wi-Fi") {
                         Text(wifi)
@@ -2444,26 +2459,26 @@ struct SettingsView: View {
                     }
                 }
                 if let cellular = presence.cellularAddress {
-                    LabeledContent("Мобильная сеть") {
+                    LabeledContent(L("settings.address.cellular")) {
                         Text(cellular)
                             .font(.body.monospaced())
                             .textSelection(.enabled)
                     }
                 }
                 if presence.routes.isEmpty {
-                    Text("нет сети")
+                    Text(L("settings.address.none"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 if presence.cellularAddress != nil, !presence.canBeReached {
                     // Честно: адрес оператора другому устройству не виден.
-                    Text("С других устройств телефон по этому адресу не открыть — нужна одна Wi-Fi-сеть.")
+                    Text(L("settings.address.cellularHint"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Button("Обновить") { presence = LocalNetwork.presence() }
+                Button(L("settings.address.refresh")) { presence = LocalNetwork.presence() }
                 if let port = model.servicePorts.values.sorted().first {
-                    NavigationLink("Как открыть с ноутбука") {
+                    NavigationLink(L("settings.address.openFromLaptop")) {
                         OpenFromLaptopView(
                             port: port,
                             deviceName: model.deviceDisplayName,
@@ -2477,32 +2492,36 @@ struct SettingsView: View {
                 LabeledContent("Docker") {
                     EngineBadge(state: model.engineState, ticker: model.bootTicker)
                 }
-                NavigationLink("Ресурсы") { ResourcesView() }
+                NavigationLink(L("settings.resources")) { ResourcesView() }
                 // Вход в реестр: без него Docker Hub ограничивает анонимные
                 // загрузки, и «нужны учётные данные» не вылечить на месте.
                 NavigationLink {
                     RegistryAccountsView()
                 } label: {
-                    LabeledContent("Реестры: вход и токены") {
-                        Text(model.registryAccounts.isEmpty ? "анонимно" : "\(model.registryAccounts.count)")
+                    LabeledContent(L("settings.registries")) {
+                        Text(
+                            model.registryAccounts.isEmpty
+                                ? L("settings.registries.anonymous")
+                                : "\(model.registryAccounts.count)"
+                        )
                     }
                 }
                 .accessibilityIdentifier("settings-registries")
-                Button("Перезапустить Docker") {
+                Button(L("settings.restartDocker")) {
                     Task { await model.restart() }
                 }
                 .disabled(model.isPreparingGuest)
             }
 
-            Section("Фон") {
+            Section(L("settings.background.section")) {
                 // Прямо говорим, что среда не переживает сворачивание: обещать
                 // фоновую работу нельзя, iOS приостановит приложение.
-                Text("Контейнеры работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай контейнеры в самом Stead, а не в Safari.")
+                Text(L("settings.background.hint"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 // Чтение в теле — это подписка экрана на изменение значения.
                 let notifyOn = model.notifyOnPause
-                Toggle("Уведомлять о приостановке", isOn: $model.notifyOnPause)
+                Toggle(L("settings.background.notify"), isOn: $model.notifyOnPause)
                     .onChange(of: notifyOn) { _, value in
                         // Разрешение спрашиваем после того, как тумблер уже
                         // сдвинулся: диалог системы не должен подвешивать экран.
@@ -2514,7 +2533,7 @@ struct SettingsView: View {
                         Text(explanation)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                        Button("Открыть настройки iOS") {
+                        Button(L("settings.background.openSystemSettings")) {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
@@ -2524,21 +2543,21 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Диагностика") {
-                NavigationLink("Состояние и логи") { DiagnosticsHubView() }
+            Section(L("settings.diagnostics.section")) {
+                NavigationLink(L("settings.diagnostics.hub")) { DiagnosticsHubView() }
             }
 
             Section("HTTPS") {
                 // Переключатель живёт на своём экране: включать HTTPS молча
                 // нельзя, сначала профиль и «Полное доверие».
-                NavigationLink("HTTPS для контейнеров") { HttpsSettingsView() }
-                Text(model.https.enabled ? "включено" : "выключено")
+                NavigationLink(L("settings.https.link")) { HttpsSettingsView() }
+                Text(model.https.enabled ? L("common.enabled") : L("common.disabled"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
 
         }
-        .navigationTitle("Настройки")
+        .navigationTitle(L("settings.title"))
         // Разрешение могли поменять в «Настройках» iOS, пока Stead был свёрнут:
         // текст под тумблером обязан это учитывать.
         .task { await model.refreshNotifyExplanation() }
@@ -2553,38 +2572,42 @@ struct ResourcesView: View {
 
     var body: some View {
         Form {
-            Section("Память Docker") {
+            Section(L("resources.memory.section")) {
                 Slider(value: $memoryMB, in: 1024...3072, step: 256) {
-                    Text("Память")
+                    Text(L("resources.memory.label"))
                 } minimumValueLabel: {
-                    Text("1 ГБ").font(.caption2)
+                    Text(L("resources.memory.min")).font(.caption2)
                 } maximumValueLabel: {
-                    Text("3 ГБ").font(.caption2)
+                    Text(L("resources.memory.max")).font(.caption2)
                 }
-                LabeledContent("Выбрано", value: "\(Int(memoryMB)) МБ")
+                LabeledContent(
+                    L("resources.memory.selected"),
+                    value: L("resources.memory.value", Int(memoryMB))
+                )
             }
 
-            Section("Ядра") {
-                Stepper("\(Int(cpus)) ядра", value: $cpus, in: 1...4)
+            Section(L("resources.cores.section")) {
+                // Число и слово склоняются по языку: «1 ядро / 3 ядра / 3 cores».
+                Stepper(LP("resources.cores", count: Int(cpus)), value: $cpus, in: 1...4)
             }
 
             Section {
-                Text("Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные контейнеров сохранятся.")
+                Text(L("resources.hint"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Button("Применить") {
+                Button(L("resources.apply")) {
                     showingWarning = true
                 }
             }
         }
-        .navigationTitle("Ресурсы")
-        .alert("Перезапустить Docker?", isPresented: $showingWarning) {
-            Button("Отмена", role: .cancel) {}
-            Button("Перезапустить", role: .destructive) {
+        .navigationTitle(L("resources.title"))
+        .alert(L("resources.restart.title"), isPresented: $showingWarning) {
+            Button(L("common.cancel"), role: .cancel) {}
+            Button(L("common.restart"), role: .destructive) {
                 model.changeResources(memoryMB: Int(memoryMB), cpus: Int(cpus))
             }
         } message: {
-            Text("Docker загрузится заново. Запущенные контейнеры будут перезапущены, папки с данными и образы останутся на месте.")
+            Text(L("resources.restart.message"))
         }
     }
 }
@@ -2596,15 +2619,15 @@ struct DiagnosticsHubView: View {
             NavigationLink {
                 StateFactsView()
             } label: {
-                Label("Состояние", systemImage: "gauge.with.dots.needle.bottom.50percent")
+                Label(L("diagnostics.state"), systemImage: "gauge.with.dots.needle.bottom.50percent")
             }
             NavigationLink {
                 LogsScreen()
             } label: {
-                Label("Логи", systemImage: "doc.text.magnifyingglass")
+                Label(L("diagnostics.logs"), systemImage: "doc.text.magnifyingglass")
             }
         }
-        .navigationTitle("Диагностика")
+        .navigationTitle(L("diagnostics.title"))
     }
 }
 

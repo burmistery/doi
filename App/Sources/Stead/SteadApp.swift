@@ -7,11 +7,16 @@ import SteadCore
 @main
 struct SteadApp: App {
     @State private var model = AppModel()
+    /// Язык интерфейса: смена языка меняет `generation`, дерево вьюх
+    /// пересобирается целиком — тексты берутся из каталога заново.
+    @State private var localization = Localization()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
+                .environment(localization)
+                .id(localization.generation)
         }
     }
 }
@@ -28,13 +33,13 @@ struct RootView: View {
             NavigationStack {
                 ContainersView()
             }
-            .tabItem { Label("Контейнеры", systemImage: "shippingbox") }
+            .tabItem { Label(L("tab.containers"), systemImage: "shippingbox") }
             .tag(SteadTab.containers)
 
             NavigationStack {
                 ImagesView()
             }
-            .tabItem { Label("Образы", systemImage: "square.stack.3d.up") }
+            .tabItem { Label(L("tab.images"), systemImage: "square.stack.3d.up") }
             // Бейдж — число записей загрузки (идёт, ждёт данных, прервано):
             // из той же модели, что строка списка и блок прогресса. Ноль не
             // показывается, поэтому пустая вкладка выглядит как раньше.
@@ -44,13 +49,13 @@ struct RootView: View {
             NavigationStack {
                 VolumesView()
             }
-            .tabItem { Label("Данные", systemImage: "externaldrive") }
+            .tabItem { Label(L("tab.volumes"), systemImage: "externaldrive") }
             .tag(SteadTab.volumes)
 
             NavigationStack {
                 SettingsView()
             }
-            .tabItem { Label("Настройки", systemImage: "gearshape") }
+            .tabItem { Label(L("tab.settings"), systemImage: "gearshape") }
             .tag(SteadTab.settings)
         }
         // Одна строка состояния Docker над всеми вкладками (``EngineStatus``):

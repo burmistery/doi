@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "sourceLanguage": "ru",
+  "languages": [
+    "ru",
+    "en"
+  ],
+  "strings": {
+    "common.cancel": {
+      "ru": "Отмена",
+      "en": "Cancel"
+    },
+    "common.disabled": {
+      "ru": "выключено",
+      "en": "off"
+    },
+    "common.enabled": {
+      "ru": "включено",
+      "en": "on"
+    },
+    "common.restart": {
+      "ru": "Перезапустить",
+      "en": "Restart"
+    },
+    "diagnostics.logs": {
+      "ru": "Логи",
+      "en": "Logs"
+    },
+    "diagnostics.state": {
+      "ru": "Состояние",
+      "en": "Status"
+    },
+    "diagnostics.title": {
+      "ru": "Диагностика",
+      "en": "Diagnostics"
+    },
+    "language.en": {
+      "ru": "Английский",
+      "en": "English"
+    },
+    "language.ru": {
+      "ru": "Русский",
+      "en": "Russian"
+    },
+    "language.system": {
+      "ru": "Как в системе",
+      "en": "System default"
+    },
+    "resources.apply": {
+      "ru": "Применить",
+      "en": "Apply"
+    },
+    "resources.cores.few": {
+      "ru": "%d ядра",
+      "en": "%d cores"
+    },
+    "resources.cores.many": {
+      "ru": "%d ядер",
+      "en": "%d cores"
+    },
+    "resources.cores.one": {
+      "ru": "%d ядро",
+      "en": "%d core"
+    },
+    "resources.cores.other": {
+      "ru": "%d ядра",
+      "en": "%d cores"
+    },
+    "resources.cores.section": {
+      "ru": "Ядра",
+      "en": "CPU cores"
+    },
+    "resources.hint": {
+      "ru": "Изменение ресурсов пересоздаёт Docker: повторный запуск займёт около двух минут, данные контейнеров сохранятся.",
+      "en": "Changing resources recreates Docker: the next start takes about two minutes; container data is kept."
+    },
+    "resources.memory.label": {
+      "ru": "Память",
+      "en": "Memory"
+    },
+    "resources.memory.max": {
+      "ru": "3 ГБ",
+      "en": "3 GB"
+    },
+    "resources.memory.min": {
+      "ru": "1 ГБ",
+      "en": "1 GB"
+    },
+    "resources.memory.section": {
+      "ru": "Память Docker",
+      "en": "Docker memory"
+    },
+    "resources.memory.selected": {
+      "ru": "Выбрано",
+      "en": "Selected"
+    },
+    "resources.memory.value": {
+      "ru": "%d МБ",
+      "en": "%d MB"
+    },
+    "resources.restart.message": {
+      "ru": "Docker загрузится заново. Запущенные контейнеры будут перезапущены, папки с данными и образы останутся на месте.",
+      "en": "Docker will boot again. Running containers will restart; data folders and images stay in place."
+    },
+    "resources.restart.title": {
+      "ru": "Перезапустить Docker?",
+      "en": "Restart Docker?"
+    },
+    "resources.title": {
+      "ru": "Ресурсы",
+      "en": "Resources"
+    },
+    "settings.address.cellular": {
+      "ru": "Мобильная сеть",
+      "en": "Cellular network"
+    },
+    "settings.address.cellularHint": {
+      "ru": "С других устройств телефон по этому адресу не открыть — нужна одна Wi-Fi-сеть.",
+      "en": "Other devices can't reach the phone at this address — they need to be on the same Wi-Fi network."
+    },
+    "settings.address.none": {
+      "ru": "нет сети",
+      "en": "no network"
+    },
+    "settings.address.openFromLaptop": {
+      "ru": "Как открыть с ноутбука",
+      "en": "How to open from a laptop"
+    },
+    "settings.address.refresh": {
+      "ru": "Обновить",
+      "en": "Refresh"
+    },
+    "settings.address.section": {
+      "ru": "Адрес телефона",
+      "en": "Phone address"
+    },
+    "settings.background.hint": {
+      "ru": "Контейнеры работают, пока Stead открыт. При сворачивании система приостанавливает приложение вместе с Docker, поэтому открывай контейнеры в самом Stead, а не в Safari.",
+      "en": "Containers run while Stead is open. When you switch away, iOS suspends the app together with Docker, so open containers inside Stead rather than in Safari."
+    },
+    "settings.background.notify": {
+      "ru": "Уведомлять о приостановке",
+      "en": "Notify when paused"
+    },
+    "settings.background.openSystemSettings": {
+      "ru": "Открыть настройки iOS",
+      "en": "Open iOS Settings"
+    },
+    "settings.background.section": {
+      "ru": "Фон",
+      "en": "Background"
+    },
+    "settings.diagnostics.hub": {
+      "ru": "Состояние и логи",
+      "en": "Status and logs"
+    },
+    "settings.diagnostics.section": {
+      "ru": "Диагностика",
+      "en": "Diagnostics"
+    },
+    "settings.https.link": {
+      "ru": "HTTPS для контейнеров",
+      "en": "HTTPS for containers"
+    },
+    "settings.language.hint": {
+      "ru": "Язык меняется сразу — перезапускать приложение не нужно.",
+      "en": "The language changes immediately — no need to restart the app."
+    },
+    "settings.language.section": {
+      "ru": "Язык",
+      "en": "Language"
+    },
+    "settings.registries": {
+      "ru": "Реестры: вход и токены",
+      "en": "Registries: sign-in and tokens"
+    },
+    "settings.registries.anonymous": {
+      "ru": "анонимно",
+      "en": "anonymous"
+    },
+    "settings.resources": {
+      "ru": "Ресурсы",
+      "en": "Resources"
+    },
+    "settings.restartDocker": {
+      "ru": "Перезапустить Docker",
+      "en": "Restart Docker"
+    },
+    "settings.title": {
+      "ru": "Настройки",
+      "en": "Settings"
+    },
+    "tab.containers": {
+      "ru": "Контейнеры",
+      "en": "Containers"
+    },
+    "tab.images": {
+      "ru": "Образы",
+      "en": "Images"
+    },
+    "tab.settings": {
+      "ru": "Настройки",
+      "en": "Settings"
+    },
+    "tab.volumes": {
+      "ru": "Данные",
+      "en": "Data"
+    }
+  }
+}
