@@ -22,12 +22,24 @@ public enum ImageImportPlan: Equatable, Sendable {
 public enum ImageImportState: Equatable, Sendable {
     /// Импорт не начинался (или ждёт старта среды).
     case idle
-    /// Идёт `docker load`.
+    /// В очереди: ждёт, пока закончится предыдущий импорт или поднимется среда.
+    case queued
+    /// Собираем docker-archive из OCI-хранилища на телефоне.
+    case buildingArchive
+    /// Передаём архив в Docker: сколько байтов уже ушло и сколько всего.
+    case transferring(sentBytes: Int64, totalBytes: Int64)
+    /// Архив передан, демон распаковывает слои.
+    case extracting
+    /// Идёт `docker load` (старое общее состояние; сохранено для совместимости).
     case importing
     /// `docker load` закончился и `docker image inspect` подтвердил образ.
     case loaded
     /// Импорт не удался: причина словами, человеку показывается с «Повторить импорт».
     case failed(reason: String)
+    /// Человек отменил импорт: можно запустить заново.
+    case cancelled
+    /// Импорт прерван паузой/снимком: повторится при возврате на экран.
+    case interrupted(reason: String)
 }
 
 /// Честный статус образа для интерфейса: он и подпись, и решение о кнопках.
@@ -52,6 +64,10 @@ public struct ImageStatus: Equatable, Sendable {
         case loaded
         /// Импорт не удался.
         case importFailed
+        /// Импорт отменён человеком.
+        case importCancelled
+        /// Импорт прерван снимком/паузой.
+        case importInterrupted
     }
 
     public var phase: Phase
@@ -63,27 +79,45 @@ public struct ImageStatus: Equatable, Sendable {
     public var inStore: Bool
     /// Образ есть в Docker.
     public var inDocker: Bool
+    /// Живой импорт, если он идёт: из него подпись берёт секундомер и прогресс.
+    public var importJob: ImageImportJob?
 
     public init(
         phase: Phase,
         title: LocalizedMessage?,
         failureReason: String? = nil,
         inStore: Bool = false,
-        inDocker: Bool = false
+        inDocker: Bool = false,
+        importJob: ImageImportJob? = nil
     ) {
         self.phase = phase
         self.title = title
         self.failureReason = failureReason
         self.inStore = inStore
         self.inDocker = inDocker
+        self.importJob = importJob
     }
+
+    /// Подпись на момент `now`: секундомер и процент идут от живой метки, а не
+    /// от последнего ответа движка.
+    public func title(at now: Date) -> LocalizedMessage? {
+        guard let job = importJob, phase == .importing else { return title }
+        return ImageImport.title(for: job, at: now)
+    }
+
+    /// Метка для тикающего секундомера (`TickingText`).
+    public var timerAnchor: Date? { importJob?.timer.tickAnchor }
 
     /// Предложение скачать — единственный случай, когда образа нет нигде.
     public var canDownload: Bool { phase == .missing }
-    /// «Повторить импорт» — только после отказа импорта.
-    public var canRetryImport: Bool { phase == .importFailed }
+    /// «Повторить импорт» — после отказа, отмены или прерывания снимком.
+    public var canRetryImport: Bool {
+        phase == .importFailed || phase == .importCancelled || phase == .importInterrupted
+    }
     /// Импорт уже идёт: второй раз его не запускаем.
     public var isImporting: Bool { phase == .importing }
+    /// Импорт можно отменить: он собирает архив, передаёт байты или ждёт демона.
+    public var canCancel: Bool { importJob?.canCancel ?? false }
 
     /// Признаки места словами: «в хранилище», «в Docker» или оба.
     /// `nil` — образа нет нигде.
@@ -144,14 +178,18 @@ public enum ImageImport {
         reference: String,
         engine: Set<String>,
         stored: Set<String>,
-        importState: ImageImportState = .idle
+        importState: ImageImportState = .idle,
+        job: ImageImportJob? = nil,
+        now: Date = Date()
     ) -> ImageStatus {
         let wanted = ImageName.key(reference)
         return status(
             reference: reference,
             inStore: stored.contains(where: { ImageName.key($0) == wanted }),
             inDocker: engine.contains(where: { ImageName.key($0) == wanted }),
-            importState: importState
+            importState: job?.state ?? importState,
+            job: job,
+            now: now
         )
     }
 
@@ -162,8 +200,11 @@ public enum ImageImport {
         reference: String,
         inStore: Bool,
         inDocker: Bool,
-        importState: ImageImportState = .idle
+        importState: ImageImportState = .idle,
+        job: ImageImportJob? = nil,
+        now: Date = Date()
     ) -> ImageStatus {
+        let effective = job?.state ?? importState
         if inDocker {
             // В Docker образ есть — значит, запускать можно сразу; подпись
             // называет место (одно или оба), а не действие.
@@ -174,7 +215,7 @@ public enum ImageImport {
                 inDocker: true
             )
         }
-        switch importState {
+        switch effective {
         case .failed(let reason):
             return ImageStatus(
                 phase: .importFailed,
@@ -184,12 +225,33 @@ public enum ImageImport {
                 inStore: inStore,
                 inDocker: false
             )
-        case .importing:
+        case .cancelled:
             return ImageStatus(
-                phase: .importing,
-                title: .text("status.importing.image"),
+                phase: .importCancelled,
+                title: .text("images.import.cancelled"),
                 inStore: inStore,
                 inDocker: false
+            )
+        case .interrupted:
+            return ImageStatus(
+                phase: .importInterrupted,
+                title: .text("images.import.interrupted"),
+                inStore: inStore,
+                inDocker: false
+            )
+        case .queued, .buildingArchive, .transferring, .extracting, .importing:
+            let title: LocalizedMessage
+            if let job {
+                title = ImageImport.title(for: job, at: now)
+            } else {
+                title = .text("status.importing.image")
+            }
+            return ImageStatus(
+                phase: .importing,
+                title: title,
+                inStore: inStore,
+                inDocker: false,
+                importJob: job
             )
         case .idle, .loaded:
             // `.loaded` без образа в демоне — рассинхрон (образ удалили из
@@ -205,6 +267,70 @@ public enum ImageImport {
             inStore: true,
             inDocker: false
         )
+    }
+
+    /// Подпись живого импорта: этап, секундомер, а на передаче — ещё и
+    /// «X из Y МБ (N %)». Одна функция для списка «Образы» и карточки
+    /// контейнера — поэтому показания не расходятся.
+    public static func title(for job: ImageImportJob, at now: Date) -> LocalizedMessage {
+        let elapsed = Elapsed.message(job.elapsedSeconds(at: now))
+        switch job.state {
+        case .queued:
+            return .text("images.import.queued")
+        case .buildingArchive:
+            return LocalizedMessage("images.import.building", .message(elapsed))
+        case .transferring(let sent, let total):
+            guard total > 0 else {
+                return LocalizedMessage("images.import.transferring.unknown", .message(elapsed))
+            }
+            let percent = max(0, min(100, Int((Double(sent) / Double(total) * 100).rounded())))
+            return LocalizedMessage(
+                "images.import.transferring",
+                .text(megabytes(sent)),
+                .text(megabytes(total)),
+                .number(percent),
+                .message(elapsed)
+            )
+        case .extracting, .importing:
+            if let percent = job.daemonPercent {
+                return LocalizedMessage(
+                    "images.import.extracting.percent",
+                    .number(percent),
+                    .message(elapsed)
+                )
+            }
+            return LocalizedMessage("images.import.extracting", .message(elapsed))
+        case .loaded:
+            return .text("images.presence.both")
+        case .failed(let reason):
+            return LocalizedMessage("images.import.failed", .text(reason))
+        case .cancelled:
+            return .text("images.import.cancelled")
+        case .interrupted:
+            return .text("images.import.interrupted")
+        case .idle:
+            return .text("images.presence.store")
+        }
+    }
+
+    private static func megabytes(_ bytes: Int64) -> String {
+        String(format: "%.1f", Double(max(bytes, 0)) / 1_000_000)
+    }
+
+    /// Опрашивать ли `GET /images/json` при таком наборе импортов.
+    ///
+    /// Пока `docker load` идёт, список образов не спрашиваем: запрос к демону
+    /// конкурирует с распаковкой, а ответ «только хранилище» каждые 15 секунд
+    /// давал спам «список образов Docker не прочитался» и расхождение статусов.
+    public static func shouldPollImages(states: [String: ImageImportState]) -> Bool {
+        !states.values.contains { state in
+            switch state {
+            case .buildingArchive, .transferring, .extracting, .importing:
+                return true
+            case .idle, .queued, .loaded, .failed, .cancelled, .interrupted:
+                return false
+            }
+        }
     }
 
     /// Что импортировать сразу после готовности среды.
@@ -228,9 +354,9 @@ public enum ImageImport {
             guard seen.insert(key).inserted else { continue }
             guard !engine.contains(where: { ImageName.key($0) == key }) else { continue }
             switch states[reference] {
-            case .importing?, .failed?:
+            case .importing?, .buildingArchive?, .transferring?, .extracting?, .failed?, .cancelled?:
                 continue
-            case .idle?, .loaded?, nil:
+            case .idle?, .queued?, .interrupted?, .loaded?, nil:
                 result.append(reference)
             }
         }

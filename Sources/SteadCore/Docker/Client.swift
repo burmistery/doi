@@ -56,6 +56,14 @@ public protocol DockerTransport: Sendable {
         _ request: DockerRequest,
         onChunk: @escaping @Sendable (Data) -> Void
     ) async throws -> DockerResponse
+
+    /// Отправка файла с прогрессом байтов и кусками ответа (`docker load`).
+    func sendFile(
+        _ request: DockerRequest,
+        from url: URL,
+        onUpload: @escaping @Sendable (Int64, Int64) -> Void,
+        onResponseChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse
 }
 
 public extension DockerTransport {
@@ -80,6 +88,22 @@ public extension DockerTransport {
             throw DockerClientError.unexpectedStatus(code: 0, message: "файл не читается: \(error.localizedDescription)")
         }
         return try await send(request)
+    }
+
+    /// Вариант с прогрессом отправки и кусками ответа: `docker load` отдаёт
+    /// строки прогресса, пока демон распаковывает слои. Без потоковой загрузки
+    /// (тесты) сообщаем «всё отправлено одним куском».
+    func sendFile(
+        _ request: DockerRequest,
+        from url: URL,
+        onUpload: @escaping @Sendable (Int64, Int64) -> Void,
+        onResponseChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        onUpload(size, size)
+        let response = try await sendFile(request, from: url)
+        onResponseChunk(response.body)
+        return response
     }
 }
 
@@ -265,7 +289,12 @@ public struct DockerClient: Sendable {
     /// Успех демона — ещё не факт: он может ответить 200 и сказать об ошибке в
     /// теле, поэтому текст ответа проверяется, а наличие образа подтверждает
     /// отдельный ``hasImage(reference:)`` (то же, что `docker image inspect`).
-    public func loadImage(fileAt url: URL, quiet: Bool = true) async throws {
+    public func loadImage(
+        fileAt url: URL,
+        quiet: Bool = true,
+        onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void = { _ in }
+    ) async throws {
+        let parser = DockerLoadProgressParser()
         let response = try await transport.sendFile(
             DockerRequest(
                 method: "POST",
@@ -273,7 +302,15 @@ public struct DockerClient: Sendable {
                 query: ["quiet": quiet ? "1" : "0"],
                 headers: ["Content-Type": "application/x-tar"]
             ),
-            from: url
+            from: url,
+            onUpload: { sent, total in
+                onProgress(.uploading(sentBytes: sent, totalBytes: total))
+            },
+            onResponseChunk: { chunk in
+                for percent in parser.feed(chunk) {
+                    onProgress(.daemon(percent: percent))
+                }
+            }
         )
         guard (200..<300).contains(response.status) else {
             throw DockerClientError.unexpectedStatus(
@@ -706,10 +743,40 @@ public struct LoopbackDockerTransport: DockerTransport {
     /// Тело из файла уходит потоком с диска: `docker load` — сотни мегабайт, и
     /// `Data(contentsOf:)` на телефоне кончился бы падением по памяти.
     public func sendFile(_ request: DockerRequest, from url: URL) async throws -> DockerResponse {
+        try await sendFile(request, from: url, onUpload: { _, _ in }, onResponseChunk: { _ in })
+    }
+
+    /// Потоковая отправка файла с прогрессом байтов и кусками ответа.
+    ///
+    /// Раньше здесь был только `upload(for:fromFile:)`, который отдаёт ответ
+    /// целиком после конца: прогресса и секундомера не было, а отмена не
+    /// закрывала соединение до возврата. Делегат `URLSession` даёт всё сразу:
+    /// `didSendBodyData` — сколько архива ушло, `didReceive data` — строки
+    /// прогресса распаковки, отмена задачи обрывает загрузку и соединение
+    /// (то же, что Ctrl+C у `docker load`: докер бросает недогруженные слои).
+    public func sendFile(
+        _ request: DockerRequest,
+        from url: URL,
+        onUpload: @escaping @Sendable (Int64, Int64) -> Void,
+        onResponseChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
         let urlRequest = try makeRequest(request)
-        let (data, response) = try await session.upload(for: urlRequest, fromFile: url)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        return DockerResponse(status: status, body: data)
+        let delegate = UploadTaskDelegate(onUpload: onUpload, onChunk: onResponseChunk)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = request.deadline ?? Self.sessionRequestTimeout
+        configuration.timeoutIntervalForResource = 3600
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let task = session.uploadTask(with: urlRequest, fromFile: url)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.attach(continuation)
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     /// Читает ответ по мере прихода байт: так видно прогресс скачивания образа.
@@ -754,6 +821,88 @@ public struct LoopbackDockerTransport: DockerTransport {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
         return urlRequest
+    }
+}
+
+/// Делегат одной загрузки файла: байты отправки, куски ответа, итог.
+private final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let onUpload: @Sendable (Int64, Int64) -> Void
+    private let onChunk: @Sendable (Data) -> Void
+    private let lock = NSLock()
+    private var status = 0
+    private var body = Data()
+    private var finished = false
+    private var result: Result<DockerResponse, Error>?
+    private var continuation: CheckedContinuation<DockerResponse, Error>?
+
+    init(
+        onUpload: @escaping @Sendable (Int64, Int64) -> Void,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) {
+        self.onUpload = onUpload
+        self.onChunk = onChunk
+    }
+
+    func attach(_ continuation: CheckedContinuation<DockerResponse, Error>) {
+        lock.lock()
+        if let result {
+            lock.unlock()
+            continuation.resume(with: result)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        onUpload(totalBytesSent, totalBytesExpectedToSend)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let http = response as? HTTPURLResponse {
+            lock.lock()
+            status = http.statusCode
+            lock.unlock()
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        body.append(data)
+        lock.unlock()
+        onChunk(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let outcome: Result<DockerResponse, Error>
+        if let error {
+            outcome = .failure(error)
+        } else {
+            outcome = .success(DockerResponse(status: status, body: body))
+        }
+        let waiter = continuation
+        continuation = nil
+        if waiter == nil { result = outcome }
+        lock.unlock()
+        waiter?.resume(with: outcome)
     }
 }
 #endif

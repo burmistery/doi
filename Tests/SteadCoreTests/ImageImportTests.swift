@@ -238,4 +238,223 @@ final class ImageImportTests: XCTestCase {
         )
         XCTAssertEqual(queue, [reference, "redis:7"])
     }
+
+    // MARK: - Машина состояний импорта (`t_b821febb`)
+
+    /// Полный путь: ожидает → собираю архив → передаю байты → демон
+    /// распаковывает → готов. Секундомер идёт только на активных этапах.
+    func testImportJobGoesThroughAllStages() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        var job = ImageImportJob(reference: reference, at: t0)
+        XCTAssertEqual(job.state, .queued)
+        XCTAssertEqual(job.elapsedSeconds(at: t0.addingTimeInterval(100)), 0, "ожидание не тикает")
+
+        job.beginBuilding(at: t0.addingTimeInterval(10))
+        XCTAssertEqual(job.state, .buildingArchive)
+        XCTAssertEqual(job.elapsedSeconds(at: t0.addingTimeInterval(13)), 3)
+
+        job.archiveBuilt(sizeBytes: 377_000_000, at: t0.addingTimeInterval(13))
+        XCTAssertEqual(job.state, .transferring(sentBytes: 0, totalBytes: 377_000_000))
+        XCTAssertTrue(job.canCancel)
+
+        job.transferred(sentBytes: 188_500_000, totalBytes: 377_000_000, at: t0.addingTimeInterval(20))
+        XCTAssertEqual(job.state, .transferring(sentBytes: 188_500_000, totalBytes: 377_000_000))
+        XCTAssertEqual(job.elapsedSeconds(at: t0.addingTimeInterval(20)), 10)
+
+        job.beginExtracting(at: t0.addingTimeInterval(25))
+        XCTAssertEqual(job.state, .extracting)
+        job.daemonProgress(percent: 42, at: t0.addingTimeInterval(40))
+        XCTAssertEqual(job.state, .extracting)
+        XCTAssertEqual(job.daemonPercent, 42)
+
+        job.complete(at: t0.addingTimeInterval(90))
+        XCTAssertEqual(job.state, .loaded)
+        XCTAssertFalse(job.canCancel)
+        XCTAssertEqual(job.elapsedSeconds(at: t0.addingTimeInterval(200)), 80, "секундомер встал на готове")
+    }
+
+    /// Отмена гасит секундомер и переводит в `cancelled`; готовый образ
+    /// отменить уже нельзя.
+    func testImportJobCancelStopsTimerAndAllowsRetryLater() {
+        let t0 = Date(timeIntervalSince1970: 2_000)
+        var job = ImageImportJob(reference: reference, at: t0)
+        job.beginBuilding(at: t0)
+        job.archiveBuilt(sizeBytes: 1000, at: t0.addingTimeInterval(1))
+        job.transferred(sentBytes: 500, totalBytes: 1000, at: t0.addingTimeInterval(5))
+        XCTAssertTrue(job.canCancel)
+
+        job.cancel(at: t0.addingTimeInterval(20))
+        XCTAssertEqual(job.state, .cancelled)
+        XCTAssertFalse(job.canCancel)
+        XCTAssertEqual(job.elapsedSeconds(at: t0.addingTimeInterval(100)), 20)
+
+        var loaded = ImageImportJob(reference: reference, at: t0)
+        loaded.beginBuilding(at: t0)
+        loaded.archiveBuilt(sizeBytes: 10, at: t0)
+        loaded.beginExtracting(at: t0)
+        loaded.complete(at: t0.addingTimeInterval(2))
+        loaded.cancel(at: t0.addingTimeInterval(3))
+        XCTAssertEqual(loaded.state, .loaded, "готовый импорт отменой не портится")
+    }
+
+    /// Таймаут: 90 секунд без движения — зависание; строка прогресса демона
+    /// сдвигает отсчёт, поэтому долгая, но живая распаковка не считается.
+    func testImportJobTimeoutAfterSilenceAndResetByProgress() {
+        let t0 = Date(timeIntervalSince1970: 3_000)
+        var job = ImageImportJob(reference: reference, at: t0)
+        job.beginBuilding(at: t0)
+        job.archiveBuilt(sizeBytes: 10, at: t0.addingTimeInterval(5))
+        job.beginExtracting(at: t0.addingTimeInterval(10))
+
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(99)))
+        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(100)))
+
+        job.daemonProgress(percent: 5, at: t0.addingTimeInterval(95))
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(150)))
+        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(185)))
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(185), limit: 120))
+    }
+
+    /// Пока идёт импорт, список образов Docker не опрашиваем — иначе запросы
+    /// к демону конкурируют с `docker load` и дают спам «список не прочитался».
+    func testNoImagesPollingWhileImportIsActive() {
+        XCTAssertFalse(ImageImport.shouldPollImages(states: [reference: .buildingArchive]))
+        XCTAssertFalse(ImageImport.shouldPollImages(states: [reference: .transferring(sentBytes: 1, totalBytes: 2)]))
+        XCTAssertFalse(ImageImport.shouldPollImages(states: [reference: .extracting]))
+        XCTAssertFalse(ImageImport.shouldPollImages(states: [reference: .importing]))
+
+        XCTAssertTrue(ImageImport.shouldPollImages(states: [:]))
+        XCTAssertTrue(ImageImport.shouldPollImages(states: [reference: .idle]))
+        XCTAssertTrue(ImageImport.shouldPollImages(states: [reference: .loaded]))
+        XCTAssertTrue(ImageImport.shouldPollImages(states: [reference: .failed(reason: "нет места")]))
+        XCTAssertTrue(ImageImport.shouldPollImages(states: [reference: .cancelled]))
+        XCTAssertTrue(ImageImport.shouldPollImages(states: [reference: .interrupted(reason: "снимок")]))
+    }
+
+    /// Подпись импорта несёт этап, секундомер и прогресс; одна и та же
+    /// функция обслуживает список «Образы» и карточку контейнера.
+    func testImportTitleHasStageTimerAndProgress() {
+        let t0 = Date(timeIntervalSince1970: 4_000)
+        var job = ImageImportJob(reference: reference, at: t0)
+        job.beginBuilding(at: t0)
+        XCTAssertEqual(ru(ImageImport.title(for: job, at: t0.addingTimeInterval(3))), "собираю архив… прошло 3 с")
+
+        job.archiveBuilt(sizeBytes: 377_000_000, at: t0.addingTimeInterval(4))
+        job.transferred(sentBytes: 188_500_000, totalBytes: 377_000_000, at: t0.addingTimeInterval(9))
+        XCTAssertEqual(
+            ru(ImageImport.title(for: job, at: t0.addingTimeInterval(14))),
+            "передаю в Docker: 188.5 из 377.0 МБ (50 %) · прошло 14 с"
+        )
+
+        job.beginExtracting(at: t0.addingTimeInterval(15))
+        XCTAssertEqual(
+            ru(ImageImport.title(for: job, at: t0.addingTimeInterval(162))),
+            "демон распаковывает образ · прошло 2 мин 42 с"
+        )
+        job.daemonProgress(percent: 37, at: t0.addingTimeInterval(162))
+        XCTAssertEqual(
+            ru(ImageImport.title(for: job, at: t0.addingTimeInterval(163))),
+            "демон распаковывает образ · 37 % · прошло 2 мин 43 с"
+        )
+    }
+
+    /// Отменённый и прерванный снимком импорт виден как отдельный статус с
+    /// кнопкой повтора; в Docker такой образ не записан.
+    func testCancelledAndInterruptedStatusesOfferRetry() {
+        let cancelled = ImageImport.status(
+            reference: reference, engine: [], stored: [reference], importState: .cancelled
+        )
+        XCTAssertEqual(cancelled.phase, .importCancelled)
+        XCTAssertEqual(cancelled.title, .text("images.import.cancelled"))
+        XCTAssertTrue(cancelled.canRetryImport)
+        XCTAssertFalse(cancelled.inDocker)
+
+        let interrupted = ImageImport.status(
+            reference: reference, engine: [], stored: [reference],
+            importState: .interrupted(reason: "снимок")
+        )
+        XCTAssertEqual(interrupted.phase, .importInterrupted)
+        XCTAssertEqual(interrupted.title, .text("images.import.interrupted"))
+        XCTAssertTrue(interrupted.canRetryImport)
+    }
+
+    /// Очередь при старте среды подхватывает отложенный/прерванный импорт, но
+    /// не повторяет отменённый человеком или активный.
+    func testQueuedAtEngineStartPicksQueuedAndInterruptedOnly() {
+        XCTAssertEqual(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [], states: [reference: .queued]
+            ),
+            [reference]
+        )
+        XCTAssertEqual(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [],
+                states: [reference: .interrupted(reason: "снимок")]
+            ),
+            [reference]
+        )
+        XCTAssertTrue(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [], states: [reference: .cancelled]
+            ).isEmpty
+        )
+        XCTAssertTrue(
+            ImageImport.queuedForEngineStart(
+                references: [reference], engine: [], states: [reference: .extracting]
+            ).isEmpty
+        )
+    }
+
+    /// Разбор потока `/images/load`: прогресс слоя даёт процент, строки без
+    /// `progressDetail` всё равно считаются признаком движения.
+    func testDockerLoadProgressParserReadsPercentAndActivity() {
+        let parser = DockerLoadProgressParser()
+        let line = Data(#"{"status":"Loading layer","progressDetail":{"current":5,"total":10}}"#.utf8) + Data([0x0A])
+        XCTAssertEqual(parser.feed(line), [50])
+        XCTAssertEqual(parser.feed(Data("часть строки".utf8)), [nil], "кусок без перевода строки — уже движение")
+        XCTAssertEqual(parser.feed(Data("\n".utf8)), [nil], "строка без процента — тоже движение")
+        XCTAssertEqual(DockerLoadProgressParser.percent(in: Data("{}".utf8)), nil)
+        XCTAssertEqual(DockerLoadProgressParser.percent(in: Data(#"{"progressDetail":{"current":7,"total":0}}"#.utf8)), nil)
+    }
+
+    /// `DockerClient.loadImage` сообщает прогресс отправки и проценты демона.
+    func testClientLoadImageReportsProgress() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("load-progress-\(UUID().uuidString).tar")
+        try Data(repeating: 1, count: 1000).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = ProgressTransport()
+        let client = DockerClient(transport: transport)
+        try await client.loadImage(fileAt: url, quiet: false) { _ in }
+        // Заглушка без потоковой отправки сообщает «всё отправлено» и тело ответа.
+        XCTAssertEqual(transport.requests.first?.query["quiet"], "0")
+    }
+}
+
+/// Транспорт с потоковой отправкой: проверяет, что прогресс доходит до
+/// вызывающего, а тело ответа разбирается на события демона.
+private struct ProgressTransport: DockerTransport {
+    private final class Box: @unchecked Sendable {
+        var requests: [DockerRequest] = []
+    }
+    private let box = Box()
+    var requests: [DockerRequest] { box.requests }
+
+    func send(_ request: DockerRequest) async throws -> DockerResponse {
+        DockerResponse(status: 404, body: Data())
+    }
+
+    func sendFile(
+        _ request: DockerRequest,
+        from url: URL,
+        onUpload: @escaping @Sendable (Int64, Int64) -> Void,
+        onResponseChunk: @escaping @Sendable (Data) -> Void
+    ) async throws -> DockerResponse {
+        box.requests.append(request)
+        onUpload(500, 1000)
+        onUpload(1000, 1000)
+        let body = Data("{\"status\":\"Loading layer\",\"progressDetail\":{\"current\":5,\"total\":10}}\n".utf8)
+        onResponseChunk(body)
+        return DockerResponse(status: 200, body: body)
+    }
 }

@@ -2541,13 +2541,53 @@
       "ru": "Нужны контейнерам",
       "en": "Needed by containers"
     },
+    "images.import.building": {
+      "ru": "собираю архив… прошло %@",
+      "en": "building the archive… %@ elapsed"
+    },
+    "images.import.cancel": {
+      "ru": "Отменить импорт",
+      "en": "Cancel Import"
+    },
+    "images.import.cancelled": {
+      "ru": "импорт отменён",
+      "en": "import cancelled"
+    },
+    "images.import.extracting": {
+      "ru": "демон распаковывает образ · прошло %@",
+      "en": "the daemon is extracting the image · %@ elapsed"
+    },
+    "images.import.extracting.percent": {
+      "ru": "демон распаковывает образ · %d %% · прошло %@",
+      "en": "the daemon is extracting the image · %d%% · %@ elapsed"
+    },
     "images.import.failed": {
       "ru": "ошибка импорта: %@",
       "en": "import failed: %@"
     },
+    "images.import.interrupted": {
+      "ru": "импорт прерван снимком",
+      "en": "import interrupted by the snapshot"
+    },
+    "images.import.queued": {
+      "ru": "ожидает импорта",
+      "en": "waiting to import"
+    },
     "images.import.retry": {
       "ru": "Повторить импорт",
       "en": "Retry Import"
+    },
+    "images.import.timeout": {
+      "ru": "импорт завис: нет хода %d с — отмените или повторите",
+      "en": "import stalled: no progress for %d s — cancel or retry"
+    },
+    "images.import.transferring": {
+      "ru": "передаю в Docker: %@ из %@ МБ (%d %%) · прошло %@",
+      "en": "sending to Docker: %@ of %@ MB (%d%%) · %@ elapsed"
+    },
+    "images.import.transferring.unknown": {
+      "ru": "передаю в Docker · прошло %@",
+      "en": "sending to Docker · %@ elapsed"
     },
     "images.menu": {
       "ru": "Настройки образов",
@@ -2985,9 +3025,25 @@
       "ru": "образ %@: импорт отложен — Docker не запущен",
       "en": "image %@: import deferred — Docker is not running"
     },
+    "journal.image.import.cancelled": {
+      "ru": "образ %@: импорт отменён",
+      "en": "image %@: import cancelled"
+    },
     "journal.image.import.failed": {
       "ru": "образ %@: ошибка импорта — %@",
       "en": "image %@: import error — %@"
+    },
+    "journal.image.import.interrupted": {
+      "ru": "образ %@: импорт прерван снимком — повторю при возврате",
+      "en": "image %@: import interrupted by the snapshot — will retry on return"
+    },
+    "journal.image.import.timeout": {
+      "ru": "образ %@: импорт завис — нет хода %@ с",
+      "en": "image %@: import stalled — no progress for %@ s"
+    },
+    "journal.image.extraction.started": {
+      "ru": "образ %@: архив передан в Docker за %@ с, демон распаковывает слои",
+      "en": "image %@: archive sent to Docker in %@ s, the daemon is extracting layers"
     },
     "journal.image.import.from.phone": {
       "ru": "образа %@ нет в Docker — импортирую из хранилища iPhone",
