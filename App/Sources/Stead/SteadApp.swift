@@ -19,6 +19,7 @@ struct SteadApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection = Tab.containers
     /// Сырой текст ошибки для экрана «Подробности»: домен, код, адрес демона.
     @State private var detailsText: String?
@@ -86,7 +87,13 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: model.toast)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.toast)
+        // Всплывающий итог действия виден две секунды и исчезает: беззвучный и
+        // мимолётный текст для незрячего — это тишина. Проговариваем его.
+        .onChange(of: model.toast) { _, toast in
+            guard let toast, !toast.isEmpty else { return }
+            AccessibilityNotification.Announcement(toast).post()
+        }
         .alert(
             "Нет образа",
             isPresented: Binding(
@@ -179,7 +186,7 @@ struct EngineBadge: View {
                 .frame(width: 8, height: 8)
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
         }
         .accessibilityLabel("Среда: \(title)")
     }

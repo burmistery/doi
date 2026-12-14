@@ -127,7 +127,7 @@ struct ServiceFormView: View {
                     if let nameOwner {
                         Text("Имя уже занято сервисом «\(nameOwner.title)». Выбери другое.")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(SteadTheme.failed)
                     }
                 } header: {
                     Text("Образ")
@@ -184,7 +184,7 @@ struct ServiceFormView: View {
                     Section {
                         Text("Контейнер запущен — останови его, чтобы менять настройки.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SteadTheme.secondaryText)
                     }
                 }
 
@@ -192,7 +192,7 @@ struct ServiceFormView: View {
                     Section {
                         Text(error)
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(SteadTheme.failed)
                     }
                 }
             }
@@ -227,7 +227,7 @@ struct ServiceFormView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             ForEach(values.wrappedValue.indices, id: \.self) { index in
                 HStack(spacing: 8) {
                     TextField(placeholder, text: values[index])
@@ -241,7 +241,7 @@ struct ServiceFormView: View {
                             values.wrappedValue.remove(at: index)
                         } label: {
                             Image(systemName: "minus.circle")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Убрать значение")
@@ -250,7 +250,7 @@ struct ServiceFormView: View {
                 if portsField, let hint = portHints[index] {
                     Text(hint)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
             }
             Button {
@@ -273,7 +273,7 @@ struct ServiceFormView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Тома")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             ForEach(values.wrappedValue.indices, id: \.self) { index in
                 HStack(spacing: 8) {
                     TextField("имя:/путь", text: values[index])
@@ -306,7 +306,7 @@ struct ServiceFormView: View {
                             values.wrappedValue.remove(at: index)
                         } label: {
                             Image(systemName: "minus.circle")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Убрать значение")
@@ -324,7 +324,7 @@ struct ServiceFormView: View {
             if !missingVolumes.isEmpty {
                 Text("Тома «\(missingVolumes.joined(separator: "», «"))» нет — создам его при сохранении.")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
         .padding(.vertical, 2)
@@ -410,7 +410,7 @@ struct ServiceFormView: View {
     private func optionGroupHeader(_ group: ContainerParameter.Group) -> some View {
         Text(group.title)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SteadTheme.secondaryText)
     }
 
     /// Название пункта и «?»: объяснение раскрывается под полем, а не уводит
@@ -426,7 +426,7 @@ struct ServiceFormView: View {
                 toggleHelp(parameter.id)
             } label: {
                 Image(systemName: "questionmark.circle")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Что значит «\(parameter.title)»")
@@ -449,7 +449,7 @@ struct ServiceFormView: View {
                 }
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SteadTheme.secondaryText)
         }
     }
 
@@ -510,7 +510,7 @@ struct ServiceFormView: View {
                             values.wrappedValue.remove(at: index)
                         } label: {
                             Image(systemName: "minus.circle")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Убрать значение")

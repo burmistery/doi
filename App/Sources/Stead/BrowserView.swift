@@ -351,14 +351,14 @@ private struct BrowserChrome: View {
         HStack(spacing: 6) {
             Image(systemName: "lock.open")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             Text(session.title)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(session.address.replacingOccurrences(of: "http://", with: ""))
                 .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }

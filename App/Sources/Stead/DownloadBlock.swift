@@ -18,6 +18,10 @@ struct DownloadBlock: View {
     let onDismiss: () -> Void
     let onOpenImages: () -> Void
 
+    /// «Уменьшение движения»: блок и так растёт скачками (появился — исчез),
+    /// а при включённой настройке движение должно быть тихим, а не резким.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             header
@@ -29,11 +33,16 @@ struct DownloadBlock: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(SteadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, 12)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpenImages)
         .accessibilityElement(children: .combine)
+        // Блок открывает вкладку «Образы», но для VoiceOver он был просто
+        // текстом: касание работало только для зрячего.
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Двойное касание — открыть вкладку «Образы».")
+        .accessibilityAction { onOpenImages() }
     }
 
     private var header: some View {
@@ -43,26 +52,29 @@ struct DownloadBlock: View {
                 .foregroundStyle(download.failure == nil ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.orange))
             Text(Self.shortReference(reference))
                 .font(.caption.monospaced())
-                .lineLimit(1)
+                .adaptiveLineLimit()
             Spacer(minLength: 0)
             if let failure = download.failure {
                 Button("Повторить", action: onRetry)
                     .font(.caption2.weight(.semibold))
                     .buttonStyle(.borderless)
+                    .tapTarget()
                 Button(action: onDismiss) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 .buttonStyle(.borderless)
+                .tapTarget()
                 .accessibilityLabel("Закрыть сообщение об ошибке")
                 .accessibilityIdentifier("download-close-\(reference)")
                 .accessibilityHint(failure)
             } else {
                 Button(action: onCancel) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SteadTheme.secondaryText)
                 }
                 .buttonStyle(.borderless)
+                .tapTarget()
                 .accessibilityLabel("Отменить скачивание")
                 .accessibilityIdentifier("download-cancel-\(reference)")
             }
@@ -76,22 +88,22 @@ struct DownloadBlock: View {
                 ProgressView(value: fraction)
                 Text(verbatim: "\(Int((fraction * 100).rounded(.down))) %")
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
                     .accessibilityIdentifier("download-percent-\(reference)")
             } else {
                 ProgressView()
                 Text(download.snapshot?.phase == .extracting ? "распаковка" : "размер уточняется")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
             Text(verbatim: factLine)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SteadTheme.secondaryText)
             TimelineView(.periodic(from: download.started, by: 1)) { context in
                 let seconds = Int(context.date.timeIntervalSince(download.started))
                 Text(verbatim: "\(Self.clock(seconds)) · \(download.sourceLabel)")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SteadTheme.secondaryText)
             }
         }
     }
@@ -99,7 +111,7 @@ struct DownloadBlock: View {
     private func failureDetails(_ failure: String) -> some View {
         Text(failure)
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SteadTheme.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("download-error-\(reference)")
     }
@@ -151,6 +163,7 @@ struct DownloadBlock: View {
 /// Стопка блоков загрузки — то, что стоит над вкладками.
 struct DownloadStrip: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onOpenImages: () -> Void
 
     var body: some View {
@@ -171,8 +184,8 @@ struct DownloadStrip: View {
             }
             .padding(.vertical, 8)
             .background(.bar)
-            .transition(.move(edge: .top).combined(with: .opacity))
-            .animation(.easeInOut(duration: 0.2), value: model.downloading.count)
+            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.downloading.count)
         }
     }
 }
