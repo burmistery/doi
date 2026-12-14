@@ -49,6 +49,11 @@ static void *g_handle;
 static char g_restore_path[PATH_MAX];
 static int g_restore_armed;
 
+/// Каталог OCI-склада, который отдаётся гостю через virtio-9p только для
+/// чтения (`-virtfs local,…,mount_tag=steadimg,readonly=on`). Пустая строка —
+/// шары нет (гость поднимется без неё, текущий импорт через API работает).
+static char g_share_dir[PATH_MAX];
+
 typedef void (*qemu_init_fn)(int argc, char **argv);
 typedef int (*qemu_main_loop_fn)(void);
 
@@ -766,6 +771,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     char netdev_arg[256];
     char serial_arg[PATH_MAX + 32];
     char incoming_arg[PATH_MAX + 64];
+    char share_arg[PATH_MAX + 128];
     char memory_arg[32];
     char smp_arg[32];
 
@@ -810,6 +816,16 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = root_arg;
     args[argc++] = "-drive";
     args[argc++] = data_arg;
+    // OCI-склад с iPhone (Store/oci) — гостю только на чтение через 9p:
+    // virtiofs в нашей сборке QEMU нет, а virtio-9p-pci есть. Гость сам
+    // монтирует шару по mount_tag=steadimg (guest/init/stead-images).
+    if (g_share_dir[0] != '\0') {
+        snprintf(share_arg, sizeof(share_arg),
+                 "local,path=%s,mount_tag=steadimg,security_model=none,readonly=on",
+                 g_share_dir);
+        args[argc++] = "-virtfs";
+        args[argc++] = share_arg;
+    }
     args[argc++] = "-netdev";
     args[argc++] = netdev_arg;
     args[argc++] = "-device";
@@ -1272,6 +1288,18 @@ void stead_qemu_clear_restore_source(void)
 {
     g_restore_armed = 0;
     g_restore_path[0] = '\0';
+}
+
+/// Каталог OCI-склада для `-virtfs`: NULL или пустая строка снимает шару.
+/// Нужна не только на старте: перед запуском QEMU приложение сообщает, где
+/// лежит Store/oci (или что его нет), а шим решает, добавлять ли `-virtfs`.
+void stead_qemu_set_share_directory(const char *path)
+{
+    if (path == NULL || path[0] == '\0') {
+        g_share_dir[0] = '\0';
+        return;
+    }
+    snprintf(g_share_dir, sizeof(g_share_dir), "%s", path);
 }
 
 /// Похож ли файл на состояние QEMU: первые четыре байта — `QEVM`.

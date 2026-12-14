@@ -66,6 +66,9 @@ start() {
     if mount -t ext4 /dev/vdb /var/lib/docker; then
         eend 0
         say "диск данных смонтирован в /var/lib/docker"
+        # Состояние containerd — на диске данных: /var/lib/containerd в
+        # образе — симлинк сюда, а корень гостя монтируется только для чтения.
+        mkdir -p /var/lib/docker/containerd
         return 0
     fi
     eend 1
@@ -88,6 +91,7 @@ start() {
         return 1
     fi
     say "диск данных смонтирован в /var/lib/docker"
+    mkdir -p /var/lib/docker/containerd
     return 0
 }
 

@@ -98,6 +98,17 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             }
             defer { stead_qemu_clear_restore_source() }
 
+            // OCI-склад с iPhone — гостю ro через 9p. Если каталога ещё нет,
+            // шару не отдаём: QEMU с несуществующим путём не стартует, а
+            // текущий импорт через API обязан работать и без неё.
+            if let ociRoot = ImageStore.layout()?.root,
+               FileManager.default.fileExists(atPath: ociRoot.path) {
+                stead_qemu_set_share_directory(ociRoot.path)
+            } else {
+                stead_qemu_set_share_directory(nil)
+            }
+            defer { stead_qemu_set_share_directory(nil) }
+
             let console = Self.consoleLogURL?.path ?? "/dev/null"
             guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, Int32(cpus), port) else {
                 throw HostError.startFailed(String(cString: stead_qemu_last_error()))

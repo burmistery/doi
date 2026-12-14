@@ -189,8 +189,18 @@ install -m 0755 "$ROOT/guest/init/stead-lockdown" "$ROOTFS/etc/init.d/stead-lock
 install -m 0755 "$ROOT/guest/init/stead-docker" "$ROOTFS/etc/init.d/stead-docker"
 install -m 0755 "$ROOT/guest/init/stead-status" "$ROOTFS/etc/init.d/stead-status"
 install -m 0755 "$ROOT/guest/init/stead-control" "$ROOTFS/etc/init.d/stead-control"
+install -m 0755 "$ROOT/guest/init/stead-images" "$ROOTFS/etc/init.d/stead-images"
+# Точка монтирования 9p-шары должна быть в образе: иначе `mkdir -p /mnt/steadimg`
+# в госте создаёт каталог на корне (rw до lockdown) и меняет sha256 guest.img —
+# падает проверка immutable root даже без шары.
+mkdir -p "$ROOTFS/mnt/steadimg"
 mkdir -p "$ROOTFS/usr/local/bin"
 install -m 0755 "$ROOT/guest/init/stead-control-handler" "$ROOTFS/usr/local/bin/stead-control-handler"
+install -m 0755 "$ROOT/guest/init/stead-images-import" "$ROOTFS/usr/local/bin/stead-images-import"
+# Состояние containerd — на диске данных (/var/lib/docker, vdb), а корень
+# монтируется только для чтения: в образе /var/lib/containerd — симлинк.
+rm -rf "$ROOTFS/var/lib/containerd"
+ln -sfn /var/lib/docker/containerd "$ROOTFS/var/lib/containerd"
 # Штатные скрипты openrc 0.64 `hwdrivers` и `machine-id` объявляют `need dev`,
 # а `dev` в этом образе никто не предоставляет: `devfs` даёт только
 # `dev-mount`. Без службы `dev` openrc на каждом старте пишет
@@ -203,6 +213,7 @@ ln -sfn /etc/init.d/stead-lockdown "$ROOTFS/etc/runlevels/default/stead-lockdown
 ln -sfn /etc/init.d/stead-docker "$ROOTFS/etc/runlevels/default/stead-docker"
 ln -sfn /etc/init.d/stead-status "$ROOTFS/etc/runlevels/default/stead-status"
 ln -sfn /etc/init.d/stead-control "$ROOTFS/etc/runlevels/default/stead-control"
+ln -sfn /etc/init.d/stead-images "$ROOTFS/etc/runlevels/default/stead-images"
 # Штатный сервис docker не должен стартовать параллельно со stead-docker.
 rm -f "$ROOTFS/etc/runlevels/default/docker" "$ROOTFS/etc/runlevels/boot/docker"
 
