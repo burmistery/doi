@@ -58,6 +58,9 @@ fi
         mkinitfs -k "$KERNEL_RELEASE"
         cp /boot/vmlinuz-virt /out/vmlinuz
         cp /boot/initramfs-virt /out/initramfs-virt
+        # mkinitfs кладёт initramfs с правами 0600: хост-сборка (не root) его не
+        # прочтёт, prepare-guest.sh падает на «Permission denied».
+        chmod 0644 /out/vmlinuz /out/initramfs-virt
         ls -la /out/vmlinuz /out/initramfs-virt
 
         # Отладочная консоль: getty на ttyAMA0 и root без пароля. Только для
@@ -153,6 +156,7 @@ FSTAB
 
         tar -C / --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./out \
             --exclude=./apks -c . | zstd -19 -T0 > /out/rootfs.tar.zst
+        chmod 0644 /out/rootfs.tar.zst
     '
     # Пайплайн «собрал и упаковал» молча оставлял старый rootfs, если
     # команда внутри контейнера падала: проверяем, что архив действительно новый.
