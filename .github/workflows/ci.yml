@@ -71,6 +71,9 @@ jobs:
           done
           [ "$fail" = 0 ]
 
+      - name: Подхват и пересборка образа гостя (устаревшая отметка)
+        run: ./scripts/test-ensure-guest-resources.sh
+
       - name: Нет вызовов запуска, нажатий, снимков и разблокировки
         run: |
           if grep -RInE '(devicectl|simctl|pymobiledevice3|xtool)[[:space:]].*[[:space:]]launch([[:space:]]|$)|apps[[:space:]]+launch|process[[:space:]]+launch|dvt[[:space:]]+launch|open[[:space:]].*(\.app|dev\.stead\.app|XTL-)' scripts/ guest/ App/Sources Sources Tests; then
@@ -138,6 +141,31 @@ jobs:
 
       - name: Русские литералы мимо каталога
         run: ./scripts/l10n-audit.py --check
+
+  guest-image:
+    # Образ гостя собирается ИЗ guest/ и проверяется распаковкой: без dev в
+    # образе OpenRC пишет «needs non existent service 'dev'», а фикс лежит в
+    # репозитории и до бандла не доезжает (запуски #118/#126, 14.12).
+    name: Образ гостя (распаковка и dev)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Утилиты образа (debugfs, mke2fs, zstd)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs zstd
+
+      - name: Эмуляция arm64 для контейнера Alpine
+        uses: docker/setup-qemu-action@v3
+
+      - name: Собрать rootfs гостя (Alpine arm64 + dockerd)
+        run: ./guest/build.sh
+
+      - name: Собрать образ гостя из guest/init
+        run: ./scripts/prepare-guest.sh
+
+      - name: Проверить образ гостя (dev, runlevel, containerd→dockerd)
+        run: ./scripts/test-guest-image.sh
 
   core:
     name: Ядро и тесты (Linux)

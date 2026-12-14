@@ -141,6 +141,14 @@
       "ru": "диск данных не читается",
       "en": "the data disk is unreadable"
     },
+    "boot.failure.guest.reboot.loop": {
+      "ru": "гость перезагружается по кругу: стартов %d",
+      "en": "the guest is rebooting in a loop: %d starts"
+    },
+    "boot.failure.kernel.panic": {
+      "ru": "паника ядра гостя",
+      "en": "the guest kernel panicked"
+    },
     "boot.failure.image.corrupt": {
       "ru": "образ Docker повреждён",
       "en": "the Docker image is corrupted"
@@ -2876,6 +2884,26 @@
     "journal.guest.init.again": {
       "ru": "гость: OpenRC запустился второй раз — гость перезапущен, а не продолжен",
       "en": "guest: OpenRC started a second time — the guest was restarted, not resumed"
+    },
+    "journal.guest.kernel.cause": {
+      "ru": "ядро: причина перезагрузки — %@",
+      "en": "kernel: reboot cause — %@"
+    },
+    "journal.guest.restart": {
+      "ru": "гость: перезагрузка, старт %@ — цикл остановлен",
+      "en": "guest: reboot, start %@ — loop stopped"
+    },
+    "journal.guest.starts": {
+      "ru": "гость: стартов за запуск — %@",
+      "en": "guest: starts during this run — %@"
+    },
+    "journal.kernel.prefix": {
+      "ru": "ядро: ",
+      "en": "kernel: "
+    },
+    "journal.kernel.tail": {
+      "ru": "хвост вывода ядра (последние %@ строк):",
+      "en": "kernel output tail (last %@ lines):"
     },
     "journal.guest.paused": {
       "ru": "гость на паузе",

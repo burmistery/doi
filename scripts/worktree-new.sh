@@ -59,7 +59,8 @@ for rel in App/Frameworks App/Resources/bios; do
     shared=$(( shared + 1 ))
 done
 for f in "$MAIN"/App/Resources/*.zlib "$MAIN"/App/Resources/*.map.json \
-         "$MAIN"/App/Resources/vmlinuz "$MAIN"/App/Resources/initramfs-virt; do
+         "$MAIN"/App/Resources/vmlinuz "$MAIN"/App/Resources/initramfs-virt \
+         "$MAIN"/App/Resources/guest.img.stamp; do
     [ -e "$f" ] || continue
     rel="App/Resources/$(basename "$f")"
     [ -e "$WT/$rel" ] && continue

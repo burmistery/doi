@@ -47,6 +47,10 @@ public struct BootFailure: Equatable, Sendable {
         /// Не хватает памяти: прошлый подъём прерван системой (jetsam) или
         /// выбранная RAM гостя не помещается в бюджет приложения.
         case outOfMemory(peakMB: Int, guestMB: Int)
+        /// Гость перезагрузился по кругу: стартов два и больше.
+        case guestRebootLoop(starts: Int)
+        /// Паника ядра гостя: строка паники как есть.
+        case guestKernelPanic(String)
         /// Причину установить не удалось: остаётся хвост лога.
         case unknown(String)
     }
@@ -109,6 +113,10 @@ public struct BootFailure: Equatable, Sendable {
                 .number(peakMB),
                 .number(guestMB)
             )
+        case .guestRebootLoop(let starts):
+            return LocalizedMessage("boot.failure.guest.reboot.loop", .number(starts))
+        case .guestKernelPanic:
+            return .text("boot.failure.kernel.panic")
         case .unknown:
             return .text("boot.failure.unknown")
         }
@@ -118,7 +126,7 @@ public struct BootFailure: Equatable, Sendable {
     public var advice: LocalizedMessage {
         switch kind {
         case .engineExited, .acceleratorUnavailable, .mountFailed, .progressTimeout,
-             .stageTimeout, .tookTooLong:
+             .stageTimeout, .tookTooLong, .guestRebootLoop, .guestKernelPanic:
             return .text("boot.advice.restart")
         case .imageMissing, .imageEmpty, .imageCorrupt:
             return .text("boot.advice.reset")
@@ -185,7 +193,16 @@ public enum EngineLogScan {
         if text.contains("no space left on device") || text.contains("disk quota exceeded") {
             return BootFailure(kind: .noSpace(freeMB: 0, neededMB: 0), detail: line)
         }
-        if text.contains("kernel panic") || text.contains("unable to mount root")
+        // Паника из-за корня/образа — это по-прежнему повреждённый образ;
+        // остальные паники (память, драйвер, чужой модуль) называем паникой
+        // ядра, а не образом: с 14.12 консоль ядра больше не подавлена.
+        if text.contains("kernel panic") {
+            if text.contains("unable to mount root") || text.contains("vfs:") {
+                return BootFailure(kind: .imageCorrupt(path(from: line)), detail: line)
+            }
+            return BootFailure(kind: .guestKernelPanic(line), detail: line)
+        }
+        if text.contains("unable to mount root")
             || text.contains("vfs: cannot open root") || text.contains("bad magic")
             || text.contains("invalid or unsupported") || text.contains("unknown image format")
             || text.contains("input/output error") || text.contains("i/o error")

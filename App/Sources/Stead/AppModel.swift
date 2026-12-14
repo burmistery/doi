@@ -540,7 +540,7 @@ final class AppModel {
         bootTicker = nil
         bootStage = 0
         bootStageSeen = .kernel
-        notedGuestRestart = false
+        resetGuestBootTracking()
         showBootProgressNow()
 
         if GuestImage.isPrepared() {
@@ -770,7 +770,7 @@ final class AppModel {
                 // Гость перезапущен: этапы считаются заново, второй OpenRC в
                 // консоли — это начало нового подъёма, а не повтор.
                 bootStageSeen = .kernel
-                notedGuestRestart = false
+                resetGuestBootTracking()
                 bootStage = 2
                 beginRun(L("run.restart.title"))
                 beginBootAttempt()
@@ -1350,9 +1350,17 @@ final class AppModel {
     /// **этапа**, а подпись называет его словами (``BootStage``).
     private var bootStageSeen: BootStage = .kernel
 
-    /// Второй старт OpenRC в консоли уже назван в журнале: повторять строку на
-    /// каждом шаге опроса — значит утопить её в копиях.
-    private var notedGuestRestart = false
+    /// Счётчик стартов гостя по консоли: второй старт останавливает цикл
+    /// перезагрузок, а не ждёт трёх минут тишины.
+    private var guestBoots = GuestBoots()
+
+    /// Смещение прочитанного в `console.log`: старты считаются по новым
+    /// строкам, чтобы старые загрузки из окна не давали ложных срабатываний.
+    private var consoleDeltaOffset: UInt64 = 0
+    /// Недописанная строка консоли между чтениями.
+    private var consolePartialLine = ""
+    /// Сколько стартов уже имеет записанный в журнал хвост ядра.
+    private var kernelTailLoggedStarts = 0
 
     /// Задача ожидания демона. Держим её, чтобы уход в фон её отменял:
     /// брошенный цикл застывает в запросе и оставляет на экране
@@ -1523,6 +1531,10 @@ final class AppModel {
             let alive = liveness.alive ?? true
             let consoleSize = consoleLogSize()
             updateBootStage(from: consoleLines())
+            if let failure = observeGuestBoots() {
+                bootFailed(failure)
+                return
+            }
             watch.observe(
                 BootWatch.Sample(
                     engineAlive: alive,
@@ -1816,16 +1828,94 @@ final class AppModel {
     /// Хвост консоли гостя: последние ~2000 байт. Полная консоль на устройстве
     /// читается дороже, а причина паники видна и в хвосте.
     private func consoleLines() -> [String] {
+        consoleTail(maxLines: 200, maxBytes: 2000)
+    }
+
+    /// Хвост консоли произвольного размера: для этапов хватает 2 КБ, а хвост
+    /// ядра (до 200 строк с метками времени) в них не помещается.
+    private func consoleTail(maxLines: Int, maxBytes: UInt64) -> [String] {
         guard let url = GuestImage.guestDirectory()?.appendingPathComponent("console.log"),
               let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        let window: UInt64 = 2000
+        let window = maxBytes
         try? handle.seek(toOffset: size > window ? size - window : 0)
         let data = (try? handle.readToEnd()) ?? Data()
         return String(decoding: data, as: UTF8.self).split(whereSeparator: { $0 == "\n" || $0 == "\r" })
-            .suffix(200)
+            .suffix(maxLines)
             .map(String.init)
+    }
+
+    /// Сбрасывает счётчик стартов гостя на новом подъёме: старые строки
+    /// консоли не относятся к нему (файл дописывается, а не всегда стирается).
+    private func resetGuestBootTracking() {
+        guestBoots = GuestBoots()
+        consoleDeltaOffset = consoleLogSize() ?? 0
+        consolePartialLine = ""
+        kernelTailLoggedStarts = 0
+    }
+
+    /// Читает новые строки консоли и считает старты гостя.
+    ///
+    /// Второй старт — гость перезагружается по кругу. Показывать причину
+    /// приходится сразу: иначе сторож ещё три минуты считает «нет прогресса»,
+    /// хотя настоящая причина уже написана в консоли ядра. Хвост ядра (200
+    /// строк) пишется в журнал и здесь, и в `bootFailed` — один раз на старт.
+    private func observeGuestBoots() -> BootFailure? {
+        let size = consoleLogSize() ?? 0
+        if size < consoleDeltaOffset {
+            // QEMU пересоздал файл: читаем с начала.
+            consoleDeltaOffset = 0
+            consolePartialLine = ""
+        }
+        guard size > consoleDeltaOffset,
+              let url = GuestImage.guestDirectory()?.appendingPathComponent("console.log"),
+              let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: consoleDeltaOffset)
+        } catch {
+            return nil
+        }
+        let data = (try? handle.readToEnd()) ?? Data()
+        guard !data.isEmpty else { return nil }
+        consoleDeltaOffset += UInt64(data.count)
+        var parts = (consolePartialLine + String(decoding: data, as: UTF8.self))
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        consolePartialLine = parts.removeLast()
+        for raw in parts {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, let start = guestBoots.feed(line) else { continue }
+            guard start.index >= 2 else { continue }
+            let tail = consoleTail(maxLines: 200, maxBytes: 256_000)
+            let cause = GuestBoots.stopReason(in: tail)
+            note(L("journal.guest.restart", start.index))
+            if let cause {
+                note(L("journal.guest.kernel.cause", cause))
+            }
+            appendKernelTail(lines: 200)
+            kernelTailLoggedStarts = guestBoots.starts
+            return BootFailure(
+                kind: .guestRebootLoop(starts: guestBoots.starts),
+                detail: cause ?? start.line
+            )
+        }
+        return nil
+    }
+
+    /// Хвост вывода ядра в журнал запуска (последние `lines` строк консоли,
+    /// преимущественно с метками printk). Пишется при перезагрузке гостя и
+    /// при любом отказе подъёма — без него панику в журнале не видно.
+    private func appendKernelTail(lines count: Int = 200) {
+        let all = consoleTail(maxLines: count, maxBytes: 256_000)
+        guard !all.isEmpty else { return }
+        let kernel = all.filter { GuestBoots.looksLikeKernel($0) }
+        let shown = kernel.isEmpty ? all : Array(kernel.suffix(count))
+        note(L("journal.kernel.tail", shown.count))
+        for line in shown where !line.isEmpty {
+            note(L("journal.kernel.prefix") + line)
+        }
     }
 
     /// Известный фатальный отказ в логах текущего запуска: движок или гость уже
@@ -1855,10 +1945,19 @@ final class AppModel {
         loadError = coreText(failure.message)
         note(L("journal.failure", coreText(failure.headline)))
         if let detail = failure.detail { note(L("journal.failure.detail", detail)) }
+        if guestBoots.starts > 0 {
+            note(L("journal.guest.starts", guestBoots.starts))
+        }
         // Журнал запуска обязан сохранить техническую деталь и хвост: по нему
         // отвечают «Показать логи», и его копируют в разбор.
         appendEngineLog(lines: 20)
         appendLastEngineLines(20)
+        // Хвост вывода ядра: паника и причина перезагрузки видны только здесь
+        // (консоль ядра больше не подавлена `quiet`).
+        if kernelTailLoggedStarts != guestBoots.starts || guestBoots.starts == 0 {
+            appendKernelTail(lines: 200)
+            kernelTailLoggedStarts = guestBoots.starts
+        }
         // Этап подъёма и хвост консоли гостя: без них «Docker упал» не отвечает,
         // где встал запуск. Загрузка #118: `containerd [ok]` в 12:02 и «упал» в
         // 12:05 — причина была в госте, но в журнале её не было видно.
@@ -2056,9 +2155,6 @@ final class AppModel {
             bootStageSeen = stage
             note(L("journal.boot.guest.stage", coreText(stage.title)))
         }
-        guard !notedGuestRestart, BootStage.openrcStarts(in: lines) > 1 else { return }
-        notedGuestRestart = true
-        note(L("journal.guest.init.again"))
     }
 
     /// Хвост `qemu.log`: QEMU пишет туда свои причины отказа, а сам при этом
@@ -6972,6 +7068,8 @@ final class AppModel {
         bootTicker = nil
         stopDockerWait()
         // Смена ресурсов — пересоздание среды, то есть новый подъём движка.
+        bootStageSeen = .kernel
+        resetGuestBootTracking()
         beginRun(L("run.restart.resources.title"))
         beginBootAttempt()
         Task {

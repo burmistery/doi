@@ -3,7 +3,7 @@ description="Docker data disk"
 
 depend() {
     need localmount
-    before docker
+    before docker stead-docker
 }
 
 start() {

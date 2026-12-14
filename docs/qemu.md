@@ -110,15 +110,25 @@ Unable to mount root fs on "/dev/vda"` ещё до `init`. Оба файла с�
    `console.log` рядом с образами и показывает на экране ожидания.
 
 Распаковку и штамп делает `scripts/prepare-guest.sh` (разреженный образ через
-`mke2fs -d` + zlib); в git эти файлы не попадают.
+`mke2fs -d` + zlib); в git эти файлы не попадают. Готовый образ проверяется
+распаковкой (`scripts/verify-guest-image.py`): `dev` из `guest/init` на месте,
+`stead-docker` в runlevel default, штатного `docker` нет, а внутри
+`stead-docker` `containerd` запускается и дожидается сокета до `dockerd`.
+`scripts/ensure-guest-resources.sh` перед сборкой сверяет `guest.img.stamp` с
+`guest/init/*` и **пересобирает** образ, если отметки нет или она не совпала:
+иначе фикс в git есть, а в бандле старый rootfs. CI это проверяет job'ом
+`guest-image` (сборка из `guest/` + `scripts/test-guest-image.sh`, который
+падает, если в образе нет `dev`).
 
 ## Аргументы QEMU
 
 `shim.c` формирует: `-M virt -cpu max -accel tcg,thread=single -smp 2 -m
 <бюджет> -kernel vmlinuz -initrd initramfs-virt -append "console=ttyAMA0
-root=/dev/vda rw quiet"` плюс два virtio-диска, slirp-сеть с `hostfwd` на 2375 и
+root=/dev/vda rw loglevel=7"` плюс два virtio-диска, slirp-сеть с `hostfwd` на 2375 и
 QMP на соседнем порту. `-serial` пишется в `console.log` рядом с образами —
-оттуда приложение читает последнюю строку для экрана ожидания.
+оттуда приложение читает последнюю строку для экрана ожидания. `quiet` убран:
+консоль ядра нужна целиком, иначе паника и причина перезагрузки гостя в журнал
+не попадают (`loglevel=7`).
 
 ## Снимок состояния и восстановление
 

@@ -12,7 +12,7 @@
 description="Lock the root filesystem"
 
 depend() {
-    after docker stead-data stead-agent networking
+    after stead-docker stead-data stead-agent networking
 }
 
 # Кто держит корень открытым на запись: `pid(имя)`, не больше пяти.

@@ -671,7 +671,9 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = "-initrd";
     args[argc++] = initramfs;
     args[argc++] = "-append";
-    args[argc++] = "console=ttyAMA0 root=/dev/vda rw quiet";
+    // Консоль ядра не подавляем: `quiet` скрывал и обычные сообщения, и
+    // причину паники/перезагрузки, а журнал запусков видел только вывод OpenRC.
+    args[argc++] = "console=ttyAMA0 root=/dev/vda rw loglevel=7";
     args[argc++] = "-drive";
     args[argc++] = root_arg;
     args[argc++] = "-drive";

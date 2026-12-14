@@ -11,8 +11,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 "$ROOT/scripts/guard-main-build.sh"
-SRC="$ROOT/dist/guest"
-OUT="$ROOT/App/Resources"
+SRC="${GUEST_ARTIFACTS_DIR:-$ROOT/dist/guest}"
+OUT="${GUEST_OUT_DIR:-$ROOT/App/Resources}"
 DISK_SIZE="${DISK_SIZE:-2G}"
 DATA_SIZE="${DATA_SIZE:-64G}"
 
@@ -32,7 +32,11 @@ trap cleanup EXIT
 ROOTFS="$TMP/rootfs"
 SYSTEM_IMG="$TMP/guest.img"
 DATA_IMG="$TMP/data.img"
-mkdir -p "$ROOTFS"
+# Готовые файлы пишем в TMP и переносим в OUT целиком: в рабочем дереве
+# App/Resources может быть жёсткой ссылкой на копию владельца, и запись в
+# существующий файл испортила бы её. Замена через mv разрывает ссылку.
+TMP_OUT="$TMP/out"
+mkdir -p "$ROOTFS" "$TMP_OUT"
 
 echo "==> распаковываю rootfs"
 zstd -dc "$SRC/rootfs.tar.zst" \
@@ -98,7 +102,7 @@ debugfs -R "stat /etc/runlevels/default/stead-docker" "$SYSTEM_IMG" 2>/dev/null 
     || { echo "ОШИБКА: stead-docker не в runlevel default" >&2; exit 1; }
 
 echo "==> сжимаю системный образ"
-python3 - "$SYSTEM_IMG" "$OUT/guest.img.zlib" <<'PY'
+python3 - "$SYSTEM_IMG" "$TMP_OUT/guest.img.zlib" <<'PY'
 import sys, zlib
 source, target = sys.argv[1], sys.argv[2]
 with open(source, "rb") as src, open(target, "wb") as dst:
@@ -110,24 +114,28 @@ with open(source, "rb") as src, open(target, "wb") as dst:
         dst.write(compressor.compress(chunk))
     dst.write(compressor.flush())
 PY
+# Та же проверка, что в CI: образ обязан быть собран из guest/init (dev,
+# runlevel, порядок containerd→dockerd). Иначе сборка падает здесь, а не на
+# телефоне после установки.
+python3 "$ROOT/scripts/verify-guest-image.py" --root "$ROOT" "$TMP_OUT/guest.img.zlib"
 
 echo "==> создаю диск данных $DATA_SIZE и упаковываю занятые участки"
 truncate -s "$DATA_SIZE" "$DATA_IMG"
 mke2fs -q -t ext4 -F "$DATA_IMG"
 python3 "$ROOT/scripts/pack-sparse.py" \
-    "$DATA_IMG" "$OUT/data.img.zlib" "$OUT/data.img.map.json"
+    "$DATA_IMG" "$TMP_OUT/data.img.zlib" "$TMP_OUT/data.img.map.json"
 
-cp "$SRC/vmlinuz" "$OUT/vmlinuz"
+cp "$SRC/vmlinuz" "$TMP_OUT/vmlinuz"
 
 echo "==> копирую initramfs"
 # Ядро linux-virt держит virtio_blk и ext4 модулями: без initramfs гость не
 # видит дисков вообще. Проверяем, что нужные модули действительно внутри.
-install -m 0644 "$SRC/initramfs-virt" "$OUT/initramfs-virt"
+install -m 0644 "$SRC/initramfs-virt" "$TMP_OUT/initramfs-virt"
 # grep без -q: с pipefail ранний выход по -q закрывает трубу zcat (SIGPIPE)
 # и проверка падает на ровном месте.
-zcat "$OUT/initramfs-virt" | grep -ac 'virtio_blk' >/dev/null \
+zcat "$TMP_OUT/initramfs-virt" | grep -ac 'virtio_blk' >/dev/null \
     || { echo "ОШИБКА: в initramfs нет virtio_blk" >&2; exit 1; }
-zcat "$OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
+zcat "$TMP_OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
     || { echo "ОШИБКА: в initramfs нет ext4" >&2; exit 1; }
 
 # Отметка сборки: какие init-скрипты вошли в образ и когда он собран.
@@ -140,7 +148,12 @@ zcat "$OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
         [ -f "$script" ] || continue
         printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
     done
-} >"$OUT/guest.img.stamp"
+} >"$TMP_OUT/guest.img.stamp"
+
+echo "==> устанавливаю артефакты в $OUT"
+for name in guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt; do
+    mv -f "$TMP_OUT/$name" "$OUT/$name"
+done
 
 echo "==> готово:"
 ls -lh "$OUT" "$OUT/guest.img.stamp"

@@ -125,6 +125,84 @@ else
     bad "эталона нет: код $CODE, вывод: $OUT"
 fi
 
+# 1a. Образ гостя без отметки сборки — пересобирается из guest/, а не берётся
+#     готовым (запуск #126: фикс dev в git есть, а в образе его нет).
+make_stamp() { # $1 — файл отметки
+    {
+        echo "собрано: 2026-12-14T00:00:00+03:00"
+        for script in "$ROOT"/guest/init/*; do
+            [ -f "$script" ] || continue
+            printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
+        done
+    } >"$1"
+}
+
+make_hook() { # $1 — путь хука, $2 — каталог App, $3 — код возврата
+    cat >"$1" <<EOF
+#!/usr/bin/env bash
+echo "hook-called" >>"$2/hook.log"
+make_stamp() {
+    {
+        echo "собрано: 2026-12-14T00:00:00+03:00"
+        for script in "$ROOT"/guest/init/*; do
+            [ -f "\$script" ] || continue
+            printf '%s %s\n' "\$(sha256sum "\$script" | cut -d' ' -f1)" "\$(basename "\$script")"
+        done
+    } >"\$1"
+}
+[ "$3" = 0 ] && make_stamp "$2/Resources/guest.img.stamp"
+exit $3
+EOF
+    chmod +x "$1"
+}
+
+app="$TMP/case1a/App"; make_app "$app"; put_app "$app" Resources/vmlinuz Resources/bios/bios.bin Frameworks/libzstd.1.dylib
+mkdir -p "$app/Resources"; printf 'old image\n' >"$app/Resources/guest.img.zlib"
+make_hook "$TMP/case1a/hook.sh" "$app" 0
+run "$app" "$TMP/case1a/ref" STEAD_PREPARE_GUEST="$TMP/case1a/hook.sh"
+if [ "$CODE" -eq 0 ] && [ -f "$app/hook.log" ] && [ -f "$app/Resources/guest.img.stamp" ] &&
+   grep -q 'пересобираю из guest/' <<< "$OUT"; then
+    ok "образ без отметки: пересобран из guest/, а не оставлен как был"
+else
+    bad "образ без отметки: код $CODE, вывод: $OUT"
+fi
+
+# 1b. Отметка есть, но init-скрипт изменился — тоже пересборка.
+app="$TMP/case1b/App"; make_app "$app"; put_app "$app" Resources/vmlinuz Resources/bios/bios.bin Frameworks/libzstd.1.dylib
+mkdir -p "$app/Resources"; printf 'old image\n' >"$app/Resources/guest.img.zlib"
+make_stamp "$app/Resources/guest.img.stamp"
+sed -i '2s/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' "$app/Resources/guest.img.stamp"
+make_hook "$TMP/case1b/hook.sh" "$app" 0
+run "$app" "$TMP/case1b/ref" STEAD_PREPARE_GUEST="$TMP/case1b/hook.sh"
+if [ "$CODE" -eq 0 ] && [ -f "$app/hook.log" ] && grep -q 'dev' <<< "$OUT"; then
+    ok "отметка не совпала (dev): образ пересобран"
+else
+    bad "отметка не совпала: код $CODE, вывод: $OUT"
+fi
+
+# 1c. Отметка совпадает с guest/init — пересборки нет, тихо и код 0.
+app="$TMP/case1c/App"; make_app "$app"; put_app "$app" Resources/vmlinuz Resources/bios/bios.bin Frameworks/libzstd.1.dylib
+mkdir -p "$app/Resources"; printf 'fresh image\n' >"$app/Resources/guest.img.zlib"
+make_stamp "$app/Resources/guest.img.stamp"
+make_hook "$TMP/case1c/hook.sh" "$app" 0
+run "$app" "$TMP/case1c/ref" STEAD_PREPARE_GUEST="$TMP/case1c/hook.sh"
+if [ "$CODE" -eq 0 ] && [ ! -f "$app/hook.log" ] && [ -z "$OUT" ]; then
+    ok "образ из текущих guest/init: пересборка не запускается"
+else
+    bad "образ свежий: код $CODE, вывод: $OUT"
+fi
+
+# 1d. Пересборка не удалась — сборка обязана упасть, а не взять старый образ.
+app="$TMP/case1d/App"; make_app "$app"; put_app "$app" Resources/vmlinuz Resources/bios/bios.bin Frameworks/libzstd.1.dylib
+mkdir -p "$app/Resources"; printf 'old image\n' >"$app/Resources/guest.img.zlib"
+make_hook "$TMP/case1d/hook.sh" "$app" 1
+run "$app" "$TMP/case1d/ref" STEAD_PREPARE_GUEST="$TMP/case1d/hook.sh"
+if [ "$CODE" -ne 0 ] && grep -q 'образ гостя не пересобран из guest/' <<< "$OUT"; then
+    ok "пересборка упала: код $CODE, сборка остановлена"
+else
+    bad "пересборка упала: код $CODE, вывод: $OUT"
+fi
+
 if [ "$fails" -ne 0 ]; then
     printf '\n%d проверок не прошло\n' "$fails" >&2
     exit 1
