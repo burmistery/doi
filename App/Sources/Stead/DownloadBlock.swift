@@ -67,10 +67,10 @@ struct DownloadBlock: View {
                 }
                 .buttonStyle(.borderless)
                 .tapTarget()
-                .accessibilityLabel("Закрыть сообщение о загрузке")
+                .accessibilityLabel(L("download.close.a11y"))
                 .accessibilityIdentifier("download-close-\(reference)")
             } else if isStopped {
-                Button(download.state == .interrupted ? "Продолжить" : "Повторить", action: onRetry)
+                Button(download.state == .interrupted ? L("download.resume") : L("common.retry"), action: onRetry)
                     .font(.caption2.weight(.semibold))
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier(
@@ -82,7 +82,7 @@ struct DownloadBlock: View {
                 }
                 .buttonStyle(.borderless)
                 .tapTarget()
-                .accessibilityLabel("Закрыть сообщение о загрузке")
+                .accessibilityLabel(L("download.close.a11y"))
                 .accessibilityIdentifier("download-close-\(reference)")
                 .accessibilityHint(download.message ?? "")
             } else {
@@ -94,7 +94,7 @@ struct DownloadBlock: View {
                 }
                 .buttonStyle(.borderless)
                 .tapTarget()
-                .accessibilityLabel("Отменить скачивание")
+                .accessibilityLabel(L("download.cancel.a11y"))
                 .accessibilityIdentifier("download-cancel-\(reference)")
             }
         }

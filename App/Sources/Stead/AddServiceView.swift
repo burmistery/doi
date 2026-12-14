@@ -98,11 +98,11 @@ struct ServiceFormView: View {
     private var stateNote: String {
         switch state {
         case .running:
-            return "Контейнер запущен — настройки менять нельзя: docker не меняет конфигурацию живого контейнера. Останови контейнер, чтобы править."
+            return L("service.form.state.running")
         case .stopped:
-            return "Контейнер остановлен — настройки сохранятся и применятся при запуске."
+            return L("service.form.state.stopped")
         case .unknown:
-            return "Состояние контейнера неизвестно: Docker не отвечает. Настройки сохранятся и применятся при запуске."
+            return L("service.form.state.unknown")
         }
     }
 
@@ -179,7 +179,7 @@ struct ServiceFormView: View {
 
                 Section {
                     HStack(spacing: 8) {
-                        TextField("например, nginx:alpine", text: $image)
+                        TextField(L("service.form.image.placeholder"), text: $image)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         if !availableImages.isEmpty {
@@ -191,13 +191,13 @@ struct ServiceFormView: View {
                                 Image(systemName: "list.bullet")
                                     .foregroundStyle(.tint)
                             }
-                            .accessibilityLabel("Выбрать скачанный образ")
+                            .accessibilityLabel(L("service.form.image.pick.a11y"))
                         }
                     }
                     // Причина, по которой «Сохранить» недоступна, — под полем, а
                     // не общим текстом в низу формы.
                     if imageIsEmpty {
-                        Text("Введи образ, например nginx:alpine, или выбери из скачанных кнопкой со списком. Пока образа нет, сохранить нельзя.")
+                        Text(L("service.form.image.hint"))
                             .font(.caption)
                             .foregroundStyle(SteadTheme.failed)
                     } else if let imageProblem = problemMessage(for: .image) {
@@ -208,7 +208,7 @@ struct ServiceFormView: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
-                            TextField("Имя (необязательно)", text: $displayName)
+                            TextField(L("service.form.name.placeholder"), text: $displayName)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                             // Счётчик у поля: видно, сколько знаков уже занято.
@@ -218,7 +218,7 @@ struct ServiceFormView: View {
                                     displayName.count >= nameLimit ? SteadTheme.attention : Color.secondary
                                 )
                                 .accessibilityLabel(
-                                    "Символов в имени: \(displayName.count) из \(nameLimit)"
+                                    L("service.form.name.counter", displayName.count, nameLimit)
                                 )
                         }
                         if let nameProblem {
@@ -231,12 +231,12 @@ struct ServiceFormView: View {
                                 .foregroundStyle(SteadTheme.failed)
                         } else if let nameWarning {
                             // Совпадение — предупреждение: сохранять оно не мешает.
-                            Text("Такое имя уже есть: \(nameWarning).")
+                            Text(L("service.form.name.duplicate", nameWarning))
                                 .font(.caption)
                                 .foregroundStyle(SteadTheme.attention)
                         }
                         if nameWasCut {
-                            Text("До \(nameLimit) символов: остальное поле не принимает.")
+                            Text(L("service.form.name.limit", nameLimit))
                                 .font(.caption)
                                 .foregroundStyle(SteadTheme.attention)
                         }
@@ -247,16 +247,16 @@ struct ServiceFormView: View {
                         }
                     }
                 } header: {
-                    Text("Образ и имя")
+                    Text(L("service.form.image.name.section"))
                 } footer: {
-                    Text("Имя видно только в приложении: список, карточка, журнал. Имя контейнера в docker выдаётся само и не меняется.")
+                    Text(L("service.form.name.hint"))
                 }
 
                 if editing != nil {
                     // Причина запрета стоит сразу после кнопки «Сохранить» на
                     // глаза: серая кнопка без объяснения выглядит поломкой.
                     Section {
-                        LabeledContent("Состояние", value: state.title)
+                        LabeledContent(L("common.state"), value: state.title)
                         Text(stateNote)
                             .font(.footnote)
                             .foregroundStyle(isLocked ? SteadTheme.failed : SteadTheme.secondaryText)
@@ -264,39 +264,39 @@ struct ServiceFormView: View {
                 }
 
                 Section {
-                    rows(title: "Порты", placeholder: "80 или 8082:80", values: $ports, portsField: true)
+                    rows(title: L("service.form.ports.section"), placeholder: L("service.form.ports.placeholder"), values: $ports, portsField: true)
                 } header: {
-                    Text("Порты")
+                    Text(L("service.form.ports.section"))
                 } footer: {
                     if let portsProblem = problemMessage(for: .ports) {
                         Text(portsProblem)
                             .foregroundStyle(SteadTheme.failed)
                     } else {
-                        Text("«80» — тот же номер снаружи, если свободен; занят — приложение сразу предложит ближайший свободный (81 или 79).")
+                        Text(L("service.form.ports.hint"))
                     }
                 }
 
                 Section {
                     volumeRows(values: $volumes)
                 } header: {
-                    Text("Папки с данными")
+                    Text(L("service.form.volumes.section"))
                 } footer: {
                     if let volumesProblem = problemMessage(for: .volumes) {
                         Text(volumesProblem)
                             .foregroundStyle(SteadTheme.failed)
                     } else if !missingVolumes.isEmpty {
-                        Text("Папки с данными «\(missingVolumes.joined(separator: "», «"))» нет — создам при сохранении.")
+                        Text(L("service.form.volumes.missing", missingVolumes.joined(separator: ", ")))
                     }
                 }
 
                 Section {
-                    rows(title: "Переменные окружения", placeholder: "KEY=VALUE", values: $environment)
+                    rows(title: L("service.form.env.section"), placeholder: "KEY=VALUE", values: $environment)
 
-                    Stepper("Память: \(memoryMB) МБ", value: $memoryMB, in: 16...3072, step: 64)
+                    Stepper(L("service.form.memory", memoryMB), value: $memoryMB, in: 16...3072, step: 64)
 
-                    Toggle("Интерактивный (есть оболочка)", isOn: $interactive)
+                    Toggle(L("service.form.interactive"), isOn: $interactive)
                     if interactive {
-                        TextField("Оболочка: /bin/sh", text: $shell)
+                        TextField(L("service.form.shell"), text: $shell)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .font(.callout.monospaced())
@@ -311,11 +311,11 @@ struct ServiceFormView: View {
                     Button {
                         showingParameters = true
                     } label: {
-                        Label("Добавить параметр", systemImage: "plus.circle")
+                        Label(L("service.form.parameter.add"), systemImage: "plus.circle")
                             .font(.callout)
                     }
                 } header: {
-                    Text("Расширенные")
+                    Text(L("service.form.advanced.section"))
                 } footer: {
                     // Ошибки параметров и переменных — здесь же: это их поля.
                     if let environmentProblem = problemMessage(for: .environment) {
@@ -325,11 +325,11 @@ struct ServiceFormView: View {
                         Text(optionsProblem)
                             .foregroundStyle(SteadTheme.failed)
                     } else {
-                        Text("Обычно не нужно. Здесь переменные окружения, память и параметры docker run; добавляй только то, что понимаешь.")
+                        Text(L("service.form.advanced.hint"))
                     }
                 }
             }
-            .navigationTitle(editing == nil ? "Новый контейнер" : "Настройки контейнера")
+            .navigationTitle(editing == nil ? L("service.form.title.new") : L("service.form.title.edit"))
             .onChange(of: focusedPort) { previous, _ in
                 if let previous { normalizePort(at: previous) }
             }
@@ -355,13 +355,13 @@ struct ServiceFormView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
+                    Button(L("common.cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // Неактивна только при блокирующем: нет образа, контейнер
                     // запущен (нечего править) или имя не проходит проверку.
                     // Предупреждения — совпадение имени — сохранять не мешают.
-                    Button(saving ? "Сохранение…" : "Сохранить") {
+                    Button(saving ? L("service.form.saving") : L("service.form.save")) {
                         Task { await save() }
                     }
                     .disabled(imageIsEmpty || isLocked || saving || nameProblem != nil)
@@ -397,7 +397,7 @@ struct ServiceFormView: View {
                                 .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Убрать значение")
+                        .accessibilityLabel(L("common.remove.value"))
                     }
                 }
                 if portsField, let hint = portHint(for: values.wrappedValue, index: index) {
@@ -409,7 +409,7 @@ struct ServiceFormView: View {
             Button {
                 values.wrappedValue.append("")
             } label: {
-                Label("Добавить", systemImage: "plus.circle")
+                Label(L("common.add"), systemImage: "plus.circle")
                     .font(.callout)
             }
             .buttonStyle(.plain)
@@ -433,7 +433,7 @@ struct ServiceFormView: View {
             }
             ForEach(values.wrappedValue.indices, id: \.self) { index in
                 HStack(spacing: 8) {
-                    TextField("имя:/путь", text: values[index])
+                    TextField(L("service.form.volume.placeholder"), text: values[index])
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
@@ -449,14 +449,14 @@ struct ServiceFormView: View {
                                 Button(role: .destructive) {
                                     Task { await model.resetVolume(name: volume.name) }
                                 } label: {
-                                    Label("Сбросить данные «\(volume.name)»", systemImage: "arrow.counterclockwise")
+                                    Label(L("service.form.volume.reset.a11y", volume.name), systemImage: "arrow.counterclockwise")
                                 }
                             }
                         } label: {
                             Image(systemName: "list.bullet")
                                 .foregroundStyle(.tint)
                         }
-                        .accessibilityLabel("Выбрать папку с данными")
+                        .accessibilityLabel(L("service.form.volume.pick.a11y"))
                     }
                     if values.wrappedValue.count > 1 {
                         Button {
@@ -466,14 +466,14 @@ struct ServiceFormView: View {
                                 .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Убрать значение")
+                        .accessibilityLabel(L("common.remove.value"))
                     }
                 }
             }
             Button {
                 values.wrappedValue.append("")
             } label: {
-                Label("Добавить", systemImage: "plus.circle")
+                Label(L("common.add"), systemImage: "plus.circle")
                     .font(.callout)
             }
             .buttonStyle(.plain)
@@ -523,7 +523,7 @@ struct ServiceFormView: View {
         if hostPort == entry.host { return pair }
         // Ниже 1024 телефон порт не отдаёт: там порты системы.
         if entry.host < PortPicker.deviceFloor {
-            return "\(pair) · порт \(entry.container) занят системой, выбран \(hostPort)"
+            return L("service.form.port.system", pair, entry.container, hostPort)
         }
         // Кто держит номер — словами: «занят контейнером «web»», «занят службой
         // «Docker API приложения»» (`t_b2002cb4`).
@@ -532,9 +532,9 @@ struct ServiceFormView: View {
             serviceID: editing?.id,
             avoiding: otherHostPorts(in: values, except: index)
         ) {
-            return "\(pair) · порт \(entry.host) занят \(holder.culprit), будет использован \(hostPort)"
+            return L("service.form.port.taken.by", pair, entry.host, holder.culprit, hostPort)
         }
-        return "\(pair) · порт \(entry.host) занят, будет использован \(hostPort)"
+        return L("service.form.port.taken", pair, entry.host, hostPort)
     }
 
     /// Порты из других строк формы: они тоже заняты.
@@ -611,7 +611,7 @@ struct ServiceFormView: View {
                         .foregroundStyle(SteadTheme.secondaryText)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Что значит «\(parameter.title)»")
+                .accessibilityLabel(L("service.form.parameter.help.a11y", parameter.title))
             }
             Spacer(minLength: 0)
             Button {
@@ -621,7 +621,7 @@ struct ServiceFormView: View {
                     .foregroundStyle(SteadTheme.secondaryText)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Убрать параметр")
+            .accessibilityLabel(L("service.form.parameter.remove"))
         }
     }
 
@@ -633,11 +633,11 @@ struct ServiceFormView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(parameter.helpWithHint)
                 if !parameter.example.isEmpty {
-                    Text("Например: \(parameter.example)")
+                    Text(L("service.form.parameter.example", parameter.example))
                         .font(.caption2.monospaced())
                 }
                 if parameter.risky {
-                    Text("Это ослабляет защиту контейнера — включай осознанно.")
+                    Text(L("service.form.parameter.relaxing"))
                         .foregroundStyle(SteadTheme.attention)
                 }
             }
@@ -660,7 +660,7 @@ struct ServiceFormView: View {
             parameterHeader(key)
             switch kind(of: key) {
             case .flag:
-                Toggle("Включено", isOn: flagBinding(key))
+                Toggle(L("service.form.parameter.enabled"), isOn: flagBinding(key))
                     .font(.callout)
             case .list:
                 listRow(key)
@@ -710,9 +710,9 @@ struct ServiceFormView: View {
     private static func choices(for key: ContainerOptions.Key) -> [(value: String, title: String)] {
         guard key == .network else { return [] }
         return [
-            ("", "Обычная"),
+            ("", L("service.form.network.normal")),
             ("bridge", "Bridge"),
-            ("host", "Сеть Docker")
+            ("host", L("service.form.network.docker"))
         ]
     }
 
@@ -720,7 +720,7 @@ struct ServiceFormView: View {
     /// пробрасывается, и обещать открытие в браузере нельзя.
     private static func warning(for key: ContainerOptions.Key, value: String) -> String? {
         guard key == .network, value == "host" else { return nil }
-        return "Порты не пробрасываются: контейнер использует сеть Docker, снаружи его не открыть — доступ только внутри Docker."
+        return L("service.form.network.hint")
     }
 
     private func listRow(_ key: ContainerOptions.Key) -> some View {
@@ -743,14 +743,14 @@ struct ServiceFormView: View {
                                 .foregroundStyle(SteadTheme.secondaryText)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Убрать значение")
+                        .accessibilityLabel(L("common.remove.value"))
                     }
                 }
             }
             Button {
                 values.wrappedValue.append("")
             } label: {
-                Label("Добавить", systemImage: "plus.circle")
+                Label(L("common.add"), systemImage: "plus.circle")
                     .font(.callout)
             }
             .buttonStyle(.plain)
@@ -761,18 +761,18 @@ struct ServiceFormView: View {
     private func healthRow(_ key: ContainerOptions.Key) -> some View {
         let example = ContainerParameterCatalog.parameter(id: key.rawValue)?.example ?? ""
         return VStack(alignment: .leading, spacing: 6) {
-            TextField("Команда, например \(example)", text: healthBinding(\.command))
+            TextField(L("service.form.health.command", example), text: healthBinding(\.command))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.callout.monospaced())
             HStack(spacing: 8) {
-                TextField("Интервал: 30s", text: healthBinding(\.interval))
-                TextField("Таймаут: 5s", text: healthBinding(\.timeout))
+                TextField(L("service.form.health.interval"), text: healthBinding(\.interval))
+                TextField(L("service.form.health.timeout"), text: healthBinding(\.timeout))
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .font(.callout.monospaced())
-            TextField("Попыток: 3", text: retriesBinding)
+            TextField(L("service.form.health.retries"), text: retriesBinding)
                 .keyboardType(.numberPad)
                 .font(.callout.monospaced())
         }
@@ -916,7 +916,7 @@ struct ServiceFormView: View {
             if !model.volumes.contains(where: { $0.name == name }) {
                 problem = FieldProblem(
                     field: .volumes,
-                    message: "Не удалось создать папку с данными «\(name)». Проверь Docker и попробуй снова — введённое осталось в форме."
+                    message: L("service.form.volume.create.failed", name)
                 )
                 return
             }
@@ -951,7 +951,7 @@ struct ServiceFormView: View {
             }
             // Подтверждение без модалок: тост приложения, он виден и после
             // закрытия формы — «применено», а не «нажал и надеюсь».
-            model.flash("Сохранено — «\(saved.resolvedDisplayName)»")
+            model.flash(L("service.form.saved", saved.resolvedDisplayName))
             dismiss()
         } catch {
             problem = fieldProblem(for: error)
@@ -966,7 +966,7 @@ struct ServiceFormView: View {
         guard let draftError = error as? ServiceDraftError else {
             return FieldProblem(
                 field: .general,
-                message: "Не удалось сохранить: \(error). Введённое осталось в форме."
+                message: L("service.form.save.failed", error)
             )
         }
         switch draftError {
@@ -985,7 +985,7 @@ struct ServiceFormView: View {
         case .couldNotSave:
             return FieldProblem(
                 field: .general,
-                message: "Не удалось сохранить: \(draftError). Введённое осталось в форме."
+                message: L("service.form.save.failed", draftError)
             )
         }
     }
@@ -1061,18 +1061,18 @@ struct AdoptedVolumeRow: View {
     var body: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                TextField("Название", text: $name)
+                TextField(L("service.form.rename.placeholder"), text: $name)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
                     .focused($editing)
                     .onSubmit { rename() }
-                Text("\(volume.destination) · создана автоматически для \(owner) · \(model.volumeSizeText(volume.dockerName))")
+                Text(L("service.form.volume.created", volume.destination, owner, model.volumeSizeText(volume.dockerName)))
                     .font(.caption)
                     .foregroundStyle(SteadTheme.secondaryText)
             }
             if editing {
-                Button("Сохранить") { rename() }
+                Button(L("service.form.save")) { rename() }
                     .font(.caption)
                     .buttonStyle(.borderless)
             }

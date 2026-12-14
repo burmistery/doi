@@ -6,6 +6,30 @@
     "en"
   ],
   "strings": {
+    "alert.action.title": {
+      "ru": "Не удалось выполнить действие",
+      "en": "Action failed"
+    },
+    "alert.delete.message": {
+      "ru": "%@. Как только Docker ответит, удаление пройдёт с первого раза.",
+      "en": "%@. Once Docker responds, the deletion will succeed on the first try."
+    },
+    "alert.delete.title": {
+      "ru": "Не удалось удалить",
+      "en": "Could not delete"
+    },
+    "alert.image.download": {
+      "ru": "Скачать",
+      "en": "Download"
+    },
+    "alert.image.message": {
+      "ru": "Образ %@ не скачан в госте. Скачать его и запустить %@?",
+      "en": "Image %@ is not downloaded in the guest. Download it and start %@?"
+    },
+    "alert.image.title": {
+      "ru": "Нет образа",
+      "en": "No image"
+    },
     "boot.advice.data.disk": {
       "ru": "Диск с данными не читается. Перезапуск не поможет — откройте «Настройки» и посмотрите размер файла в диагностике; удалять его не нужно.",
       "en": "The data disk is unreadable. Restarting will not help — open Settings and check the file size in diagnostics; there is no need to delete it."
@@ -266,6 +290,10 @@
       "ru": "Действия — в роторе «Действия».",
       "en": "Actions are in the Actions rotor."
     },
+    "common.add": {
+      "ru": "Добавить",
+      "en": "Add"
+    },
     "common.cancel": {
       "ru": "Отмена",
       "en": "Cancel"
@@ -338,6 +366,10 @@
       "ru": "Название",
       "en": "Group name"
     },
+    "common.more": {
+      "ru": "Ещё",
+      "en": "More"
+    },
     "common.name": {
       "ru": "Имя",
       "en": "Name"
@@ -353,6 +385,10 @@
     "common.remove": {
       "ru": "Убрать",
       "en": "Remove"
+    },
+    "common.remove.value": {
+      "ru": "Убрать значение",
+      "en": "Remove value"
     },
     "common.removeUnused": {
       "ru": "Убрать неиспользуемые",
@@ -393,6 +429,18 @@
     "common.share": {
       "ru": "Поделиться",
       "en": "Share"
+    },
+    "common.state": {
+      "ru": "Состояние",
+      "en": "Status"
+    },
+    "common.switched.off": {
+      "ru": "выключена",
+      "en": "off"
+    },
+    "common.switched.on": {
+      "ru": "включена",
+      "en": "on"
     },
     "containers.add": {
       "ru": "Добавить сервис",
@@ -666,6 +714,34 @@
       "ru": "Выполнить",
       "en": "Run"
     },
+    "diag.bundle.header": {
+      "ru": "— бандл —",
+      "en": "— bundle —"
+    },
+    "diag.decoder.header": {
+      "ru": "— декодер —",
+      "en": "— decoder —"
+    },
+    "diag.docker.dir.header": {
+      "ru": "— каталог Docker —",
+      "en": "— Docker directory —"
+    },
+    "diag.entry": {
+      "ru": "%@: %@ МБ",
+      "en": "%@: %@ MB"
+    },
+    "diag.missing": {
+      "ru": "%@: НЕТ В БАНДЛЕ",
+      "en": "%@: MISSING FROM THE BUNDLE"
+    },
+    "diag.skipped.no.image": {
+      "ru": "пропущено: нет образа",
+      "en": "skipped: no image"
+    },
+    "diag.stream.first.bytes": {
+      "ru": "первые %@ байт из потока",
+      "en": "first %@ bytes from the stream"
+    },
     "diagnostics.logs": {
       "ru": "Логи",
       "en": "Logs"
@@ -682,6 +758,14 @@
       "ru": "Двойное касание — открыть вкладку «Образы».",
       "en": "Double-tap to open the Images tab."
     },
+    "download.cancel.a11y": {
+      "ru": "Отменить скачивание",
+      "en": "Cancel download"
+    },
+    "download.close.a11y": {
+      "ru": "Закрыть сообщение о загрузке",
+      "en": "Dismiss download message"
+    },
     "download.image.section": {
       "ru": "Образ",
       "en": "Image"
@@ -689,6 +773,338 @@
     "download.registry.section": {
       "ru": "Сервер",
       "en": "Registry"
+    },
+    "download.resume": {
+      "ru": "Продолжить",
+      "en": "Resume"
+    },
+    "engine.bundle.missing": {
+      "ru": "в бандле нет %@",
+      "en": "missing from the bundle: %@"
+    },
+    "engine.connection.lost": {
+      "ru": "связь с демоном Docker пропала. Проверьте, что Docker загрузился, и повторите",
+      "en": "lost connection to the Docker daemon. Check that Docker has loaded and try again"
+    },
+    "engine.image.missing": {
+      "ru": "образ %@ не скачался. Проверьте сеть и скачайте его во вкладке «Образы»",
+      "en": "image %@ was not downloaded. Check the network and download it on the “Images” tab"
+    },
+    "engine.loading": {
+      "ru": "Docker загружается",
+      "en": "Docker is loading"
+    },
+    "engine.not.raised": {
+      "ru": "Docker не поднялся",
+      "en": "Docker did not come up"
+    },
+    "engine.not.ready": {
+      "ru": "Docker не готов: %@",
+      "en": "Docker is not ready: %@"
+    },
+    "engine.not.running": {
+      "ru": "Docker не запущен",
+      "en": "Docker is not running"
+    },
+    "engine.not.running.in.process": {
+      "ru": "Docker не запущен в этом процессе",
+      "en": "Docker is not running in this process"
+    },
+    "engine.options.rejected": {
+      "ru": "Docker не принял параметры (%@): %@. Убери или исправь их в настройках контейнера",
+      "en": "Docker rejected the parameters (%@): %@. Remove or fix them in the container settings"
+    },
+    "engine.paused": {
+      "ru": "Docker на паузе",
+      "en": "Docker is paused"
+    },
+    "engine.state.booting": {
+      "ru": "загрузка",
+      "en": "loading"
+    },
+    "engine.state.failed": {
+      "ru": "ошибка",
+      "en": "error"
+    },
+    "engine.state.incompatible": {
+      "ru": "состояние несовместимо: %@",
+      "en": "incompatible state: %@"
+    },
+    "engine.state.paused": {
+      "ru": "на паузе",
+      "en": "paused"
+    },
+    "engine.state.preparing": {
+      "ru": "подготовка",
+      "en": "preparing"
+    },
+    "engine.state.ready": {
+      "ru": "готова",
+      "en": "ready"
+    },
+    "engine.state.stopped": {
+      "ru": "остановлена",
+      "en": "stopped"
+    },
+    "engine.unknown.error": {
+      "ru": "неизвестная ошибка",
+      "en": "unknown error"
+    },
+    "error.cancelled": {
+      "ru": "Действие отменено.",
+      "en": "Action cancelled."
+    },
+    "error.connection.lost": {
+      "ru": "Связь с Docker пропала. Проверь, что Stead на экране, и попробуй снова.",
+      "en": "Lost connection to Docker. Check that Stead is on screen and try again."
+    },
+    "error.container.running.stop.first": {
+      "ru": "контейнер %@ — сначала останови его: docker не меняет настройки живого контейнера",
+      "en": "container %@ — stop it first: docker does not reconfigure a live container"
+    },
+    "error.docker.action.failed": {
+      "ru": "Docker не смог выполнить действие. Попробуй ещё раз или открой «Подробности».",
+      "en": "Docker could not perform the action. Try again or open “Details”."
+    },
+    "error.docker.no.answer.layers": {
+      "ru": "Docker не отвечает. Крупный образ качается минутами — при повторе уже скачанные слои не качаются.",
+      "en": "Docker is not responding. A large image takes minutes to download — retrying does not re-download layers that already arrived."
+    },
+    "error.docker.not.answering": {
+      "ru": "Docker не отвечает",
+      "en": "Docker is not responding"
+    },
+    "error.docker.resume.failed": {
+      "ru": "Docker не снялся с паузы: %@. Закройте приложение и откройте заново.",
+      "en": "Docker did not resume: %@. Close the app and open it again."
+    },
+    "error.docker.start.failed": {
+      "ru": "Docker не запустился: %@",
+      "en": "Docker failed to start: %@"
+    },
+    "error.image.download.failed": {
+      "ru": "Не удалось скачать %@: %@",
+      "en": "Could not download %@: %@"
+    },
+    "error.image.no.arm64": {
+      "ru": "образ «%@» не запустится на iPhone: в реестре нет варианта arm64. Возьми образ с arm64-сборкой — эмуляцию мы ещё не добавили",
+      "en": "image “%@” will not run on the iPhone: the registry has no arm64 build. Pick an image with an arm64 build — emulation is not available yet"
+    },
+    "error.image.prune": {
+      "ru": "Не удалось убрать образ: %@",
+      "en": "Could not remove the image: %@"
+    },
+    "error.image.remove": {
+      "ru": "Не удалось удалить образ: %@",
+      "en": "Could not delete the image: %@"
+    },
+    "error.image.remove.ref": {
+      "ru": "Не удалось удалить образ %@: %@",
+      "en": "Could not delete the image %@: %@"
+    },
+    "error.logs.failed": {
+      "ru": "Не удалось получить логи. ",
+      "en": "Could not get the logs. "
+    },
+    "error.no.internet": {
+      "ru": "Нет доступа в интернет. Проверь мобильную сеть.",
+      "en": "No internet access. Check the mobile network."
+    },
+    "error.phone.storage.unavailable": {
+      "ru": "хранилище на iPhone недоступно",
+      "en": "iPhone storage is unavailable"
+    },
+    "error.registry.connection": {
+      "ru": "Реестр образов не принял соединение. Попробуй ещё раз позже.",
+      "en": "The image registry refused the connection. Try again later."
+    },
+    "error.registry.no.image": {
+      "ru": "В реестре нет такого образа. Проверь имя и тег.",
+      "en": "The registry has no such image. Check the name and the tag."
+    },
+    "error.rename.builtin": {
+      "ru": "этот сервис переименовать нельзя: он из поставляемого каталога",
+      "en": "this service cannot be renamed: it comes from the bundled catalog"
+    },
+    "error.save.name": {
+      "ru": "не удалось записать имя на диск",
+      "en": "could not write the name to disk"
+    },
+    "error.save.services": {
+      "ru": "не удалось записать список сервисов на диск",
+      "en": "could not write the service list to disk"
+    },
+    "error.service.not.found": {
+      "ru": "сервис не найден — обнови список",
+      "en": "service not found — refresh the list"
+    },
+    "error.start.container.docker.down": {
+      "ru": "запуск контейнера %@: Docker не поднялся — %@",
+      "en": "starting container %@: Docker did not come up — %@"
+    },
+    "error.volume.create": {
+      "ru": "Не удалось создать папку с данными %@: %@",
+      "en": "Could not create the data folder %@: %@"
+    },
+    "error.volume.remove": {
+      "ru": "Не удалось удалить папку с данными %@: %@",
+      "en": "Could not remove the data folder %@: %@"
+    },
+    "forward.service.name": {
+      "ru": "проброс порта в гость",
+      "en": "port forwarding to the guest"
+    },
+    "group.add.title": {
+      "ru": "В группу",
+      "en": "Add to group"
+    },
+    "group.all.running.a11y": {
+      "ru": "Все контейнеры группы «%@» работают",
+      "en": "All containers in group “%@” are running"
+    },
+    "group.color": {
+      "ru": "Цвет",
+      "en": "Color"
+    },
+    "group.containers.none": {
+      "ru": "нет контейнеров",
+      "en": "no containers"
+    },
+    "group.count.empty": {
+      "ru": "пусто",
+      "en": "empty"
+    },
+    "group.count.running": {
+      "ru": "работают %@ из %@",
+      "en": "running %@ of %@"
+    },
+    "group.create": {
+      "ru": "Создать и добавить",
+      "en": "Create and add"
+    },
+    "group.delete": {
+      "ru": "Удалить группу",
+      "en": "Delete group"
+    },
+    "group.existing.section": {
+      "ru": "Существующие группы",
+      "en": "Existing groups"
+    },
+    "group.fallback": {
+      "ru": "группа",
+      "en": "group"
+    },
+    "group.menu.a11y": {
+      "ru": "Меню группы «%@»",
+      "en": "Group “%@” menu"
+    },
+    "group.name.placeholder": {
+      "ru": "Название группы",
+      "en": "Group name"
+    },
+    "group.network.on": {
+      "ru": "Общая сеть: включена",
+      "en": "Shared network: on"
+    },
+    "group.network.summary": {
+      "ru": "общая сеть: контейнеры группы видят друг друга по имени",
+      "en": "shared network: containers in the group see each other by name"
+    },
+    "group.network.toggle": {
+      "ru": "Разрешить видеть друг друга",
+      "en": "Let them see each other"
+    },
+    "group.new.section": {
+      "ru": "Новая группа",
+      "en": "New group"
+    },
+    "group.rename": {
+      "ru": "Переименовать",
+      "en": "Rename"
+    },
+    "group.skipped.hint": {
+      "ru": "Контейнеры без сервиса в группу не добавляются: %@. Сервис нужен, чтобы группа помнила, что запускать.",
+      "en": "Containers without a service are not added to a group: %@. A group needs a service to remember what to start."
+    },
+    "group.start.a11y": {
+      "ru": "Запустить группу «%@»",
+      "en": "Start group “%@”"
+    },
+    "guest.create.failed": {
+      "ru": "не удалось создать %@",
+      "en": "could not create %@"
+    },
+    "guest.data.disk.unreadable": {
+      "ru": "диск данных есть, но блоки не читаются — не трогаю",
+      "en": "data disk exists but its blocks cannot be read — leaving it alone"
+    },
+    "guest.dir.empty": {
+      "ru": "каталог Docker пуст",
+      "en": "Docker directory is empty"
+    },
+    "guest.dir.entry": {
+      "ru": "%@: %@ МБ (занято %@ МБ)",
+      "en": "%@: %@ MB (%@ MB on disk)"
+    },
+    "guest.dir.missing": {
+      "ru": "каталог Docker недоступен",
+      "en": "Docker directory is unavailable"
+    },
+    "guest.disk.used": {
+      "ru": "занято на диске %@ байт",
+      "en": "%@ bytes used on disk"
+    },
+    "guest.image.repacked": {
+      "ru": "образ от другой сборки (%@) — распаковываю заново",
+      "en": "image from another build (%@) — unpacking again"
+    },
+    "guest.map.corrupt": {
+      "ru": "карта диска данных повреждена",
+      "en": "the data disk map is corrupted"
+    },
+    "guest.prepare.ready": {
+      "ru": "готова за %@ с: система %@ МБ, данные %@ МБ",
+      "en": "ready in %@ s: system %@ MB, data %@ MB"
+    },
+    "guest.status.not.prepared": {
+      "ru": "не подготовлена",
+      "en": "not prepared"
+    },
+    "guest.status.nothing.to.reset": {
+      "ru": "сбрасывать нечего",
+      "en": "nothing to reset"
+    },
+    "guest.status.preparing": {
+      "ru": "подготовка…",
+      "en": "preparing…"
+    },
+    "guest.status.reset": {
+      "ru": "сброшена",
+      "en": "reset"
+    },
+    "guest.stream.early.end": {
+      "ru": "поток кончился раньше карты",
+      "en": "the stream ended before the map did"
+    },
+    "guest.stream.truncated": {
+      "ru": "поток оборван: прочитано %@ байт на выходе",
+      "en": "stream cut off: %@ bytes produced"
+    },
+    "guest.unpack.empty": {
+      "ru": "получился пустой образ",
+      "en": "the unpacked image came out empty"
+    },
+    "guest.unpack.failed": {
+      "ru": "не удалось распаковать образ Docker: %@",
+      "en": "could not unpack the Docker image: %@"
+    },
+    "guest.unpacked.bytes": {
+      "ru": "распаковано %@ байт в %@",
+      "en": "unpacked %@ bytes into %@"
+    },
+    "guest.zlib.code": {
+      "ru": "zlib: код %@",
+      "en": "zlib: code %@"
     },
     "images.a11y.noTag": {
       "ru": "образ без тега",
@@ -822,6 +1238,762 @@
       "ru": "Убрать неиспользуемые образы?",
       "en": "Remove unused images?"
     },
+    "journal.background.idle.stop": {
+      "ru": "фон: Docker выключается по простою — снимок снимает он",
+      "en": "background: Docker shuts down by idle — it takes the snapshot itself"
+    },
+    "journal.background.no.time": {
+      "ru": "фон: система не дала времени на запись состояния",
+      "en": "background: the system gave no time to write state"
+    },
+    "journal.background.pause.failed": {
+      "ru": "фон: пауза не удалась после %@ попыток (%@) — Docker выгружен",
+      "en": "background: pause failed after %@ attempts (%@) — Docker unloaded"
+    },
+    "journal.background.paused.services": {
+      "ru": "фон: Docker приостановлен, работающих сервисов: %@",
+      "en": "background: Docker paused, running services: %@"
+    },
+    "journal.background.time.out": {
+      "ru": "фон: время на паузу и запись состояния кончилось",
+      "en": "background: time for the pause and the state write ran out"
+    },
+    "journal.catalog.count": {
+      "ru": "каталог: %@ сервис(ов)",
+      "en": "catalog: %@ service(s)"
+    },
+    "journal.container.creating": {
+      "ru": "создаю контейнер %@ из %@",
+      "en": "creating container %@ from %@"
+    },
+    "journal.container.existing": {
+      "ru": "контейнер %@: запускаю существующий (данные сохранятся)",
+      "en": "container %@: starting the existing one (data is kept)"
+    },
+    "journal.container.recreated": {
+      "ru": "пересоздаю контейнер: %@",
+      "en": "recreating the container: %@"
+    },
+    "journal.container.remove.failed": {
+      "ru": "контейнер %@ не удалился — %@",
+      "en": "container %@ was not removed — %@"
+    },
+    "journal.container.remove.no.answer": {
+      "ru": "удаление контейнера %@: Docker не отвечает",
+      "en": "removing container %@: Docker is not responding"
+    },
+    "journal.container.remove.reason": {
+      "ru": "удаление контейнера %@: %@",
+      "en": "removing container %@: %@"
+    },
+    "journal.container.removed": {
+      "ru": "контейнер %@: удалён",
+      "en": "container %@: removed"
+    },
+    "journal.container.removed.late": {
+      "ru": "контейнер %@: удалён (ответ пришёл с опозданием)",
+      "en": "container %@: removed (the response arrived late)"
+    },
+    "journal.container.stopped": {
+      "ru": "контейнер остановлен (данные сохранены)",
+      "en": "container stopped (data saved)"
+    },
+    "journal.container.stopped.forced": {
+      "ru": "контейнер остановлен принудительно (данные могли не сохраниться)",
+      "en": "container stopped forcibly (data may not have been saved)"
+    },
+    "journal.docker.already.unpacked": {
+      "ru": "Docker: уже распакован",
+      "en": "Docker: already unpacked"
+    },
+    "journal.docker.daemon.timeout": {
+      "ru": "Docker: демон не ответил за %@ с ожидания",
+      "en": "Docker: the daemon did not answer within %@ s"
+    },
+    "journal.docker.guest.loaded": {
+      "ru": "Docker: гость загружен, жду docker",
+      "en": "Docker: guest loaded, waiting for docker"
+    },
+    "journal.docker.log.kept": {
+      "ru": "Docker: журнал прошлого запуска не удаляю — следующий старт продолжается с сохранённого места",
+      "en": "Docker: keeping the previous run log — the next start continues from the saved point"
+    },
+    "journal.docker.log.saved.qmp": {
+      "ru": "Docker: журнал сохраняю — в нём причина отказа QMP",
+      "en": "Docker: keeping the log — it holds the QMP failure cause"
+    },
+    "journal.docker.no.autostart": {
+      "ru": "Docker: не запускаю при открытии — поднимется с первым контейнером",
+      "en": "Docker: not starting on open — it comes up with the first container"
+    },
+    "journal.docker.not.configured": {
+      "ru": "Docker: ещё не настроен — сверху баннер настройки, ВМ не стартует",
+      "en": "Docker: not configured yet — the setup banner is on top, the VM does not start"
+    },
+    "journal.docker.not.raised": {
+      "ru": "Docker не поднялся — %@; «Повторить» поднимет Docker заново",
+      "en": "Docker did not come up — %@; “Retry” starts Docker again"
+    },
+    "journal.docker.off.no.containers": {
+      "ru": "Docker выключен: работающих контейнеров не осталось",
+      "en": "Docker is off: no running containers left"
+    },
+    "journal.docker.off.starting": {
+      "ru": "Docker выключен — поднимаю его перед запуском",
+      "en": "Docker is off — starting it before the launch"
+    },
+    "journal.docker.on.demand": {
+      "ru": "Docker: поднимаю по требованию — запускается контейнер",
+      "en": "Docker: starting on demand — a container is being launched"
+    },
+    "journal.docker.paused.background": {
+      "ru": "Docker: гость на паузе — приложение в фоне",
+      "en": "Docker: guest paused — the app is in the background"
+    },
+    "journal.docker.previous.log": {
+      "ru": "Docker: прошлый запуск оставил qemu.log",
+      "en": "Docker: the previous start left qemu.log"
+    },
+    "journal.docker.ready.starting": {
+      "ru": "Docker готов — запускаю контейнер",
+      "en": "Docker is ready — starting the container"
+    },
+    "journal.docker.retry": {
+      "ru": "Docker: повторная попытка",
+      "en": "Docker: retrying"
+    },
+    "journal.docker.setup.done": {
+      "ru": "Docker: настройка пройдена — баннер настройки больше не показывается",
+      "en": "Docker: setup complete — the setup banner is no longer shown"
+    },
+    "journal.docker.start.on.tap": {
+      "ru": "Docker: запуск по нажатию",
+      "en": "Docker: start on tap"
+    },
+    "journal.docker.starting": {
+      "ru": "Docker: запуск…",
+      "en": "Docker: starting…"
+    },
+    "journal.docker.stop.failed": {
+      "ru": "Docker: не остановился — %@",
+      "en": "Docker: did not stop — %@"
+    },
+    "journal.docker.unpacking": {
+      "ru": "Docker: распаковка…",
+      "en": "Docker: unpacking…"
+    },
+    "journal.docker.unsupported": {
+      "ru": "Docker: устройство не поддерживается",
+      "en": "Docker: the device is not supported"
+    },
+    "journal.downloaded": {
+      "ru": "скачано %@",
+      "en": "downloaded %@"
+    },
+    "journal.error": {
+      "ru": "ошибка: %@",
+      "en": "error: %@"
+    },
+    "journal.failure": {
+      "ru": "отказ: %@",
+      "en": "failure: %@"
+    },
+    "journal.failure.detail": {
+      "ru": "отказ, деталь: %@",
+      "en": "failure, detail: %@"
+    },
+    "journal.group.created": {
+      "ru": "группа %@: создана, участников %@",
+      "en": "group %@: created, %@ members"
+    },
+    "journal.group.network": {
+      "ru": "группа %@: общая сеть %@",
+      "en": "group %@: shared network %@"
+    },
+    "journal.group.network.failed": {
+      "ru": "сеть группы %@: не создалась — %@",
+      "en": "group %@ network: was not created — %@"
+    },
+    "journal.group.network.ready": {
+      "ru": "сеть группы %@: готова (%@)",
+      "en": "group %@ network: ready (%@)"
+    },
+    "journal.group.removed": {
+      "ru": "группа %@: удалена",
+      "en": "group %@: deleted"
+    },
+    "journal.guest.paused": {
+      "ru": "гость на паузе",
+      "en": "guest paused"
+    },
+    "journal.guest.prefix": {
+      "ru": "гость: ",
+      "en": "guest: "
+    },
+    "journal.guest.reset": {
+      "ru": "сброс: снято %@; диск данных не тронут",
+      "en": "reset: removed %@; the data disk is untouched"
+    },
+    "journal.idle.cancelled.container": {
+      "ru": "простой отменён: запускается контейнер",
+      "en": "idle stop cancelled: a container is starting"
+    },
+    "journal.idle.cancelled.many": {
+      "ru": "простой отменён: работают %@ контейнера(ов)",
+      "en": "idle stop cancelled: %@ containers are running"
+    },
+    "journal.idle.cancelled.one": {
+      "ru": "простой отменён: работает 1 контейнер",
+      "en": "idle stop cancelled: 1 container is running"
+    },
+    "journal.idle.container.started": {
+      "ru": "простой: контейнер запустили — Docker остаётся включённым",
+      "en": "idle: a container was started — Docker stays on"
+    },
+    "journal.idle.pause.failed": {
+      "ru": "простой: пауза не удалась (%@) — выключаю без снимка",
+      "en": "idle: pause failed (%@) — turning off without a snapshot"
+    },
+    "journal.idle.paused.before.snapshot": {
+      "ru": "простой: гость на паузе перед снимком",
+      "en": "idle: guest paused before the snapshot"
+    },
+    "journal.idle.scheduled": {
+      "ru": "простой: работающих контейнеров нет — выключу Docker через %@ с",
+      "en": "idle: no running containers — turning Docker off in %@ s"
+    },
+    "journal.idle.stop.on.tap": {
+      "ru": "простой: остановка по нажатию — окно не дожидаюсь",
+      "en": "idle: stop requested by tap — not waiting for the window"
+    },
+    "journal.idle.stopping": {
+      "ru": "простой: работающих контейнеров нет — выключаю Docker и снимаю состояние",
+      "en": "idle: no running containers — turning Docker off and taking the state"
+    },
+    "journal.image.active.layers": {
+      "ru": "образ %@: качается %@ слоя одновременно",
+      "en": "image %@: downloading %@ layers at once"
+    },
+    "journal.image.archive.built": {
+      "ru": "образ %@: архив для Docker собран за %@ с",
+      "en": "image %@: Docker archive built in %@ s"
+    },
+    "journal.image.bytes.received": {
+      "ru": "образ %@: байты получены (100 %), проверяю целостность слоёв",
+      "en": "image %@: bytes received (100 %), verifying layer integrity"
+    },
+    "journal.image.cancelled": {
+      "ru": "образ %@: скачивание отменено",
+      "en": "image %@: download cancelled"
+    },
+    "journal.image.download.failed": {
+      "ru": "образ %@: не скачался — %@",
+      "en": "image %@: was not downloaded — %@"
+    },
+    "journal.image.downloaded": {
+      "ru": "образ %@: скачан — %@",
+      "en": "image %@: downloaded — %@"
+    },
+    "journal.image.downloaded.phone": {
+      "ru": "образ %@: скачан на iPhone",
+      "en": "image %@: downloaded on the iPhone"
+    },
+    "journal.image.import.deferred": {
+      "ru": "образ %@: импорт отложен — Docker не запущен",
+      "en": "image %@: import deferred — Docker is not running"
+    },
+    "journal.image.import.failed": {
+      "ru": "образ %@: ошибка импорта — %@",
+      "en": "image %@: import error — %@"
+    },
+    "journal.image.import.from.phone": {
+      "ru": "образа %@ нет в Docker — импортирую из хранилища iPhone",
+      "en": "image %@ is not in Docker — importing from iPhone storage"
+    },
+    "journal.image.importing": {
+      "ru": "образ %@: импортирую в Docker",
+      "en": "image %@: importing into Docker"
+    },
+    "journal.image.interrupted": {
+      "ru": "образ %@: %@ — прервано, можно продолжить",
+      "en": "image %@: %@ — interrupted, can be resumed"
+    },
+    "journal.image.load.done": {
+      "ru": "образ %@: docker load — загружен за %@ с (всего с архивом %@ с)",
+      "en": "image %@: docker load — loaded in %@ s (%@ s including the archive)"
+    },
+    "journal.image.load.progress": {
+      "ru": "образ %@: docker load идёт, прошло %@ с",
+      "en": "image %@: docker load is running, %@ s elapsed"
+    },
+    "journal.image.not.in.guest": {
+      "ru": "образа %@ нет в госте — спрашиваю про скачивание",
+      "en": "image %@ is not in the guest — asking about downloading"
+    },
+    "journal.image.remove.failed": {
+      "ru": "образ не удалился — %@",
+      "en": "the image was not removed — %@"
+    },
+    "journal.image.removed": {
+      "ru": "образ %@: удалён",
+      "en": "image %@: removed"
+    },
+    "journal.image.removed.by.id": {
+      "ru": "образ удалён",
+      "en": "image removed"
+    },
+    "journal.image.removed.from.phone": {
+      "ru": "образ %@: удалён с iPhone",
+      "en": "image %@: removed from the iPhone"
+    },
+    "journal.image.stage": {
+      "ru": "образ %@: этап «%@» — %@ с",
+      "en": "image %@: stage “%@” — %@ s"
+    },
+    "journal.images.import.queue": {
+      "ru": "образы: в очереди на импорт — %@ (%@)",
+      "en": "images: queued for import — %@ (%@)"
+    },
+    "journal.images.list.failed": {
+      "ru": "список образов iPhone: %@",
+      "en": "iPhone image list: %@"
+    },
+    "journal.images.list.unreadable": {
+      "ru": "список образов Docker не прочитался: в списке только хранилище iPhone",
+      "en": "the Docker image list could not be read: only the iPhone storage is listed"
+    },
+    "journal.import.failed": {
+      "ru": "импорт образа не удался: %@",
+      "en": "image import failed: %@"
+    },
+    "journal.inactive.stop.guest": {
+      "ru": "неактивен: останавливаю гостя до снимка сцены",
+      "en": "inactive: stopping the guest before the scene snapshot"
+    },
+    "journal.network": {
+      "ru": "сеть: %@",
+      "en": "network: %@"
+    },
+    "journal.network.busy": {
+      "ru": "сеть %@: пока занята — %@",
+      "en": "network %@: still in use — %@"
+    },
+    "journal.network.host": {
+      "ru": "сеть host: порты не пробрасываются, доступ только внутри Docker",
+      "en": "host network: ports are not forwarded, access only inside Docker"
+    },
+    "journal.network.inside": {
+      "ru": "внутри %@",
+      "en": "inside %@"
+    },
+    "journal.network.removed": {
+      "ru": "сеть %@: удалена",
+      "en": "network %@: removed"
+    },
+    "journal.no.data": {
+      "ru": "нет данных",
+      "en": "no data"
+    },
+    "journal.options.shown": {
+      "ru": "задано: %@",
+      "en": "set: %@"
+    },
+    "journal.options.shown.more": {
+      "ru": "задано: %@ · ещё %@",
+      "en": "set: %@ · %@ more"
+    },
+    "journal.orphan.none": {
+      "ru": "контейнеров без сервиса нет",
+      "en": "no containers without a service"
+    },
+    "journal.orphan.removed": {
+      "ru": "убран контейнер без сервиса: %@",
+      "en": "removed a container without a service: %@"
+    },
+    "journal.pause.attempt": {
+      "ru": "пауза не удалась (%@), попытка %@ из %@%@",
+      "en": "pause failed (%@), attempt %@ of %@%@"
+    },
+    "journal.pause.cancelled": {
+      "ru": "пауза отменена: экран вернулся",
+      "en": "pause cancelled: the screen came back"
+    },
+    "journal.pause.failed": {
+      "ru": "пауза не удалась (%@) — гость продолжает работать",
+      "en": "pause failed (%@) — the guest keeps running"
+    },
+    "journal.port.forward.removed": {
+      "ru": "порт %@: проброс снят с телефона",
+      "en": "port %@: forwarding removed from the phone"
+    },
+    "journal.port.forwarded": {
+      "ru": "порт %@: телефон → гость",
+      "en": "port %@: phone → guest"
+    },
+    "journal.precheck.failed": {
+      "ru": "проверка перед запуском не пройдена",
+      "en": "the pre-start check failed"
+    },
+    "journal.precheck.images.present": {
+      "ru": "проверка перед запуском: образы на месте, свободно %@ МБ",
+      "en": "pre-start check: images in place, %@ MB free"
+    },
+    "journal.precheck.injected": {
+      "ru": "проверка перед запуском: имитация отказа «%@»",
+      "en": "pre-start check: simulating a “%@” failure"
+    },
+    "journal.prepare.started": {
+      "ru": "подготовка Docker начата",
+      "en": "Docker preparation started"
+    },
+    "journal.previous.downloads": {
+      "ru": "загрузки прошлого запуска: %@ — прерваны, можно продолжить",
+      "en": "downloads from the last run: %@ — interrupted, can be resumed"
+    },
+    "journal.previous.failure.recognized": {
+      "ru": "отказ прошлого запуска опознан по журналу Docker",
+      "en": "the previous start's failure was recognised from the Docker log"
+    },
+    "journal.readiness.no.version": {
+      "ru": "ответ без версии",
+      "en": "response without a version"
+    },
+    "journal.registry.signed.in": {
+      "ru": "реестр %@: вход сохранён",
+      "en": "registry %@: login saved"
+    },
+    "journal.registry.signed.out": {
+      "ru": "реестр %@: вход удалён",
+      "en": "registry %@: login removed"
+    },
+    "journal.reset.container.missing": {
+      "ru": "сброс: контейнера %@ в госте нет — запись снята",
+      "en": "reset: container %@ is not in the guest — the record was dropped"
+    },
+    "journal.reset.data": {
+      "ru": "сбрасываю данные: удаляю контейнер и его папки с данными",
+      "en": "resetting data: removing the container and its data folders"
+    },
+    "journal.reset.nothing": {
+      "ru": "сбрасывать нечего: контейнера нет",
+      "en": "nothing to reset: there is no container"
+    },
+    "journal.reset.restarting": {
+      "ru": "сброс состояния: запускаю снова",
+      "en": "state reset: starting again"
+    },
+    "journal.restart.guest.reset": {
+      "ru": "перезапуск: гость перезагружен (system_reset)",
+      "en": "restart: guest rebooted (system_reset)"
+    },
+    "journal.restart.reset.failed": {
+      "ru": "перезапуск: сброс гостя не удался — %@",
+      "en": "restart: resetting the guest failed — %@"
+    },
+    "journal.restart.resources.failed": {
+      "ru": "перезапуск с новыми ресурсами: %@",
+      "en": "restart with new resources: %@"
+    },
+    "journal.restart.same.process": {
+      "ru": "перезапуск: Docker уже запускался в этом процессе — нужен новый запуск приложения",
+      "en": "restart: Docker already ran in this process — the app has to be launched again"
+    },
+    "journal.restore.header": {
+      "ru": "— восстановление после закрытия —",
+      "en": "— restore after closing —"
+    },
+    "journal.restore.list.failed": {
+      "ru": "восстановление: список контейнеров не получен (%@)",
+      "en": "restore: the container list was not received (%@)"
+    },
+    "journal.restore.no.containers": {
+      "ru": "восстановление: работающих контейнеров нет",
+      "en": "restore: no running containers"
+    },
+    "journal.restore.state.present": {
+      "ru": "возможно: файл состояния на месте",
+      "en": "possible: the state file is in place"
+    },
+    "journal.restore.stopping": {
+      "ru": "восстановление: останавливаю %@ контейнер(ов)",
+      "en": "restore: stopping %@ container(s)"
+    },
+    "journal.retrying.suffix": {
+      "ru": " — повторяю",
+      "en": " — retrying"
+    },
+    "journal.return.code": {
+      "ru": "[код возврата %@]",
+      "en": "[exit code %@]"
+    },
+    "journal.return.docker.unloaded": {
+      "ru": "возврат: Docker был выгружен в фоне — поднимаю заново",
+      "en": "return: Docker was unloaded in the background — starting it again"
+    },
+    "journal.return.qmp.dead": {
+      "ru": "возврат: QMP не отвечает — перезапускаю Docker (%@ из %@)",
+      "en": "return: QMP is not responding — restarting Docker (%@ of %@)"
+    },
+    "journal.return.resume.docker.down": {
+      "ru": "возврат: пауза не снялась — Docker не поднялся, нужен перезапуск приложения",
+      "en": "return: the pause was not lifted — Docker did not come up, the app needs a restart"
+    },
+    "journal.return.resume.failed": {
+      "ru": "возврат: пауза не снялась (%@), попытка %@ из %@",
+      "en": "return: the pause was not lifted (%@), attempt %@ of %@"
+    },
+    "journal.return.resume.failed.limit": {
+      "ru": "возврат: пауза не снялась после %@ попыток — Docker не отвечает",
+      "en": "return: the pause was not lifted after %@ attempts — Docker is not responding"
+    },
+    "journal.return.resumed.no.answer": {
+      "ru": "возврат: гость снят с паузы, демон не ответил — жду",
+      "en": "return: guest resumed, the daemon did not answer — waiting"
+    },
+    "journal.return.resumed.not.answered": {
+      "ru": "возврат: гость снят с паузы, демон ещё не отвечал",
+      "en": "return: guest resumed, the daemon has not answered yet"
+    },
+    "journal.return.resumed.ready": {
+      "ru": "возврат: гость снят с паузы, демон ответил — готовность сохранена",
+      "en": "return: guest resumed, the daemon answered — readiness kept"
+    },
+    "journal.return.still.loading": {
+      "ru": "возврат: гость ещё грузится — снова спрашиваю демона",
+      "en": "return: the guest is still loading — asking the daemon again"
+    },
+    "journal.runs.cleared": {
+      "ru": "журналы запусков удалены",
+      "en": "run logs deleted"
+    },
+    "journal.save.blocker": {
+      "ru": "сохранение: %@",
+      "en": "saving: %@"
+    },
+    "journal.service.added": {
+      "ru": "сервис %@: добавлен пользователем",
+      "en": "service %@: added by the user"
+    },
+    "journal.service.changed": {
+      "ru": "сервис %@: изменён",
+      "en": "service %@: changed"
+    },
+    "journal.service.cloned": {
+      "ru": "сервис %@: клонирован как %@",
+      "en": "service %@: cloned as %@"
+    },
+    "journal.service.creating.container": {
+      "ru": "сервис %@: создаю контейнер %@",
+      "en": "service %@: creating container %@"
+    },
+    "journal.service.docker.not.raised": {
+      "ru": "сервис %@: Docker не поднялся — %@",
+      "en": "service %@: Docker did not come up — %@"
+    },
+    "journal.service.docker.off.starting": {
+      "ru": "сервис %@: Docker выключен — поднимаю",
+      "en": "service %@: Docker is off — starting it"
+    },
+    "journal.service.image.loaded": {
+      "ru": "сервис %@: образ загружен — запускаю контейнер",
+      "en": "service %@: image loaded — starting the container"
+    },
+    "journal.service.importing.image": {
+      "ru": "сервис %@: импортирую образ %@ из хранилища",
+      "en": "service %@: importing image %@ from storage"
+    },
+    "journal.service.network.docker": {
+      "ru": "сервис %@: сеть Docker — порт на телефон не проброшен",
+      "en": "service %@: Docker network — the port is not forwarded to the phone"
+    },
+    "journal.service.no.answer": {
+      "ru": "сервис запущен, но не ответил на %@",
+      "en": "service started but did not answer on %@"
+    },
+    "journal.service.recreating": {
+      "ru": "сервис %@: пересоздаю контейнер",
+      "en": "service %@: recreating the container"
+    },
+    "journal.service.removed.during.start": {
+      "ru": "сервис удалён во время запуска: контейнер убран",
+      "en": "service removed during the start: container removed"
+    },
+    "journal.service.removed.during.start.service": {
+      "ru": "сервис %@: удалён во время запуска — контейнер убран",
+      "en": "service %@: removed during the start — container removed"
+    },
+    "journal.service.removed.list": {
+      "ru": "сервис %@: удалён из списка",
+      "en": "service %@: removed from the list"
+    },
+    "journal.service.renamed": {
+      "ru": "сервис %@: переименован",
+      "en": "service %@: renamed"
+    },
+    "journal.service.reset": {
+      "ru": "сервис %@: сброс состояния",
+      "en": "service %@: state reset"
+    },
+    "journal.service.responding": {
+      "ru": "сервис отвечает на %@",
+      "en": "service answers on %@"
+    },
+    "journal.service.restored": {
+      "ru": "сервис %@: возвращён в список — контейнер не удалился",
+      "en": "service %@: returned to the list — the container was not removed"
+    },
+    "journal.service.soft.stop.failed": {
+      "ru": "сервис %@: мягко не остановился",
+      "en": "service %@: did not stop softly"
+    },
+    "journal.service.start.cancelled": {
+      "ru": "сервис %@: запуск отменён",
+      "en": "service %@: start cancelled"
+    },
+    "journal.service.start.cancelled.docker": {
+      "ru": "сервис %@: запуск отменён на подъёме Docker",
+      "en": "service %@: start cancelled while Docker was starting"
+    },
+    "journal.service.start.failed": {
+      "ru": "сервис %@: не удалось запустить — %@",
+      "en": "service %@: could not start — %@"
+    },
+    "journal.service.stopped": {
+      "ru": "сервис %@: остановлен",
+      "en": "service %@: stopped"
+    },
+    "journal.service.stopped.forced": {
+      "ru": "сервис %@: остановлен принудительно",
+      "en": "service %@: stopped forcibly"
+    },
+    "journal.service.stopping.forced": {
+      "ru": "сервис %@: останавливаю принудительно",
+      "en": "service %@: stopping forcibly"
+    },
+    "journal.service.stopping.soft": {
+      "ru": "сервис %@: останавливаю мягко",
+      "en": "service %@: stopping softly"
+    },
+    "journal.signal.undelivered": {
+      "ru": "сигнал %@ не доставлен: %@",
+      "en": "signal %@ was not delivered: %@"
+    },
+    "journal.simulate.corrupt.image": {
+      "ru": "проверка: имитация повреждённого образа (аргумент запуска)",
+      "en": "check: simulating a corrupted image (launch argument)"
+    },
+    "journal.simulate.low.space": {
+      "ru": "проверка: имитация нехватки места (аргумент запуска)",
+      "en": "check: simulating low space (launch argument)"
+    },
+    "journal.simulate.missing.image": {
+      "ru": "проверка: имитация отсутствующего образа (аргумент запуска)",
+      "en": "check: simulating a missing image (launch argument)"
+    },
+    "journal.snapshot.background": {
+      "ru": "уход в фон, пишу состояние машины",
+      "en": "going to the background, writing machine state"
+    },
+    "journal.snapshot.base.point": {
+      "ru": "Docker готов, снимаю базовую точку для отката",
+      "en": "Docker is ready, taking a baseline for rollback"
+    },
+    "journal.snapshot.consumed": {
+      "ru": "snapshot.restore: файл состояния израсходован и удалён — новый снимок снимается после готовности",
+      "en": "snapshot.restore: the state file was used up and deleted — a new snapshot is taken once ready"
+    },
+    "journal.snapshot.shutdown": {
+      "ru": "контейнеров не осталось, пишу состояние перед выключением",
+      "en": "no containers left, writing state before shutdown"
+    },
+    "journal.snapshot.unreadable": {
+      "ru": "vmstate.json есть, но не читается",
+      "en": "vmstate.json exists but cannot be read"
+    },
+    "journal.soft.stop.timeout": {
+      "ru": "за %@ с не встал: доступна принудительная остановка",
+      "en": "%@ s passed and it did not stop: a forced stop is available"
+    },
+    "journal.start.cancelled": {
+      "ru": "запуск отменён",
+      "en": "start cancelled"
+    },
+    "journal.start.pause.failed": {
+      "ru": "запуск контейнера: пауза не снялась (%@)",
+      "en": "container start: the pause was not lifted (%@)"
+    },
+    "journal.start.pause.resumed": {
+      "ru": "запуск контейнера: гость снят с паузы",
+      "en": "container start: guest resumed"
+    },
+    "journal.step.done": {
+      "ru": "%@ готово",
+      "en": "%@ done"
+    },
+    "journal.stop.forced": {
+      "ru": "принудительная остановка (SIGKILL)",
+      "en": "forced stop (SIGKILL)"
+    },
+    "journal.stop.soft": {
+      "ru": "мягкая остановка: %@ контейнеру %@",
+      "en": "soft stop: %@ to container %@"
+    },
+    "journal.unused.image.removed": {
+      "ru": "убран неиспользуемый образ: %@",
+      "en": "removed an unused image: %@"
+    },
+    "journal.unused.images.none": {
+      "ru": "неиспользуемых образов нет",
+      "en": "no unused images"
+    },
+    "journal.unused.volume.removed": {
+      "ru": "убрана неиспользуемая папка с данными: %@",
+      "en": "removed an unused data folder: %@"
+    },
+    "journal.unused.volumes.none": {
+      "ru": "неиспользуемых папок с данными нет",
+      "en": "no unused data folders"
+    },
+    "journal.volume.autocreated": {
+      "ru": "папка с данными %@: создана автоматически для %@",
+      "en": "data folder %@: created automatically for %@"
+    },
+    "journal.volume.create.failed": {
+      "ru": "папка с данными для %@: не удалось создать — %@",
+      "en": "data folder for %@: could not be created — %@"
+    },
+    "journal.volume.created": {
+      "ru": "папка с данными %@: создана",
+      "en": "data folder %@: created"
+    },
+    "journal.volume.data.reset": {
+      "ru": "папка с данными %@: данные сброшены",
+      "en": "data folder %@: data reset"
+    },
+    "journal.volume.found": {
+      "ru": "папка с данными %@: найдена у контейнера %@",
+      "en": "data folder %@: found on container %@"
+    },
+    "journal.volume.removed": {
+      "ru": "папка с данными %@: удалена",
+      "en": "data folder %@: removed"
+    },
+    "journal.volume.removed.with.container": {
+      "ru": "папка с данными %@: удалена вместе с контейнером",
+      "en": "data folder %@: removed together with the container"
+    },
+    "journal.volume.renamed": {
+      "ru": "папка с данными %@: теперь называется %@",
+      "en": "data folder %@: now called %@"
+    },
+    "journal.watchdog.no.progress": {
+      "ru": "сторож: нет признаков прогресса %@ с (ждали %@ с)",
+      "en": "watchdog: no sign of progress for %@ s (waited %@ s)"
+    },
+    "journal.watchdog.thresholds": {
+      "ru": "сторож подъёма: пороги уменьшены проверкой — «нет ответа» через %@ с, отказ через %@ с",
+      "en": "boot watchdog: thresholds tightened by the check — “no answer” after %@ s, failure after %@ s"
+    },
     "language.en": {
       "ru": "Английский",
       "en": "English"
@@ -834,9 +2006,305 @@
       "ru": "Как в системе",
       "en": "System default"
     },
+    "log.container.no.output": {
+      "ru": "контейнер пока ничего не печатал",
+      "en": "the container has not printed anything yet"
+    },
+    "log.container.not.found": {
+      "ru": "контейнер не найден: сервис не запущен",
+      "en": "container not found: the service is not running"
+    },
+    "logs.clear.all.action": {
+      "ru": "Очистить все логи",
+      "en": "Clear all logs"
+    },
+    "logs.clear.all.confirm": {
+      "ru": "Очистить все логи?",
+      "en": "Clear all logs?"
+    },
+    "logs.clear.all.hint": {
+      "ru": "Будут удалены логи всех запусков. Контейнеры, образы и папки с данными не затрагиваются.",
+      "en": "The logs of every run will be deleted. Containers, images and data folders are not affected."
+    },
+    "logs.clear.all.menu": {
+      "ru": "Очистить все логи…",
+      "en": "Clear all logs…"
+    },
+    "logs.copied": {
+      "ru": "Скопировано",
+      "en": "Copied"
+    },
+    "logs.copy": {
+      "ru": "Копировать",
+      "en": "Copy"
+    },
+    "logs.count": {
+      "ru": "%@ строк",
+      "en": "%@ lines"
+    },
+    "logs.count.filtered": {
+      "ru": "%@ из %@ строк",
+      "en": "%@ of %@ lines"
+    },
+    "logs.cpu": {
+      "ru": "Процессор",
+      "en": "CPU"
+    },
+    "logs.current.header": {
+      "ru": "Текущий · №%@ · %@",
+      "en": "Current · #%@ · %@"
+    },
+    "logs.current.section": {
+      "ru": "Текущий запуск",
+      "en": "Current run"
+    },
+    "logs.current.title": {
+      "ru": "Текущий запуск %@",
+      "en": "Current run %@"
+    },
+    "logs.daemon.last": {
+      "ru": "Последний ответ Docker",
+      "en": "Last Docker response"
+    },
+    "logs.daemon.no.answer": {
+      "ru": "не отвечает",
+      "en": "not responding"
+    },
+    "logs.daemon.no.answers": {
+      "ru": "ответов ещё не было",
+      "en": "no answers yet"
+    },
+    "logs.daemon.section": {
+      "ru": "Ответ Docker",
+      "en": "Docker response"
+    },
+    "logs.daemon.version": {
+      "ru": "отвечает · версия %@",
+      "en": "responding · version %@"
+    },
+    "logs.details.title": {
+      "ru": "Подробности · %@",
+      "en": "Details · %@"
+    },
+    "logs.details.toggle": {
+      "ru": "Подробнее",
+      "en": "Details"
+    },
+    "logs.diagnostics.rerun": {
+      "ru": "Собрать заново",
+      "en": "Run again"
+    },
+    "logs.empty.cleared": {
+      "ru": "Чистить больше нечего: журналы всех запусков удалены. Новые появятся при следующем запуске Docker.",
+      "en": "Nothing left to clear: the logs of every run are deleted. New ones appear on the next Docker start."
+    },
+    "logs.empty.details": {
+      "ru": "Совпадения — в «Подробностях» ниже.",
+      "en": "Matches are in “Details” below."
+    },
+    "logs.empty.errors": {
+      "ru": "В этом запуске ошибок нет.",
+      "en": "No errors in this run."
+    },
+    "logs.empty.query": {
+      "ru": "Ни ошибок, ни совпадений с «%@» в этом запуске нет.",
+      "en": "No errors and no matches for “%@” in this run."
+    },
+    "logs.empty.query.only": {
+      "ru": "По запросу «%@» ничего нет.",
+      "en": "Nothing matches “%@”."
+    },
+    "logs.empty.title": {
+      "ru": "Логов нет",
+      "en": "No logs"
+    },
+    "logs.explain": {
+      "ru": "Docker запускает контейнеры. Нагрузка — сколько процессора и памяти он занял на телефоне; процессор показан долей всех ядер, память — сколько занято из бюджета. Место — сколько осталось под образы и данные.",
+      "en": "Docker runs containers. Load is how much CPU and memory it takes on the phone; CPU is shown as a share of all cores, memory as how much of the budget is used. Space is what is left for images and data."
+    },
+    "logs.last.error.section": {
+      "ru": "Последняя ошибка",
+      "en": "Last error"
+    },
+    "logs.load": {
+      "ru": "%@ · %@ · нагрев: %@",
+      "en": "%@ · %@ · heat: %@"
+    },
+    "logs.load.section": {
+      "ru": "Нагрузка",
+      "en": "Load"
+    },
+    "logs.no.end": {
+      "ru": "не закрыт",
+      "en": "not closed"
+    },
+    "logs.no.run": {
+      "ru": "запуска не было",
+      "en": "no run yet"
+    },
+    "logs.none": {
+      "ru": "логов нет",
+      "en": "no logs"
+    },
+    "logs.only.errors": {
+      "ru": "Только ошибки",
+      "en": "Errors only"
+    },
+    "logs.open": {
+      "ru": "Открыть логи",
+      "en": "Open logs"
+    },
+    "logs.port.not.published": {
+      "ru": "порт не опубликован",
+      "en": "port not published"
+    },
+    "logs.reload.a11y": {
+      "ru": "Обновить логи",
+      "en": "Reload logs"
+    },
+    "logs.reset.confirm": {
+      "ru": "Удалить распакованное?",
+      "en": "Delete the unpacked image?"
+    },
+    "logs.reset.explain": {
+      "ru": "Удалится системный образ Docker guest.img и отметка сборки — приложение распакует их из бандла заново. Диск данных docker-data.img не тронут: контейнеры, образы и папки с данными останутся. Лучше делать это при остановленной Docker.",
+      "en": "The Docker system image guest.img and the build stamp will be deleted — the app unpacks them from the bundle again. The data disk docker-data.img is not touched: containers, images and data folders stay. Best done while Docker is stopped."
+    },
+    "logs.reset.hint": {
+      "ru": "Удалит системный образ Docker (guest.img) — распакуется заново. Контейнеры, образы и данные останутся.",
+      "en": "Deletes the Docker system image (guest.img) — it will be unpacked again. Containers, images and data stay."
+    },
+    "logs.reset.keeps": {
+      "ru": "Останется: docker-data.img (контейнеры, образы, папки с данными), журналы запусков, настройки.",
+      "en": "Kept: docker-data.img (containers, images, data folders), run logs, settings."
+    },
+    "logs.reset.title": {
+      "ru": "Удалить распакованное",
+      "en": "Delete the unpacked image"
+    },
+    "logs.restart": {
+      "ru": "Перезапустить Docker",
+      "en": "Restart Docker"
+    },
+    "logs.row.finished": {
+      "ru": "№%@ · длился %@",
+      "en": "№%@ · lasted %@"
+    },
+    "logs.row.running": {
+      "ru": "№%@ · идёт %@",
+      "en": "№%@ · running %@"
+    },
+    "logs.run.a11y": {
+      "ru": "Запуск Docker: %@",
+      "en": "Docker runs: %@"
+    },
+    "logs.run.header": {
+      "ru": "#%@ · %@ · %@ · %@ · %@ стр.",
+      "en": "#%@ · %@ · %@ · %@ · %@ lines"
+    },
+    "logs.run.title": {
+      "ru": "Запуск %@",
+      "en": "Run %@"
+    },
+    "logs.running.duration": {
+      "ru": "идёт · %@",
+      "en": "running · %@"
+    },
+    "logs.scroll.bottom": {
+      "ru": "В конец",
+      "en": "To bottom"
+    },
+    "logs.scroll.top": {
+      "ru": "В начало",
+      "en": "To top"
+    },
+    "logs.search.prompt": {
+      "ru": "Поиск по журналу",
+      "en": "Search the log"
+    },
+    "logs.section.docker.requests": {
+      "ru": "— запросы к Docker —",
+      "en": "— Docker requests —"
+    },
+    "logs.section.guest.console": {
+      "ru": "— консоль гостя —",
+      "en": "— guest console —"
+    },
+    "logs.section.services": {
+      "ru": "— запущенные сервисы —",
+      "en": "— running services —"
+    },
+    "logs.service.row": {
+      "ru": "%@  %@  %@",
+      "en": "%@  %@  %@"
+    },
     "logs.share": {
       "ru": "Поделиться журналом",
       "en": "Share the log"
+    },
+    "logs.space.section": {
+      "ru": "Место на телефоне",
+      "en": "Space on the phone"
+    },
+    "logs.space.unknown": {
+      "ru": "неизвестно",
+      "en": "unknown"
+    },
+    "logs.space.value": {
+      "ru": "свободно %@ из %@ ГБ",
+      "en": "%@ free of %@ GB"
+    },
+    "logs.state.booting": {
+      "ru": "загружается",
+      "en": "booting"
+    },
+    "logs.state.failed": {
+      "ru": "не поднялась",
+      "en": "failed to start"
+    },
+    "logs.state.paused": {
+      "ru": "на паузе",
+      "en": "paused"
+    },
+    "logs.state.preparing": {
+      "ru": "подготовка",
+      "en": "preparing"
+    },
+    "logs.state.ready": {
+      "ru": "работает",
+      "en": "running"
+    },
+    "logs.state.stopped": {
+      "ru": "остановлен",
+      "en": "stopped"
+    },
+    "logs.unpack.section": {
+      "ru": "Распаковка Docker",
+      "en": "Docker unpacking"
+    },
+    "notify.paused.many": {
+      "ru": "Остановилось сервисов: %@. Вернись в приложение, чтобы они заработали.",
+      "en": "Services stopped: %@. Return to the app to get them running again."
+    },
+    "notify.paused.one": {
+      "ru": "Сервис остановился, пока Stead в фоне. Вернись в приложение, чтобы он заработал.",
+      "en": "A service stopped while Stead was in the background. Return to the app to get it running again."
+    },
+    "notify.paused.title": {
+      "ru": "Docker приостановлен",
+      "en": "Docker paused"
+    },
+    "registry.address.hint": {
+      "ru": "адрес реестра: docker.io, ghcr.io, quay.io или хост с портом",
+      "en": "registry address: docker.io, ghcr.io, quay.io or a host with a port"
+    },
+    "registry.login.required": {
+      "ru": "нужен логин",
+      "en": "a login is required"
+    },
+    "registry.token.required": {
+      "ru": "нужен токен: в Docker Hub это Personal Access Token",
+      "en": "a token is required: on Docker Hub this is a Personal Access Token"
     },
     "resources.apply": {
       "ru": "Применить",
@@ -902,6 +2370,18 @@
       "ru": "Ресурсы",
       "en": "Resources"
     },
+    "run.restart.resources.title": {
+      "ru": "перезапуск с новыми ресурсами",
+      "en": "restart with new resources"
+    },
+    "run.restart.title": {
+      "ru": "перезапуск Docker",
+      "en": "restarting Docker"
+    },
+    "run.start.title": {
+      "ru": "запуск Docker",
+      "en": "starting Docker"
+    },
     "search.empty.filter": {
       "ru": "В фильтре «%@» пусто.",
       "en": "The “%@” filter is empty."
@@ -917,6 +2397,210 @@
     "search.reset": {
       "ru": "Сбросить поиск",
       "en": "Clear Search"
+    },
+    "service.form.advanced.hint": {
+      "ru": "Обычно не нужно. Здесь переменные окружения, память и параметры docker run; добавляй только то, что понимаешь.",
+      "en": "Usually not needed. Environment variables, memory and docker run parameters live here; add only what you understand."
+    },
+    "service.form.advanced.section": {
+      "ru": "Расширенные",
+      "en": "Advanced"
+    },
+    "service.form.env.section": {
+      "ru": "Переменные окружения",
+      "en": "Environment variables"
+    },
+    "service.form.health.command": {
+      "ru": "Команда, например %@",
+      "en": "Command, e.g. %@"
+    },
+    "service.form.health.interval": {
+      "ru": "Интервал: 30s",
+      "en": "Interval: 30s"
+    },
+    "service.form.health.retries": {
+      "ru": "Попыток: 3",
+      "en": "Retries: 3"
+    },
+    "service.form.health.timeout": {
+      "ru": "Таймаут: 5s",
+      "en": "Timeout: 5s"
+    },
+    "service.form.image.hint": {
+      "ru": "Введи образ, например nginx:alpine, или выбери из скачанных кнопкой со списком. Пока образа нет, сохранить нельзя.",
+      "en": "Enter an image, for example nginx:alpine, or pick a downloaded one with the list button. Without an image there is nothing to save."
+    },
+    "service.form.image.name.section": {
+      "ru": "Образ и имя",
+      "en": "Image and name"
+    },
+    "service.form.image.pick.a11y": {
+      "ru": "Выбрать скачанный образ",
+      "en": "Choose a downloaded image"
+    },
+    "service.form.image.placeholder": {
+      "ru": "например, nginx:alpine",
+      "en": "e.g. nginx:alpine"
+    },
+    "service.form.interactive": {
+      "ru": "Интерактивный (есть оболочка)",
+      "en": "Interactive (has a shell)"
+    },
+    "service.form.memory": {
+      "ru": "Память: %@ МБ",
+      "en": "Memory: %@ MB"
+    },
+    "service.form.name.counter": {
+      "ru": "Символов в имени: %@ из %@",
+      "en": "Name length: %@ of %@"
+    },
+    "service.form.name.duplicate": {
+      "ru": "Такое имя уже есть: %@.",
+      "en": "That name is already taken: %@."
+    },
+    "service.form.name.hint": {
+      "ru": "Имя видно только в приложении: список, карточка, журнал. Имя контейнера в docker выдаётся само и не меняется.",
+      "en": "The name is visible only in the app: the list, the card, the log. The docker container name is generated automatically and does not change."
+    },
+    "service.form.name.limit": {
+      "ru": "До %@ символов: остальное поле не принимает.",
+      "en": "Up to %@ characters: the field rejects the rest."
+    },
+    "service.form.name.placeholder": {
+      "ru": "Имя (необязательно)",
+      "en": "Name (optional)"
+    },
+    "service.form.network.docker": {
+      "ru": "Сеть Docker",
+      "en": "Docker network"
+    },
+    "service.form.network.hint": {
+      "ru": "Порты не пробрасываются: контейнер использует сеть Docker, снаружи его не открыть — доступ только внутри Docker.",
+      "en": "Ports are not forwarded: the container uses the Docker network and cannot be reached from outside — only from inside Docker."
+    },
+    "service.form.network.normal": {
+      "ru": "Обычная",
+      "en": "Standard"
+    },
+    "service.form.parameter.add": {
+      "ru": "Добавить параметр",
+      "en": "Add parameter"
+    },
+    "service.form.parameter.enabled": {
+      "ru": "Включено",
+      "en": "Enabled"
+    },
+    "service.form.parameter.example": {
+      "ru": "Например: %@",
+      "en": "For example: %@"
+    },
+    "service.form.parameter.help.a11y": {
+      "ru": "Что значит «%@»",
+      "en": "What “%@” means"
+    },
+    "service.form.parameter.relaxing": {
+      "ru": "Это ослабляет защиту контейнера — включай осознанно.",
+      "en": "This weakens container isolation — enable it deliberately."
+    },
+    "service.form.parameter.remove": {
+      "ru": "Убрать параметр",
+      "en": "Remove parameter"
+    },
+    "service.form.port.system": {
+      "ru": "%@ · порт %@ занят системой, выбран %@",
+      "en": "%@ · port %@ is used by the system, using %@"
+    },
+    "service.form.port.taken": {
+      "ru": "%@ · порт %@ занят, будет использован %@",
+      "en": "%@ · port %@ is taken, using %@"
+    },
+    "service.form.port.taken.by": {
+      "ru": "%@ · порт %@ занят %@, будет использован %@",
+      "en": "%@ · port %@ is taken by %@, using %@"
+    },
+    "service.form.ports.hint": {
+      "ru": "«80» — тот же номер снаружи, если свободен; занят — приложение сразу предложит ближайший свободный (81 или 79).",
+      "en": "“80” is the same number on the outside if it is free; if it is taken, the app suggests the nearest free one (81 or 79)."
+    },
+    "service.form.ports.placeholder": {
+      "ru": "80 или 8082:80",
+      "en": "80 or 8082:80"
+    },
+    "service.form.ports.section": {
+      "ru": "Порты",
+      "en": "Ports"
+    },
+    "service.form.rename.placeholder": {
+      "ru": "Название",
+      "en": "Name"
+    },
+    "service.form.save": {
+      "ru": "Сохранить",
+      "en": "Save"
+    },
+    "service.form.save.failed": {
+      "ru": "Не удалось сохранить: %@. Введённое осталось в форме.",
+      "en": "Could not save: %@. What you entered is still in the form."
+    },
+    "service.form.saved": {
+      "ru": "Сохранено — «%@»",
+      "en": "Saved — “%@”"
+    },
+    "service.form.saving": {
+      "ru": "Сохранение…",
+      "en": "Saving…"
+    },
+    "service.form.shell": {
+      "ru": "Оболочка: /bin/sh",
+      "en": "Shell: /bin/sh"
+    },
+    "service.form.state.running": {
+      "ru": "Контейнер запущен — настройки менять нельзя: docker не меняет конфигурацию живого контейнера. Останови контейнер, чтобы править.",
+      "en": "The container is running — settings cannot be changed: docker does not reconfigure a live container. Stop the container to edit them."
+    },
+    "service.form.state.stopped": {
+      "ru": "Контейнер остановлен — настройки сохранятся и применятся при запуске.",
+      "en": "The container is stopped — settings are saved and applied on the next start."
+    },
+    "service.form.state.unknown": {
+      "ru": "Состояние контейнера неизвестно: Docker не отвечает. Настройки сохранятся и применятся при запуске.",
+      "en": "Container state is unknown: Docker is not responding. Settings are saved and applied on the next start."
+    },
+    "service.form.title.edit": {
+      "ru": "Настройки контейнера",
+      "en": "Container settings"
+    },
+    "service.form.title.new": {
+      "ru": "Новый контейнер",
+      "en": "New container"
+    },
+    "service.form.volume.create.failed": {
+      "ru": "Не удалось создать папку с данными «%@». Проверь Docker и попробуй снова — введённое осталось в форме.",
+      "en": "Could not create the data folder “%@”. Check Docker and try again — what you entered is still in the form."
+    },
+    "service.form.volume.created": {
+      "ru": "%@ · создана автоматически для %@ · %@",
+      "en": "%@ · created automatically for %@ · %@"
+    },
+    "service.form.volume.pick.a11y": {
+      "ru": "Выбрать папку с данными",
+      "en": "Choose a data folder"
+    },
+    "service.form.volume.placeholder": {
+      "ru": "имя:/путь",
+      "en": "name:/path"
+    },
+    "service.form.volume.reset.a11y": {
+      "ru": "Сбросить данные «%@»",
+      "en": "Reset data for “%@”"
+    },
+    "service.form.volumes.missing": {
+      "ru": "Папки с данными «%@» нет — создам при сохранении.",
+      "en": "No data folders “%@” — they will be created on save."
+    },
+    "service.form.volumes.section": {
+      "ru": "Папки с данными",
+      "en": "Data folders"
     },
     "settings.address.cellular": {
       "ru": "Мобильная сеть",
@@ -1050,6 +2734,54 @@
       "ru": "Не удалось запустить",
       "en": "Could not start"
     },
+    "status.creating.container": {
+      "ru": "создаю контейнер…",
+      "en": "creating the container…"
+    },
+    "status.docker.starting": {
+      "ru": "запускаю Docker…",
+      "en": "starting Docker…"
+    },
+    "status.downloading.image": {
+      "ru": "скачивание образа…",
+      "en": "downloading the image…"
+    },
+    "status.importing.image": {
+      "ru": "импортирую образ…",
+      "en": "importing the image…"
+    },
+    "status.preparing.volumes": {
+      "ru": "готовлю папки с данными…",
+      "en": "preparing data folders…"
+    },
+    "status.queued": {
+      "ru": "в очереди",
+      "en": "queued"
+    },
+    "status.remove.failed": {
+      "ru": "не удалось удалить: %@",
+      "en": "could not remove: %@"
+    },
+    "status.starting": {
+      "ru": "запуск…",
+      "en": "starting…"
+    },
+    "status.starting.container": {
+      "ru": "запускаю контейнер…",
+      "en": "starting the container…"
+    },
+    "status.waiting.service": {
+      "ru": "жду ответа сервиса…",
+      "en": "waiting for the service to answer…"
+    },
+    "store.read.failed": {
+      "ru": "не удалось прочитать %@: %@",
+      "en": "failed to read %@: %@"
+    },
+    "store.write.failed": {
+      "ru": "не удалось записать %@: %@",
+      "en": "failed to write %@: %@"
+    },
     "tab.containers": {
       "ru": "Контейнеры",
       "en": "Containers"
@@ -1065,6 +2797,38 @@
     "tab.volumes": {
       "ru": "Данные",
       "en": "Data"
+    },
+    "thermal.critical": {
+      "ru": "перегрев",
+      "en": "overheating"
+    },
+    "thermal.fair": {
+      "ru": "тёплый",
+      "en": "warm"
+    },
+    "thermal.nominal": {
+      "ru": "нормальный",
+      "en": "normal"
+    },
+    "thermal.serious": {
+      "ru": "горячий",
+      "en": "hot"
+    },
+    "thermal.unknown": {
+      "ru": "неизвестно",
+      "en": "unknown"
+    },
+    "toast.docker.exited": {
+      "ru": "Docker завершился. Закройте приложение и откройте заново — только так Docker поднимется снова.",
+      "en": "Docker has shut down. Close the app and open it again — that is the only way Docker starts again."
+    },
+    "toast.download.cancelled": {
+      "ru": "Скачивание отменено",
+      "en": "Download cancelled"
+    },
+    "toast.start.cancelled": {
+      "ru": "Запуск отменён",
+      "en": "Start cancelled"
     },
     "volumes.a11y.folder": {
       "ru": "папка %@",

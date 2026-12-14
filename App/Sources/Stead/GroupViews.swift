@@ -76,14 +76,14 @@ struct GroupBlockView<Card: View>: View {
                 .disabled(!canStart)
                 .accessibilityLabel(
                     hasStopped
-                        ? "Запустить группу «\(group.name)»"
-                        : "Все контейнеры группы «\(group.name)» работают"
+                        ? L("group.start.a11y", group.name)
+                        : L("group.all.running.a11y", group.name)
                 )
                 Menu {
                     Button {
                         onRename()
                     } label: {
-                        Label("Переименовать", systemImage: "pencil")
+                        Label(L("group.rename"), systemImage: "pencil")
                     }
                     Menu {
                         ForEach(GroupColor.allCases, id: \.self) { color in
@@ -97,7 +97,7 @@ struct GroupBlockView<Card: View>: View {
                             }
                         }
                     } label: {
-                        Label("Цвет", systemImage: "paintpalette")
+                        Label(L("group.color"), systemImage: "paintpalette")
                     }
                     Divider()
                     // Общая сеть — переключатель, а не украшение: по умолчанию
@@ -105,34 +105,34 @@ struct GroupBlockView<Card: View>: View {
                     Button(action: onToggleNetwork) {
                         Label(
                             group.sharesNetwork
-                                ? "Общая сеть: включена"
-                                : "Разрешить видеть друг друга",
+                                ? L("group.network.on")
+                                : L("group.network.toggle"),
                             systemImage: group.sharesNetwork ? "checkmark.circle" : "point.3.connected.trianglepath.dotted"
                         )
                     }
                     Divider()
                     Button(role: .destructive, action: onDelete) {
-                        Label("Удалить группу", systemImage: "trash")
+                        Label(L("group.delete"), systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.footnote)
                         .padding(.horizontal, 4)
                 }
-                .accessibilityLabel("Меню группы «\(group.name)»")
+                .accessibilityLabel(L("group.menu.a11y", group.name))
             }
 
             if group.sharesNetwork {
                 // Что даёт переключатель — словами, без флага `--network`:
                 // человек должен видеть, что именно поменялось.
-                Text("общая сеть: контейнеры группы видят друг друга по имени")
+                Text(L("group.network.summary"))
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
                     .padding(.leading, 18)
             }
 
             if cards.isEmpty {
-                Text("нет контейнеров")
+                Text(L("group.containers.none"))
                     .font(.caption2)
                     .foregroundStyle(SteadTheme.secondaryText)
                     .padding(.leading, 18)
@@ -156,7 +156,7 @@ struct GroupBlockView<Card: View>: View {
     }
 
     private var counterText: String {
-        cards.isEmpty ? "пусто" : "работают \(runningCount) из \(cards.count)"
+        cards.isEmpty ? L("group.count.empty") : L("group.count.running", runningCount, cards.count)
     }
 }
 
@@ -182,7 +182,7 @@ struct GroupPickerView: View {
         NavigationStack {
             List {
                 if !model.groups.isEmpty {
-                    Section("Существующие группы") {
+                    Section(L("group.existing.section")) {
                         ForEach(model.groups) { group in
                             Button {
                                 add(to: group)
@@ -203,9 +203,9 @@ struct GroupPickerView: View {
                     }
                 }
 
-                Section("Новая группа") {
-                    TextField("Название группы", text: $newName)
-                    Button("Создать и добавить") {
+                Section(L("group.new.section")) {
+                    TextField(L("group.name.placeholder"), text: $newName)
+                    Button(L("group.create")) {
                         createGroup()
                     }
                     .disabled(trimmedName.isEmpty)
@@ -213,7 +213,7 @@ struct GroupPickerView: View {
 
                 if skippedCount > 0 {
                     Section {
-                        Text("Контейнеры без сервиса в группу не добавляются: \(skippedCount). Сервис нужен, чтобы группа помнила, что запускать.")
+                        Text(L("group.skipped.hint", skippedCount))
                             .font(.footnote)
                             .foregroundStyle(SteadTheme.secondaryText)
                     }
@@ -227,10 +227,10 @@ struct GroupPickerView: View {
                     }
                 }
             }
-            .navigationTitle("В группу")
+            .navigationTitle(L("group.add.title"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
+                    Button(L("common.cancel")) { dismiss() }
                 }
             }
         }
