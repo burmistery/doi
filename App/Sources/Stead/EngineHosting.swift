@@ -143,6 +143,11 @@ protocol EngineHosting: Sendable {
         onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
     ) async throws
 
+    /// Короткая проба жизни демона во время импорта (`docker load`):
+    /// успешный ответ (`/system/df`, размер `/var/lib/docker`) — признак жизни,
+    /// даже когда загрузка молчит минутами. `false` — демон не ответил.
+    func importLivenessProbe() async -> Bool
+
     /// Есть ли образ в демоне. `true` — можно запускать контейнер сразу.
     func hasImage(reference: String) async throws -> Bool
 
@@ -248,6 +253,8 @@ struct StubEngineHost: EngineHosting {
         reference: String,
         onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
     ) async throws {}
+    /// Демона у заглушки нет: честный ответ — «не ответил».
+    func importLivenessProbe() async -> Bool { false }
     /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:
     /// на этом ответе приложение только решает, импортировать ли образ.
     func hasImage(reference: String) async throws -> Bool { false }

@@ -298,10 +298,8 @@ final class ImageImportTests: XCTestCase {
     }
 
     /// Таймер зависания: 90 секунд без движения на передаче — зависание;
-    /// каждый признак жизни (байты, строка вывода, изменение размера) сдвигает
-    /// отсчёт. Этап распаковки в госте не таймерится вовсе: `docker load` молчит
-    /// минутами, пока распаковывает слой (`t_cacac10e`).
-    func testImportJobTimeoutTracksActivityOnTransferAndNeverOnExtraction() {
+    /// каждый признак жизни (байты, строка вывода, проба) сдвигает отсчёт.
+    func testImportJobTransferTimeoutTracksActivity() {
         let t0 = Date(timeIntervalSince1970: 3_000)
         var job = ImageImportJob(reference: reference, at: t0)
         job.beginBuilding(at: t0)
@@ -316,17 +314,58 @@ final class ImageImportTests: XCTestCase {
         XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(150)))
         XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(211)))
 
-        // Распаковка в госте: 500 секунд тишины — не повод объявлять зависание.
-        job.transferred(sentBytes: 1000, totalBytes: 1000, at: t0.addingTimeInterval(210))
-        job.beginExtracting(at: t0.addingTimeInterval(210))
-        XCTAssertEqual(job.state, .extracting)
-        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(500)))
-        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(1000), limit: 30))
-
         // Строка вывода демона — тоже признак жизни (процент и отметка времени).
-        job.daemonProgress(percent: 5, at: t0.addingTimeInterval(400))
+        job.beginExtracting(at: t0.addingTimeInterval(300))
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(380)))
+        job.daemonProgress(percent: 5, at: t0.addingTimeInterval(390))
         XCTAssertEqual(job.daemonPercent, 5)
-        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(600)))
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(450)))
+        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(481)))
+    }
+
+    /// «Тихий» `docker load`: вывод демона не приходит минутами, но короткая
+    /// проба отвечает — это признак жизни, таймаут не срабатывает.
+    func testQuietDockerLoadDoesNotTimeOutWhileDaemonAnswersProbe() {
+        let t0 = Date(timeIntervalSince1970: 3_100)
+        var job = ImageImportJob(reference: reference, at: t0)
+        job.beginBuilding(at: t0)
+        job.archiveBuilt(sizeBytes: 1000, at: t0.addingTimeInterval(1))
+        job.transferred(sentBytes: 10, totalBytes: 1000, at: t0.addingTimeInterval(2))
+        var liveness = ImageImportLiveness()
+
+        var probes = 0
+        for second in stride(from: 3, through: 600, by: 1) {
+            let now = t0.addingTimeInterval(TimeInterval(second))
+            if liveness.shouldProbe(in: job, at: now) {
+                // Демон жив: проба отвечает, это и есть признак жизни.
+                probes += 1
+                job.noteActivity(at: now)
+            }
+            XCTAssertFalse(job.isStalled(at: now), "ложный таймаут на \(second) с")
+        }
+        XCTAssertGreaterThanOrEqual(probes, 29, "проба идёт раз в 20 с тишины")
+    }
+
+    /// Реально мёртвый демон: ни вывода, ни байтов, проба не отвечает —
+    /// таймер «нет хода» срабатывает.
+    func testDeadDaemonStallsImport() {
+        let t0 = Date(timeIntervalSince1970: 3_200)
+        var job = ImageImportJob(reference: reference, at: t0)
+        job.beginBuilding(at: t0)
+        job.archiveBuilt(sizeBytes: 1000, at: t0.addingTimeInterval(1))
+        job.transferred(sentBytes: 10, totalBytes: 1000, at: t0.addingTimeInterval(2))
+        job.beginExtracting(at: t0.addingTimeInterval(3))
+        var liveness = ImageImportLiveness()
+
+        var probes = 0
+        for second in stride(from: 4, through: 120, by: 1) {
+            let now = t0.addingTimeInterval(TimeInterval(second))
+            // Проба не ответила — `noteActivity` не зовём.
+            if liveness.shouldProbe(in: job, at: now) { probes += 1 }
+        }
+        XCTAssertGreaterThan(probes, 3)
+        XCTAssertFalse(job.isStalled(at: t0.addingTimeInterval(3 + 89)))
+        XCTAssertTrue(job.isStalled(at: t0.addingTimeInterval(3 + 90)))
     }
 
     /// После восстановления снимка кэш мог не знать об уже загруженном образе:

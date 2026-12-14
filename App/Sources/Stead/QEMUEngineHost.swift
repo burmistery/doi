@@ -597,6 +597,18 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         }
     }
 
+    /// Короткая проба жизни демона во время `docker load`: `/system/df` со
+    /// сроком `ImageImportLiveness.probeTimeout`. Успешный ответ — признак
+    /// жизни, даже если демон не прислал ни одной строки прогресса (распаковка
+    /// молчит минутами). Любой отказ — «не ответил», таймер импорта не сбрасывается.
+    func importLivenessProbe() async -> Bool {
+        guard let client = try? await connectedClient() else { return false }
+        guard let response = try? await client.systemDF(deadline: ImageImportLiveness.probeTimeout) else {
+            return false
+        }
+        return (200..<300).contains(response.status)
+    }
+
     /// Есть ли образ в демоне (`docker image inspect`).
     func hasImage(reference: String) async throws -> Bool {
         let client = try await connectedClient()

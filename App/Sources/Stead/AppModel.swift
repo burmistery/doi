@@ -6292,6 +6292,7 @@ final class AppModel {
             // пишем в журнал, что импорт жив.
             let watch = Task { [weak self] in
                 var lastLog = Date()
+                var liveness = ImageImportLiveness()
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled else { return }
@@ -6305,6 +6306,17 @@ final class AppModel {
                         self.note(L("journal.image.import.timeout", reference, seconds))
                         self.importTask?.cancel()
                         return
+                    }
+                    // `docker load` распаковывает слой молча минутами: тишину
+                    // вывода/байтов проверяем короткой пробой демона. Ответил —
+                    // это признак жизни, таймер сбрасывается; мёртвый демон не
+                    // ответит, и `isStalled` сработает.
+                    if liveness.shouldProbe(in: job, at: now) {
+                        let alive = await self.host.importLivenessProbe()
+                        if alive, var fresh = self.importJobs[reference], fresh.isActive {
+                            fresh.noteActivity(at: Date())
+                            self.importJobs[reference] = fresh
+                        }
                     }
                     if now.timeIntervalSince(lastLog) >= 15 {
                         lastLog = now

@@ -165,16 +165,18 @@ public struct ImageImportJob: Equatable, Sendable {
 
     /// Импорт не двигается дольше `limit` секунд.
     ///
-    /// Считается только на передаче архива, где байты обязаны идти. Этап
-    /// распаковки в госте (`extracting`/`importing`) не таймерится вовсе:
-    /// `docker load` распаковывает слой молча минутами, и прежний таймер давал
-    /// ложное «нет хода 90 с» живой загрузке (`t_cacac10e`). Там импорт
-    /// показывает «прошло N с» и отменяется человеком.
+    /// Пока идёт `docker load` (`transferring` тоже может стоять на передаче,
+    /// когда TCP ждёт, пока демон распакует слой; `extracting`/`importing` —
+    /// сам `docker load`), тишина сама по себе ничего не значит: демон
+    /// распаковывает слой молча минутами. Поэтому отсчёт сбрасывает любой
+    /// признак жизни — строка вывода, байты/размер каталога и успешный
+    /// короткий probe демона (`noteActivity`). Живой демон отвечает на probe
+    /// в тишине, мёртвый — нет, и тогда таймаут срабатывает.
     public func isStalled(at now: Date, limit: TimeInterval = ImageImportJob.stallLimit) -> Bool {
         switch state {
-        case .transferring:
+        case .transferring, .extracting, .importing:
             break
-        case .idle, .queued, .buildingArchive, .extracting, .importing, .loaded, .failed, .cancelled, .interrupted:
+        case .idle, .queued, .buildingArchive, .loaded, .failed, .cancelled, .interrupted:
             return false
         }
         let last = lastProgressAt ?? timer.runningSince ?? timer.startedAt
@@ -183,6 +185,41 @@ public struct ImageImportJob: Equatable, Sendable {
 
     public func elapsedSeconds(at now: Date) -> Int {
         timer.seconds(at: now)
+    }
+}
+
+/// Когда сторож импорта спрашивает демона о жизни.
+///
+/// Пока байты/слои/строки вывода идут, проба не нужна. Если же всё замолчало
+/// дольше `probeInterval`, демона спрашивают коротким запросом: успешный ответ
+/// — признак жизни (`ImageImportJob.noteActivity(at:)`), молчание — нет.
+/// Мёртвый демон так и остаётся без признаков, и `isStalled` срабатывает.
+public struct ImageImportLiveness: Equatable, Sendable {
+    /// Тишина дольше этого — повод спросить демона о жизни.
+    public static let probeInterval: TimeInterval = 20
+    /// Срок короткой пробы: дольше демон считается не ответившим.
+    public static let probeTimeout: TimeInterval = DockerCallLimits.probe
+
+    private var lastProbeAt: Date?
+
+    public init() {}
+
+    /// Пора ли спросить демона о жизни (`true` — спросить один раз).
+    public mutating func shouldProbe(in job: ImageImportJob, at now: Date) -> Bool {
+        switch job.state {
+        case .transferring, .extracting, .importing:
+            break
+        case .idle, .queued, .buildingArchive, .loaded, .failed, .cancelled, .interrupted:
+            return false
+        }
+        if let last = job.lastProgressAt, now.timeIntervalSince(last) < Self.probeInterval {
+            return false
+        }
+        if let lastProbeAt, now.timeIntervalSince(lastProbeAt) < Self.probeInterval {
+            return false
+        }
+        lastProbeAt = now
+        return true
     }
 }
 
