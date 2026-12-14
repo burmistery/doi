@@ -142,12 +142,18 @@ public struct MemoryBudget: Equatable, Sendable {
 
     /// Следующий меньший шаг памяти для повтора после jetsam. `nil` — меньше
     /// уже некуда, честнее сказать человеку про нехватку памяти.
+    ///
+    /// Шаг вниз не медленнее движения к рабочему значению по умолчанию:
+    /// 1536 → 1024 → 768, а не 1536 → 1280, и никогда не вверх к максимуму
+    /// устройства. Максимум при неудачном подъёме не выбирается: именно он
+    /// упирается в jetsam.
     public func nextSmallerGuestMemoryMB(from current: Int) -> Int? {
         let stepped = current - Self.memoryStepMB
-        guard stepped >= Self.minimumGuestMemoryMB, stepped < current else { return nil }
-        let clamped = min(stepped, maxGuestMemoryMB)
-        guard clamped < current, fits(guestMemoryMB: clamped) else { return nil }
-        return clamped
+        var candidate = min(stepped, recommendedGuestMemoryMB)
+        guard candidate >= Self.minimumGuestMemoryMB, candidate < current else { return nil }
+        candidate = min(candidate, maxGuestMemoryMB)
+        guard candidate < current, fits(guestMemoryMB: candidate) else { return nil }
+        return candidate
     }
 }
 

@@ -78,8 +78,8 @@
       "en": "The data disk is unreadable. Restarting will not help — open Settings and check the file size in diagnostics; there is no need to delete it."
     },
     "boot.advice.reduce.memory": {
-      "ru": "уменьшите память Docker в «Настройках → Ресурсы» — приложение остановилось до того, как система убила его за нехватку памяти",
-      "en": "reduce Docker memory in Settings → Resources — the app stopped before the system killed it for running out of memory"
+      "ru": "уменьшите память Docker в «Настройках → Ресурсы» до 1024 МБ — проверено: 1024 МБ поднимается, с 1536 МБ система убивала приложение за нехватку памяти",
+      "en": "reduce Docker memory in Settings → Resources to 1024 MB — verified: 1024 MB starts, while at 1536 MB the system killed the app for running out of memory"
     },
     "boot.advice.reset": {
       "ru": "Перезапуск не поможет: сбросьте Docker в «Настройках» — он распакуется из приложения заново. Данные на диске данных при этом сохранятся.",
@@ -132,6 +132,14 @@
     "boot.duration.seconds": {
       "ru": "%d с",
       "en": "%d s"
+    },
+    "boot.memory.giveup": {
+      "ru": "С %d МБ память не поднялась: системе не хватило. Попытки остановлены — уменьшите память Docker в «Настройках → Ресурсы» (рабочий объём — 1024 МБ)",
+      "en": "Memory did not start with %d MB: the system ran out. Attempts stopped — reduce Docker memory in Settings → Resources (the working size is 1024 MB)"
+    },
+    "boot.memory.reduced": {
+      "ru": "С %d МБ память не поднялась: системе не хватило. Уменьшил до %d",
+      "en": "Memory did not start with %d MB: the system ran out. Reduced to %d"
     },
     "boot.failure.accelerator": {
       "ru": "Docker не отвечает",
@@ -2738,8 +2746,8 @@
       "en": "boot: interrupted by the system (jetsam), peak memory %d MB"
     },
     "journal.boot.aborted.giveup": {
-      "ru": "boot: повтор после нехватки памяти тоже прерван системой (пик %d МБ, RAM гостя %d МБ) — уменьшите память Docker",
-      "en": "boot: the retry after running out of memory was also interrupted by the system (peak %d MB, %d MB guest RAM) — reduce Docker memory"
+      "ru": "boot: с %d МБ память не поднялась: системе не хватило (пик %d МБ) — уменьшите память Docker",
+      "en": "boot: memory did not start with %d MB: the system ran out (peak %d MB) — reduce Docker memory"
     },
     "journal.boot.aborted.retry": {
       "ru": "boot: прошлый подъём прерван системой (пик %d МБ); повторяю с меньшей RAM: %d → %d МБ",
@@ -4358,8 +4366,16 @@
       "en": "Memory is set in %d MB steps"
     },
     "resources.memory.warning": {
-      "ru": "Близко к пределу iOS: приложение может быть закрыто системой",
-      "en": "Close to the iOS limit: the app may be closed by the system"
+      "ru": "Проверенная граница — 1024 МБ: с 1536 МБ системе не хватало памяти и приложение закрывалось",
+      "en": "The verified limit is 1024 MB: at 1536 MB the system ran out of memory and closed the app"
+    },
+    "resources.memory.proposal": {
+      "ru": "С %d МБ память не поднялась: системе не хватило. Предлагаю %d МБ — примените, если согласны.",
+      "en": "Memory did not start with %d MB: the system ran out. Proposing %d MB — apply it if you agree."
+    },
+    "resources.memory.proposal.accept": {
+      "ru": "Применить %d МБ",
+      "en": "Apply %d MB"
     },
     "resources.pending.both": {
       "ru": "Память %@ ГБ и число ядер %d применятся при следующем запуске движка (сейчас %@ ГБ, %d)",

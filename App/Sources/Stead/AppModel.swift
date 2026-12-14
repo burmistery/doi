@@ -85,6 +85,9 @@ final class AppModel {
     private(set) var resourceError: String?
     /// Сообщение о принятом изменении (применится при следующем запуске).
     private(set) var resourceNotice: String?
+    /// «С этим объёмом память не поднялась, предлагаю меньшее»: выбор человека
+    /// не переписывается, пока он не согласится с предложенным значением.
+    private(set) var memoryProposal: MemoryProposal?
     /// Шлюз готовности при открытии приложения: пока восстановление и сбор
     /// состояния не закончены, операции недоступны.
     private(set) var readinessGate = ReadinessGate()
@@ -218,12 +221,26 @@ final class AppModel {
         // весь потолок приложения. Сохранённый выбор читается как есть (без
         // тихой подрезки), чтобы недопустимое значение отказалось словами.
         let initial = resourceStore.load(budget: device.memoryBudget)
+        let proposal = resourceStore.loadProposal()
+        self.memoryProposal = proposal
+        // С неподнявшимся объёмом не стартуем повторно, но и выбор человека
+        // без согласия не переписываем: поднимаемся с предложенным меньшим
+        // значением, пока оно не будет принято явно.
+        let effectiveMemory: Int
+        if let proposal,
+           initial.memoryMB == proposal.failedMB,
+           device.memoryBudget.fits(guestMemoryMB: proposal.proposedMB) {
+            effectiveMemory = proposal.proposedMB
+            resourceNotice = coreText(proposal.notice)
+        } else {
+            effectiveMemory = initial.memoryMB
+        }
         self.budget = SectionBudget(
-            guestMemoryMB: initial.memoryMB,
+            guestMemoryMB: effectiveMemory,
             cpuCount: initial.cpuCount
         )
         if case .rejected(let rejection) = ResourcePolicy.evaluate(
-            memoryMB: initial.memoryMB,
+            memoryMB: effectiveMemory,
             cpuCount: initial.cpuCount,
             budget: device.memoryBudget
         ) {
@@ -331,39 +348,30 @@ final class AppModel {
     /// он остался бы без объяснения. Второй раз вслепую не пробуем: показываем
     /// сообщение и параметр, который надо уменьшить.
     private func handleAbortedBoot(_ attempt: BootAttempt) {
-        // Прошлый подъём шёл с только что выбранными ресурсами, и система
-        // убила его за нехватку памяти: новый размер не поднимается. Возвращаем
-        // последнюю рабочую конфигурацию (снимки остаются), а не подрезаем
-        // настройку шаг за шагом.
-        if let working = resourceStore.loadWorking(),
-           working != budget.resources,
-           attempt.guestMemoryMB == budget.guestMemoryMB {
-            rollbackResources(failed: budget.resources, working: working)
-            let failure = BootFailure(
-                kind: .outOfMemory(peakMB: attempt.peakMemoryMB, guestMB: attempt.guestMemoryMB)
-            )
-            bootFailure = failure
-            engineState = .failed
-            loadError = coreText(failure.message)
-            note(L("journal.boot.aborted.giveup", attempt.peakMemoryMB, attempt.guestMemoryMB))
-            bootAttempts.clear()
-            automaticMemoryRetry = false
-            return
-        }
+        // После jetsam память только уменьшаем: максимум выбирать запрещено —
+        // именно он и упирается в предел системы. Раньше здесь был откат к
+        // «последней рабочей» конфигурации, и после 1536 МБ он возвращал 2816 МБ,
+        // то есть поднимал память туда, где приложение и убивает (журнал #21,
+        // строка «возвращено 2816»).
         let decision = BootRecovery.decide(
             previous: attempt,
-            budget: device.memoryBudget,
-            fallbackMemoryMB: min(device.memoryBudget.recommendedGuestMemoryMB, budget.guestMemoryMB)
+            budget: device.memoryBudget
         )
         switch decision {
         case .none:
             break
         case .retry(let previousMB, let newMB, let peak):
+            let proposal = MemoryProposal(failedMB: previousMB, proposedMB: newMB)
+            memoryProposal = proposal
+            resourceStore.saveProposal(proposal)
+            // Меньшее значение — предложение, а не тихая перезапись выбора:
+            // этот подъём идёт с ним, чтобы не убиться о jetsam снова.
             budget = SectionBudget(guestMemoryMB: newMB, cpuCount: budget.cpuCount)
-            resourceStore.save(budget.resources)
             automaticMemoryRetry = true
+            let message = coreText(proposal.notice)
+            resourceNotice = message
+            toast = message
             note(L("journal.boot.aborted.retry", peak, previousMB, newMB))
-            toast = L("toast.memory.retry", newMB)
             Task { [weak self] in
                 guard let self else { return }
                 await self.ensureEngineReady()
@@ -373,7 +381,9 @@ final class AppModel {
             bootFailure = failure
             engineState = .failed
             loadError = coreText(failure.message)
-            note(L("journal.boot.aborted.giveup", peak, guestMB))
+            resourceNotice = coreText(decision.notice ?? failure.message)
+            toast = resourceNotice
+            note(L("journal.boot.aborted.giveup", guestMB, peak))
             note(L("journal.failure", coreText(failure.headline)))
             bootAttempts.clear()
             automaticMemoryRetry = false
@@ -390,7 +400,7 @@ final class AppModel {
             resourceStore.saveWorking(resources)
             note(L("journal.resources.working", resources.memoryMB, resources.cpuCount))
         }
-        if budget.resources == resources {
+        if budget.resources == resources, memoryProposal == nil {
             resourceNotice = nil
             resourceError = nil
         }
@@ -8228,6 +8238,13 @@ final class AppModel {
     /// отпечаток снимка пишется по ним, а желаемые значения лягут в следующий
     /// плановый холодный старт — тогда снимок честно окажется несовместим и
     /// приложение скажет об этом до запуска.
+    /// Согласие с предложенным меньшим объёмом памяти: только теперь выбор
+    /// человека переписывается и сохраняется.
+    func acceptMemoryProposal() {
+        guard let proposal = memoryProposal else { return }
+        changeResources(memoryMB: proposal.proposedMB, cpus: budget.cpuCount)
+    }
+
     func changeResources(memoryMB: Int, cpus: Int) {
         switch ResourcePolicy.evaluate(memoryMB: memoryMB, cpuCount: cpus, budget: memoryBudget) {
         case .rejected(let rejection):
@@ -8240,7 +8257,8 @@ final class AppModel {
         case .accepted(let accepted):
             resourceError = nil
             let previous = budget.resources
-            guard accepted != previous else {
+            guard accepted != previous
+                    || resourceStore.load(budget: memoryBudget) != accepted else {
                 resourceNotice = nil
                 return
             }
@@ -8249,6 +8267,12 @@ final class AppModel {
                 cpuCount: accepted.cpuCount
             )
             resourceStore.save(accepted)
+            // Пользователь выбрал значение сам (или согласился с предложенным):
+            // предложение о меньшем объёме больше не нужно.
+            if memoryProposal != nil {
+                memoryProposal = nil
+                resourceStore.clearProposal()
+            }
             note(L("journal.resources.saved", accepted.memoryMB, accepted.cpuCount))
             // Движок в этом процессе не пересоздаём: второй `qemu_init` роняет
             // приложение (drive_config_groups). Смена RAM/ядер — новая

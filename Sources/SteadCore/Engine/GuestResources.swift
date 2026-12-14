@@ -84,9 +84,10 @@ public enum ResourceDecision: Equatable, Sendable {
 
 /// Правила выбора RAM и ядер: честный предел и применение без сброса настройки.
 public enum ResourcePolicy {
-    /// Порог предупреждения: с 2560 МБ приложение подходит вплотную к пределу
-    /// iOS и может быть закрыто системой.
-    public static let highMemoryWarningThresholdMB = 2560
+    /// Порог предупреждения — проверенная граница: 1024 МБ поднимается
+    /// (рабочий дефолт), с 1536 МБ система убивала приложение за нехватку
+    /// памяти. Всё выше 1024 — предупреждаем честно, а не только у 2560.
+    public static let highMemoryWarningThresholdMB = 1536
 
     /// Предупреждение о близости к пределу iOS для выбранного размера RAM.
     /// `nil` — значение с запасом.
@@ -172,12 +173,18 @@ public enum ResourcePolicy {
 
     /// Новый размер не поднялся — вернуться к последнему рабочему значению.
     /// `nil` — возвращаться некуда или запрошенное и так рабочее.
+    ///
+    /// Автоматический откат не выбирает максимум устройства и значения выше
+    /// рабочего дефолта: он сам упирается в jetsam. Если рабочего значения
+    /// в проверенной границе нет — честнее предложить меньшее, а не поднимать
+    /// память туда, где систему она уже убивала.
     public static func rollback(
         failed: GuestResources,
         working: GuestResources?,
         budget: MemoryBudget
     ) -> GuestResources? {
         guard let working, working != failed else { return nil }
+        guard working.memoryMB <= budget.recommendedGuestMemoryMB else { return nil }
         guard budget.fits(guestMemoryMB: working.memoryMB),
               working.cpuCount >= GuestResources.minimumCPUCount,
               working.cpuCount <= GuestResources.maximumCPUCount else { return nil }
@@ -207,6 +214,7 @@ public enum ResourcePolicy {
 public struct GuestResourceStore {
     public static let resourcesKey = "steadGuestResources"
     public static let workingKey = "steadGuestResourcesWorking"
+    public static let proposalKey = "steadGuestMemoryProposal"
     public static let legacyMemoryKey = "steadGuestMemoryMB"
     public static let legacyCPUKey = "steadGuestCPUs"
 
@@ -246,5 +254,49 @@ public struct GuestResourceStore {
     public func saveWorking(_ resources: GuestResources) {
         guard let data = try? JSONEncoder().encode(resources) else { return }
         defaults.set(data, forKey: Self.workingKey)
+    }
+
+    /// Запись «с этим значением не поднялось, предлагаю меньшее». Выбор
+    /// человека она не переписывает: меньшее значение сохраняется отдельно и
+    /// только после его согласия.
+    public func loadProposal() -> MemoryProposal? {
+        guard let data = defaults.data(forKey: Self.proposalKey) else { return nil }
+        guard let proposal = try? JSONDecoder().decode(MemoryProposal.self, from: data) else {
+            return nil
+        }
+        guard proposal.proposedMB < proposal.failedMB else { return nil }
+        return proposal
+    }
+
+    public func saveProposal(_ proposal: MemoryProposal) {
+        guard let data = try? JSONEncoder().encode(proposal) else { return }
+        defaults.set(data, forKey: Self.proposalKey)
+    }
+
+    public func clearProposal() {
+        defaults.removeObject(forKey: Self.proposalKey)
+    }
+}
+
+/// «С [failedMB] МБ память не поднялась; предлагаю [proposedMB]».
+///
+/// Хранится отдельно от выбранных ресурсов: приложение не переписывает выбор
+/// человека без согласия, а держит предложение и рабочий объём на время подъёма.
+public struct MemoryProposal: Codable, Equatable, Sendable {
+    public var failedMB: Int
+    public var proposedMB: Int
+
+    public init(failedMB: Int, proposedMB: Int) {
+        self.failedMB = failedMB
+        self.proposedMB = proposedMB
+    }
+
+    /// Честное сообщение о неудачном подъёме и предложенном меньшем объёме.
+    public var notice: LocalizedMessage {
+        LocalizedMessage(
+            "boot.memory.reduced",
+            .number(failedMB),
+            .number(proposedMB)
+        )
     }
 }

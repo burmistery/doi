@@ -3205,6 +3205,14 @@ struct ResourcesView: View {
                         .font(.footnote)
                         .foregroundStyle(SteadTheme.secondaryText)
                 }
+                if let proposal = model.memoryProposal {
+                    Text(L("resources.memory.proposal", proposal.failedMB, proposal.proposedMB))
+                        .font(.footnote)
+                        .foregroundStyle(SteadTheme.attentionText)
+                    Button(L("resources.memory.proposal.accept", proposal.proposedMB)) {
+                        model.acceptMemoryProposal()
+                    }
+                }
                 Text(L("resources.hint"))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)

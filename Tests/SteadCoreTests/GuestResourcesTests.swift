@@ -104,12 +104,13 @@ final class GuestResourcesTests: XCTestCase {
         )
     }
 
-    func testHighMemoryWarningAt2560AndAbove() {
-        XCTAssertNil(ResourcePolicy.highMemoryWarning(memoryMB: 2304))
+    func testHighMemoryWarningNamesVerifiedBoundary() {
+        XCTAssertNil(ResourcePolicy.highMemoryWarning(memoryMB: 1024), "1024 — рабочий дефолт")
         XCTAssertNil(ResourcePolicy.highMemoryWarning(memoryMB: MemoryBudget.minimumGuestMemoryMB))
         XCTAssertEqual(
-            ResourcePolicy.highMemoryWarning(memoryMB: 2560),
-            LocalizedMessage("resources.memory.warning")
+            ResourcePolicy.highMemoryWarning(memoryMB: 1536),
+            LocalizedMessage("resources.memory.warning"),
+            "1536 — проверенная граница: система убивала приложение"
         )
         XCTAssertEqual(
             ResourcePolicy.highMemoryWarning(memoryMB: 2816),
@@ -177,6 +178,36 @@ final class GuestResourcesTests: XCTestCase {
             ),
             "рабочее значение тоже вне бюджета — не обещаем невозможное"
         )
+        let bigBudget = MemoryBudget(appLimitMB: 3456)
+        XCTAssertNil(
+            ResourcePolicy.rollback(
+                failed: GuestResources(memoryMB: 1536, cpuCount: 2),
+                working: GuestResources(memoryMB: 2816, cpuCount: 2),
+                budget: bigBudget
+            ),
+            "максимум 2816 при откате не выбирается: именно он упирается в jetsam"
+        )
+    }
+
+    func testMemoryProposalIsRecordedSeparatelyWithoutRewritingChoice() {
+        let defaults = makeDefaults()
+        let store = GuestResourceStore(defaults: defaults)
+        store.save(GuestResources(memoryMB: 1536, cpuCount: 2))
+        XCTAssertNil(store.loadProposal())
+        let proposal = MemoryProposal(failedMB: 1536, proposedMB: 1024)
+        store.saveProposal(proposal)
+        XCTAssertEqual(GuestResourceStore(defaults: defaults).loadProposal(), proposal)
+        XCTAssertEqual(
+            store.load(budget: budget3GB),
+            GuestResources(memoryMB: 1536, cpuCount: 2),
+            "предложение не переписывает выбор человека до согласия"
+        )
+        XCTAssertEqual(
+            proposal.notice,
+            LocalizedMessage("boot.memory.reduced", .number(1536), .number(1024))
+        )
+        store.clearProposal()
+        XCTAssertNil(store.loadProposal())
     }
 
     func testRollbackNoticeNamesBothConfigurations() {

@@ -77,6 +77,23 @@ public enum BootRecoveryDecision: Equatable, Sendable {
     case retry(previousMB: Int, newMB: Int, peakMemoryMB: Int)
     /// Повтор уже был (или меньше уже некуда): показать честное сообщение.
     case giveUp(peakMemoryMB: Int, guestMB: Int)
+
+    /// Что сказать человеку: при повторе — на сколько уменьшили, при отказе —
+    /// что с этой памятью не поднялось и попытки остановлены.
+    public var notice: LocalizedMessage? {
+        switch self {
+        case .none:
+            return nil
+        case .retry(let previousMB, let newMB, _):
+            return LocalizedMessage(
+                "boot.memory.reduced",
+                .number(previousMB),
+                .number(newMB)
+            )
+        case .giveUp(_, let guestMB):
+            return LocalizedMessage("boot.memory.giveup", .number(guestMB))
+        }
+    }
 }
 
 /// Правило повтора после jetsam.
@@ -104,6 +121,7 @@ public enum BootRecovery {
         }
         if let fallbackMemoryMB,
            fallbackMemoryMB < previous.guestMemoryMB,
+           fallbackMemoryMB <= budget.recommendedGuestMemoryMB,
            budget.fits(guestMemoryMB: fallbackMemoryMB) {
             return .retry(
                 previousMB: previous.guestMemoryMB,

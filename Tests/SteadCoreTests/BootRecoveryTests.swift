@@ -47,6 +47,26 @@ final class MemoryBudgetTests: XCTestCase {
         XCTAssertNil(budget.nextSmallerGuestMemoryMB(from: 512), "меньше 512 некуда")
         XCTAssertFalse(budget.fits(guestMemoryMB: 256), "ниже минимума не запускаем")
     }
+
+    func testSteppingDownFromUserChoiceUsesWorkingDefaultNotMaximum() {
+        // Предел iOS 3456 МБ → максимум гостя 2816 МБ; после jetsam на 1536 МБ
+        // следующая попытка идёт на рабочий дефолт 1024, а не к максимуму.
+        let budget = MemoryBudget(appLimitMB: 3456)
+        XCTAssertEqual(budget.maxGuestMemoryMB, 2816)
+        XCTAssertEqual(budget.recommendedGuestMemoryMB, 1024)
+        XCTAssertEqual(budget.nextSmallerGuestMemoryMB(from: 1536), 1024)
+        XCTAssertEqual(budget.nextSmallerGuestMemoryMB(from: 1024), 768)
+        XCTAssertEqual(
+            budget.nextSmallerGuestMemoryMB(from: 2816),
+            1024,
+            "даже с максимума откат идёт к рабочему значению, а не на шаг от максимума"
+        )
+        XCTAssertLessThan(
+            budget.nextSmallerGuestMemoryMB(from: 1536) ?? 2816,
+            budget.maxGuestMemoryMB,
+            "максимум при неудачном подъёме не выбирается"
+        )
+    }
 }
 
 /// Повтор после jetsam: один раз с меньшей RAM, затем честное сообщение.
@@ -103,6 +123,43 @@ final class BootRecoveryTests: XCTestCase {
         XCTAssertEqual(
             BootRecovery.decide(previous: previous, budget: budget),
             .giveUp(peakMemoryMB: 1400, guestMB: 512)
+        )
+    }
+
+    func testRetryAfter1536JetsamGoesDownTo1024ThenStopsAfterSecondFailure() {
+        let budget = MemoryBudget(appLimitMB: 3456)
+        // Первая попытка на 1536 убита jetsam: следующая — меньше, 1024, и с
+        // честным сообщением, а не возврат к максимуму 2816.
+        let first = BootAttempt(
+            runID: 11,
+            startedAt: t0,
+            guestMemoryMB: 1536,
+            peakMemoryMB: 1873,
+            isRetry: false
+        )
+        let firstDecision = BootRecovery.decide(previous: first, budget: budget)
+        XCTAssertEqual(
+            firstDecision,
+            .retry(previousMB: 1536, newMB: 1024, peakMemoryMB: 1873)
+        )
+        XCTAssertEqual(
+            firstDecision.notice,
+            LocalizedMessage("boot.memory.reduced", .number(1536), .number(1024))
+        )
+        // Вторая попытка (уже повтор) тоже убита: остановка, не более двух
+        // попыток на запуск, и сообщение остаётся человеку.
+        var second = first
+        second.guestMemoryMB = 1024
+        second.isRetry = true
+        let secondDecision = BootRecovery.decide(previous: second, budget: budget)
+        XCTAssertEqual(
+            secondDecision,
+            .giveUp(peakMemoryMB: 1873, guestMB: 1024),
+            "после двух неудач — остановка без третьего цикла"
+        )
+        XCTAssertEqual(
+            secondDecision.notice,
+            LocalizedMessage("boot.memory.giveup", .number(1024))
         )
     }
 
