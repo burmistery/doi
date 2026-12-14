@@ -4252,6 +4252,186 @@
     "yaml.error.unknown.alias": {
       "ru": "ссылка на неизвестный якорь: *%@",
       "en": "reference to an unknown anchor: *%@"
+    },
+    "share.reason.not.running": {
+      "ru": "Сервис не запущен — ссылка не откроется, пока он не заработает",
+      "en": "Service is stopped — the link won't open until it starts"
+    },
+    "share.reason.no.port": {
+      "ru": "У контейнера нет открытого порта",
+      "en": "The container has no published port"
+    },
+    "share.reason.no.network": {
+      "ru": "В этом режиме сети у сервиса нет адреса для другого устройства",
+      "en": "This network mode leaves the service no address for another device"
+    },
+    "share.text.line": {
+      "ru": "%@ — %@",
+      "en": "%@ — %@"
+    },
+    "share.text.network": {
+      "ru": "Открывается только в вашей сети (Wi-Fi): с другого устройства в мобильной сети ссылка не сработает.",
+      "en": "Works only on your network (Wi-Fi): from another device on mobile data the link won't open."
+    },
+    "share.text.warning": {
+      "ru": "Кто получил эту ссылку, сможет открыть сервис. Не отправляйте её тем, кому доступ не нужен.",
+      "en": "Anyone who gets this link can open the service. Don't send it to people who shouldn't have access."
+    },
+    "config.error.malformed": {
+      "ru": "Это не файл настроек: JSON не читается",
+      "en": "This is not a settings file: the JSON can't be read"
+    },
+    "config.error.not.stead": {
+      "ru": "Это не файл настроек Stead",
+      "en": "This is not a Stead settings file"
+    },
+    "config.error.future.schema": {
+      "ru": "Файл создан более новой версией Stead (схема %d, эта версия понимает %d)",
+      "en": "The file was made by a newer Stead (schema %d, this version understands %d)"
+    },
+    "config.error.missing.field": {
+      "ru": "В файле нет обязательного поля «%@»",
+      "en": "The file has no required field “%@”"
+    },
+    "config.error.bad.port": {
+      "ru": "Порт «%@» не разбирается",
+      "en": "Port “%@” can't be parsed"
+    },
+    "config.note.secrets.omitted": {
+      "ru": "Значений переменных в файле нет — заполните их в настройках сервиса.",
+      "en": "Variable values aren't in the file — fill them in the service settings."
+    },
+    "config.note.no.digest": {
+      "ru": "Версия образа не закреплена (нет дайджеста): при первом запуске скачается текущая.",
+      "en": "The image version isn't pinned (no digest): the current one will be pulled on first start."
+    },
+    "config.note.no.group": {
+      "ru": "Группа сервиса не переносится: файл её не содержит.",
+      "en": "The service group isn't transferred: the file doesn't contain it."
+    },
+    "card.exportConfig": {
+      "ru": "Экспорт настроек",
+      "en": "Export settings"
+    },
+    "config.export.title": {
+      "ru": "Настройки сервиса файлом",
+      "en": "Service settings as a file"
+    },
+    "config.export.explain": {
+      "ru": "В файл попадут образ, порты, папки и параметры. Образы, данные и тома не переносятся.",
+      "en": "The file holds the image, ports, folders and parameters. Images, data and volumes are not transferred."
+    },
+    "config.export.secrets": {
+      "ru": "Включить значения переменных",
+      "en": "Include variable values"
+    },
+    "config.export.secrets.hint": {
+      "ru": "Без этого в файле только имена переменных с пустыми значениями — их заполнят на другом устройстве.",
+      "en": "Otherwise the file holds only variable names with empty values — they get filled on the other device."
+    },
+    "config.export.secrets.warning": {
+      "ru": "Без значений файл безопасно пересылать. Со значениями — только лично: в мессенджерах и почте они остаются навсегда.",
+      "en": "Without values the file is safe to send. With values, only in person: in messengers and mail they stay forever."
+    },
+    "config.export.done": {
+      "ru": "Готово",
+      "en": "Done"
+    },
+    "config.import.action": {
+      "ru": "Импорт настроек",
+      "en": "Import settings"
+    },
+    "config.import.title": {
+      "ru": "Импорт настроек",
+      "en": "Import settings"
+    },
+    "config.import.explain": {
+      "ru": "Файл настроек из Stead: образ, порты, папки и параметры. Сервис создаётся остановленным.",
+      "en": "A Stead settings file: image, ports, folders and parameters. The service is created stopped."
+    },
+    "config.import.choose": {
+      "ru": "Выбрать файл",
+      "en": "Choose a file"
+    },
+    "config.import.conflict": {
+      "ru": "Сервис «%@» уже есть",
+      "en": "Service “%@” already exists"
+    },
+    "config.import.conflict.rename": {
+      "ru": "Сохранить оба (новый — «%@»)",
+      "en": "Keep both (the new one is “%@”)"
+    },
+    "config.import.conflict.replace": {
+      "ru": "Заменить существующий",
+      "en": "Replace the existing one"
+    },
+    "config.import.conflict.skip": {
+      "ru": "Пропустить",
+      "en": "Skip"
+    },
+    "config.import.confirm": {
+      "ru": "Импортировать",
+      "en": "Import"
+    },
+    "config.import.cancel": {
+      "ru": "Отмена",
+      "en": "Cancel"
+    },
+    "config.import.imported": {
+      "ru": "Импортировано: %@",
+      "en": "Imported: %@"
+    },
+    "config.import.skipped": {
+      "ru": "Пропущено: %@",
+      "en": "Skipped: %@"
+    },
+    "config.import.rejected": {
+      "ru": "Не импортировано: %@",
+      "en": "Not imported: %@"
+    },
+    "config.import.missing": {
+      "ru": "Заполнить переменные: %@",
+      "en": "Fill in variables: %@"
+    },
+    "config.import.unknown": {
+      "ru": "Не понято этой версией: %@",
+      "en": "Not understood by this version: %@"
+    },
+    "config.import.report.title": {
+      "ru": "Что импортировано",
+      "en": "What was imported"
+    },
+    "config.import.report.hint": {
+      "ru": "Сервис создан остановленным — запустите его на карточке.",
+      "en": "The service is created stopped — start it from its card."
+    },
+    "config.export.failed": {
+      "ru": "Не удалось подготовить файл: %@",
+      "en": "Could not prepare the file: %@"
+    },
+    "config.error.name": {
+      "ru": "Не удалось подобрать свободное имя",
+      "en": "Could not pick a free name"
+    },
+    "journal.service.imported": {
+      "ru": "Сервис импортирован: %@",
+      "en": "Service imported: %@"
+    },
+    "config.export.failed.plain": {
+      "ru": "Не удалось подготовить файл",
+      "en": "Could not prepare the file"
+    },
+    "config.import.preview": {
+      "ru": "Что будет создано",
+      "en": "What will be created"
+    },
+    "config.import.missing.title": {
+      "ru": "Незаполненные переменные",
+      "en": "Variables without values"
+    },
+    "config.import.conflict.title": {
+      "ru": "Что сделать с существующим",
+      "en": "What to do with the existing one"
     }
   },
   "version": 1

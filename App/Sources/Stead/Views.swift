@@ -36,6 +36,9 @@ struct ContainersView: View {
     @State private var pendingCancelStart: AppModel.ServiceCard?
     @State private var pendingReset: AppModel.ServiceCard?
     @State private var showingOrphanCleanup = false
+    /// Импорт настроек сервиса из файла: разбор, показ «что будет создано» и
+    /// отчёт живут на одном экране.
+    @State private var showingImport = false
     @State private var pendingRemove: AppModel.ServiceCard?
     @State private var selecting = false
     @State private var selected: Set<String> = []
@@ -274,6 +277,9 @@ struct ContainersView: View {
     /// Шторки, диалоги и алерты экрана.
     private func presentations<Base: View>(_ base: Base) -> some View {
         base
+        .sheet(isPresented: $showingImport) {
+            ImportServiceConfigView()
+        }
         .sheet(isPresented: $showingGroupPicker) {
             GroupPickerView(
                 serviceIDs: selectedServices.map { $0.id },
@@ -736,6 +742,11 @@ struct ContainersView: View {
                     } label: {
                         Label(L("common.selectMultiple"), systemImage: "checkmark.circle")
                     }
+                    Button {
+                        showingImport = true
+                    } label: {
+                        Label(L("config.import.action"), systemImage: "square.and.arrow.down")
+                    }
                     Divider()
                     Picker(L("common.filter"), selection: $filter) {
                         ForEach(CardFilter.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -852,10 +863,16 @@ struct ServiceCardView: View {
     /// новое состояние карточки; причина приходит из ``StartBlock``.
     @State private var blockedHint: String?
     @State private var blockedHintTask: Task<Void, Never>?
+    /// Открыт экран экспорта настроек: файл пишет модель, экран только
+    /// переключает секреты.
+    @State private var showingExport = false
 
     /// «Увеличить контраст» — из системных настроек: человек включает его один
     /// раз для всей системы и ждёт, что приложение послушается.
     @Environment(\.colorSchemeContrast) private var contrast
+    /// Файл настроек пишет модель: каталог обмена и политика секретов живут
+    /// в ней, а не в карточке.
+    @Environment(AppModel.self) private var model
 
     private var increasedContrast: Bool { contrast == .increased }
 
@@ -1044,7 +1061,7 @@ struct ServiceCardView: View {
                 } label: {
                     Label(L("common.resetData"), systemImage: "arrow.counterclockwise")
                 }
-                if card.canOpenBrowser, let url = card.url {
+                if card.canOpenBrowser {
                     Button {
                         onOpenBrowser()
                     } label: {
@@ -1055,8 +1072,16 @@ struct ServiceCardView: View {
                     } label: {
                         Label(L("card.openElsewhere"), systemImage: "qrcode")
                     }
-                    ShareLink(item: url) {
-                        Label(L("card.share"), systemImage: "square.and.arrow.up")
+                }
+                if card.service != nil {
+                    // «Поделиться» есть всегда, когда есть сервис: без
+                    // опубликованного порта или на остановленном контейнере
+                    // пункт не исчезает, а называет причину.
+                    shareControl
+                    Button {
+                        showingExport = true
+                    } label: {
+                        Label(L("card.exportConfig"), systemImage: "doc.badge.arrow.up")
                     }
                 }
             }
@@ -1064,6 +1089,41 @@ struct ServiceCardView: View {
                 onDelete()
             } label: {
                 Label(L("common.delete"), systemImage: "trash")
+            }
+        }
+        // Экспорт настроек: файл отдаёт системный лист, второго экрана
+        // «поделиться» нет.
+        .sheet(isPresented: $showingExport) {
+            if let service = card.service {
+                ExportServiceConfigView(service: service) { includeSecrets in
+                    model.writeConfigFile(for: service, includeSecrets: includeSecrets)
+                }
+            }
+        }
+    }
+
+    /// Пункт «Поделиться»: текст со ссылкой и предупреждением — или причина,
+    /// по которой поделиться нечем.
+    ///
+    /// Текст собирает ядро (`ShareText`): там же правила — предупреждение о
+    /// доступе есть всегда, а пометка «только в вашей сети» только для
+    /// адреса, который не loopback.
+    @ViewBuilder
+    private var shareControl: some View {
+        switch card.share {
+        case let .ready(text, _):
+            let store = LocalizationStore.shared
+            ShareLink(item: text.text(using: store.strings, language: store.currentLanguage)) {
+                Label(L("card.share"), systemImage: "square.and.arrow.up")
+            }
+        case let availability:
+            if let reason = availability.reason {
+                // Недоступный пункт остаётся в меню и говорит причину: пустое
+                // место человек читал как поломку.
+                Button {} label: {
+                    Label(coreText(reason), systemImage: "square.and.arrow.up")
+                }
+                .disabled(true)
             }
         }
     }
