@@ -142,7 +142,7 @@ struct LogsScreen: View {
                         selectedRun = run.id
                         follow = true
                     } label: {
-                        Text(L("logs.run.header", run.id, Self.time(run.startedAt), Self.duration(run.duration()), run.end?.label ?? L("logs.no.end"), run.lines))
+                        Text(L("logs.run.header", run.id, Self.time(run.startedAt), Self.duration(run.duration()), run.end.map { coreText($0.label) } ?? L("logs.no.end"), run.lines))
                     }
                 }
             } label: {
@@ -160,7 +160,7 @@ struct LogsScreen: View {
             Spacer()
 
             if let run = shownRun, let end = run.end {
-                Text(end.label)
+                Text(coreText(end.label))
                     .font(.caption)
                     .foregroundStyle(SteadTheme.secondaryText)
             } else if let run = shownRun {
@@ -274,8 +274,12 @@ struct LogsScreen: View {
     }
 
     /// Строка-заголовок записи журнала («итог: …»): её человек ищет глазами.
+    ///
+    /// Признак берётся из ядра: подпись заголовка — часть формата журнала и
+    /// узнаётся на любом языке, в том числе в журнале, записанном до смены
+    /// языка (``RunRecord/isHeadline(_:)``).
     static func isHeadline(_ line: String) -> Bool {
-        RunLogLine.text(of: line).hasPrefix("итог:")
+        RunRecord.isHeadline(line)
     }
 
     /// Номер строки, к которой возвращает «В конец».

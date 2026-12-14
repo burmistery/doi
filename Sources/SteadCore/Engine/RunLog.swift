@@ -44,15 +44,16 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
     /// (`EngineDemand/idleStopDelay`).
     case idle
 
-    /// Строка для списка запусков.
-    public var label: String {
+    /// Строка для списка запусков: ключ и аргументы, слова — на экране
+    /// (``LocalizedMessage``), потому что язык знает приложение, а не ядро.
+    public var label: LocalizedMessage {
         switch self {
-        case .manual: return "остановлен вручную"
-        case .crashed: return "Docker упал"
-        case .replaced: return "заменён новым запуском"
-        case .abandoned: return "приложение закрыли"
-        case .cleared: return "логи очищены"
-        case .idle: return "выключен: контейнеров не осталось"
+        case .manual: return .text("journal.end.manual")
+        case .crashed: return .text("journal.end.crashed")
+        case .replaced: return .text("journal.end.replaced")
+        case .abandoned: return .text("journal.end.abandoned")
+        case .cleared: return .text("journal.end.cleared")
+        case .idle: return .text("journal.end.idle")
         }
     }
 }
@@ -162,6 +163,11 @@ public struct LogFilter: Sendable, Equatable {
 
     /// Слова, по которым строку считаем ошибкой. Список закрытый и проверяемый
     /// тестом: «только ошибки» не должно зависеть от догадок на глаз.
+    ///
+    /// Это подстроки распознавания чужого текста, а не надписи интерфейса: в
+    /// журнал попадают строки движка и гостя (`qemu.log`, консоль), и фильтр
+    /// ищет в них слова обоих языков. Переводить их нельзя — по ним же ищут
+    /// глазами в скопированном журнале.
     static let errorWords = [
         "ошибк", "error", "failed", "failure", "fail:", "fatal", "panic",
         "отказ", "не удалось", "не смог", "не отвечает", "не поднялась",
@@ -200,9 +206,17 @@ public enum LogTail {
 /// Файлы, а не память: приложение убивают (сторож iOS, свайп из переключателя),
 /// и журнал в памяти исчез бы вместе с причиной, ради которой его читают.
 /// Каталог задаёт вызывающий: в приложении это папка среды, в тестах — временная.
+///
+/// Текст строк — на языке записи: `render` превращает сообщение ядра в слова
+/// (``LocalizedMessage/text(using:language:)``). Ядро языка не знает, поэтому
+/// рендер даёт приложение (`coreText`); без него строка пишется ключом и
+/// аргументами (`logText`) — это честный, разбираемый, но не предназначенный
+/// человеку вид, и он же — то, что проверяет тест ядра.
 public final class RunLogStore {
     public let directory: URL
     public let limits: RunLogLimits
+    /// Как сообщение ядра превращается в текст в файле журнала.
+    public let render: (LocalizedMessage) -> String
 
     private var entries: [RunLogEntry] = []
     /// Номер следующего запуска. Хранится в индексе, поэтому не сбрасывается
@@ -215,16 +229,21 @@ public final class RunLogStore {
     private var silenced = false
     /// Строки, которые вытеснены лимитом: их показываем один раз в журнале
     /// следующего запуска.
-    private var pendingPruneNotes: [String] = []
+    private var pendingPruneNotes: [LocalizedMessage] = []
     /// Идёт проверка пределов: её собственная запись в журнал не должна
     /// запускать вторую проверку.
     private var limitPassRunning = false
 
     private static let indexName = "index.json"
 
-    public init(directory: URL, limits: RunLogLimits = .default) {
+    public init(
+        directory: URL,
+        limits: RunLogLimits = .default,
+        render: @escaping (LocalizedMessage) -> String = { $0.logText }
+    ) {
         self.directory = directory
         self.limits = limits
+        self.render = render
         load()
     }
 
@@ -280,7 +299,7 @@ public final class RunLogStore {
 
     /// Начинает новый запуск. Открытый считался заменённым новым.
     @discardableResult
-    public func begin(at date: Date = Date(), note: String = "запуск Docker") -> RunLogEntry {
+    public func begin(at date: Date = Date(), note: LocalizedMessage? = nil) -> RunLogEntry {
         if openRun != nil {
             end(.replaced, at: date)
         }
@@ -296,9 +315,9 @@ public final class RunLogStore {
         for line in notes {
             append(line, at: date)
         }
-        let start = RunRecord.start(note: note)
-        append(start.line, at: date)
-        append(start.detailsLine, at: date)
+        let start = RunRecord.start(note: note ?? .text("run.start.title"))
+        append(start.line(render: render), at: date)
+        append(start.detailsLine(render: render), at: date)
         save()
         enforceLimits(at: date)
         return run(id: id) ?? entry
@@ -328,6 +347,12 @@ public final class RunLogStore {
         }
     }
 
+    /// Дописывает строку, собранную ядром как сообщение: слова — на языке
+    /// записи, а не ключом.
+    public func append(_ message: LocalizedMessage, at date: Date = Date()) {
+        append(render(message), at: date)
+    }
+
     /// Закрывает текущий запуск с причиной.
     ///
     /// Перед закрытием в журнал пишется итог в две строки: заголовок словами
@@ -341,12 +366,12 @@ public final class RunLogStore {
         if reason == .crashed {
             // Улика — в самом запуске: вердикт приложения или хвост лога.
             record = RunRecord.failure(in: tail(of: id, limit: 400))
-                ?? RunRecord(code: .failureUnknown, text: reason.label)
+                ?? RunRecord(code: .failureUnknown, message: reason.label)
         } else {
             record = RunRecord.stop(reason)
         }
-        append(record.line, at: date)
-        append(record.detailsLine, at: date)
+        append(record.line(render: render), at: date)
+        append(record.detailsLine(render: render), at: date)
         // Запись итога могла упереться в предел и вытеснить старые запуски:
         // закрываем тот, что ещё есть, а не воскрешаем удалённый.
         guard var entry = run(id: id) else { return }
@@ -431,8 +456,12 @@ public final class RunLogStore {
 
         if !removed.isEmpty {
             let list = removed.sorted().map(String.init).joined(separator: ", ")
-            let note = "удалены логи запусков №\(list) из-за лимита "
-                + "(\(limits.maxRuns) запусков, \(limits.maxBytes / 1_000_000) МБ)"
+            let note = LocalizedMessage(
+                "journal.prune.note",
+                .text(list),
+                .number(limits.maxRuns),
+                .number(limits.maxBytes / 1_000_000)
+            )
             if openRun != nil {
                 append(note, at: date)
             } else {

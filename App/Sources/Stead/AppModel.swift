@@ -165,7 +165,7 @@ final class AppModel {
         self.budget = SectionBudget(guestMemoryMB: 1024)
         let logsDirectory = (GuestImage.guestDirectory() ?? FileManager.default.temporaryDirectory)
             .appendingPathComponent("logs", isDirectory: true)
-        self.runLog = RunLogStore(directory: logsDirectory)
+        self.runLog = RunLogStore(directory: logsDirectory, render: coreText)
         self.isConfigured = Self.dockerConfiguredOnDisk()
         self.customServices = CustomServiceStore.load()
         self.groups = ServiceGroupStore.load()
@@ -745,8 +745,8 @@ final class AppModel {
         if primary.warrantsDiscard {
             store.discard()
             let record = RunRecord.restoreDiscarded(reason: primary.technical)
-            note(record.line)
-            note(record.detailsLine)
+            note(record.line(render: coreText))
+            note(record.detailsLine(render: coreText))
             // Тост — про несовместимость сборки; испорченный файл про сборку не
             // говорит, и пугать «состояние несовместимо» там незачем.
             if case .stale = primary {
@@ -1395,8 +1395,8 @@ final class AppModel {
                         seconds: seconds
                     ))
                     let record = RunRecord.restore(seconds: seconds)
-                    note(record.line)
-                    note(record.detailsLine)
+                    note(record.line(render: coreText))
+                    note(record.detailsLine(render: coreText))
                 }
                 // Базовая точка — до объявления готовности. Съёмка 350 МБ
                 // мигрирует память и держит VCPU остановленными 4–5 с, поэтому
@@ -1740,7 +1740,10 @@ final class AppModel {
 
     /// Начинает новый запуск движка: свой номер, свой файл журнала.
     private func beginRun(_ line: String = L("run.start.title")) {
-        runLog.begin(note: line)
+        // Строка приходит готовым текстом (шаг запуска вызывающему известен
+        // по-своему): переводить её нечего, но и ключом ей не стать — ключ
+        // записи ставит ядро (`RunRecord.start`).
+        runLog.begin(note: .untranslated(line))
         let early = pendingRunLines
         pendingRunLines.removeAll()
         for text in early { runLog.append(text) }

@@ -99,26 +99,31 @@ final class TerminologyTests: XCTestCase {
     /// раскрытие «Подробности». Перебираются все коды: новый код без своего
     /// места в «Подробностях» — это код, который снова поедет в заголовок.
     func testJournalHeadlineHasNoMachineCode() {
+        /// Заголовок на языке-источнике: человек читает именно его.
+        func rendered(_ record: RunRecord) -> String {
+            record.line { $0.text(using: StringsCatalog.bundled(), language: StringsCatalog.sourceLanguage) }
+        }
         var violations: [String] = []
         for code in RunEventCode.allCases {
             let record = RunRecord(
                 code: code,
-                text: "причина словами",
+                message: .text("journal.end.crashed"),
+                causeKey: "boot.failure.process.exited",
                 source: "qemu.log",
-                detail: "сырая деталь"
+                detail: .untranslated("сырая деталь")
             )
-            let headline = record.line
+            let headline = rendered(record)
             if headline.contains(code.rawValue) {
                 violations.append("код \(code.rawValue) в заголовке: \(headline)")
             }
-            if headline.contains("источник ") || headline.contains("деталь:") {
+            if headline.contains("source=") || headline.contains("detail=") {
                 violations.append("улика в заголовке: \(headline)")
             }
-            let details = record.detailsLine
-            if !details.contains("код \(code.rawValue)") {
+            let details = record.detailsLine()
+            if !details.contains("code=\(code.rawValue)") {
                 violations.append("кода \(code.rawValue) нет в «Подробностях»: \(details)")
             }
-            if !details.contains("источник qemu.log") {
+            if !details.contains("source=qemu.log") {
                 violations.append("улики нет в «Подробностях»: \(details)")
             }
         }
@@ -127,6 +132,30 @@ final class TerminologyTests: XCTestCase {
             "коды и улики живут в «Подробностях», а не в заголовке записи (ADR 0006):\n"
                 + violations.joined(separator: "\n")
         )
+    }
+
+    /// Заголовок записи узнаётся на любом языке: подпись берётся из каталога,
+    /// поэтому журнал, записанный при другом языке интерфейса, остаётся
+    /// читаемым (иначе после переключения языка строки перестали бы быть
+    /// заголовками, а «Подробности» — подробностями).
+    func testJournalHeadlineIsRecognisedInEveryLanguage() {
+        let catalog = StringsCatalog.bundled()
+        var violations: [String] = []
+        for language in catalog.languages {
+            let record = RunRecord(code: .start, message: .text("run.start.title"))
+            let line = "#1 11:00:00 " + record.line { $0.text(using: catalog, language: language) }
+            if !RunRecord.isHeadline(line) {
+                violations.append("заголовок на «\(language)» не узнан: \(line)")
+            }
+            if RunRecord.isDetailsLine(line) {
+                violations.append("заголовок на «\(language)» принят за «Подробности»: \(line)")
+            }
+        }
+        let details = "#1 11:00:00 " + RunRecord(code: .start, message: .text("run.start.title")).detailsLine()
+        if !RunRecord.isDetailsLine(details) {
+            violations.append("машинная строка не узнана: \(details)")
+        }
+        XCTAssertTrue(violations.isEmpty, violations.joined(separator: "\n"))
     }
 
     // MARK: - Строки, собираемые в рантайме
@@ -147,7 +176,7 @@ final class TerminologyTests: XCTestCase {
         texts.append(("остановка по таймауту", EngineStop.timeoutMessage()))
         texts.append(("перезапуск после отказа", BootResume.AutoRestart().label(attempt: 1)))
         for reason in RunEndReason.allCases {
-            texts.append(("итог запуска \(reason.rawValue)", reason.label))
+            texts.append(("итог запуска \(reason.rawValue)", render(reason.label)))
         }
         for reason in [ColdBootReason.noSnapshot, .appUpdated, .qemuChanged, .guestImageChanged, .resourcesChanged] {
             texts.append(("причина холодного старта \(reason.rawValue)", reason.description))
@@ -173,8 +202,11 @@ final class TerminologyTests: XCTestCase {
             texts.append(("баннер об отказе \(kind)", render(failure.message)))
             texts.append(("заголовок отказа \(kind)", render(failure.headline)))
             texts.append(("совет отказа \(kind)", render(failure.advice)))
-            texts.append(("журнал об отказе \(kind)", RunRecord.failure(failure).text))
-            texts.append(("журнал об отказе \(kind) (деталь)", RunRecord.failure(failure).detail ?? ""))
+            texts.append(("журнал об отказе \(kind)", render(RunRecord.failure(failure).message)))
+            texts.append((
+                "журнал об отказе \(kind) (деталь)",
+                RunRecord.failure(failure).detail.map(render) ?? ""
+            ))
         }
 
         for parameter in ContainerParameterCatalog.all {

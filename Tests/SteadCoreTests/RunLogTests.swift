@@ -123,11 +123,11 @@ final class RunLogTests: XCTestCase {
         // а не молча.
         log.begin(at: t0.addingTimeInterval(900))
         let text = (log.runs.flatMap { log.lines(of: $0.id) }).joined(separator: "\n")
-        XCTAssertTrue(text.contains("из-за лимита"), "вытеснение объяснено: \(text)")
+        XCTAssertTrue(text.contains("journal.prune.note"), "вытеснение объяснено: \(text)")
         // Каждый проход лимита пишет свою строку: номера 1 и 2 удалялись
         // разными запусками, и оба случая названы.
-        XCTAssertTrue(text.contains("№1 ") || text.contains("№1 из-за"), "номер 1 назван: \(text)")
-        XCTAssertTrue(text.contains("№2 ") || text.contains("№2 из-за"), "номер 2 назван: \(text)")
+        XCTAssertTrue(text.contains("journal.prune.note(1,"), "номер 1 назван: \(text)")
+        XCTAssertTrue(text.contains("journal.prune.note(2,"), "номер 2 назван: \(text)")
     }
 
     func testTotalSizeLimitEvictsOldestFirst() {

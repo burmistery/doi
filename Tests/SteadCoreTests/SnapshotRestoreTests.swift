@@ -98,17 +98,17 @@ final class SnapshotRestoreTests: XCTestCase {
     func testRunJournalMarksRestoreWithItsOwnCode() {
         let row = RunRecord.restore(seconds: 4)
         XCTAssertEqual(row.code, .restore)
-        XCTAssertFalse(row.line.contains("RUN-RESTORE"), "кода в заголовке нет: \(row.line)")
-        XCTAssertTrue(row.matches(row.detailsLine))
-        XCTAssertTrue(row.detailsLine.contains("RUN-RESTORE"))
-        XCTAssertTrue(row.detailsLine.contains("vmstate.bin"))
+        XCTAssertFalse(row.line().contains("RUN-RESTORE"), "кода в заголовке нет: \(row.line())")
+        XCTAssertTrue(row.matches(row.detailsLine()))
+        XCTAssertTrue(row.detailsLine().contains("code=RUN-RESTORE"))
+        XCTAssertTrue(row.detailsLine().contains("vmstate.bin"))
     }
 
     func testDiscardedSnapshotIsSaidOutLoudInJournal() {
         let row = RunRecord.restoreDiscarded(reason: ColdBootReason.qemuChanged.description)
         XCTAssertEqual(row.code, .restoreDiscarded)
-        XCTAssertTrue(row.line.contains("состояние несовместимо, Docker загружена заново"))
-        XCTAssertTrue(row.detailsLine.contains("RUN-RESTORE-DISCARDED"))
+        XCTAssertEqual(row.message, .untranslated(SnapshotPolicy.incompatibleMessage))
+        XCTAssertTrue(row.detailsLine().contains("code=RUN-RESTORE-DISCARDED"))
     }
 
     // MARK: - Файлы снимка

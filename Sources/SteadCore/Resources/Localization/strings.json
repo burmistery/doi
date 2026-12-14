@@ -1866,6 +1866,30 @@
       "ru": "скачано %@",
       "en": "downloaded %@"
     },
+    "journal.end.abandoned": {
+      "ru": "приложение закрыли",
+      "en": "the app was closed"
+    },
+    "journal.end.cleared": {
+      "ru": "логи очищены",
+      "en": "logs cleared"
+    },
+    "journal.end.crashed": {
+      "ru": "Docker упал",
+      "en": "Docker crashed"
+    },
+    "journal.end.idle": {
+      "ru": "выключен: контейнеров не осталось",
+      "en": "stopped: no containers left"
+    },
+    "journal.end.manual": {
+      "ru": "остановлен вручную",
+      "en": "stopped manually"
+    },
+    "journal.end.replaced": {
+      "ru": "заменён новым запуском",
+      "en": "replaced by a new run"
+    },
     "journal.error": {
       "ru": "ошибка: %@",
       "en": "error: %@"
@@ -2130,6 +2154,10 @@
       "ru": "отказ прошлого запуска опознан по журналу Docker",
       "en": "the previous start's failure was recognised from the Docker log"
     },
+    "journal.prune.note": {
+      "ru": "удалены логи запусков №%@ из-за лимита (%d запусков, %d МБ)",
+      "en": "run logs #%@ were deleted to stay within the limit (%d runs, %d MB)"
+    },
     "journal.readiness.no.version": {
       "ru": "ответ без версии",
       "en": "response without a version"
@@ -2173,6 +2201,14 @@
     "journal.restart.same.process": {
       "ru": "перезапуск: Docker уже запускался в этом процессе — нужен новый запуск приложения",
       "en": "restart: Docker already ran in this process — the app has to be launched again"
+    },
+    "journal.restore.done": {
+      "ru": "Docker восстановлена из снимка",
+      "en": "Docker was restored from a snapshot"
+    },
+    "journal.restore.seconds": {
+      "ru": "до ответа демона %d с",
+      "en": "the daemon answered after %d s"
     },
     "journal.restore.header": {
       "ru": "— восстановление после закрытия —",
@@ -2413,6 +2449,10 @@
     "journal.stop.soft": {
       "ru": "мягкая остановка: %@ контейнеру %@",
       "en": "soft stop: %@ to container %@"
+    },
+    "journal.summary": {
+      "ru": "итог: %@",
+      "en": "result: %@"
     },
     "journal.unused.image.removed": {
       "ru": "убран неиспользуемый образ: %@",

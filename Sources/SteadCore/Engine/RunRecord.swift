@@ -65,62 +65,128 @@ public enum RunEventCode: String, Sendable, Equatable, CaseIterable {
 /// `source` — файл улики (`qemu.log`, `console.log`, `guest.img`): по нему
 /// человек или разработчик идёт смотреть подробности, и это единственное
 /// «файл:строка», которое не устаревает вместе с номерами строк в исходниках.
+///
+/// Запись — **значение, а не строка**: `message` — ключ и аргументы, слова
+/// появляются только на экране, на языке приложения. В файл журнала запись
+/// попадает двумя строками: слова на языке записи (``line(render:)``) и
+/// машиночитаемая часть с кодом и ключом (``detailsLine(render:)``). Разбор
+/// журнала (`RunRecord/failure(in:)`, `RunRecord/isDetailsLine(_:)`) идёт по
+/// вторым и по ключам, а не по словам, — поэтому смена языка не ломает
+/// прочтение прошлых запусков.
 public struct RunRecord: Equatable, Sendable {
     public var code: RunEventCode
-    /// Что случилось, словами.
-    public var text: String
+    /// Что случилось — ключом и аргументами (`LocalizedMessage`), а не словами.
+    public var message: LocalizedMessage
+    /// Ключ сообщения-причины (`boot.failure.*`), если запись — отказ.
+    ///
+    /// Пишется в файл отдельным полем (`key=`): по нему код события читается
+    /// из журнала на любом языке, а без него пришлось бы угадывать по словам.
+    public var causeKey: String?
     /// Файл улики: `qemu.log`, `console.log`, путь образа. `nil` — улика в
     /// самом вердикте приложения.
     public var source: String?
-    /// Сырая деталь: строка лога, код выхода, путь.
-    public var detail: String?
+    /// Сырая деталь: строка лога, код выхода, путь. Не переводится
+    /// (``LocalizedMessage/untranslated(_:)``), но и словами быть может —
+    /// поэтому тоже сообщение.
+    public var detail: LocalizedMessage?
 
-    public init(code: RunEventCode, text: String, source: String? = nil, detail: String? = nil) {
+    public init(
+        code: RunEventCode,
+        message: LocalizedMessage,
+        causeKey: String? = nil,
+        source: String? = nil,
+        detail: LocalizedMessage? = nil
+    ) {
         self.code = code
-        self.text = text
+        self.message = message
+        self.causeKey = causeKey
         self.source = source
         self.detail = detail
     }
 
-    /// Строка журнала: человеческий заголовок записи — только слова.
+    /// Строка журнала: человеческий заголовок записи — только слова на языке
+    /// приложения.
     ///
     /// ADR 0006: в журнале человек читает, что произошло, без машинных кодов.
     /// Код и улика не выброшены, а лежат отдельной строкой «Подробности»
-    /// (``detailsLine``): их видно под раскрытием, и они уезжают с копией
-    /// журнала, но не мешают первому взгляду.
-    public var line: String {
-        "итог: \(text)"
+    /// (``detailsLine(render:)``): их видно под раскрытием, и они уезжают с
+    /// копией журнала, но не мешают первому взгляду.
+    ///
+    /// - Parameter render: как сообщение превращается в текст. Приложение
+    ///   передаёт `coreText`, тест ядра и запись без каталога — `logText`
+    ///   (ключ и аргументы).
+    public func line(render: (LocalizedMessage) -> String = { $0.logText }) -> String {
+        render(RunRecord.summary(self.message))
     }
 
-    /// Техническая часть записи: код, файл улики, сырая деталь.
-    public var details: String {
-        var parts = ["код \(code.rawValue)"]
-        if let source, !source.isEmpty { parts.append("источник \(source)") }
-        if let detail, !detail.isEmpty { parts.append("деталь: \(detail)") }
+    /// Техническая часть записи: код, ключ сообщения, файл улики, сырая деталь.
+    ///
+    /// Имена полей — токены формата, а не слова интерфейса: их не переводят,
+    /// иначе строка перестала бы разбираться после смены языка.
+    public func details(render: (LocalizedMessage) -> String = { $0.logText }) -> String {
+        var parts = [
+            "\(RunRecord.codeField)\(code.rawValue)",
+            "\(RunRecord.keyField)\(causeKey ?? message.key)"
+        ]
+        if let source, !source.isEmpty { parts.append("\(RunRecord.sourceField)\(source)") }
+        if let detail {
+            let text = render(detail)
+            if !text.isEmpty { parts.append("\(RunRecord.detailField)\(text)") }
+        }
         return parts.joined(separator: " · ")
     }
 
-    /// Строка «Подробности» в формате журнала: `подробности: код BOOT-EXIT ·
-    /// источник qemu.log · деталь: …`.
-    public var detailsLine: String {
-        "\(RunRecord.detailsPrefix) \(details)"
+    /// Строка «Подробности» в формате журнала: `details: code=BOOT-EXIT ·
+    /// key=boot.failure.process.code · source=qemu.log · detail=…`.
+    public func detailsLine(render: (LocalizedMessage) -> String = { $0.logText }) -> String {
+        "\(RunRecord.detailsPrefix) \(details(render: render))"
     }
 
     /// Есть ли в строке код события.
     public func matches(_ line: String) -> Bool {
-        line.contains("код \(code.rawValue)")
+        line.contains("\(RunRecord.codeField)\(code.rawValue)")
+            || line.contains("\(RunRecord.legacyCodeField)\(code.rawValue)")
     }
 }
 
 extension RunRecord {
     /// Префикс технической строки записи в журнале.
-    public static let detailsPrefix = "подробности:"
+    ///
+    /// Токен формата: он одинаков на любом языке интерфейса, иначе строка не
+    /// разобралась бы после смены языка.
+    public static let detailsPrefix = "details:"
+
+    /// Префикс технической строки в журналах, записанных до выноса строк в
+    /// каталог. Читается, чтобы архивы не потерялись.
+    public static let legacyDetailsPrefix = "подробности:"
+
+    /// Имена полей технической строки.
+    static let codeField = "code="
+    static let keyField = "key="
+    static let sourceField = "source="
+    static let detailField = "detail="
+    /// Имя кода в журналах прежнего формата (`код BOOT-EXIT`).
+    static let legacyCodeField = "код "
 
     /// Техническая ли строка журнала: код, улика, деталь.
     ///
     /// Строки такого вида экран журнала прячет под раскрытие «Подробности».
+    /// Понимаются оба формата: `details:` (новый) и `подробности:` (архивы).
     public static func isDetailsLine(_ line: String) -> Bool {
-        RunLogLine.text(of: line).hasPrefix(detailsPrefix)
+        let text = RunLogLine.text(of: line)
+        return text.hasPrefix(detailsPrefix) || text.hasPrefix(legacyDetailsPrefix)
+    }
+
+    /// Заголовок ли это записи журнала («итог: …»): его человек ищет глазами.
+    ///
+    /// Подпись заголовка берётся из каталога на **всех** языках: строка,
+    /// записанная при русском интерфейсе, остаётся заголовком и после
+    /// переключения на английский — и наоборот. Машинная форма
+    /// (`journal.summary(…)`, её пишет ядро без каталога) узнаётся по ключу.
+    public static func isHeadline(_ line: String) -> Bool {
+        let text = RunLogLine.text(of: line)
+        if text.hasPrefix("\(summaryKey)(") { return true }
+        return summaryPrefixes.contains { text.hasPrefix($0) }
     }
 
     /// Разделяет строки запуска на то, что читает человек, и «Подробности».
@@ -135,26 +201,110 @@ extension RunRecord {
         }
         return (summary, details)
     }
+
+    /// Ключ каталога для заголовка записи: «итог: <что случилось>».
+    static let summaryKey = "journal.summary"
+
+    /// Ключ каталога для строки-вердикта: «отказ: <подпись>».
+    ///
+    /// Вердикт пишет приложение (`AppModel`) по этому ключу, поэтому подпись
+    /// «отказ:» в файле зависит от языка записи — узнаём её по каталогу, а не
+    /// по русскому слову.
+    static let verdictKey = "journal.failure"
+
+    /// Ключ каталога для начала строки гостя: «гость: …».
+    static let guestKey = "journal.guest.prefix"
+
+    /// Подпись заголовка в журналах прежнего формата (до каталога).
+    static let legacySummaryPrefix = "итог:"
+
+    /// Заголовок записи как сообщение: подпись из каталога плюс сама причина.
+    static func summary(_ message: LocalizedMessage) -> LocalizedMessage {
+        LocalizedMessage(summaryKey, .message(message))
+    }
+
+    /// Начала текстов ключа из каталога на всех языках: текст до первой
+    /// подстановки, без хвостовых пробелов.
+    ///
+    /// Строку журнала надо узнавать, не зная языка записи: записали при
+    /// русском, читаем при английском — подпись уже другая.
+    static func catalogPrefixes(_ key: String) -> [String] {
+        let catalog = StringsCatalog.bundled()
+        var prefixes: [String] = []
+        for language in catalog.languages {
+            guard let template = catalog.translation(key, language: language) else { continue }
+            let prefix = String(template.prefix { $0 != "%" })
+                .trimmingCharacters(in: .whitespaces)
+            if !prefix.isEmpty && !prefixes.contains(prefix) { prefixes.append(prefix) }
+        }
+        return prefixes
+    }
+
+    /// Подписи заголовка записи во всех языках каталога плюс старая русская.
+    ///
+    /// Считается один раз: каталог читается из бандла, а `isHeadline` зовётся
+    /// на каждую строку журнала.
+    static let summaryPrefixes: [String] = [legacySummaryPrefix] + catalogPrefixes(summaryKey)
+
+    /// Начала строки-вердикта на всех языках каталога плюс старое русское.
+    static let verdictPrefixes: [String] = ["отказ:"] + catalogPrefixes(verdictKey)
+
+    /// Начала строки гостя на всех языках каталога плюс старое русское.
+    static let guestPrefixes: [String] = ["гость:"] + catalogPrefixes(guestKey)
+
+    /// Начала подписей отказа из каталога на всех языках: текст до первой
+    /// подстановки.
+    ///
+    /// По ним строку журнала узнают, не зная языка записи: «процесс Docker
+    /// завершился: код 1» и «the Docker process exited with code 1» — один и
+    /// тот же отказ. Ключ едет вместе с началом, иначе два сообщения с одним
+    /// кодом (`…exited` и `…exited with code %d`) было бы не различить.
+    static func templatePrefixes(
+        for keys: [(String, RunEventCode)]
+    ) -> [(prefix: String, key: String, code: RunEventCode)] {
+        let catalog = StringsCatalog.bundled()
+        var table: [(prefix: String, key: String, code: RunEventCode)] = []
+        for (key, code) in keys {
+            for language in catalog.languages {
+                guard let template = catalog.translation(key, language: language) else { continue }
+                let prefix = String(template.prefix { $0 != "%" })
+                    .trimmingCharacters(in: .whitespaces)
+                guard !prefix.isEmpty else { continue }
+                table.append((prefix, key, code))
+            }
+        }
+        // Длинное начало проверяется раньше: «процесс Docker завершился: код »
+        // точнее, чем «процесс Docker завершился».
+        return table.sorted { $0.prefix.count > $1.prefix.count }
+    }
+
+    /// Шаблоны подписей отказа на всех языках каталога: код читается по началу
+    /// строки, язык записи не важен.
+    static let headlineTemplates: [(prefix: String, key: String, code: RunEventCode)] =
+        templatePrefixes(for: headlineKeys)
 }
 
 extension RunRecord {
     /// Начало запуска: причина — сам факт подъёма движка.
-    public static func start(note: String) -> RunRecord {
-        RunRecord(code: .start, text: note)
+    ///
+    /// Ключ записи — `run.start.title`, а не текст примечания: примечание
+    /// может быть готовой фразой вызывающего, и тогда ключом ему не стать.
+    public static func start(note: LocalizedMessage) -> RunRecord {
+        RunRecord(code: .start, message: note, causeKey: "run.start.title")
     }
 
     /// Конец запуска без отказа: причина уже названа в `RunEndReason`.
     public static func stop(_ reason: RunEndReason) -> RunRecord {
-        RunRecord(code: code(for: reason), text: reason.label)
+        RunRecord(code: code(for: reason), message: reason.label)
     }
 
     /// Среда восстановлена из файла состояния: сколько заняло до готовности.
     public static func restore(seconds: Int) -> RunRecord {
         RunRecord(
             code: .restore,
-            text: "Docker восстановлена из снимка",
+            message: .text("journal.restore.done"),
             source: SnapshotFiles.stateName,
-            detail: "до ответа демона \(seconds) с"
+            detail: .number("journal.restore.seconds", seconds)
         )
     }
 
@@ -162,9 +312,9 @@ extension RunRecord {
     public static func restoreDiscarded(reason: String) -> RunRecord {
         RunRecord(
             code: .restoreDiscarded,
-            text: SnapshotPolicy.incompatibleMessage,
+            message: .untranslated(SnapshotPolicy.incompatibleMessage),
             source: SnapshotFiles.stateName,
-            detail: reason
+            detail: .untranslated(reason)
         )
     }
 
@@ -172,11 +322,13 @@ extension RunRecord {
     public static func failure(_ failure: BootFailure, source: String? = nil) -> RunRecord {
         RunRecord(
             code: code(for: failure.kind),
-            text: "Docker упал",
+            message: RunEndReason.crashed.label,
+            // Ключ причины — то, по чему журнал разбирается на любом языке.
+            causeKey: failure.headline.key,
             source: source,
             // Опора для «Подробностей»: техническая запись сообщения (ключ и
             // аргументы) — текст на языке приложения соберёт экран.
-            detail: failure.detail ?? failure.headline.logText
+            detail: .untranslated(failure.detail ?? failure.headline.logText)
         )
     }
 
@@ -187,13 +339,13 @@ extension RunRecord {
     /// ней видно, на каком файле споткнулись.
     public static func failure(in lines: [String]) -> RunRecord? {
         let texts = lines.map(RunLogLine.text(of:))
-        if let verdict = texts.last(where: { $0.hasPrefix(verdictPrefix) }) {
-            let headline = String(verdict.dropFirst(verdictPrefix.count))
-                .trimmingCharacters(in: .whitespaces)
+        if let verdict = texts.last(where: { verdictHeadline($0) != nil }),
+           let headline = verdictHeadline(verdict) {
             return RunRecord(
                 code: code(forHeadline: headline),
-                text: "Docker упал",
-                detail: headline
+                message: RunEndReason.crashed.label,
+                causeKey: key(forHeadline: headline),
+                detail: .untranslated(headline)
             )
         }
         for text in texts.reversed() where !text.isEmpty {
@@ -204,8 +356,18 @@ extension RunRecord {
         return nil
     }
 
-    /// Префикс строки-вердикта в журнале запуска.
-    static let verdictPrefix = "отказ:"
+    /// Подпись отказа из строки-вердикта. `nil` — строка не вердикт.
+    ///
+    /// Подпись (`отказ:` / `failure:`) — та, что была у приложения в момент
+    /// записи: берём начала из каталога на всех языках плюс старое русское.
+    static func verdictHeadline(_ text: String) -> String? {
+        for prefix in verdictPrefixes where text.hasPrefix(prefix) {
+            let headline = String(text.dropFirst(prefix.count))
+                .trimmingCharacters(in: .whitespaces)
+            return headline.isEmpty ? nil : headline
+        }
+        return nil
+    }
 
     static func code(for reason: RunEndReason) -> RunEventCode {
         switch reason {
@@ -234,21 +396,41 @@ extension RunRecord {
         }
     }
 
-    /// Код по вердикту приложения: подпись ``BootFailure/headline`` без типа.
+    /// Код по вердикту приложения.
     ///
-    /// Сначала по ключу сообщения — так вердикт читается на любом языке, — затем
-    /// по старому русскому тексту: журналы прошлых запусков остаются разборными
-    /// (а подписи начинаются по-разному: «на телефоне не хватает места»,
-    /// «процесс Docker завершился: код 1», и числа в них не должны менять код).
+    /// Три пути, от надёжного к запасному: ключ сообщения (`boot.failure.no.space`
+    /// или `boot.failure.no.space(10, 100)`) — так вердикт читается на любом
+    /// языке; начало подписи из каталога на всех языках — так читается текст,
+    /// уже записанный словами (в том числе журнал, записанный при другом
+    /// языке интерфейса); старые русские подписи — так читаются архивы до
+    /// выноса строк в каталог.
     static func code(forHeadline headline: String) -> RunEventCode {
-        for (key, code) in headlineKeys
-        where headline == key || headline.hasPrefix("\(key)(") {
-            return code
+        match(forHeadline: headline)?.code ?? .failureUnknown
+    }
+
+    /// Ключ сообщения по вердикту: `nil` — вердикт не опознан.
+    static func key(forHeadline headline: String) -> String? {
+        match(forHeadline: headline)?.key
+    }
+
+    /// Вердикт приложения → ключ сообщения и код события.
+    static func match(forHeadline headline: String) -> (key: String, code: RunEventCode)? {
+        for entry in headlineKeys
+        where headline == entry.0 || headline.hasPrefix("\(entry.0)(") {
+            return (entry.0, entry.1)
+        }
+        for entry in headlineTemplates where headline.hasPrefix(entry.prefix) {
+            return (entry.key, entry.code)
         }
         for (marker, code) in headlineCodes where headline.contains(marker) {
-            return code
+            if let key = key(for: code) { return (key, code) }
         }
-        return .failureUnknown
+        return nil
+    }
+
+    /// Первый ключ, который даёт этот код: журналу нужен ключ причины.
+    static func key(for code: RunEventCode) -> String? {
+        headlineKeys.first { $0.1 == code }?.0
     }
 
     /// Коды по ключу сообщения: язык вердикта не важен.
@@ -269,7 +451,9 @@ extension RunRecord {
 
     /// Старые русские подписи: журналы, записанные до выноса строк в каталог.
     ///
-    /// Отказы в порядке проверки: `процесс среды` — раньше `причина неизвестна`.
+    /// Это подстроки распознавания, а не текст интерфейса: их не переводят —
+    /// они разбирают уже записанное. Отказы в порядке проверки: `процесс
+    /// среды` — раньше `причина неизвестна`.
     static let headlineCodes: [(String, RunEventCode)] = [
         ("процесс Docker завершился", .bootExit),
         ("процесс Docker остановлен", .bootExit),
@@ -285,10 +469,15 @@ extension RunRecord {
     ]
 
     /// Откуда строка: журнал QEMU или консоль гостя.
+    ///
+    /// Начала — то, что печатает сам гость (`гость:` / `guest:` из каталога,
+    /// `console`): это не текст интерфейса, а начало чужой строки лога.
     static func evidenceSource(of text: String) -> String? {
         if text.hasPrefix("qemu:") { return "qemu.log" }
         if text.contains(".img") { return "guest.img" }
-        if text.hasPrefix("гость:") || text.hasPrefix("console") { return "console.log" }
+        if guestPrefixes.contains(where: { text.hasPrefix($0) }) || text.hasPrefix("console") {
+            return "console.log"
+        }
         return nil
     }
 }
