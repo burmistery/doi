@@ -1,25 +1,71 @@
 #!/usr/bin/env bash
 # Готовит гостевые артефакты для бандла приложения.
 #
-# Вход:  dist/guest/vmlinuz и dist/guest/rootfs.tar.zst (их собирает guest/build.sh)
-# Выход: App/Resources/vmlinuz, guest.img.zlib, data.img.zlib, data.img.map.json
+# Вход:  dist/guest/vmlinuz, initramfs-virt, rootfs.tar.zst (их собирает
+#        guest/build.sh, если их нет; иначе берутся из кэша)
+# Выход: App/Resources/vmlinuz, initramfs-virt, guest.img.zlib, guest.img.stamp,
+#        data.img.zlib, data.img.map.json — и то же самое в кэше
+#        ~/.cache/stead/guest (scripts/cache-env.sh).
 #
 # Системный образ (guest.img) — Alpine + dockerd, 2 ГБ, сжатый zlib.
 # Диск данных (data.img) — пустая ext4 на 64 ГБ: в бандл идут только занятые
 # участки (карта + поток), приложение разворачивает их в разреженный файл.
+#
+# Кэш вне репозитория — единственный источник готовых артефактов: чистка
+# рабочего дерева его не задевает, а сборка из чужого worktree не зависит от
+# «эталонной копии» в основном дереве владельца. Если в кэше всё есть и
+# отметка совпадает с текущими guest/init — образ не пересобирается, файлы
+# просто копируются в App/Resources. FORCE=1 пересобирает rootfs и образ заново.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 "$ROOT/scripts/guard-main-build.sh"
+# shellcheck source=scripts/cache-env.sh
+source "$ROOT/scripts/cache-env.sh"
 SRC="${GUEST_ARTIFACTS_DIR:-$ROOT/dist/guest}"
 OUT="${GUEST_OUT_DIR:-$ROOT/App/Resources}"
+CACHE_SRC="$STEAD_CACHE_GUEST"
 DISK_SIZE="${DISK_SIZE:-2G}"
 DATA_SIZE="${DATA_SIZE:-64G}"
 
-if [ ! -f "$SRC/vmlinuz" ] || [ ! -f "$SRC/rootfs.tar.zst" ] || [ ! -f "$SRC/initramfs-virt" ]; then
-    echo "==> гостевых артефактов нет, собираю"
-    "$ROOT/guest/build.sh"
-fi
+# Отметка сборки совпадает с текущими guest/init: какие init-скрипты вошли в
+# образ, видно по sha256 в guest.img.stamp (её пишет этот же скрипт).
+stamp_matches_init() {
+    local stamp="$1" path name now hash
+    [ -f "$stamp" ] || return 1
+    for path in "$ROOT"/guest/init/*; do
+        [ -f "$path" ] || continue
+        name="$(basename "$path")"
+        now="$(sha256sum "$path" | cut -d' ' -f1)"
+        hash="$(awk -v n="$name" '$2 == n {print $1}' "$stamp" | head -1)"
+        [ "$hash" = "$now" ] || return 1
+    done
+    return 0
+}
+
+cache_guest_ready() {
+    local f
+    for f in vmlinuz initramfs-virt guest.img.zlib data.img.zlib data.img.map.json; do
+        [ -s "$CACHE_SRC/$f" ] || return 1
+    done
+    stamp_matches_init "$CACHE_SRC/guest.img.stamp"
+}
+
+cache_sources_ready() {
+    local f
+    for f in rootfs.tar.zst vmlinuz initramfs-virt; do
+        [ -s "$CACHE_SRC/$f" ] || return 1
+    done
+    return 0
+}
+
+# Атомарная запись в кэш: недописанный файл не должен выглядеть готовым.
+cache_put() {
+    local src="$1" name="$2"
+    mkdir -p "$CACHE_SRC"
+    stead_cp "$src" "$CACHE_SRC/.$name.tmp.$$"
+    mv -f "$CACHE_SRC/.$name.tmp.$$" "$CACHE_SRC/$name"
+}
 
 mkdir -p "$OUT"
 TMP="$(mktemp -d)"
@@ -33,10 +79,49 @@ ROOTFS="$TMP/rootfs"
 SYSTEM_IMG="$TMP/guest.img"
 DATA_IMG="$TMP/data.img"
 # Готовые файлы пишем в TMP и переносим в OUT целиком: в рабочем дереве
-# App/Resources может быть жёсткой ссылкой на копию владельца, и запись в
-# существующий файл испортила бы её. Замена через mv разрывает ссылку.
+# App/Resources может быть жёсткой ссылкой на кэш или копию владельца, и
+# запись в существующий файл испортила бы её. Замена через mv разрывает ссылку.
 TMP_OUT="$TMP/out"
 mkdir -p "$ROOTFS" "$TMP_OUT"
+
+# Готовый образ в кэше и он из текущих guest/init — пересобирать нечего.
+if [ "${FORCE:-0}" != "1" ] && cache_guest_ready; then
+    echo "==> гостевые артефакты беру из кэша $CACHE_SRC"
+    for name in guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt; do
+        stead_cp "$CACHE_SRC/$name" "$TMP_OUT/$name"
+        mv -f "$TMP_OUT/$name" "$OUT/$name"
+    done
+    echo "==> готово (из кэша):"
+    ls -lh "$OUT" "$OUT/guest.img.stamp"
+    exit 0
+fi
+
+# Исходники образа (rootfs, ядро, initramfs) тоже в кэше: пересборка при
+# смене guest/init не должна каждый раз ходить в сеть и гонять Alpine под
+# эмуляцией.
+sources_ready=1
+for f in rootfs.tar.zst vmlinuz initramfs-virt; do
+    [ -f "$SRC/$f" ] || sources_ready=0
+done
+if [ "${FORCE:-0}" = "1" ] || [ "$sources_ready" = 0 ]; then
+    if [ "${FORCE:-0}" != "1" ] && cache_sources_ready; then
+        echo "==> исходники гостя беру из кэша $CACHE_SRC"
+        mkdir -p "$SRC"
+        for f in rootfs.tar.zst vmlinuz initramfs-virt; do
+            [ -e "$SRC/$f" ] && continue
+            stead_cp "$CACHE_SRC/$f" "$SRC/$f"
+        done
+    else
+        echo "==> гостевых артефактов нет, собираю"
+        FORCE="${FORCE:-0}" "$ROOT/guest/build.sh"
+        for f in rootfs.tar.zst vmlinuz initramfs-virt; do
+            [ -f "$SRC/$f" ] && cache_put "$SRC/$f" "$f"
+        done
+    fi
+fi
+for f in rootfs.tar.zst vmlinuz initramfs-virt; do
+    [ -f "$SRC/$f" ] || { echo "ОШИБКА: нет исходника гостя $SRC/$f (guest/build.sh не дал его)" >&2; exit 1; }
+done
 
 echo "==> распаковываю rootfs"
 zstd -dc "$SRC/rootfs.tar.zst" \
@@ -156,6 +241,13 @@ zcat "$TMP_OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
         printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
     done
 } >"$TMP_OUT/guest.img.stamp"
+
+# Сначала кладём готовое в кэш (атомарно), потом в рабочее дерево: если
+# сборка прервётся, кэш не останется с недописанным образом.
+echo "==> сохраняю в кэш $CACHE_SRC"
+for name in guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt; do
+    cache_put "$TMP_OUT/$name" "$name"
+done
 
 echo "==> устанавливаю артефакты в $OUT"
 for name in guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt; do

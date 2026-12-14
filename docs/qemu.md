@@ -110,7 +110,9 @@ Unable to mount root fs on "/dev/vda"` ещё до `init`. Оба файла с�
    `console.log` рядом с образами и показывает на экране ожидания.
 
 Распаковку и штамп делает `scripts/prepare-guest.sh` (разреженный образ через
-`mke2fs -d` + zlib); в git эти файлы не попадают. Готовый образ проверяется
+`mke2fs -d` + zlib); в git эти файлы не попадают и хранятся в кэше вне
+репозитория — `~/.cache/stead/guest` (docs/dev.md, «Гостевые ресурсы и движок»).
+Готовый образ проверяется
 распаковкой (`scripts/verify-guest-image.py`): `dev` из `guest/init` на месте,
 `stead-docker` в runlevel default, штатного `docker` нет, а внутри
 `stead-docker` `containerd` запускается и дожидается сокета до `dockerd`.

@@ -66,25 +66,6 @@ fi
 DEV_SHA="$(git -C "$ROOT" rev-parse --short origin/develop)"
 [ -n "$DEV_SHA" ] || die "не удалось определить коммит origin/develop."
 
-usb_visible() {
-    local out
-    out="$(timeout 10 "$XTOOL" devices --usb --no-wait 2>/dev/null || true)"
-    [ -n "$out" ]
-}
-
-wifi_visible() {
-    [ -n "$PMD3" ] || return 1
-    timeout 15 "$PMD3" bonjour mobdev2 2>/dev/null | grep -q '"UniqueDeviceID"'
-}
-
-if usb_visible; then
-    TRANSPORT=usb
-elif wifi_visible; then
-    TRANSPORT=wifi
-else
-    die "iPhone не найден: подключите iPhone по кабелю или включите Wi-Fi-установку (телефон и компьютер в одной сети; один раз по кабелю: pymobiledevice3 lockdown wifi-connections on, затем переподключитесь по Wi-Fi)."
-fi
-
 # Мусор от прошлых запусков не должен мешать: чистим записи о пропавших
 # деревьях, а сами деревья создаём в своём уникальном каталоге.
 git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
@@ -111,23 +92,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Артефакты, которых нет в git, берём из того дерева, откуда запущен скрипт
-# (или готовим заново — если их нет, сборка скажет, что сделать).
-for rel in App/Frameworks App/Resources/bios; do
-    [ -d "$ROOT/$rel" ] || continue
-    mkdir -p "$WT/$rel"
-    [ -z "$(ls -A "$WT/$rel" 2>/dev/null)" ] || continue
-    cp -al "$ROOT/$rel/." "$WT/$rel/" 2>/dev/null || cp -a "$ROOT/$rel/." "$WT/$rel/"
-done
-for f in "$ROOT"/App/Resources/*.zlib "$ROOT"/App/Resources/*.map.json \
-         "$ROOT"/App/Resources/vmlinuz "$ROOT"/App/Resources/initramfs-virt \
-         "$ROOT"/App/Resources/guest.img.stamp; do
-    [ -e "$f" ] || continue
-    rel="App/Resources/$(basename "$f")"
-    [ -e "$WT/$rel" ] && continue
-    mkdir -p "$(dirname "$WT/$rel")"
-    cp -al "$f" "$WT/$rel" 2>/dev/null || cp -a "$f" "$WT/$rel"
-done
+# Ресурсы гостя и движок в git не входят и в основном дереве владельца их
+# больше не держим: единый кэш — ~/.cache/stead (scripts/cache-env.sh).
+# ensure-guest-resources.sh кладёт их в дерево сборки из кэша, а если кэш
+# пуст или устарел — сам готовит (prepare-guest.sh / fetch-engine.sh).
+"$WT/scripts/ensure-guest-resources.sh" "$WT/App"
 
 info "сборка и подпись develop @ $DEV_SHA (в отдельной рабочей копии)"
 if ! "$WT/scripts/ios.sh" ipa; then
@@ -143,6 +112,27 @@ fi
 mkdir -p "$ROOT/dist"
 rm -f "$IPA"
 cp "$BUILT_IPA" "$IPA"
+
+# Устройство ищем после сборки: .ipa не зависит от телефона, и его сборку
+# можно проверить без подключённого iPhone.
+usb_visible() {
+    local out
+    out="$(timeout 10 "$XTOOL" devices --usb --no-wait 2>/dev/null || true)"
+    [ -n "$out" ]
+}
+
+wifi_visible() {
+    [ -n "$PMD3" ] || return 1
+    timeout 15 "$PMD3" bonjour mobdev2 2>/dev/null | grep -q '"UniqueDeviceID"'
+}
+
+if usb_visible; then
+    TRANSPORT=usb
+elif wifi_visible; then
+    TRANSPORT=wifi
+else
+    die "iPhone не найден: подключите iPhone по кабелю или включите Wi-Fi-установку (телефон и компьютер в одной сети; один раз по кабелю: pymobiledevice3 lockdown wifi-connections on, затем переподключитесь по Wi-Fi). Собранный .ipa: $IPA"
+fi
 
 info "установка (транспорт: $TRANSPORT)"
 echo "    $IPA"

@@ -154,3 +154,69 @@ StartBlockTests.swift:48: error: StartBlockTests.testHintsDifferPerState :
 
 Полное правило и страж основного дерева — `docs/gitflow.md`, раздел «Где
 работают боты».
+
+## Гостевые ресурсы и движок: кэш вне репозитория
+
+Артефакты, которых нет в git (ядро, initramfs, образы дисков, dylib'ы QEMU,
+rom-файлы), лежат в одном кэше пользователя вне репозитория:
+
+| Путь | Что внутри | Кто готовит |
+|---|---|---|
+| `~/.cache/stead/guest/` | `vmlinuz`, `initramfs-virt`, `guest.img.zlib`, `data.img.zlib`, `data.img.map.json`, `guest.img.stamp` и исходники `rootfs.tar.zst`, `vmlinuz`, `initramfs-virt` | `scripts/prepare-guest.sh` |
+| `~/.cache/stead/engine/` | `frameworks/*.dylib` (пути пропатчены на `@loader_path`), `bios/*` | `scripts/fetch-engine.sh` |
+
+На macOS путь — `~/Library/Caches/Stead`; переопределяется `STEAD_CACHE`
+(нужен тестам). Почему так: 14.12 чистка `~/Projects/Stead` удалила 2,7 ГБ
+артефактов вместе с «эталоном», на который опирался подхват, и сборка из
+worktree упала «ресурсов нет, подхватывать неоткуда». Теперь `~/Projects/Stead`
+для агентов — только исходники: ни `install.sh`, ни `worktree-new.sh` из него
+артефакты не берут.
+
+### Одна команда
+
+`./scripts/install.sh` и `./scripts/ios.sh build|ipa` зовут
+`scripts/ensure-guest-resources.sh`; тот сам:
+
+- недостающее из гостя → `scripts/prepare-guest.sh`;
+- недостающее из движка → `scripts/fetch-engine.sh`;
+- образ на месте, но `guest.img.stamp` не совпадает с `guest/init/*` →
+  `prepare-guest.sh` пересобирает образ из `guest/`.
+
+Тёплый кэш: `prepare-guest.sh` — доли секунды (reflink/копия), `fetch-engine.sh`
+— ~1,5 с, сборка образа не запускается. Сборка из чистого клона работает без
+ручных шагов. `STEAD_NO_PREPARE=1` оставляет только проверку (диагностика).
+
+### prepare-guest.sh
+
+Если в кэше всё есть и отметка совпадает с `guest/init/*` — файлы копируются в
+`App/Resources`. Если отметка устарела (поменяли init-скрипт) — образ
+пересобирается из закэшированного `rootfs.tar.zst` (`guest/build.sh` не
+запускается). Если кэша нет вовсе — `guest/build.sh` собирает rootfs Alpine
+arm64: нужен `docker` или `podman` с binfmt для arm64 (скрипт выбирает docker,
+иначе podman; `CONTAINER_CLI` — явно) и сеть для пакетов Alpine 3.25; ~3–5 мин,
+из них основное время — zlib-сжатие 2 ГБ образа. `FORCE=1` пересобирает и
+rootfs. Исходники и результат кладутся в кэш атомарно (`.tmp` + `mv`).
+
+### fetch-engine.sh: откуда dylib'ы
+
+Источник — sysroot UTM из GitHub Actions (`artifacts`, имя
+`Sysroot-ios-tci-arm64`), собирать QEMU самим не нужно. Порядок:
+
+1. **локальный sysroot** в `${WORK:-~/sysroot-work}` (`sysroot-iOS-TCI-arm64/`
+   или `sysroot.tgz` 483 МБ) — работает без сети; на этой машине он есть;
+2. **GitHub Actions** — артефакты `utmapp/UTM` приватные для анонимов, нужен
+   авторизованный `gh` (`gh auth login`): номер берётся через
+   `gh api repos/utmapp/UTM/actions/artifacts?per_page=100`, скачивание —
+   `gh api repos/utmapp/UTM/actions/artifacts/<id>/zip` (можно задать
+   `ARTIFACT_ID=…`). В окружении 14.12 доступ есть: `gh` залогинен, артефакт
+   `16119253851` находится и скачивается.
+
+Пути внутри dylib'ов переводятся на `@loader_path` (`scripts/patch-dylibs.py`)
+один раз при заполнении кэша; в `App/Frameworks` они копируются через временный
+файл и `mv`, чтобы не испортить жёсткую ссылку и не оставить недописанный файл.
+
+### Удаление кэша
+
+Кэш не удаляют ни `guard-main`, ни сборка, ни чистка worktree — только явная
+команда `./scripts/clear-cache.sh` (удаляет `~/.cache/stead` целиком; следующая
+сборка подготовит всё заново: ~3–5 мин гость + ~3 с движок).

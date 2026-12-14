@@ -28,8 +28,9 @@ require_tool() {
 }
 
 # Ресурсы гостя (ядро, initramfs, образы дисков, dylib'ы движка, rom-файлы)
-# в git не входят. Берём недостающее из эталонной копии, если она есть рядом,
-# иначе внятно говорим, что доготовить.
+# в git не входят. Единый кэш — ~/.cache/stead (scripts/cache-env.sh):
+# ensure-guest-resources.sh кладёт их в App из кэша, а если кэш пуст или
+# устарел — сам готовит prepare-guest.sh и fetch-engine.sh.
 ensure_guest_resources() {
     local helper="$ROOT/scripts/ensure-guest-resources.sh"
     [ -x "$helper" ] || die "нет скрипта подхвата ресурсов гостя: $helper"

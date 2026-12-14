@@ -9,7 +9,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist/guest"
 ALPINE_VERSION="${ALPINE_VERSION:-3.25}"
-CLI="${CONTAINER_CLI:-docker}"
+# Контейнерный движок: явный CONTAINER_CLI, иначе docker, иначе podman.
+if [ -n "${CONTAINER_CLI:-}" ]; then
+    CLI="$CONTAINER_CLI"
+elif command -v docker >/dev/null 2>&1; then
+    CLI=docker
+elif command -v podman >/dev/null 2>&1; then
+    CLI=podman
+else
+    echo "ОШИБКА: нужен docker или podman (или задайте CONTAINER_CLI)" >&2
+    exit 1
+fi
 # Гость — arm64 (iPhone). Контейнер обязан быть той же архитектуры: собранный
 # на x86 хосте rootfs несёт x86-бинарники, и ядро такого гостя не запускает
 # («Exec format error» на /sbin/init). На Linux-хосте нужен binfmt (qemu-user).

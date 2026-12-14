@@ -10,10 +10,13 @@
 #      `Stead`**: xtool определяет SwiftPM-пакет по имени каталога, и дерево
 #      `Stead-wt-<id>` падает с `unknown package 'Stead'`. Каталог с id уровнем
 #      выше, поэтому у каждой карточки свой путь и своё имя пакета;
-#   3. кладёт артефакты, которых нет в git (гостевые образы, dylib-ы ~380 МБ):
-#      без них `ios.sh build` падает на «в xtool.yml перечислены отсутствующие
-#      файлы». Копия — hardlink'ами (`cp -al`): места не занимает, файлы только
-#      читаются, поэтому основное дерево не страдает;
+#   3. подкладывает артефакты, которых нет в git (гостевые образы, dylib-ы
+#      ~380 МБ), из общего кэша вне репозитория ~/.cache/stead: без них
+#      `ios.sh build` падает на «в xtool.yml перечислены отсутствующие файлы».
+#      Копия — reflink/байтами (кэш остаётся неприкосновенным). Если кэш
+#      пуст — дерево остаётся без артефактов, и при первой сборке их готовит
+#      ensure-guest-resources.sh (prepare-guest.sh / fetch-engine.sh);
+#      основное дерево владельца больше не «эталон»;
 #   4. печатает путь, ветку и команды для карточки.
 set -euo pipefail
 
@@ -49,23 +52,36 @@ else
     fi
 fi
 
-# Артефакты, которых нет в git: гостевые образы и dylib-ы.
+# Артефакты, которых нет в git: гостевые образы и dylib-ы — из кэша
+# ~/.cache/stead (scripts/cache-env.sh), а не из основного дерева владельца.
+# Копируем reflink/байтами, чтобы правка в дереве не дошла до кэша; если чего-то
+# в кэше нет, ensure-guest-resources.sh подготовит при сборке.
+# shellcheck source=scripts/cache-env.sh
+source "$MAIN/scripts/cache-env.sh"
 shared=0
-for rel in App/Frameworks App/Resources/bios; do
-    [ -d "$MAIN/$rel" ] || continue
-    mkdir -p "$WT/$rel"
-    [ -n "$(ls -A "$WT/$rel" 2>/dev/null)" ] && continue
-    cp -al "$MAIN/$rel/." "$WT/$rel/" 2>/dev/null || cp -a "$MAIN/$rel/." "$WT/$rel/"
-    shared=$(( shared + 1 ))
-done
-for f in "$MAIN"/App/Resources/*.zlib "$MAIN"/App/Resources/*.map.json \
-         "$MAIN"/App/Resources/vmlinuz "$MAIN"/App/Resources/initramfs-virt \
-         "$MAIN"/App/Resources/guest.img.stamp; do
-    [ -e "$f" ] || continue
-    rel="App/Resources/$(basename "$f")"
-    [ -e "$WT/$rel" ] && continue
-    cp -al "$f" "$WT/$rel" 2>/dev/null || cp -a "$f" "$WT/$rel"
-    shared=$(( shared + 1 ))
+if [ -d "$STEAD_CACHE_GUEST" ]; then
+    mkdir -p "$WT/App/Resources"
+    for f in "$STEAD_CACHE_GUEST"/vmlinuz "$STEAD_CACHE_GUEST"/initramfs-virt \
+             "$STEAD_CACHE_GUEST"/guest.img.zlib "$STEAD_CACHE_GUEST"/data.img.zlib \
+             "$STEAD_CACHE_GUEST"/data.img.map.json "$STEAD_CACHE_GUEST"/guest.img.stamp; do
+        [ -e "$f" ] || continue
+        rel="App/Resources/$(basename "$f")"
+        [ -e "$WT/$rel" ] && continue
+        stead_cp "$f" "$WT/$rel"
+        shared=$(( shared + 1 ))
+    done
+fi
+for pair in "frameworks:App/Frameworks" "bios:App/Resources/bios"; do
+    src_dir="$STEAD_CACHE_ENGINE/${pair%%:*}"
+    dst_rel="${pair#*:}"
+    [ -d "$src_dir" ] || continue
+    mkdir -p "$WT/$dst_rel"
+    for f in "$src_dir"/*; do
+        [ -f "$f" ] || continue
+        [ -e "$WT/$dst_rel/$(basename "$f")" ] && continue
+        stead_cp "$f" "$WT/$dst_rel/"
+        shared=$(( shared + 1 ))
+    done
 done
 
 printf '\nworktree: %s\nветка:    %s\nартефактов подложено: %s\n' "$WT" "$BRANCH" "$shared"
