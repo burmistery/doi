@@ -11,6 +11,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/guard-main-build.sh"
 WORK="$ROOT/.build/vendor"
 FRAMEWORKS="$ROOT/Frameworks"
 UTM_TAG="${UTM_TAG:-v4.7.4}"

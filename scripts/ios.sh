@@ -78,6 +78,11 @@ usage() {
 main() {
     local cmd="${1:-}"
     [ $# -gt 0 ] && shift || true
+    # Сборка в основном дереве владельца пишет App/xtool, dist и .build в его
+    # рабочую копию: боту — отказ, владельцу — предупреждение (docs/dev.md).
+    case "$cmd" in
+        build|ipa) "$ROOT/scripts/guard-main-build.sh" || exit $? ;;
+    esac
     case "$cmd" in
         build) cmd_build "$@" ;;
         ipa)   cmd_ipa "$@" ;;

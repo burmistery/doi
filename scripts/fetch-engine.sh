@@ -12,6 +12,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/guard-main-build.sh"
 WORK="${WORK:-$HOME/sysroot-work}"
 ARTIFACT_ID="${ARTIFACT_ID:-}"
 

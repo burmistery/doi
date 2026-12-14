@@ -26,6 +26,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+# Сборка в основном дереве владельца — боту отказ, владельцу предупреждение.
+"$ROOT/scripts/guard-main-build.sh"
+
 usage() {
     sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 }
@@ -43,6 +46,9 @@ done
 if [ -n "${SWIFT_BIN:-}" ]; then
     export PATH="$SWIFT_BIN:$PATH"
 fi
+
+# Страж сборки в основном дереве владельца: без телефона и без Swift.
+"$ROOT/scripts/test-guard-main-build.sh"
 
 case "$(uname -s)" in
     Linux) SWIFT_FLAGS=(-Xlinker --allow-shlib-undefined) ;;

@@ -14,6 +14,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 XTOOL="${XTOOL:-$HOME/.local/bin/xtool}"
 
+# Сборка в основном дереве владельца — боту отказ, владельцу предупреждение.
+"$ROOT/scripts/guard-main-build.sh"
+
 # xtool ищет swiftc в PATH; локальный тулчейн не всегда там.
 if [ -d "$HOME/.local/swift/usr/bin" ]; then
     export PATH="$HOME/.local/swift/usr/bin:$PATH"

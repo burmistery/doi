@@ -127,3 +127,30 @@ StartBlockTests.swift:48: error: StartBlockTests.testHintsDifferPerState :
 
 Проверки, которым нужен настоящий движок или экран, — это не этот набор:
 их место в `qa` на устройстве (`docs/reviewer.md`, навык `stead-tester`).
+
+## Где собирать: основной репозиторий — не место сборки
+
+`~/Projects/Stead` — рабочая копия владельца, а не место работы агентов и
+сборки. Сборка и тесты оттуда пишут `App/xtool`, `dist`, `.build` и кэши в его
+дерево; поэтому все входа сборки (`scripts/ios.sh`, `test.sh`, `build-ios.sh`,
+`prepare-guest.sh`, `fetch-engine.sh`, `fetch-frameworks.sh`,
+`ensure-guest-resources.sh`) начинаются с
+`scripts/guard-main-build.sh`: в основном дереве боту — отказ (код 2) с путём
+его собственного дерева, владельцу — предупреждение.
+
+- **владелец** работает в `~/Projects/Stead` как хочет: ветка, сборка, правки;
+- **агент/воркер** работает только в своём дереве:
+  `./scripts/worktree-new.sh <task-id> <slug>` →
+  `~/.hermes/worktrees/stead/<task-id>/Stead`, и там же запускает тесты и
+  сборку;
+- в основном дереве агенту разрешено только чтение и `git worktree add`
+  (`scripts/guard-main-repo.sh`, git-hook `reference-transaction`).
+  Важная оговорка: hook отменяет запись `HEAD`/веток, но `git checkout` до
+  отказа уже успевает переписать файлы и индекс — поэтому в основном дереве
+  нельзя запускать и `checkout`/`restore`/`reset` (даже с `|| true`), иначе
+  останется «куча незакоммиченных изменений» при неизменном `HEAD`.
+- Проверка стража: `./scripts/test-guard-main-build.sh` (входит в `test.sh`,
+  телефона и Swift не требует).
+
+Полное правило и страж основного дерева — `docs/gitflow.md`, раздел «Где
+работают боты».

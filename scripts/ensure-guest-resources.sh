@@ -20,6 +20,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/guard-main-build.sh"
 APP="${1:-$ROOT/App}"
 REF="${STEAD_REFERENCE_ROOT:-$HOME/Projects/Stead}"
 YML="$APP/xtool.yml"

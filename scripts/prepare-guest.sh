@@ -10,6 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/guard-main-build.sh"
 SRC="$ROOT/dist/guest"
 OUT="$ROOT/App/Resources"
 DISK_SIZE="${DISK_SIZE:-2G}"
