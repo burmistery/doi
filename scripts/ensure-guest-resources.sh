@@ -28,6 +28,41 @@ info() { printf '==> %s\n' "$*"; }
 
 [ -f "$YML" ] || { printf 'ОШИБКА: нет %s — список ресурсов неизвестен\n' "$YML" >&2; exit 1; }
 
+# Образ гостя старше init-скриптов — предупреждение, а не отказ.
+#
+# Однажды фикс `guest/init/dev` попал в git, а образ остался прежним, и гость
+# на каждом старте писал «Service 'hwdrivers' needs non existent service 'dev'»
+# (запуск #118, 14.12). Причину видно только по отметке сборки: её пишет
+# `scripts/prepare-guest.sh`. Без отметки образ мог быть собран из чего угодно,
+# поэтому молчать нельзя, но и валить сборку чужого дерева из-за образа,
+# взятого из эталонной копии, тоже неверно — предупреждаем.
+check_guest_stamp() {
+    local image="$APP/Resources/guest.img.zlib"
+    local stamp="$APP/Resources/guest.img.stamp"
+    [ -f "$image" ] || return 0
+    if [ ! -f "$stamp" ]; then
+        printf 'ВНИМАНИЕ: у образа гостя нет отметки сборки (%s).\n' "$stamp" >&2
+        printf '          Пересоберите: ./scripts/prepare-guest.sh — иначе в бандле\n' >&2
+        printf '          может быть образ без свежих init-скриптов из guest/init.\n' >&2
+        return 0
+    fi
+    local stale=()
+    while read -r hash name; do
+        [ -n "$name" ] || continue
+        local script="$ROOT/guest/init/$name"
+        [ -f "$script" ] || { stale+=("$name: нет в guest/init"); continue; }
+        local now
+        now="$(sha256sum "$script" | cut -d' ' -f1)"
+        [ "$now" = "$hash" ] || stale+=("$name")
+    done <"$stamp"
+    if [ "${#stale[@]}" -gt 0 ]; then
+        printf 'ВНИМАНИЕ: образ гостя собран из других init-скриптов (%s).\n' \
+            "$(printf '%s' "${stale[*]}" | paste -sd, - | sed 's/,/, /g')" >&2
+        printf '          Пересоберите: ./scripts/prepare-guest.sh\n' >&2
+    fi
+}
+check_guest_stamp
+
 # Список объявленных в xtool.yml ресурсов, которых нет в App (по одному в строке).
 missing() {
     awk '/^resources:/{f=1;next} f&&/^[^ -]/{f=0} f&&/^- /{sub(/^- /,"");print}' "$YML" |

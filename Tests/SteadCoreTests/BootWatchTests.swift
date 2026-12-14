@@ -64,9 +64,26 @@ final class BootWatchTests: XCTestCase {
     }
 
     func testSlowButProgressingBootIsNotFailure() {
-        var watch = self.watch()
-        // Гость печатает строку каждые 50 с: медленно, но живёт.
-        feed(&watch, upTo: 590, step: 50)
+        // Правило «консоль растёт — загрузка идёт» в изоляции: этап здесь
+        // меняется редко, поэтому предел этапа отключён, чтобы проверять именно
+        // прогресс по консоли.
+        let limits = BootWatch.Limits(stallLimit: 60, hardLimit: 180, stageLimit: 10_000, absoluteLimit: 600)
+        var watch = BootWatch(started: start, limits: limits)
+        // Гость печатает строку и меняет этап: медленно, но живёт.
+        let stages: [BootStage] = [.kernel, .openrc, .containerd, .dockerd]
+        var offset = 0
+        var index = 0
+        while offset <= 590 {
+            watch.observe(
+                BootWatch.Sample(
+                    engineAlive: true,
+                    progress: .init(consoleSize: UInt64(offset * 100 + 1), stage: stages[index % stages.count])
+                ),
+                at: start.addingTimeInterval(Double(offset))
+            )
+            offset += 50
+            index += 1
+        }
         XCTAssertEqual(watch.verdict(at: start.addingTimeInterval(590)), .waiting(seconds: 590))
     }
 
@@ -115,9 +132,50 @@ final class BootWatchTests: XCTestCase {
 
     func testStageChangeCountsAsProgress() {
         var watch = self.watch()
-        watch.observe(BootWatch.Sample(engineAlive: true, progress: .init(stage: 1)), at: start.addingTimeInterval(5))
-        watch.observe(BootWatch.Sample(engineAlive: true, progress: .init(stage: 2)), at: start.addingTimeInterval(120))
+        watch.observe(BootWatch.Sample(engineAlive: true, progress: .init(stage: .openrc)), at: start.addingTimeInterval(5))
+        watch.observe(BootWatch.Sample(engineAlive: true, progress: .init(stage: .containerd)), at: start.addingTimeInterval(120))
         XCTAssertEqual(watch.verdict(at: start.addingTimeInterval(170)), .waiting(seconds: 170))
+    }
+
+    /// Этап не меняется дольше `stageLimit` — отказ, который называет этап, а не
+    /// «Docker упал» (запуск #118: 3 минуты «без прогресса» на этапе containerd).
+    func testStageThatNeverMovesFailsWithStageName() {
+        var watch = self.watch()
+        // Консоль растёт (гость печатает шаги), но этап стоит на containerd.
+        var offset = 0
+        while offset <= 320 {
+            watch.observe(
+                BootWatch.Sample(
+                    engineAlive: true,
+                    progress: .init(consoleSize: UInt64(offset * 10 + 1), stage: .containerd)
+                ),
+                at: start.addingTimeInterval(Double(offset))
+            )
+            offset += 20
+        }
+        guard case .failed(let failure) = watch.verdict(at: start.addingTimeInterval(330)) else {
+            return XCTFail("этап стоит дольше предела — это отказ")
+        }
+        guard case .stageTimeout(let stage, let seconds) = failure.kind else {
+            return XCTFail("ожидался отказ по этапу, получено \(failure.kind)")
+        }
+        XCTAssertEqual(stage, .containerd)
+        XCTAssertEqual(seconds, 300)
+        XCTAssertEqual(failure.headline.key, "boot.failure.stage.timeout")
+        XCTAssertEqual(
+            failure.headline.values.first,
+            .message(BootStage.containerd.title),
+            "в заголовке назван этап"
+        )
+    }
+
+    /// Этап идёт только вперёд: хвост консоли читается 2 КБ, старые строки из
+    /// него выпадают, и возврат на прошлый этап был бы откатом правды.
+    func testStageNeverGoesBack() {
+        var watch = self.watch()
+        watch.observe(BootWatch.Sample(engineAlive: true, progress: .init(stage: .dockerd)), at: start)
+        watch.observe(BootWatch.Sample(engineAlive: true, progress: .init(stage: .openrc)), at: start.addingTimeInterval(10))
+        XCTAssertEqual(watch.stage, .dockerd)
     }
 
     func testDockerAnswerCountsAsProgress() {
@@ -127,8 +185,10 @@ final class BootWatchTests: XCTestCase {
     }
 
     func testAbsoluteLimitStillEndsEndlessBoot() {
-        var watch = self.watch()
-        // Прогресс есть, но среда так и не готова: десять минут — предел.
+        // Правило одного предела в изоляции: этап меняется (иначе сработал бы
+        // `stageLimit`), прогресс есть, но среда так и не готова — десять минут.
+        let limits = BootWatch.Limits(stallLimit: 60, hardLimit: 180, stageLimit: 10_000, absoluteLimit: 600)
+        var watch = BootWatch(started: start, limits: limits)
         feed(&watch, upTo: 600, step: 30)
         guard case .failed(let failure) = watch.verdict(at: start.addingTimeInterval(600)) else {
             return XCTFail("предел всего ожидания действует")
@@ -154,12 +214,19 @@ final class BootWatchTests: XCTestCase {
 
     func testDefaultLimitsAreHonestAgainstMeasuredBoot() {
         // Замеренная загрузка — 110–127 с. «Нет ответа» обязано наступать в
-        // пределах 45–60 с тишины, отказ — не позже трёх минут без прогресса.
+        // пределах 45–60 с тишины, отказ по тишине — не позже трёх минут.
         let limits = BootWatch.Limits()
         XCTAssertGreaterThanOrEqual(limits.stallLimit, 45)
         XCTAssertLessThanOrEqual(limits.stallLimit, 60)
         XCTAssertLessThanOrEqual(limits.hardLimit, 180)
         XCTAssertGreaterThanOrEqual(limits.hardLimit, limits.stallLimit * 2)
+        // Этап живёт минутами: под интерпретатором TCI containerd и dockerd
+        // поднимаются дольше, чем вся замеренная загрузка источника.
+        XCTAssertGreaterThanOrEqual(limits.stageLimit, 240)
+        // Общий предел поднят вместе с этапами: 229 с «ждали» в запуске #118
+        // были меньше настоящей загрузки, и ожидание обрывалось на живом госте.
+        XCTAssertGreaterThan(limits.absoluteLimit, 229)
+        XCTAssertGreaterThanOrEqual(limits.absoluteLimit, limits.stageLimit * 2)
         XCTAssertGreaterThan(limits.absoluteLimit, limits.hardLimit)
     }
 }

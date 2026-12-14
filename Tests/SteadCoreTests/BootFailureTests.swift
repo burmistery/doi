@@ -22,6 +22,7 @@ final class BootFailureTests: XCTestCase {
             .acceleratorUnavailable("QMP"),
             .mountFailed("/Guest/guest.img"),
             .progressTimeout(seconds: 180),
+            .stageTimeout(stage: .dockerd, seconds: 300),
             .tookTooLong(seconds: 600),
             .unknown("—"),
         ]

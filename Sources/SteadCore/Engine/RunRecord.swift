@@ -399,6 +399,7 @@ extension RunRecord {
         case .acceleratorUnavailable: return .bootAccelerator
         case .mountFailed: return .bootMount
         case .progressTimeout: return .bootTimeout
+        case .stageTimeout: return .bootTimeout
         case .tookTooLong: return .bootTooLong
         case .unknown: return .failureUnknown
         }
@@ -454,6 +455,7 @@ extension RunRecord {
         ("boot.failure.accelerator", .bootAccelerator),
         ("boot.failure.mount", .bootMount),
         ("boot.failure.progress.timeout", .bootTimeout),
+        ("boot.failure.stage.timeout", .bootTimeout),
         ("boot.failure.too.long", .bootTooLong)
     ]
 

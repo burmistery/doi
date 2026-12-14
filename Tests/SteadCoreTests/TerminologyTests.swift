@@ -194,6 +194,7 @@ final class TerminologyTests: XCTestCase {
             .acceleratorUnavailable("QMP молчит"),
             .mountFailed("mount: отказано"),
             .progressTimeout(seconds: 600),
+            .stageTimeout(stage: .containerd, seconds: 300),
             .tookTooLong(seconds: 900),
             .unknown("причина неизвестна"),
         ]

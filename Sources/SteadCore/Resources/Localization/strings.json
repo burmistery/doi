@@ -133,6 +133,10 @@
       "ru": "загрузка встала: %@ без признаков прогресса",
       "en": "loading stalled: no progress for %@"
     },
+    "boot.failure.stage.timeout": {
+      "ru": "загрузка не завершилась на этапе «%@»: %@ без прогресса",
+      "en": "loading did not finish at the \"%@\" stage: no progress for %@"
+    },
     "boot.failure.too.long": {
       "ru": "Docker не стал готов за %@",
       "en": "Docker did not become ready within %@"
@@ -140,6 +144,26 @@
     "boot.failure.unknown": {
       "ru": "причина неизвестна",
       "en": "the cause is unknown"
+    },
+    "boot.stage.containerd": {
+      "ru": "containerd",
+      "en": "containerd"
+    },
+    "boot.stage.dockerd": {
+      "ru": "демон dockerd",
+      "en": "the dockerd daemon"
+    },
+    "boot.stage.kernel": {
+      "ru": "ядро гостя",
+      "en": "the guest kernel"
+    },
+    "boot.stage.openrc": {
+      "ru": "службы OpenRC",
+      "en": "OpenRC services"
+    },
+    "boot.stage.ready": {
+      "ru": "готово",
+      "en": "ready"
     },
     "boot.ticker.loading": {
       "ru": "Docker загружается · %@",
@@ -152,6 +176,14 @@
     "boot.ticker.restoring.stalled": {
       "ru": "восстановление: Docker не ответил за %@…",
       "en": "restoring: Docker has not answered for %@…"
+    },
+    "boot.ticker.stage": {
+      "ru": "Docker загружается: %@ · %@",
+      "en": "Docker is loading: %@ · %@"
+    },
+    "boot.ticker.stage.stalled": {
+      "ru": "этап «%@» не меняется %@…",
+      "en": "the \"%@\" stage has not moved for %@…"
     },
     "boot.ticker.stalled": {
       "ru": "нет ответа %@…",
@@ -2381,6 +2413,10 @@
       "ru": "этап подъёма: %d (%@)",
       "en": "boot stage: %d (%@)"
     },
+    "journal.boot.guest.stage": {
+      "ru": "Docker: этап подъёма по консоли гостя — %@",
+      "en": "Docker: boot stage from the guest console — %@"
+    },
     "journal.catalog.count": {
       "ru": "каталог: %@ сервис(ов)",
       "en": "catalog: %@ service(s)"
@@ -2597,6 +2633,10 @@
       "ru": "группа %@: удалена",
       "en": "group %@: deleted"
     },
+    "journal.guest.init.again": {
+      "ru": "гость: OpenRC запустился второй раз — гость перезапущен, а не продолжен",
+      "en": "guest: OpenRC started a second time — the guest was restarted, not resumed"
+    },
     "journal.guest.paused": {
       "ru": "гость на паузе",
       "en": "guest paused"
@@ -2796,6 +2836,10 @@
     "journal.pause.failed": {
       "ru": "пауза не удалась (%@) — гость продолжает работать",
       "en": "pause failed (%@) — the guest keeps running"
+    },
+    "journal.pause.skipped.booting": {
+      "ru": "Неактивен: пауза не ставится, пока Docker не готов — иначе возврат из паузы перезапускает гостя",
+      "en": "Inactive: no pause until Docker is ready — otherwise resuming restarts the guest"
     },
     "journal.port.forward.removed": {
       "ru": "порт %@: проброс снят с телефона",

@@ -36,6 +36,12 @@ public struct BootFailure: Equatable, Sendable {
         case mountFailed(String)
         /// Признаков прогресса нет дольше предела.
         case progressTimeout(seconds: Int)
+        /// Загрузка не сдвинулась с этапа: движок жив и грузится, но встал.
+        ///
+        /// Отдельный род, а не ``progressTimeout``: слова разные. В запуске
+        /// #118 отказ звучал «Docker упал», хотя демон не падал — гость ещё
+        /// поднимал containerd. Экран и журнал обязаны называть этап.
+        case stageTimeout(stage: BootStage, seconds: Int)
         /// Среда подавала признаки жизни, но так и не стала готова.
         case tookTooLong(seconds: Int)
         /// Причину установить не удалось: остаётся хвост лога.
@@ -86,6 +92,12 @@ public struct BootFailure: Equatable, Sendable {
             return .text("boot.failure.mount")
         case .progressTimeout(let seconds):
             return LocalizedMessage("boot.failure.progress.timeout", .message(Self.duration(seconds)))
+        case .stageTimeout(let stage, let seconds):
+            return LocalizedMessage(
+                "boot.failure.stage.timeout",
+                .message(stage.title),
+                .message(Self.duration(seconds))
+            )
         case .tookTooLong(let seconds):
             return LocalizedMessage("boot.failure.too.long", .message(Self.duration(seconds)))
         case .unknown:
@@ -96,7 +108,8 @@ public struct BootFailure: Equatable, Sendable {
     /// Что сделать человеку. Коротко и по делу: без этого текст ошибки — тупик.
     public var advice: LocalizedMessage {
         switch kind {
-        case .engineExited, .acceleratorUnavailable, .mountFailed, .progressTimeout, .tookTooLong:
+        case .engineExited, .acceleratorUnavailable, .mountFailed, .progressTimeout,
+             .stageTimeout, .tookTooLong:
             return .text("boot.advice.restart")
         case .imageMissing, .imageEmpty, .imageCorrupt:
             return .text("boot.advice.reset")

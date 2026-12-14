@@ -1,3 +1,4 @@
+App/Sources/Stead/AppModel.swift	stead: диагностика
 App/Sources/Stead/AppModel.swift	не скачал
 App/Sources/Stead/DockerLog.swift	журнал запросов не очищен: \\(error, privacy: .public)
 App/Sources/Stead/DockerLog.swift	журнал запросов: скрыто значений окружения в строках \\(changed)
@@ -77,9 +78,19 @@ Sources/SteadCore/Engine/BootFailure.swift	ожидалась файловая �
 Sources/SteadCore/Engine/BootFailure.swift	размер \\(snapshot.logicalSize) байт
 Sources/SteadCore/Engine/BootFailure.swift	сигнал \\(value)
 Sources/SteadCore/Engine/BootResume.swift	Docker не отвечает — перезапускаю (\\(attempt) из \\(Self.limit)), это займёт ~2 минуты
+Sources/SteadCore/Engine/BootStage.swift	docker отвечает
+Sources/SteadCore/Engine/BootStage.swift	готов
+Sources/SteadCore/Engine/BootStage.swift	готово
+Sources/SteadCore/Engine/BootStage.swift	запуск
+Sources/SteadCore/Engine/BootStage.swift	инициализ
+Sources/SteadCore/Engine/BootStage.swift	не запущен
+Sources/SteadCore/Engine/BootStage.swift	стартует
+Sources/SteadCore/Engine/BootStage.swift	этап=
+Sources/SteadCore/Engine/BootStage.swift	ядро
 Sources/SteadCore/Engine/BootWatch.swift	Docker завершился: \\($0.description)
 Sources/SteadCore/Engine/BootWatch.swift	Docker: завершился (\\(exit.description))
-Sources/SteadCore/Engine/BootWatch.swift	ждали \\(Int(waited)) с, прогресс был \\(silence(at: now)) с назад
+Sources/SteadCore/Engine/BootWatch.swift	ждали \\(Int(waited)) с, прогресс был \\(silence(at: now)) с назад, этап «\\(lastProgress.stage)»
+Sources/SteadCore/Engine/BootWatch.swift	ждали \\(Int(waited)) с, этап держится \\(Int(stageSilent)) с
 Sources/SteadCore/Engine/DeviceLoad.swift	%.1f из %d ядер
 Sources/SteadCore/Engine/DeviceLoad.swift	память \\(max(0, used)) из \\(totalMB) МБ (\\(percent) %)
 Sources/SteadCore/Engine/DeviceLoad.swift	память —

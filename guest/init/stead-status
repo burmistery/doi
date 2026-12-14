@@ -6,6 +6,13 @@
 # одинаково при любой причине: демон не стартовал, агент не поднялся, диск не
 # смонтировался. Поэтому печатаем дважды — сразу после openrc и потом, когда
 # сокет демона появится (или не появится).
+#
+# Второе назначение — диагностика при вставшей загрузке. Запуск #118 (14.12)
+# дал по себе только скриншоты: после `containerd ... [ ok ]` в журнале не было
+# ни `rc-status`, ни `ps`, ни хвоста `docker.log`, и причину пришлось
+# вычитывать руками. Поэтому, если демон не ответил за полторы минуты, гость
+# сам печатает в консоль то, что нужно для разбора: `rc-status --all`, список
+# процессов, хвосты `docker.log`/`containerd.log` и `df -h` по диску данных.
 description="Состояние Docker на консоли гостя"
 
 depend() {
@@ -34,16 +41,29 @@ dump_state() {
     echo "=== конец ==="
 }
 
+# Диагностика для разбора: то, чего в запуске #118 не было вовсе.
+dump_diag() {
+    echo "=== stead: диагностика ($1) ==="
+    echo "--- rc-status --all ---"
+    timeout 60 rc-status --all 2>&1 | tail -n 40
+    echo "--- ps ---"
+    ps 2>/dev/null | grep -E 'dockerd|containerd|stead' | grep -v grep
+    echo "--- /var/log/docker.log (хвост) ---"
+    tail -n 40 /var/log/docker.log 2>/dev/null
+    echo "--- /var/log/containerd.log (хвост) ---"
+    tail -n 20 /var/log/containerd.log 2>/dev/null
+    echo "--- df -h /var/lib/docker ---"
+    df -h /var/lib/docker 2>&1 | tail -n 3
+    echo "=== конец диагностики ==="
+}
+
 start() {
     (
         exec >>/dev/console 2>&1
-        sleep 5
-        dump_state "сразу после openrc"
-
-        # Раз в минуту печатаем короткую строку: по ней видно, что процесс
-        # жив и на какой стадии стоит. `docker version` под эмуляцией может
-        # висеть, поэтому он под timeout.
+        # Раньше первой печати не ждём: состояние нужно и во время загрузки.
         beat=0
+        diag_every=5
+        first_diag=2
         while [ "$beat" -lt 20 ]; do
             beat=$((beat + 1))
             if timeout 30 docker version >/dev/null 2>&1; then
@@ -52,9 +72,19 @@ start() {
                 return 0
             fi
             echo "stead: ~${beat} мин — containerd=$(pidof containerd || echo нет) dockerd=$(pidof dockerd || echo нет) сокет=$([ -S /run/docker.sock ] && echo есть || echo нет), API молчит; docker.log: $(tail -n 1 /var/log/docker.log 2>/dev/null | cut -c1-200)"
+            # Первая полная диагностика — рано (по ней видно, почему dockerd
+            # не встал), дальше — раз в `diag_every` минут, чтобы не жечь CPU
+            # под интерпретатором на каждом шаге.
+            if [ "$beat" -eq "$first_diag" ]; then
+                dump_state "загрузка не завершилась"
+                dump_diag "docker молчит ${beat} мин"
+            elif [ $((beat % diag_every)) -eq 0 ]; then
+                dump_diag "docker молчит ${beat} мин"
+            fi
             sleep 60
         done
 
         dump_state "docker не ответил за 20 минут"
+        dump_diag "docker не ответил за 20 минут"
     ) &
 }

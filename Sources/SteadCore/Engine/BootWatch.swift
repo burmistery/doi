@@ -11,13 +11,17 @@ import Foundation
 /// крутил «среда загружается · N с» больше десяти минут без единой ошибки —
 /// при том, что процесс движка мог уже умереть, а образ — не открыться.
 ///
-/// Теперь у сторожа три срока и один источник правды — прогресс:
+/// Теперь у сторожа четыре срока и один источник правды — прогресс:
 ///
 /// * нет ни одного нового признака `stallLimit` (60 с) → баннер обязан
 ///   сказать «нет ответа», счётчик секунд дальше молчать не имеет права;
-/// * нет прогресса `hardLimit` (180 с) → `failed` с причиной. Штатный подъём
-///   укладывается в 130 с, поэтому порог с запасом;
-/// * общий предел `absoluteLimit` (как раз на «грузится вечно, но шевелится»).
+/// * этап не менялся `stageLimit` (300 с) → `failed` с названным этапом
+///   («загрузка не завершилась на этапе «демон dockerd»»): в запуске #118
+///   «три минуты без прогресса» отсчитывались от начала подъёма, хотя гость
+///   в это время ещё поднимал containerd;
+/// * нет прогресса `hardLimit` (180 с) → `failed` с причиной;
+/// * общий предел `absoluteLimit` (900 с; как раз на «грузится вечно, но
+///   шевелится»).
 ///
 /// Прогрессом считается всё, что доказывает работу: новые строки консоли гостя,
 /// рост `qemu.log`, смена этапа (`preparing` → движок запущен → ждём docker) и
@@ -29,16 +33,31 @@ public struct BootWatch: Equatable, Sendable {
         public var stallLimit: TimeInterval
         /// Сколько тишины превращает попытку в `failed`.
         public var hardLimit: TimeInterval
+        /// Сколько секунд этап может не меняться, прежде чем это отказ.
+        ///
+        /// Этапы (`ядро → openrc → containerd → dockerd`) считаются не от
+        /// начала подъёма, а от последней смены этапа: запуск #118 объявлял
+        /// «3 минуты без прогресса» на 229-й секунде, хотя гость в это время
+        /// ещё поднимал containerd под интерпретатором TCI. Пять минут на один
+        /// этап — с запасом к замеренной холодной загрузке (110–127 с целиком),
+        /// и отказ после них называет этап, а не «Docker упал».
+        public var stageLimit: TimeInterval
         /// Предел всего ожидания, даже если признаки прогресса есть.
+        ///
+        /// Поднят с 600 до 900 с: медленная загрузка под TCI — не отказ, пока
+        /// этапы сменяются и консоль растёт. Отказ теперь говорит этап
+        /// (``stageLimit``), поэтому длинное ожидание перестало быть молчаливым.
         public var absoluteLimit: TimeInterval
 
         public init(
             stallLimit: TimeInterval = 60,
             hardLimit: TimeInterval = 180,
-            absoluteLimit: TimeInterval = 600
+            stageLimit: TimeInterval = 300,
+            absoluteLimit: TimeInterval = 900
         ) {
             self.stallLimit = stallLimit
             self.hardLimit = hardLimit
+            self.stageLimit = stageLimit
             self.absoluteLimit = absoluteLimit
         }
 
@@ -58,16 +77,15 @@ public struct BootWatch: Equatable, Sendable {
         public var consoleSize: UInt64?
         /// Размер `qemu.log`: движок пишет туда свои шаги и отказы.
         public var engineLogSize: UInt64?
-        /// Счётчик этапа приложения: 0 — распаковка, 1 — движок запущен,
-        /// 2 — ждём docker. Меняется только по делу.
-        public var stage: Int
+        /// Этап загрузки, названный консолью гостя. Меняется только вперёд.
+        public var stage: BootStage
         /// Демон ответил хотя бы раз.
         public var dockerAnswered: Bool
 
         public init(
             consoleSize: UInt64? = nil,
             engineLogSize: UInt64? = nil,
-            stage: Int = 0,
+            stage: BootStage = .kernel,
             dockerAnswered: Bool = false
         ) {
             self.consoleSize = consoleSize
@@ -104,6 +122,8 @@ public struct BootWatch: Equatable, Sendable {
     public let limits: Limits
     /// Когда последний раз появлялся признак прогресса.
     public private(set) var lastProgressAt: Date
+    /// Когда последний раз менялся этап загрузки.
+    public private(set) var lastStageAt: Date
     public private(set) var lastProgress: Progress
     /// Причина отказа, замеченная по ходу подъёма (например, строка лога).
     public private(set) var detected: BootFailure?
@@ -112,6 +132,7 @@ public struct BootWatch: Equatable, Sendable {
         self.started = started
         self.limits = limits
         self.lastProgressAt = started
+        self.lastStageAt = started
         self.lastProgress = Progress()
         self.detected = nil
     }
@@ -120,21 +141,27 @@ public struct BootWatch: Equatable, Sendable {
     @discardableResult
     public mutating func observe(_ sample: Sample, at now: Date) -> Bool {
         let previous = lastProgress
-        lastProgress = sample.progress
+        var progress = sample.progress
+        // Этап идёт только вперёд: окно консоли читается хвостом, и старые
+        // строки из него выпадают. Возврат на прошлый этап был бы откатом
+        // правды, а не прогрессом.
+        if progress.stage < previous.stage { progress.stage = previous.stage }
+        lastProgress = progress
 
-        if sample.progress.dockerAnswered, !previous.dockerAnswered {
+        if progress.stage != previous.stage {
+            lastStageAt = now
             lastProgressAt = now
             return true
         }
-        if sample.progress.stage != previous.stage {
+        if progress.dockerAnswered, !previous.dockerAnswered {
             lastProgressAt = now
             return true
         }
-        if let size = sample.progress.consoleSize, size != previous.consoleSize {
+        if let size = progress.consoleSize, size != previous.consoleSize {
             lastProgressAt = now
             return true
         }
-        if let size = sample.progress.engineLogSize, size != previous.engineLogSize {
+        if let size = progress.engineLogSize, size != previous.engineLogSize {
             lastProgressAt = now
             return true
         }
@@ -164,6 +191,14 @@ public struct BootWatch: Equatable, Sendable {
         Int(max(0, now.timeIntervalSince(lastProgressAt)))
     }
 
+    /// Сколько секунд этап не меняется на момент `now`.
+    public func stageSilence(at now: Date) -> Int {
+        Int(max(0, now.timeIntervalSince(lastStageAt)))
+    }
+
+    /// Текущий этап по последнему замеру: его показывают баннер и бейдж.
+    public var stage: BootStage { lastProgress.stage }
+
     public func verdict(at now: Date, engineAlive: Bool = true, exit: EngineExit? = nil) -> Verdict {
         if let failure = detected {
             return .failed(failure)
@@ -191,10 +226,19 @@ public struct BootWatch: Equatable, Sendable {
                 detail: exitDetail(exit)
             ))
         }
+        // Этап не меняется — это отказ с названным этапом, а не «Docker упал»:
+        // движок в этот момент жив и грузится, а не падает.
+        let stageSilent = now.timeIntervalSince(lastStageAt)
+        if stageSilent >= limits.stageLimit {
+            return .failed(BootFailure(
+                kind: .stageTimeout(stage: lastProgress.stage, seconds: Int(limits.stageLimit)),
+                detail: "ждали \(Int(waited)) с, этап держится \(Int(stageSilent)) с"
+            ))
+        }
         if waited >= limits.absoluteLimit {
             return .failed(BootFailure(
                 kind: .tookTooLong(seconds: Int(limits.absoluteLimit)),
-                detail: "ждали \(Int(waited)) с, прогресс был \(silence(at: now)) с назад"
+                detail: "ждали \(Int(waited)) с, прогресс был \(silence(at: now)) с назад, этап «\(lastProgress.stage)»"
             ))
         }
         if silent >= limits.stallLimit {

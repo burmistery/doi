@@ -70,7 +70,19 @@ public struct ScenePark: Equatable, Sendable {
 
 extension EngineState {
     /// Гость поднят настолько, что пауза имеет смысл и безопасна.
+    ///
+    /// Только `.ready`. Загрузку на паузу не ставим: в запуске #118 пауза
+    /// посреди подъёма (12:02:37, `.booting`) дала второй `OpenRC is starting
+    /// up` (12:03:02) сразу после возврата — пауза → `cont` перезапустил гостя,
+    /// а не продолжил его. Пока движок не готов, пауза экономит немного CPU
+    /// и ломает загрузку, а `.preparing` к тому же ждёт готовности гостя в
+    /// `host.start`, где пауза — ложная ошибка старта.
     public var canPark: Bool {
-        self == .ready || self == .booting
+        self == .ready
+    }
+
+    /// Гость ещё загружается: пауза сейчас недопустима, и это видно в журнале.
+    public var isBooting: Bool {
+        self == .preparing || self == .booting
     }
 }

@@ -10,17 +10,30 @@
 # Поэтому: containerd поднимается один раз, затем ждём готовности его сокета и
 # только потом запускаем dockerd, повторяя попытки, пока не появится
 # /run/docker.sock.
+#
+# Этапы и шаги печатаются в консоль гостя (`stead: этап=…`). Это не украшение:
+# запуск #118 (14.12) замолчал после `* containerd ... [ ok ]`, и приложение,
+# читающее консоль, насчитало «3 минуты без признаков прогресса» — хотя гость
+# как раз поднимал containerd. Молчаливое ожидание под интерпретатором TCI
+# неотличимо от вставшей загрузки, поэтому каждый шаг называет себя.
 description="Docker daemon (containerd поднимается отдельно)"
 
 stead_docker_attempts="${STEAD_DOCKER_ATTEMPTS:-30}"
 stead_docker_delay="${STEAD_DOCKER_DELAY:-60}"
 stead_docker_warmup="${STEAD_DOCKER_WARMUP:-900}"
+stead_docker_beat="${STEAD_DOCKER_BEAT:-15}"
 diag=/var/lib/docker/stead-diag.txt
 
 depend() {
     need localmount
     need networking
     need stead-data
+}
+
+# Строка в консоль гостя: её читает приложение (console.log) и по ней видит
+# этап подъёма.
+say() {
+    echo "stead: $*" >>/dev/console 2>&1
 }
 
 socket_ready() {
@@ -30,15 +43,30 @@ socket_ready() {
 
 wait_for_containerd() {
     local waited=0
+    say "этап=containerd"
+    if ! command -v socat >/dev/null 2>&1; then
+        # Без socat готовность сокета не проверить: цикл молча ждал бы весь
+        # `warmup`, и dockerd не запустился бы вовсе. Причину называем сразу.
+        eerror "нет socat — готовность containerd проверить нечем"
+        say "ошибка: нет socat, dockerd не будет запущен"
+        return 1
+    fi
     while [ "$waited" -lt "$stead_docker_warmup" ]; do
         if [ -S /run/containerd/containerd.sock ] && socket_ready /run/containerd/containerd.sock; then
             einfo "containerd готов ($waited с)"
+            say "containerd готов, $waited с"
             return 0
         fi
-        sleep 10
-        waited=$((waited + 10))
+        if [ -S /run/containerd/containerd.sock ]; then
+            say "containerd: сокет есть, соединение ещё не принимается, $waited с"
+        else
+            say "containerd: сокета нет, $waited с"
+        fi
+        sleep "$stead_docker_beat"
+        waited=$((waited + stead_docker_beat))
     done
     eerror "containerd не поднялся за $stead_docker_warmup с"
+    say "ошибка: containerd не поднялся за $stead_docker_warmup с"
     return 1
 }
 
@@ -58,17 +86,24 @@ dump_diag() {
 start() {
     if ! pidof containerd >/dev/null 2>&1; then
         ebegin "containerd"
+        say "этап=containerd (запуск)"
         /usr/bin/containerd >>/var/log/containerd.log 2>&1 &
         eend 0
     fi
-    wait_for_containerd || { dump_diag "нет containerd"; return 1; }
+    wait_for_containerd || {
+        dump_diag "нет containerd"
+        say "загрузка встала на этапе containerd"
+        return 1
+    }
 
+    say "этап=dockerd"
     attempt=1
     while [ "$attempt" -le "$stead_docker_attempts" ]; do
         # Живой dockerd не трогаем: под эмуляцией он грузит правила и образы
         # минутами, и убийство по таймеру отбрасывает прогресс назад.
         if ! pidof dockerd >/dev/null 2>&1; then
             ebegin "dockerd (запуск, попытка $attempt из $stead_docker_attempts)"
+            say "dockerd: запуск, попытка $attempt из $stead_docker_attempts"
             /usr/bin/dockerd \
                 --containerd /run/containerd/containerd.sock \
                 --pidfile /run/docker.pid \
@@ -83,14 +118,16 @@ start() {
             # секунд, и короткий таймаут даёт ложное «не поднялся».
             if timeout 180 docker version >/dev/null 2>&1; then
                 einfo "docker отвечает"
+                say "docker отвечает — этап=ready ($(docker version --format '{{.Server.Version}}' 2>/dev/null))"
                 return 0
             fi
-            echo "stead: dockerd инициализируется, ${waited} с (попытка $attempt)" >>/dev/console 2>&1
+            say "dockerd инициализируется, ${waited} с (попытка $attempt)"
             if ! pidof dockerd >/dev/null 2>&1; then
+                say "dockerd завершился до ответа — смотри /var/log/docker.log"
                 break
             fi
-            sleep 10
-            waited=$((waited + 10))
+            sleep "$stead_docker_beat"
+            waited=$((waited + stead_docker_beat))
         done
 
         dump_diag "$attempt"
@@ -98,6 +135,7 @@ start() {
     done
 
     eerror "dockerd не поднялся за $stead_docker_attempts попыток; лог: /var/log/docker.log"
+    say "загрузка встала на этапе dockerd: попытки кончились"
     return 1
 }
 

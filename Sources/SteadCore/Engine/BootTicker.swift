@@ -40,19 +40,23 @@ public struct BootTicker: Equatable, Sendable {
     public var attempt: Int
     /// Загрузка с нуля или восстановление из сохранённого состояния.
     public var mode: Mode
+    /// Этап загрузки: по нему подпись называет, чего именно ждём.
+    public var stage: BootStage
 
     public init(
         timer: Stopwatch,
         progressAt: Date,
         stallLimit: TimeInterval = 60,
         attempt: Int = 1,
-        mode: Mode = .loading
+        mode: Mode = .loading,
+        stage: BootStage = .kernel
     ) {
         self.timer = timer
         self.progressAt = progressAt
         self.stallLimit = stallLimit
         self.attempt = attempt
         self.mode = mode
+        self.stage = stage
     }
 
     /// Сколько целых секунд ждём демона на момент `now`.
@@ -72,12 +76,30 @@ public struct BootTicker: Equatable, Sendable {
     /// Во время восстановления слова другие: человек видит, что приложение
     /// продолжает сохранённое состояние и ждёт именно Docker, а не молчаливое
     /// «загружается» — иначе 50 секунд ожидания демона выглядят зависанием.
+    ///
+    /// Пока этап назван консолью гостя (службы, containerd, dockerd), подпись
+    /// называет его: в запуске #118 общий счётчик говорил «N с» там, где
+    /// человеку нужно было знать, что загрузка идёт и на чём именно стоит.
     public func bannerText(at now: Date) -> LocalizedMessage {
         switch (mode, kind(at: now)) {
         case (.loading, .loading):
-            return LocalizedMessage("boot.ticker.loading", .text(Elapsed.text(waited(at: now))))
+            guard stage != .kernel else {
+                return LocalizedMessage("boot.ticker.loading", .text(Elapsed.text(waited(at: now))))
+            }
+            return LocalizedMessage(
+                "boot.ticker.stage",
+                .message(stage.title),
+                .text(Elapsed.text(waited(at: now)))
+            )
         case (.loading, .stalled):
-            return LocalizedMessage("boot.ticker.stalled", .text(Elapsed.text(silent(at: now))))
+            guard stage != .kernel else {
+                return LocalizedMessage("boot.ticker.stalled", .text(Elapsed.text(silent(at: now))))
+            }
+            return LocalizedMessage(
+                "boot.ticker.stage.stalled",
+                .message(stage.title),
+                .text(Elapsed.text(silent(at: now)))
+            )
         case (.restoring, .loading):
             return LocalizedMessage("boot.ticker.restoring.loading", .text(Elapsed.text(waited(at: now))))
         case (.restoring, .stalled):

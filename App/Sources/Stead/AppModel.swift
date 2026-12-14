@@ -415,6 +415,8 @@ final class AppModel {
         bootFailure = nil
         bootTicker = nil
         bootStage = 0
+        bootStageSeen = .kernel
+        notedGuestRestart = false
         showBootProgressNow()
 
         if GuestImage.isPrepared() {
@@ -512,14 +514,14 @@ final class AppModel {
                 store.discard()
                 note(L("journal.snapshot.consumed"))
             }
-            // Пока среда распаковывалась, приложение могли свернуть. Тогда
-            // гостя сразу ставим на паузу: иначе он жжёт CPU в фоне.
+            // Пока среда распаковывалась, приложение могли свернуть. Паузу
+            // здесь не ставим: загрузка ещё идёт, а пауза посреди неё (запуск
+            // #118, 12:02:37) дала второй `OpenRC is starting up` после
+            // возврата — гость перезапустился вместо продолжения. Доигрываем
+            // подъём; пауза встанет после ответа демона (`canPark` — только
+            // `.ready`).
             if isSuspended {
-                try? await host.pause()
-                parkedInBackground = .paused
-                engineState = .paused
-                note(L("journal.docker.paused.background"))
-                return
+                note(L("journal.pause.skipped.booting"))
             }
             // Гость загружен, но `dockerd` ещё стартует. «Готова» до ответа
             // демона — ложь: в прогоне так набегало 112 секунд из 127, и
@@ -611,6 +613,10 @@ final class AppModel {
                 engineRestartNote = nil
                 dockerVersion = nil
                 engineState = .booting
+                // Гость перезапущен: этапы считаются заново, второй OpenRC в
+                // консоли — это начало нового подъёма, а не повтор.
+                bootStageSeen = .kernel
+                notedGuestRestart = false
                 bootStage = 2
                 beginRun(L("run.restart.title"))
                 waitForDocker()
@@ -1184,6 +1190,15 @@ final class AppModel {
     /// 0 — готовим образ, 1 — движок запущен, 2 — ждём демон.
     private var bootStage = 0
 
+    /// Этап загрузки по консоли гостя (ядро → openrc → containerd → dockerd).
+    /// Идёт только вперёд и сбрасывается на новый подъём: сторож считает тишину
+    /// **этапа**, а подпись называет его словами (``BootStage``).
+    private var bootStageSeen: BootStage = .kernel
+
+    /// Второй старт OpenRC в консоли уже назван в журнале: повторять строку на
+    /// каждом шаге опроса — значит утопить её в копиях.
+    private var notedGuestRestart = false
+
     /// Задача ожидания демона. Держим её, чтобы уход в фон её отменял:
     /// брошенный цикл застывает в запросе и оставляет на экране
     /// «среда загружается · 0 с» навсегда.
@@ -1313,12 +1328,14 @@ final class AppModel {
                 progressAt: resumedAt,
                 stallLimit: limits.stallLimit,
                 attempt: 1,
-                mode: restoreStartedAt != nil ? .restoring : .loading
+                mode: restoreStartedAt != nil ? .restoring : .loading,
+                stage: bootStageSeen
             )
         } else {
             bootTicker?.timer.resume(at: resumedAt)
             bootTicker?.stallLimit = limits.stallLimit
             bootTicker?.mode = restoreStartedAt != nil ? .restoring : .loading
+            bootTicker?.stage = bootStageSeen
         }
         // Сторож получает старт, сдвинутый на уже накопленное время: его
         // пределы и цифра на экране обязаны говорить об одном и том же.
@@ -1349,6 +1366,7 @@ final class AppModel {
             // `alive == nil` — движок ещё не заведён; это не смерть.
             let alive = liveness.alive ?? true
             let consoleSize = consoleLogSize()
+            updateBootStage(from: consoleLines())
             watch.observe(
                 BootWatch.Sample(
                     engineAlive: alive,
@@ -1362,7 +1380,7 @@ final class AppModel {
                         // экран честно не падал. Лог остаётся уликой — его
                         // разбирает `engineTrouble`.
                         engineLogSize: nil,
-                        stage: bootStage,
+                        stage: bootStageSeen,
                         dockerAnswered: dockerVersion != nil
                     )
                 ),
@@ -1378,6 +1396,7 @@ final class AppModel {
                 // и «нет ответа» не должно набегать за погашенный экран.
                 ticker.progressAt = max(watch.lastProgressAt, resumedAt)
                 ticker.attempt = attempts
+                ticker.stage = bootStageSeen
                 bootTicker = ticker
             }
 
@@ -1772,8 +1791,20 @@ final class AppModel {
     /// записи об отказе нужен **хвост**: по нему видно, на чём загрузка встала
     /// (загрузка #118: `containerd [ok]` и дальше тишина — `dockerd` не
     /// поднялся).
+    ///
+    /// Если гость успел напечатать свой блок диагностики (`rc-status --all`,
+    /// процессы, хвосты `docker.log`/`containerd.log`, `df -h` — его пишет
+    /// `guest/init/stead-status`), в журнал уходит он целиком: разбирать отказ
+    /// по одной последней строке — это снова угадывание.
     private func appendGuestLogTail(lines count: Int = 12) {
-        for line in consoleLines().suffix(count) where !line.isEmpty {
+        let lines = consoleLines()
+        if let start = lines.lastIndex(where: { $0.contains("stead: диагностика") }) {
+            for line in lines[start...] where !line.isEmpty {
+                note(L("journal.guest.prefix") + line)
+            }
+            return
+        }
+        for line in lines.suffix(count) where !line.isEmpty {
             note("guest: " + line)
         }
     }
@@ -1806,6 +1837,25 @@ final class AppModel {
         guard !loggedGuestStalls.contains(stall.line) else { return }
         loggedGuestStalls.insert(stall.line)
         note(stall.journalLine)
+    }
+
+    /// Этап подъёма по консоли гостя: смена этапа — прогресс и строка журнала.
+    ///
+    /// Гость печатает явные метки (`stead: этап=dockerd`) и слова служб
+    /// (`* containerd ... [ ok ]`); разбирает их ``BootStage``. Второй
+    /// `OpenRC is starting up` в окне консоли — улика, что гость перезапустился
+    /// (запуск #118, 12:03:02): паузу посреди загрузки мы больше не ставим, но
+    /// если перезапуск всё же случился, он обязан быть назван в журнале, а не
+    /// выдан за обычную строку загрузки.
+    private func updateBootStage(from lines: [String]) {
+        let stage = BootStage.latest(in: lines)
+        if stage > bootStageSeen {
+            bootStageSeen = stage
+            note(L("journal.boot.guest.stage", coreText(stage.title)))
+        }
+        guard !notedGuestRestart, BootStage.openrcStarts(in: lines) > 1 else { return }
+        notedGuestRestart = true
+        note(L("journal.guest.init.again"))
     }
 
     /// Хвост `qemu.log`: QEMU пишет туда свои причины отказа, а сам при этом
@@ -3999,6 +4049,12 @@ final class AppModel {
     /// но без выгрузки: заглянуть в Пункт управления не значит потерять
     /// запущенные контейнеры.
     func didBecomeInactive() {
+        // Загрузка на паузу не ставится (``EngineState/canPark``): возврат из
+        // паузы посреди подъёма перезапускал гостя (запуск #118). Это решение,
+        // а не пропуск — в журнале ему место.
+        if engineState.isBooting {
+            note(L("journal.pause.skipped.booting"))
+        }
         guard case .pause = ScenePark.action(phase: .inactive, guest: engineState, parked: scenePark) else {
             return
         }

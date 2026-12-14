@@ -20,9 +20,12 @@ final class SceneParkTests: XCTestCase {
         XCTAssertEqual(action(.inactive, .ready), .pause(unloadIfItFails: false))
     }
 
-    func testInactiveParksBootingGuest() {
-        // Демон ещё стартует, но VCPU уже жгут CPU: пауза безопасна.
-        XCTAssertEqual(action(.inactive, .booting), .pause(unloadIfItFails: false))
+    func testInactiveDoesNotPauseBootingGuest() {
+        // Запуск #118: пауза на `.booting` (12:02:37) дала второй
+        // `OpenRC is starting up` сразу после возврата — гость перезапустился,
+        // а не продолжился. Поэтому загрузку не ставим на паузу вовсе.
+        XCTAssertEqual(action(.inactive, .booting), .none)
+        XCTAssertEqual(action(.background, .booting), .none)
     }
 
     func testInactiveLeavesColdGuestAlone() {

@@ -84,6 +84,17 @@ debugfs -R "stat /usr/bin/dockerd" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: re
     || { echo "ОШИБКА: в образе нет /usr/bin/dockerd" >&2; exit 1; }
 debugfs -R "stat /etc/init.d/stead-data" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
     || { echo "ОШИБКА: в образе нет stead-data" >&2; exit 1; }
+# Службы из `guest/init` проверяем поимённо: образ пересобирается не каждый раз,
+# и однажды в бандл уже уехал rootfs без `/etc/init.d/dev` — гость писал
+# «Service 'hwdrivers' needs non existent service 'dev'», а причина была не в
+# openrc, а в том, что фикс не дошёл до образа (запуск #118, 14.12).
+for init in dev stead-docker stead-status; do
+    debugfs -R "stat /etc/init.d/$init" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: regular" \
+        || { echo "ОШИБКА: в образе нет /etc/init.d/$init (смотри guest/init и этот скрипт)" >&2; exit 1; }
+done
+# Ссылка в runlevel: без неё openrc службу не запустит, и dockerd не поднимется.
+debugfs -R "stat /etc/runlevels/default/stead-docker" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type: symlink" \
+    || { echo "ОШИБКА: stead-docker не в runlevel default" >&2; exit 1; }
 
 echo "==> сжимаю системный образ"
 python3 - "$SYSTEM_IMG" "$OUT/guest.img.zlib" <<'PY'
@@ -118,5 +129,17 @@ zcat "$OUT/initramfs-virt" | grep -ac 'virtio_blk' >/dev/null \
 zcat "$OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
     || { echo "ОШИБКА: в initramfs нет ext4" >&2; exit 1; }
 
+# Отметка сборки: какие init-скрипты вошли в образ и когда он собран.
+# По ней видно, что образ не старше исходников: однажды в бандл уехал rootfs
+# без `guest/init/dev` (фикс был, а образа из него не собрали), и гость писал
+# «Service 'hwdrivers' needs non existent service 'dev'» (запуск #118, 14.12).
+{
+    echo "собрано: $(date -Iseconds)"
+    for script in "$ROOT"/guest/init/*; do
+        [ -f "$script" ] || continue
+        printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
+    done
+} >"$OUT/guest.img.stamp"
+
 echo "==> готово:"
-ls -lh "$OUT"
+ls -lh "$OUT" "$OUT/guest.img.stamp"

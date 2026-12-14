@@ -46,6 +46,8 @@ App/Resources/guest.img.zlib
 App/Resources/guest.img
 App/Resources/data.img.zlib
 App/Resources/data.img.map.json
+# Отметка, из каких init-скриптов собран образ (пишет scripts/prepare-guest.sh)
+App/Resources/guest.img.stamp
 
 # артефакты сборки приложения (xtool кладёт .app сюда)
 App/xtool/
