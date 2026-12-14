@@ -322,7 +322,9 @@ extension RunRecord {
     public static func failure(_ failure: BootFailure, source: String? = nil) -> RunRecord {
         RunRecord(
             code: code(for: failure.kind),
-            message: RunEndReason.crashed.label,
+            // Слова об итоге — по причине: «упал» только когда движок правда
+            // перестал быть, иначе «не поднялся» (`BootFailure.endReason`).
+            message: failure.endReason.label,
             // Ключ причины — то, по чему журнал разбирается на любом языке.
             causeKey: failure.headline.key,
             source: source,
@@ -341,9 +343,14 @@ extension RunRecord {
         let texts = lines.map(RunLogLine.text(of:))
         if let verdict = texts.last(where: { verdictHeadline($0) != nil }),
            let headline = verdictHeadline(verdict) {
+            let code = code(forHeadline: headline)
             return RunRecord(
-                code: code(forHeadline: headline),
-                message: RunEndReason.crashed.label,
+                code: code,
+                // Улика есть, а итога нет: «упал» говорим только про вышедший
+                // процесс (`BOOT-EXIT`), остальное — «не поднялся».
+                message: code == .bootExit
+                    ? RunEndReason.crashed.label
+                    : RunEndReason.notReady.label,
                 causeKey: key(forHeadline: headline),
                 detail: .untranslated(headline)
             )
@@ -373,6 +380,7 @@ extension RunRecord {
         switch reason {
         case .manual: return .stopManual
         case .crashed: return .failureUnknown
+        case .notReady: return .bootTooLong
         case .replaced: return .stopReplaced
         case .abandoned: return .stopAbandoned
         case .cleared: return .stopCleared

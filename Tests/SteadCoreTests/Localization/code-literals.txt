@@ -86,6 +86,7 @@ Sources/SteadCore/Engine/DeviceLoad.swift	память —
 Sources/SteadCore/Engine/DeviceLoad.swift	процессор %.0f %%
 Sources/SteadCore/Engine/DeviceLoad.swift	процессор —
 Sources/SteadCore/Engine/EngineState.swift	переход \\(event) невозможен из состояния \\(state.rawValue)
+Sources/SteadCore/Engine/EngineStop.swift	: поток QEMU ещё держит порты, второй Docker в этом процессе не поднять
 Sources/SteadCore/Engine/EngineStop.swift	Docker не остановился (таймаут \\(Int(timeout)) с)
 Sources/SteadCore/Engine/EngineStop.swift	— закройте приложение и откройте заново
 Sources/SteadCore/Engine/GuestDisk.swift	диск данных \\(path) есть, но его блоки не читаются — файл не тронут

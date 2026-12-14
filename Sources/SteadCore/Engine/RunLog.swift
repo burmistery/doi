@@ -32,8 +32,15 @@ public struct RunLogLimits: Sendable, Equatable {
 public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
     /// Остановлен вручную — «Остановить среду», «Перезапустить движок».
     case manual
-    /// Среда упала: QEMU вышел, `dockerd` не ответил, сторож загрузки сдался.
+    /// Процесс движка действительно завершился: `exit()` внутри QEMU, падение,
+    /// сигнал. Только этот случай — «Docker упал».
     case crashed
+    /// Запуск закончился, но движок не упал: сторож сдался, гость не смонтировал
+    /// образ, `dockerd` не ответил. Раньше это писалось как «Docker упал», и
+    /// человек искал причину падения там, где загрузка просто не доехала
+    /// (загрузка #118, 14.12: «Docker упал» через 4 минуты после `containerd [ok]`,
+    /// при живом движке). Слова — «Docker не поднялся».
+    case notReady
     /// Заменён новым запуском: предыдущий ещё жил, когда начали новый.
     case replaced
     /// Приложение закрыли, не остановив среду. Журнал оборван, не закрыт.
@@ -50,6 +57,7 @@ public enum RunEndReason: String, Sendable, Codable, Equatable, CaseIterable {
         switch self {
         case .manual: return .text("journal.end.manual")
         case .crashed: return .text("journal.end.crashed")
+        case .notReady: return .text("journal.end.notready")
         case .replaced: return .text("journal.end.replaced")
         case .abandoned: return .text("journal.end.abandoned")
         case .cleared: return .text("journal.end.cleared")

@@ -587,7 +587,8 @@ stead_qemu *stead_qemu_start(const char *kernel,
     if (running != NULL) {
         char message[STEAD_ERROR_MAX];
         snprintf(message, sizeof(message),
-                 "Docker не остановился (таймаут %d с) — закройте приложение и откройте заново",
+                 "Docker не остановился (таймаут %d с): его поток ещё держит порты, "
+                 "и второй Docker в этом процессе не поднять — закройте приложение и откройте заново",
                  STEAD_STOP_TIMEOUT_MS / 1000);
         set_error(message);
         return NULL;
@@ -598,8 +599,9 @@ stead_qemu *stead_qemu_start(const char *kernel,
     // унесёт приложение через `exit()`. Отказ словами — вместо вылета.
     if (g_qemu_initialised && engine_image_loaded()) {
         set_failure("engine-stale",
-                    "Docker уже запускался в этом приложении, и его библиотека ещё загружена: "
-                    "повторный запуск невозможен — закройте приложение и откройте заново");
+                    "Docker уже запускался в этом приложении, и его библиотеку не удалось выгрузить: "
+                    "второй запуск QEMU в этом же процессе уронил бы приложение, поэтому в этом сеансе "
+                    "Docker не поднимется — закройте приложение и откройте заново");
         return NULL;
     }
 

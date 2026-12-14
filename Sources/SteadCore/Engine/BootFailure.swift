@@ -109,6 +109,18 @@ public struct BootFailure: Equatable, Sendable {
         }
     }
 
+    /// Чем закончился запуск для журнала.
+    ///
+    /// «Docker упал» — только когда движок действительно перестал быть: это
+    /// единственная причина, по которой человек ищет падение. Всё остальное
+    /// (сторож сдался, `dockerd` не ответил, образ не смонтировался) — запуск,
+    /// который не доехал до готовности, и слова о нём другие: «Docker не
+    /// поднялся». Иначе журнал называет падением то, что падением не было.
+    public var endReason: RunEndReason {
+        if case .engineExited = kind { return .crashed }
+        return .notReady
+    }
+
     /// Готовая строка для экрана и журнала: причина и совет одним сообщением.
     public var message: LocalizedMessage {
         LocalizedMessage("boot.failure.message", .message(headline), .message(advice))

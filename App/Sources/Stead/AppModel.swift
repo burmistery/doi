@@ -252,11 +252,25 @@ final class AppModel {
     private static func dockerConfiguredOnDisk() -> Bool {
         if UserDefaults.standard.bool(forKey: configuredDefaultsKey) { return true }
         guard let directory = GuestImage.guestDirectory() else { return false }
+        // Отметка на диске — первое подтверждение после флага: она переживает
+        // убийство процесса и обновление приложения, а `UserDefaults` — нет.
+        if DockerSetupMark.exists(in: directory) { return true }
         return SnapshotStore(directory: directory).isComplete
     }
 
     /// Docker поднялся и ответил: настройка пройдена.
     private func markConfigured() {
+        // Отметка на диске ставится на каждой готовности, а не только на первой:
+        // это страховка от потери `UserDefaults` (загрузка #118 — баннер при
+        // настроенной среде). Отсутствие отметки не должно зависеть от того,
+        // что помнит процесс.
+        if let directory = GuestImage.guestDirectory(), !DockerSetupMark.exists(in: directory) {
+            if DockerSetupMark.write(in: directory) {
+                note(L("journal.docker.setup.marked"))
+            } else {
+                note(L("journal.docker.setup.mark.failed"))
+            }
+        }
         guard !isConfigured else { return }
         isConfigured = true
         UserDefaults.standard.set(true, forKey: Self.configuredDefaultsKey)
@@ -1626,7 +1640,12 @@ final class AppModel {
         // отвечают «Показать логи», и его копируют в разбор.
         appendEngineLog(lines: 20)
         appendLastEngineLines(20)
-        runLog.end(.crashed)
+        // Этап подъёма и хвост консоли гостя: без них «Docker упал» не отвечает,
+        // где встал запуск. Загрузка #118: `containerd [ok]` в 12:02 и «упал» в
+        // 12:05 — причина была в госте, но в журнале её не было видно.
+        note(L("journal.boot.stage", bootStage, bootStageName))
+        if bootStage >= 1 { appendGuestLogTail() }
+        runLog.end(failure.endReason)
         // Попытку останавливаем, но процесс движка НЕ убиваем: загрузку не
         // продолжает никто (VCPU на паузе), а живой QEMU нужен кнопке
         // «Перезапустить среду» — второй `qemu_init` в том же процессе QEMU
@@ -1732,6 +1751,32 @@ final class AppModel {
 
     /// Последняя строка `console.log` гостя, если она изменилась.
     private var lastConsoleLine = ""
+
+    /// Имя этапа подъёма для журнала: `qemu_init` → `loadvm`/`run`.
+    ///
+    /// Цифра этапа на экране не значит ничего, а в журнале отказ обязан
+    /// отвечать, докуда дошёл запуск: движок не завёлся, гость ещё грузится или
+    /// демон уже ждали. Пустая строка — этап ещё не начинался.
+    private var bootStageName: String {
+        switch bootStage {
+        case 0: return "qemu_init"
+        case 1: return "guest"
+        case 2: return "run"
+        default: return "run"
+        }
+    }
+
+    /// Последние строки консоли гостя в журнал запуска.
+    ///
+    /// `appendConsoleTail` пишет одну меняющуюся строку, пока идёт ожидание; для
+    /// записи об отказе нужен **хвост**: по нему видно, на чём загрузка встала
+    /// (загрузка #118: `containerd [ok]` и дальше тишина — `dockerd` не
+    /// поднялся).
+    private func appendGuestLogTail(lines count: Int = 12) {
+        for line in consoleLines().suffix(count) where !line.isEmpty {
+            note("guest: " + line)
+        }
+    }
 
     private func appendConsoleTail() {
         guard let url = GuestImage.guestDirectory()?.appendingPathComponent("console.log"),

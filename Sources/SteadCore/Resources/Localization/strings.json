@@ -1686,8 +1686,8 @@
       "en": "Docker is not responding"
     },
     "error.docker.resume.failed": {
-      "ru": "Docker не снялся с паузы: %@. Закройте приложение и откройте заново.",
-      "en": "Docker did not resume: %@. Close the app and open it again."
+      "ru": "Docker не снялся с паузы: %@. Нажмите «Перезапустить» — загрузка начнётся заново.",
+      "en": "Docker did not resume: %@. Tap “Restart” — the boot will start over."
     },
     "error.docker.start.failed": {
       "ru": "Docker не запустился: %@",
@@ -2377,6 +2377,10 @@
       "ru": "фон: время на паузу и запись состояния кончилось",
       "en": "background: time for the pause and the state write ran out"
     },
+    "journal.boot.stage": {
+      "ru": "этап подъёма: %d (%@)",
+      "en": "boot stage: %d (%@)"
+    },
     "journal.catalog.count": {
       "ru": "каталог: %@ сервис(ов)",
       "en": "catalog: %@ service(s)"
@@ -2497,6 +2501,14 @@
       "ru": "Docker: настройка пройдена — баннер настройки больше не показывается",
       "en": "Docker: setup complete — the setup banner is no longer shown"
     },
+    "journal.docker.setup.marked": {
+      "ru": "Docker: отметка «настройка пройдена» записана на диск",
+      "en": "Docker: the “setup complete” mark is written to disk"
+    },
+    "journal.docker.setup.mark.failed": {
+      "ru": "Docker: отметку «настройка пройдена» записать не удалось — остаются флаг и снимок состояния",
+      "en": "Docker: could not write the “setup complete” mark — the flag and the state snapshot remain"
+    },
     "journal.docker.start.on.tap": {
       "ru": "Docker: запуск по нажатию",
       "en": "Docker: start on tap"
@@ -2532,6 +2544,10 @@
     "journal.end.crashed": {
       "ru": "Docker упал",
       "en": "Docker crashed"
+    },
+    "journal.end.notready": {
+      "ru": "Docker не поднялся — загрузка не завершилась",
+      "en": "Docker did not come up — the boot did not finish"
     },
     "journal.end.idle": {
       "ru": "выключен: контейнеров не осталось",
@@ -4582,8 +4598,8 @@
       "en": "unknown"
     },
     "toast.docker.exited": {
-      "ru": "Docker завершился. Закройте приложение и откройте заново — только так Docker поднимется снова.",
-      "en": "Docker has shut down. Close the app and open it again — that is the only way Docker starts again."
+      "ru": "Docker завершился, и его библиотеку не выгрузить: второй запуск QEMU в этом процессе уронил бы приложение. Остаётся закрыть и открыть приложение — причина падения в журнале запуска.",
+      "en": "Docker exited and its library cannot be unloaded: a second QEMU start in this process would crash the app. The app has to be closed and opened again; the cause is in the run log."
     },
     "toast.download.cancelled": {
       "ru": "Скачивание отменено",
