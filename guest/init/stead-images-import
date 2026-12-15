@@ -204,6 +204,36 @@ do_prepare() {
     return 0
 }
 
+# Прогресс долгого шага: под TCI tar и ctr import идут минутами, и молчание
+# сторож приложения принимает за зависание. Команда пишет вывод в файл (он
+# нужен только при ошибке), а мы каждые ~5 с печатаем «идёт N с (шаг …)».
+# Результат шага — в BEAT_RC (не через kill -0: завершившийся дочерний процесс
+# остаётся зомби и kill -0 на нём ещё отвечает успехом).
+BEAT_OUT="$STATE/beat.out"
+BEAT_RC=0
+beat_run() {
+    beat_step="$1"
+    shift
+    rm -f "$STATE/beat.rc" "$STATE/beat.rc.tmp"
+    say "образы: подключаю $images… идёт 0 с (шаг $beat_step)"
+    (
+        "$@" >"$BEAT_OUT" 2>&1
+        printf '%s\n' "$?" >"$STATE/beat.rc.tmp"
+        mv "$STATE/beat.rc.tmp" "$STATE/beat.rc"
+    ) &
+    beat_pid=$!
+    beat_started="$(date +%s)"
+    while [ ! -f "$STATE/beat.rc" ]; do
+        sleep 5
+        if [ ! -f "$STATE/beat.rc" ]; then
+            say "образы: подключаю $images… идёт $(( $(date +%s) - beat_started )) с (шаг $beat_step)"
+        fi
+    done
+    wait "$beat_pid" 2>/dev/null
+    BEAT_RC="$(cat "$STATE/beat.rc" 2>/dev/null || echo 1)"
+    rm -f "$STATE/beat.rc"
+}
+
 do_import() {
     # Без ro-диска (нет index.json) шаг молча пропускается.
     if [ ! -f "$STATE/ready" ] || ! mountpoint -q "$OCI" || [ ! -f "$OCI/index.json" ]; then
@@ -225,6 +255,13 @@ do_import() {
     # на диске гостя остаются только метаданные.
     started="$(date +%s)"
     du_before="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
+    images=""
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        ref="$(cat "$STATE/img.$i.ref" 2>/dev/null)"
+        [ -n "$ref" ] || continue
+        images="${images:+$images, }$ref"
+    done
+    [ -n "$images" ] || images="образы"
     # /tmp — tmpfs 64 МБ, а блобы — сотни МБ, поэтому tar пишем на data.img.
     # busybox tar понимает только один -C: индекс кладём в stage рядом с
     # bind-mount каталога blobs с ro-источника (ISO).
@@ -250,20 +287,23 @@ do_import() {
         rm -rf "$stage" "$tarfile"
         return 0
     fi
-    if ! err="$(tar -cf "$tarfile" -C "$stage" oci-layout index.json blobs 2>&1)"; then
-        say "образы: не собрался tar расклада: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
-        umount "$stage/blobs/sha256" 2>/dev/null
-        rm -rf "$stage" "$tarfile"
-        return 0
-    fi
+    beat_run tar tar -cf "$tarfile" -C "$stage" oci-layout index.json blobs
+    tar_rc=$BEAT_RC
+    tar_out="$(cat "$BEAT_OUT" 2>/dev/null || true)"
     umount "$stage/blobs/sha256" 2>/dev/null
     rm -rf "$stage"
-    out="$($CTR images import --no-unpack "$tarfile" 2>&1)"
-    rc=$?
+    if [ "$tar_rc" -ne 0 ]; then
+        say "образы: ошибка импорта: не собрался tar расклада (rc=$tar_rc): $(printf '%s' "$tar_out" | tr '\n' ' ' | cut -c1-200)"
+        rm -f "$tarfile"
+        return 1
+    fi
+    beat_run ctr $CTR images import --no-unpack "$tarfile"
+    rc=$BEAT_RC
+    out="$(cat "$BEAT_OUT" 2>/dev/null || true)"
     rm -f "$tarfile"
     if [ "$rc" -ne 0 ]; then
-        say "образы: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
-        return 0
+        say "образы: ошибка импорта: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
+        return 1
     fi
     say "образы: метаданные и блобы импортированы за $(( $(date +%s) - started )) с"
 
@@ -318,6 +358,9 @@ do_import() {
         fi
         sleep 1
         w=$((w + 1))
+        if [ $((w % 5)) -eq 0 ]; then
+            say "образы: жду containerd после замены блобов, $w с"
+        fi
     done
     elapsed=$(( $(date +%s) - started ))
     content_count="$($CTR content ls -q 2>/dev/null | wc -l | tr -d ' ')"
