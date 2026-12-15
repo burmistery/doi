@@ -169,6 +169,11 @@ cat >"$TMP/fbin/pidof" <<'EOF'
 #!/bin/sh
 exit 1
 EOF
+cat >"$TMP/fbin/stead-images-import" <<EOF
+#!/bin/sh
+echo "images-import \\$*" >>"$FLOG"
+exit 0
+EOF
 chmod +x "$TMP/fbin/"*
 
 run_freeze() {
@@ -178,6 +183,7 @@ run_freeze() {
         STEAD_FREEZE_STATE="$FSTATE" \
         STEAD_FREEZE_LOG="$FLOG" \
         STEAD_FREEZE_CONSOLE="$FCONSOLE" \
+        STEAD_FREEZE_IMAGES_SCRIPT="$TMP/fbin/stead-images-import" \
         sh "$FREEZE_SCRIPT" "$@"
 }
 line_no() { grep -nF "$1" "$FLOG" | head -1 | cut -d: -f1; }
@@ -188,11 +194,13 @@ if run_freeze freeze >/dev/null; then ok "freeze: завершился успе�
 n_docker="$(line_no "rc-service stead-docker stop")"
 n_containerd="$(line_no "rc-service containerd stop")"
 n_sync="$(line_no "sync")"
+n_cleanup="$(line_no "images-import cleanup")"
 n_umount="$(line_no "umount $FMOUNT")"
-[ -n "$n_docker" ] && [ -n "$n_containerd" ] && [ -n "$n_sync" ] && [ -n "$n_umount" ] \
-    && [ "$n_docker" -lt "$n_containerd" ] && [ "$n_containerd" -lt "$n_sync" ] && [ "$n_sync" -lt "$n_umount" ] \
-    && ok "freeze: порядок dockerd → containerd → sync → umount" \
-    || bad "freeze: неверный порядок ($n_docker/$n_containerd/$n_sync/$n_umount)"
+[ -n "$n_docker" ] && [ -n "$n_containerd" ] && [ -n "$n_sync" ] && [ -n "$n_cleanup" ] && [ -n "$n_umount" ] \
+    && [ "$n_docker" -lt "$n_containerd" ] && [ "$n_containerd" -lt "$n_sync" ] \
+    && [ "$n_sync" -lt "$n_cleanup" ] && [ "$n_cleanup" -lt "$n_umount" ] \
+    && ok "freeze: порядок dockerd → containerd → sync → снятие bind-mount'ов блобов → umount" \
+    || bad "freeze: неверный порядок ($n_docker/$n_containerd/$n_sync/$n_cleanup/$n_umount)"
 grep -q "rc-service containerd start\|rc-service stead-docker start" "$FLOG" \
     && bad "freeze: не должен стартовать службы" || ok "freeze: службы не стартуют"
 grep -q "e2fsck\|mount -t" "$FLOG" && bad "freeze: не должен трогать ФС" || ok "freeze: e2fsck/mount не вызываются"
@@ -206,12 +214,14 @@ run_freeze status >/dev/null && ok "freeze: status=ready" || bad "freeze: status
 if run_freeze thaw >/dev/null; then ok "thaw: завершился успешно"; else bad "thaw: упал"; fi
 n_fsck="$(line_no "e2fsck -p $FDEV")"
 n_mount="$(line_no "mount -t ext4 $FDEV $FMOUNT")"
+n_prepare="$(line_no "images-import prepare")"
 n_cstart="$(line_no "rc-service containerd start")"
 n_dstart="$(line_no "rc-service stead-docker start")"
-[ -n "$n_fsck" ] && [ -n "$n_mount" ] && [ -n "$n_cstart" ] && [ -n "$n_dstart" ] \
-    && [ "$n_fsck" -lt "$n_mount" ] && [ "$n_mount" -lt "$n_cstart" ] && [ "$n_cstart" -lt "$n_dstart" ] \
-    && ok "thaw: порядок e2fsck → mount → containerd → dockerd" \
-    || bad "thaw: неверный порядок ($n_fsck/$n_mount/$n_cstart/$n_dstart)"
+[ -n "$n_fsck" ] && [ -n "$n_mount" ] && [ -n "$n_prepare" ] && [ -n "$n_cstart" ] && [ -n "$n_dstart" ] \
+    && [ "$n_fsck" -lt "$n_mount" ] && [ "$n_mount" -lt "$n_prepare" ] \
+    && [ "$n_prepare" -lt "$n_cstart" ] && [ "$n_cstart" -lt "$n_dstart" ] \
+    && ok "thaw: порядок e2fsck → mount → подключение блобов → containerd → dockerd" \
+    || bad "thaw: неверный порядок ($n_fsck/$n_mount/$n_prepare/$n_cstart/$n_dstart)"
 [ ! -f "$FSTATE/ready" ] && ok "thaw: файл готовности снят" || bad "thaw: ready остался"
 grep -q "stead: thaw: ready" "$FCONSOLE" && ok "thaw: сообщение ready" || bad "thaw: нет сообщения ready"
 
@@ -221,6 +231,7 @@ if E2FSCK_RC=4 PATH="$TMP/fbin:$PATH" \
     STEAD_FREEZE_DEV="$FDEV" STEAD_FREEZE_MOUNT="$FMOUNT" \
     STEAD_FREEZE_STATE="$FSTATE" STEAD_FREEZE_LOG="$FLOG" \
     STEAD_FREEZE_CONSOLE="$FCONSOLE" \
+    STEAD_FREEZE_IMAGES_SCRIPT="$TMP/fbin/stead-images-import" \
     sh "$FREEZE_SCRIPT" thaw >/dev/null 2>&1; then
     bad "thaw при отказе e2fsck: должен вернуть ошибку"
 else

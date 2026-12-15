@@ -32,7 +32,7 @@ DATA_SIZE="${DATA_SIZE:-16G}"
 # Спецификация диска данных: входит в отметку сборки, чтобы смена размера или
 # флагов mkfs пересобрала data.img даже при тёплом кэше (иначе из кэша
 # подставлялся старый образ с lazy init и большим размером).
-DATA_SPEC="size=${DATA_SIZE} lazy_itable_init=0 lazy_journal_init=0"
+DATA_SPEC="size=${DATA_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off"
 
 # Отметка сборки совпадает с текущими guest/init <и спецификацией data.img>:
 # какие init-скрипты вошли в образ и как собран диск данных — видно по sha256
@@ -260,7 +260,7 @@ verify_guest_image "$TMP_OUT/guest.img.zlib"
 
 echo "==> создаю диск данных $DATA_SIZE без lazy init и упаковываю занятые участки"
 truncate -s "$DATA_SIZE" "$DATA_IMG"
-mke2fs -q -t ext4 -E lazy_itable_init=0,lazy_journal_init=0 -F "$DATA_IMG"
+mke2fs -q -t ext4 -O ^metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 -F "$DATA_IMG"
 # Свежий образ обязан быть чистым: иначе e2fsck в госте (и тест) увидят мусор.
 e2fsck -fn "$DATA_IMG" >/dev/null
 python3 "$ROOT/scripts/pack-sparse.py" \

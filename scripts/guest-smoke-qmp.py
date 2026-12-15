@@ -4,6 +4,7 @@
 
 Использование:
   guest-smoke-qmp.py <qmp_port> save <file>
+  guest-smoke-qmp.py <qmp_port> stop
   guest-smoke-qmp.py <qmp_port> cont
   guest-smoke-qmp.py <qmp_port> quit
   guest-smoke-qmp.py <qmp_port> wait-incoming [timeout_sec]
@@ -138,6 +139,12 @@ if cmd == "save":
     if magic != b"QEVM":
         raise SystemExit(f"FAIL: файл состояния {path} не начинается с QEVM: {magic!r}")
     print(f"OK: снимок {os.path.basename(path)} записан ({size} Б, QEVM)")
+elif cmd == "stop":
+    qmp = QMP()
+    if status(qmp) == "running":
+        qmp.command("stop")
+    st = wait_status(qmp, {"paused"}, 10)
+    print(f"OK: гость остановлен ({st})")
 elif cmd == "cont":
     qmp = QMP()
     if status(qmp) != "running":

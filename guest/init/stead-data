@@ -47,7 +47,9 @@ start() {
     if ! blkid /dev/vdb >/dev/null 2>&1; then
         ebegin "форматирую пустой диск данных"
         say "диск данных без ФС — форматирую /dev/vdb"
-        if mkfs.ext4 -q -F -E lazy_itable_init=0,lazy_journal_init=0 /dev/vdb; then
+        # lwext4 (iPhone-сторона) не понимает metadata_csum: новый диск данных
+        # форматируем без него, даже если mkfs.ext4 включает его по умолчанию.
+        if mkfs.ext4 -q -F -O ^metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 /dev/vdb; then
             eend 0
             say "диск данных отформатирован"
         else

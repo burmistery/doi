@@ -1,12 +1,85 @@
 #!/bin/sh
 # Обработчик канала управления гостём (порт 2376, только через hostfwd QEMU).
-# Хост перед паузой/снимком/остановкой просит `sync`, чтобы диск данных vdb
-# был сброшен на носитель до остановки VCPU.
-read -r command || exit 1
-case "$command" in
+#
+# Команды (одна строка на соединение, ответ — тоже строки):
+#   sync                      — сбросить кеши на носитель (перед паузой/снимком) → ok
+#   snapshots                 — подготовить цепочки снапшотов containerd
+#                               (stead-snapshots sync) → ok | err <код>
+#   freeze                    — чистая заморозка vdb (stead-freeze freeze) → ok | err <код>
+#   thaw                      — разморозка после правки vdb (stead-freeze thaw) → ok | err <код>
+#   status                    — ready | not-ready от stead-freeze status
+#   log <containerd|docker>   — содержимое /var/log/<имя>.log для диагностики
+#
+# Вывод гостевых скриптов уходит в консоль гостя (`/dev/console`), чтобы ответ
+# по сокету оставался коротким и предсказуемым.
+set -u
+
+read -r line || exit 1
+cmd="${line%% *}"
+arg=""
+case "$line" in
+    *" "*) arg="${line#* }" ;;
+esac
+
+run_tool() {
+    tool="$1"
+    shift
+    if [ ! -x "$tool" ]; then
+        echo "stead: control: нет скрипта $tool" >>/dev/console 2>&1
+        return 127
+    fi
+    "$tool" "$@" >>/dev/console 2>&1
+}
+
+result() { # $1 — код возврата
+    if [ "$1" -eq 0 ]; then
+        printf 'ok\n'
+        return 0
+    fi
+    printf 'err %s\n' "$1"
+    return 1
+}
+
+case "$cmd" in
     sync)
         sync
         printf 'ok\n'
+        ;;
+    snapshots)
+        run_tool /usr/local/bin/stead-snapshots sync
+        result $?
+        ;;
+    freeze)
+        run_tool /usr/local/bin/stead-freeze freeze
+        result $?
+        ;;
+    thaw)
+        run_tool /usr/local/bin/stead-freeze thaw
+        result $?
+        ;;
+    status)
+        if [ -x /usr/local/bin/stead-freeze ]; then
+            exec /usr/local/bin/stead-freeze status
+        fi
+        printf 'err нет stead-freeze\n'
+        exit 1
+        ;;
+    log)
+        case "$arg" in
+            containerd|docker)
+                file="/var/log/$arg.log"
+                if [ -f "$file" ]; then
+                    cat "$file"
+                else
+                    printf 'err нет %s\n' "$file"
+                    exit 1
+                fi
+                ;;
+            *)
+                printf 'err неизвестный лог\n'
+                exit 1
+                ;;
+        esac
         ;;
     *)
         printf 'err\n'

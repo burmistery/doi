@@ -208,6 +208,8 @@ def main():
                   "stead-data требует localmount (диск данных до dockerd)")
             check("blkid" in data_script and "mkfs.ext4" in data_script,
                   "stead-data форматирует пустой диск данных (blkid → mkfs.ext4)")
+            check("-O ^metadata_csum" in data_script,
+                  "stead-data форматирует диск данных без metadata_csum (нужен lwext4)")
         lockdown_script = read_file(image, "/etc/init.d/stead-lockdown")
         if lockdown_script is not None:
             check("remount,ro" in lockdown_script,

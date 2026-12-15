@@ -119,7 +119,7 @@ start() {
     fi
     if ! blkid /dev/vdb >/dev/null 2>&1; then
         einfo "форматирую диск данных"
-        mkfs.ext4 -q -F /dev/vdb || return 1
+        mkfs.ext4 -q -F -O ^metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 /dev/vdb || return 1
     fi
     mkdir -p /var/lib/docker
     ebegin "монтирую диск данных"
