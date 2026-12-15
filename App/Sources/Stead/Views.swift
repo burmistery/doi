@@ -3045,14 +3045,20 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(SteadTheme.secondaryText)
                 }
-                Button(L("settings.address.refresh")) { presence = LocalNetwork.presence() }
+                Button {
+                    presence = LocalNetwork.presence()
+                } label: {
+                    Label(L("settings.address.refresh"), systemImage: "arrow.clockwise")
+                }
                 if let port = model.servicePorts.values.sorted().first {
-                    NavigationLink(L("settings.address.openFromLaptop")) {
+                    NavigationLink {
                         OpenFromLaptopView(
                             port: port,
                             deviceName: model.deviceDisplayName,
                             presence: presence
                         )
+                    } label: {
+                        Label(L("settings.address.openFromLaptop"), systemImage: "laptopcomputer")
                     }
                 }
             }
@@ -3068,17 +3074,21 @@ struct SettingsView: View {
                 NavigationLink {
                     RegistryAccountsView()
                 } label: {
-                    LabeledContent(L("settings.registries")) {
+                    LabeledContent {
                         Text(
                             model.registryAccounts.isEmpty
                                 ? L("settings.registries.anonymous")
                                 : "\(model.registryAccounts.count)"
                         )
+                    } label: {
+                        Label(L("settings.registries"), systemImage: "person.badge.key")
                     }
                 }
                 .accessibilityIdentifier("settings-registries")
-                Button(L("settings.restartDocker")) {
+                Button {
                     Task { await model.restart() }
+                } label: {
+                    Label(L("settings.restartDocker"), systemImage: "arrow.clockwise")
                 }
                 .disabled(model.isPreparingGuest)
             }
@@ -3114,21 +3124,33 @@ struct SettingsView: View {
             }
 
             Section(L("settings.diagnostics.section")) {
-                NavigationLink(L("settings.diagnostics.hub")) { DiagnosticsHubView() }
+                NavigationLink {
+                    DiagnosticsHubView()
+                } label: {
+                    Label(L("settings.diagnostics.hub"), systemImage: "wrench.and.screwdriver")
+                }
             }
 
             Section("HTTPS") {
                 // Переключатель живёт на своём экране: включать HTTPS молча
                 // нельзя, сначала профиль и «Полное доверие».
-                NavigationLink(L("settings.https.link")) { HttpsSettingsView() }
+                NavigationLink {
+                    HttpsSettingsView()
+                } label: {
+                    Label(L("settings.https.link"), systemImage: "lock.shield")
+                }
                 Text(model.https.enabled ? L("common.enabled") : L("common.disabled"))
                     .font(.footnote)
                     .foregroundStyle(SteadTheme.secondaryText)
             }
 
             Section {
-                NavigationLink(L("settings.about")) { AboutView() }
-                    .accessibilityIdentifier("settings-about")
+                NavigationLink {
+                    AboutView()
+                } label: {
+                    Label(L("settings.about"), systemImage: "info.circle")
+                }
+                .accessibilityIdentifier("settings-about")
             }
 
         }
