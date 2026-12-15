@@ -18,7 +18,7 @@ struct LogsView: View {
                         .id("bottom")
                 }
                 .background(Color(uiColor: .secondarySystemBackground))
-                .onChange(of: controller.viewedText) { _ in
+                .onChange(of: controller.viewedText) { _, _ in
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }

@@ -424,7 +424,8 @@ enum EngineRunner {
         var buffer = [CChar](repeating: 0, count: 32)
         let code = stead_qemu_guest_status(instance, &buffer, buffer.count)
         guard code == 0 else { return "" }
-        return String(cString: buffer)
+        let end = buffer.firstIndex(of: 0) ?? buffer.count
+        return String(decoding: buffer[..<end].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     enum WaitOutcome {

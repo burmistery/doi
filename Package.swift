@@ -18,7 +18,11 @@ let package = Package(
         .target(
             name: "CLEXT4",
             path: "Sources/CLEXT4",
-            publicHeadersPath: "include"
+            publicHeadersPath: "include",
+            // lwext4 — вендорный 32-битный код: на arm64 clang ругается на
+            // неявные сужения size_t/long → uint32_t. Поведение от этого не
+            // меняется, поэтому для библиотеки предупреждение отключаем.
+            cSettings: [.unsafeFlags(["-Wno-shorten-64-to-32"])]
         ),
         .target(
             name: "SteadCore",

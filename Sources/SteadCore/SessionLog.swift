@@ -47,7 +47,7 @@ public final class SessionLog: @unchecked Sendable {
             attempt += 1
         }
         self.fileURL = url
-        manager.createFile(atPath: url.path, contents: nil)
+        _ = manager.createFile(atPath: url.path, contents: nil)
         guard let handle = try? FileHandle(forWritingTo: url) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
         }

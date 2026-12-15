@@ -40,7 +40,7 @@ final class Ext4LayerWriterTests: XCTestCase {
 
     private func makeImage(name: String = "disk.ext4", megabytes: Int = 64) throws -> URL {
         let url = dir.appendingPathComponent(name)
-        FileManager.default.createFile(atPath: url.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: url.path, contents: nil)
         let fh = try FileHandle(forWritingTo: url)
         try fh.truncate(atOffset: UInt64(megabytes) * 1024 * 1024)
         try fh.close()

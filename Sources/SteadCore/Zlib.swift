@@ -32,7 +32,7 @@ public final class ZlibDeflater {
     private var finished = false
 
     public init(url: URL) throws {
-        FileManager.default.createFile(atPath: url.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: url.path, contents: nil)
         guard let handle = try? FileHandle(forWritingTo: url) else {
             throw ZlibError.fileFailed(url.path)
         }
@@ -204,7 +204,7 @@ public enum ZlibFile {
         if manager.fileExists(atPath: destination.path) {
             try manager.removeItem(at: destination)
         }
-        manager.createFile(atPath: destination.path, contents: nil)
+        _ = manager.createFile(atPath: destination.path, contents: nil)
         guard let handle = try? FileHandle(forWritingTo: destination) else {
             throw ZlibError.fileFailed(destination.path)
         }

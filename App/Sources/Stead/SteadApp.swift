@@ -12,7 +12,7 @@ struct SteadApp: App {
                 .preferredColorScheme(.dark)
                 .onAppear { controller.startOnAppear() }
         }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
                 controller.enterBackground()

@@ -164,7 +164,7 @@ public final class Ext4Volume {
         try Self.ensureMounted(self)
 
         var dir = ext4_dir()
-        var rc = ext4_dir_open(&dir, Self.fullPath(path))
+        let rc = ext4_dir_open(&dir, Self.fullPath(path))
         guard rc == EOK else { throw Ext4Error(code: rc) }
         defer { ext4_dir_close(&dir) }
 
@@ -191,7 +191,7 @@ public final class Ext4Volume {
         try Self.ensureMounted(self)
 
         var file = ext4_file()
-        var rc = ext4_fopen2(&file, Self.fullPath(path), O_RDONLY)
+        let rc = ext4_fopen2(&file, Self.fullPath(path), O_RDONLY)
         guard rc == EOK else { throw Ext4Error(code: rc) }
         defer { ext4_fclose(&file) }
 
