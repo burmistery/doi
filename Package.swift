@@ -13,7 +13,7 @@ let package = Package(
         // Правила и модели: только Foundation, собирается и тестируется где угодно.
         .target(
             name: "SteadCore",
-            dependencies: ["CISO"],
+            dependencies: ["CISO", "CLEXT4"],
             // Строки интерфейса лежат рядом с каталогом сервисов и едут вместе с
             // ядром: и приложение, и тесты читают один и тот же файл.
             resources: [.copy("Resources/catalog.yaml"), .copy("Resources/Localization")]
@@ -22,6 +22,13 @@ let package = Package(
             name: "CISO",
             path: "Sources/CISO",
             publicHeadersPath: "."
+        ),
+        // lwext4 (ext4 rw для образа): C-таргет собирается SwiftPM напрямую,
+        // cmake/Makefile не используются. Конфиг — include/generated/ext4_config.h.
+        .target(
+            name: "CLEXT4",
+            path: "Sources/CLEXT4",
+            publicHeadersPath: "include"
         ),
         .testTarget(
             name: "SteadCoreTests",

@@ -30,8 +30,13 @@ https://gitlab.freedesktop.org/slirp/libslirp
 Yams — MIT. YAML parser used for compose and catalog files.
 https://github.com/jpsim/Yams
 
-SwiftTerm — MIT. Terminal emulator used by the container shell.
+SwiftTerm — MIT. Terminal emulator used for the container shell.
 https://github.com/migueldeicaza/SwiftTerm
+
+lwext4 — GPL-2.0. ext4 filesystem library for native access to ext4 images from
+the app (spike, Sources/CLEXT4, vendored at a fixed commit; see
+Sources/CLEXT4/VENDOR.md). Upstream:
+https://github.com/gkostov/lwext4
 
 Alpine Linux — various free licences, including GPL-2.0 for busybox and apk-tools.
 The guest image is built from Alpine packages; the build script is in guest/build.sh
