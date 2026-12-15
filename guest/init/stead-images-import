@@ -17,14 +17,25 @@
 # Любая ошибка — не повод валить загрузку: приложение поднимается без
 # образов, а `docker load` остаётся только аварийным флагом (по умолчанию выкл.).
 
-OCI=/mnt/steadimg
-STATE=/tmp/stead-images
-CS=/var/lib/containerd/io.containerd.content.v1.content
-BLOBS=$CS/blobs/sha256
-CTR_SOCK=/run/containerd/containerd.sock
+# Пути можно переопределить окружением (для юнит-теста scripts/test-images-import.sh).
+OCI="${STEAD_IMAGES_OCI:-/mnt/steadimg}"
+STATE="${STEAD_IMAGES_STATE:-/tmp/stead-images}"
+CS="${STEAD_IMAGES_CS:-/var/lib/containerd/io.containerd.content.v1.content}"
+BLOBS="$CS/blobs/sha256"
+CTR_SOCK="${STEAD_IMAGES_CTR_SOCK:-/run/containerd/containerd.sock}"
+DOCKER_DIR="${STEAD_IMAGES_DOCKER:-/var/lib/docker}"
+# Метка успешного импорта на диске данных (vdb): переживает перезагрузку.
+# Содержит digest'ы манифестов/конфигов и canonical-ref'ы: если на старте
+# набор тот же, метаданные уже в meta.db, а блобы просто bind-mount'ятся.
+MARKER="${STEAD_IMAGES_MARKER:-$DOCKER_DIR/.stead-images-ready}"
+META="${STEAD_IMAGES_META:-/var/lib/containerd/io.containerd.metadata.v1.bolt/meta.db}"
+CONTAINERD="${STEAD_IMAGES_CONTAINERD:-/usr/bin/containerd}"
 
 say() {
-    echo "stead: $*" >>/dev/console 2>&1
+    { echo "stead: $*" >>/dev/console; } 2>/dev/null
+    if [ -n "${STEAD_IMAGES_LOG:-}" ]; then
+        echo "stead: $*" >>"$STEAD_IMAGES_LOG"
+    fi
 }
 
 # Путь ссылки в docker/containerd: `it-tools:latest` → `docker.io/library/it-tools:latest`.
@@ -199,8 +210,45 @@ do_prepare() {
         return 1
     fi
     printf '%s\n' "$n" >"$STATE/count"
+    # Блобы сразу привязываем к content store: для прогретого диска это и есть
+    # всё, что нужно (метаданные уже в meta.db), а на чистом старте do_import
+    # снимет эти привязки перед импортом.
+    mounted=0
+    bound_all=0
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
+        manifest="$OCI/blobs/sha256/$mhex"
+        [ -f "$manifest" ] || continue
+        # Манифест тоже блоб content store: без него containerd не отдаст образ.
+        if mount_blob "$mhex"; then
+            mounted=$((mounted + 1))
+        else
+            bound_all=1
+        fi
+        flat="$(tr -d '[:space:]' <"$manifest" 2>/dev/null || true)"
+        for hex in $(printf '%s' "$flat" | grep -o '"digest":"sha256:[0-9a-f]*"' | sed 's/.*"sha256://;s/"//'); do
+            [ "${#hex}" -eq 64 ] || continue
+            if mount_blob "$hex"; then
+                mounted=$((mounted + 1))
+            else
+                bound_all=1
+            fi
+        done
+    done
+    # Отпечаток набора образов: digest'ы манифестов/конфигов + canonical-ref'ы.
+    : >"$STATE/stamp"
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
+        chex="$(cat "$STATE/img.$i.chex" 2>/dev/null)"
+        ref="$(canonical_ref "$(cat "$STATE/img.$i.ref" 2>/dev/null)")"
+        printf '%s %s %s\n' "$mhex" "$chex" "$ref" >>"$STATE/stamp"
+    done
+    sort "$STATE/stamp" -o "$STATE/stamp"
+    if [ "$bound_all" = 0 ]; then
+        : >"$STATE/bound"
+    fi
     : >"$STATE/ready"
-    say "образы: расклад на ro-диске проверен (образов: $n, блобов: $blobs_total)"
+    say "образы: расклад на ro-диске проверен (образов: $n, блобов: $blobs_total, привязано: $mounted)"
     return 0
 }
 
@@ -234,6 +282,25 @@ beat_run() {
     rm -f "$STATE/beat.rc"
 }
 
+# Подтверждение от живого containerd: теги образов и content-записи
+# манифеста/конфига на месте. Одна метка-файл может лежать на диске, пока
+# meta.db пуст или без тегов — тогда честнее импортировать заново.
+store_has_image() {
+    store_tags="$($CTR images ls -q 2>/dev/null || true)"
+    store_digests="$($CTR content ls -q 2>/dev/null || true)"
+    [ -n "$store_tags" ] || return 1
+    [ -n "$store_digests" ] || return 1
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        ref="$(canonical_ref "$(cat "$STATE/img.$i.ref" 2>/dev/null)")"
+        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
+        chex="$(cat "$STATE/img.$i.chex" 2>/dev/null)"
+        printf '%s\n' "$store_tags" | grep -qxF "$ref" || return 1
+        printf '%s\n' "$store_digests" | grep -qxF "sha256:$mhex" || return 1
+        printf '%s\n' "$store_digests" | grep -qxF "sha256:$chex" || return 1
+    done
+    return 0
+}
+
 do_import() {
     # Без ro-диска (нет index.json) шаг молча пропускается.
     if [ ! -f "$STATE/ready" ] || ! mountpoint -q "$OCI" || [ ! -f "$OCI/index.json" ]; then
@@ -249,12 +316,27 @@ do_import() {
         return 0
     fi
 
+    # Прогретый диск: метаданные уже в meta.db (успешный импорт в прошлом
+    # старте), блобы уже bind-mount'нуты prepare'ом. Повторный tar + ctr import
+    # не нужен — пропускаем за 0 с.
+    stamp_now="$(cat "$STATE/stamp" 2>/dev/null || true)"
+    stamp_saved="$(cat "$MARKER" 2>/dev/null || true)"
+    if [ -n "$stamp_now" ] && [ "$stamp_now" = "$stamp_saved" ] \
+        && [ -f "$STATE/bound" ] && [ -f "$META" ] && store_has_image; then
+        say "образы: образ уже на месте — пропускаю импорт, 0 с"
+        say "образы: готово"
+        return 0
+    fi
+    # Чистый старт или новый образ: снимаем предварительные bind-mount'ы,
+    # иначе ctr import не сможет записать блобы в content store.
+    cleanup_mounts
+
     # Порядок прототипа A+: полный импорт расклада создаёт записи content
     # store в meta.db (без них containerd не отдаёт слои при распаковке),
     # затем скопированные блобы заменяются bind-mount'ами с ro-источника —
     # на диске гостя остаются только метаданные.
     started="$(date +%s)"
-    du_before="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
+    du_before="$(du -sb "$DOCKER_DIR/containerd" 2>/dev/null | awk '{print $1}')"
     images=""
     for i in $(cat "$STATE/list" 2>/dev/null); do
         ref="$(cat "$STATE/img.$i.ref" 2>/dev/null)"
@@ -265,8 +347,8 @@ do_import() {
     # /tmp — tmpfs 64 МБ, а блобы — сотни МБ, поэтому tar пишем на data.img.
     # busybox tar понимает только один -C: индекс кладём в stage рядом с
     # bind-mount каталога blobs с ro-источника (ISO).
-    tarfile="/var/lib/docker/.stead-import.$$.tar"
-    stage="/var/lib/docker/.stead-import-stage.$$"
+    tarfile="$DOCKER_DIR/.stead-import.$$.tar"
+    stage="$DOCKER_DIR/.stead-import-stage.$$"
     rm -rf "$stage" "$tarfile"
     mkdir -p "$stage/blobs/sha256" || { say "образы: нет места в /var/lib/docker для stage"; return 0; }
     cp "$OCI/oci-layout" "$stage/oci-layout" || { say "образы: не скопировался oci-layout"; rm -rf "$stage"; return 0; }
@@ -350,7 +432,12 @@ do_import() {
         say "образы: блобы на ro-диске подключены (bind-mount: $mounted)"
     fi
     rm -rf "$STATE/backup"
-    /usr/bin/containerd >>/var/log/containerd.log 2>&1 &
+    # Метка успешного импорта на vdb: следующий старт с тем же набором
+    # образов пропустит ctr import целиком.
+    if [ -n "$stamp_now" ]; then
+        printf '%s\n' "$stamp_now" >"$MARKER.tmp" && mv -f "$MARKER.tmp" "$MARKER"
+    fi
+    "$CONTAINERD" >>"$DOCKER_DIR/containerd.log" 2>&1 &
     w=0
     while [ "$w" -lt 180 ]; do
         if [ -S "$CTR_SOCK" ] && socat /dev/null "UNIX-CONNECT:$CTR_SOCK" >/dev/null 2>&1; then
@@ -364,8 +451,8 @@ do_import() {
     done
     elapsed=$(( $(date +%s) - started ))
     content_count="$($CTR content ls -q 2>/dev/null | wc -l | tr -d ' ')"
-    du_after="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
-    du_docker_after="$(du -sb /var/lib/docker 2>/dev/null | awk '{print $1}')"
+    du_after="$(du -sb "$DOCKER_DIR/containerd" 2>/dev/null | awk '{print $1}')"
+    du_docker_after="$(du -sb "$DOCKER_DIR" 2>/dev/null | awk '{print $1}')"
     say "образы: content-записей в containerd: ${content_count:-0}; du -sb /var/lib/docker/containerd ${du_before:-0} -> ${du_after:-0} Б; /var/lib/docker ${du_docker_after:-0} Б"
     say "образы: подключено $mounted блобов за $elapsed с"
     say "образы: готово"
