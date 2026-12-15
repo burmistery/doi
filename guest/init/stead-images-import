@@ -250,21 +250,35 @@ do_import() {
         rm -rf "$stage" "$tarfile"
         return 0
     fi
-    # Диагностика зависания: раз в 15 с печатаем, что делают tar/ctr.
-    diag_watch() {
-        sleep 10
-        while :; do
-            say "диагностика: импорт ещё идёт; доступные pid: $(ls /proc 2>/dev/null | tr '\n' ' ')"
-            for name in tar ctr; do
-                for p in $(pidof $name 2>/dev/null); do
-                    say "диагностика: $name pid=$p cmd=$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-160) state=$(cut -d' ' -f3 /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null)"
-                    say "диагностика: $name fd: $(ls -l /proc/$p/fd 2>/dev/null | tr '\n' ';' | cut -c1-400)"
-                    say "диагностика: $name stack: $(cat /proc/$p/stack 2>/dev/null | tr '\n' ';' | cut -c1-400)"
-                done
+    # Диагностика зависания: раз в 30 с печатаем в консоль полный срез
+    # (ps -ef, wchan/stack/fd ctr и containerd, blobs content store,
+    # ctr images ls, dmesg) — без обрезания строк.
+    diag_dump() {
+        say "DIAG===BEGIN $(date +%s)"
+        say "DIAG=== ps -ef"
+        ps -ef 2>&1 | while IFS= read -r line; do say "DIAG ps: $line"; done
+        for name in ctr containerd; do
+            for p in $(pidof $name 2>/dev/null); do
+                say "DIAG=== $name pid=$p state=$(cut -d' ' -f3 /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null)"
+                say "DIAG=== $name stack"
+                cat /proc/$p/stack 2>&1 | while IFS= read -r line; do say "DIAG stack($name): $line"; done
+                say "DIAG=== $name fd"
+                ls -l /proc/$p/fd 2>&1 | while IFS= read -r line; do say "DIAG fd($name): $line"; done
             done
-            say "диагностика: ps: $(ps 2>/dev/null | tr '\n' ';' | cut -c1-500)"
-            say "диагностика: dmesg: $(dmesg 2>/dev/null | tail -3 | tr '\n' ';' | cut -c1-300)"
-            sleep 15
+        done
+        say "DIAG=== blobs"
+        ls -la "$BLOBS" 2>&1 | while IFS= read -r line; do say "DIAG blob: $line"; done
+        say "DIAG=== ctr images ls"
+        timeout 20 $CTR images ls 2>&1 | while IFS= read -r line; do say "DIAG img: $line"; done
+        say "DIAG=== dmesg tail -30"
+        dmesg 2>&1 | tail -n 30 | while IFS= read -r line; do say "DIAG dmesg: $line"; done
+        say "DIAG===END"
+    }
+    diag_watch() {
+        sleep 20
+        while :; do
+            diag_dump
+            sleep 30
         done
     }
     diag_watch &
