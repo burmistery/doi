@@ -4,7 +4,8 @@
 #   ./scripts/worktree-new.sh t_abc123 engine-restart [базовая-ветка]
 #
 # Что делает:
-#   1. `git fetch origin` и ветка `feature/<task-id>-<slug>` от `origin/develop`;
+#   1. `git fetch origin` и ветка `feature/<task-id>-<slug>` от `origin/develop`
+#      (вливается в `develop` прямым merge/push, без PR);
 #   2. worktree в `~/.hermes/worktrees/stead/<task-id>/Stead` — вне `~/Projects`
 #      (там только папки владельца), **листовой каталог обязан называться
 #      `Stead`**: xtool определяет SwiftPM-пакет по имени каталога, и дерево

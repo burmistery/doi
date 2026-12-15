@@ -1,7 +1,7 @@
 # CI: что собирается, как скачать артефакт, как поставить на телефон
 
 Два файла: `.github/workflows/ci.yml` (push в `main`, `develop`, `feature/*`,
-pull request в `main` и `develop`, плюс ручной запуск) и
+pull request в `main`, плюс ручной запуск) и
 `.github/workflows/release.yml` (только вручную, нужен
 Mac-подписи и секреты — см. ниже). Ветки и правила слияния — `docs/gitflow.md`.
 
@@ -64,9 +64,11 @@ gh api "repos/burmistery/stead/actions/caches?per_page=100" --jq '.actions_cache
 | `app` — «Приложение (iOS, без подписи)» | `macos-26`, Xcode 26.6 | `xcodegen generate` → `xcodebuild` под `generic/platform=iOS` → проверка бандла (arm64, бандл-id, версия) → `.ipa` → `swift test` на macOS → артефакт |
 | `tag` — «Тег версии (main)» | `ubuntu-24.04` | только на push в `main`: после зелёной сборки ставит тег `v<MARKETING_VERSION>` из `project.yml`. Уже существует — не двигает и не падает |
 
-`core` и `app` — обязательные проверки PR: ruleset `gitflow` не даёт смержить PR
-без обоих зелёными. На push в `feature/*` идёт только `core` (быстро, Linux):
-macOS-сборка там стоила бы 20 минут runner'а без пользы — полная сборка будет на PR.
+`core` и `app` идут на push в `develop` и `main`; в `develop` изменения вливаются
+прямыми коммитами без PR, поэтому проверки идут после push. PR в `main` — гейт
+ruleset'а `gitflow-main`: без обоих зелёных проверок merge запрещён. На push в
+`feature/*` идёт только `core` (быстро, Linux): macOS-сборка там стоила бы 20 минут
+runner'а без пользы — полная сборка будет при вливании в `develop`.
 Локально те же два набора — `./scripts/test.sh --fast` и `./scripts/test.sh`
 (цифры и правила в `docs/dev.md`).
 

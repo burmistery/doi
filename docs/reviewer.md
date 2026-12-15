@@ -11,8 +11,9 @@
 
 ## Состояние в Stead
 
-- Сейчас ревью делает профиль `architect`, вердикт `ARCHITECT-VERDICT` в PR, проверка
-  `architect-review` — обязательная в ruleset (см. `docs/gitflow.md`). Это работает.
+- В `develop` ревью не используется: с 15.12.2026 туда идут прямые коммиты и merge
+  без PR (см. `docs/gitflow.md`). Проверка `architect-review` остаётся обязательной
+  только в ruleset `gitflow-main` для PR в `main`.
 - Проверяющий готов и проверен на песочнице `burmistery/reviewer-demo` (роль `code`,
   гейт `reviewer-gate`): без вердикта merge запрещён, при `REQUEST-CHANGES` — тоже,
   после `APPROVE` — проходит. Тесты гейта: PR #1–#3 этого репозитория.

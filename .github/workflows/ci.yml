@@ -9,14 +9,15 @@ name: CI
 
 on:
   push:
-    # main — релиз (артефакт + тег), develop — интеграция (артефакт),
+    # main — релиз (артефакт + тег), develop — интеграция (артефакт): в develop
+    # изменения идут прямыми коммитами, push запускает проверки сразу.
     # feature/* — быстрый прогон ядра без macOS: push в ветку не должен стоить
-    # 20 минут runner'а, полная сборка идёт на PR.
+    # 20 минут runner'а, полная сборка идёт на push в develop/main.
     branches: [main, develop, 'feature/**']
   pull_request:
-    # PR в develop — гейт: без зелёных проверок merge запрещён ruleset'ом
-    # «gitflow». PR в main — только из release/* или hotfix/*.
-    branches: [main, develop]
+    # PR-гейт остался только у main (PR из release/* или hotfix/*). В develop
+    # PR не открывается — там прямые коммиты и merge.
+    branches: [main]
   workflow_dispatch:
 
 # Читать репозиторий — всё, что нужно. Артефакты кладутся через
