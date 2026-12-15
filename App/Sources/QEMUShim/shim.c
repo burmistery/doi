@@ -13,6 +13,8 @@
 #include <dlfcn.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #endif
 #include <fcntl.h>
 #include <errno.h>
@@ -204,6 +206,115 @@ static int engine_image_loaded(void)
 #else
     return g_handle != NULL;
 #endif
+}
+
+/// Находит в загруженном образе движка даже локальный (неэкспортируемый)
+/// символ. На iOS `dlsym` видит только экспорт, а статические таблицы QEMU
+/// (`vm_config_groups`, `qemu_opts_reset`) лежат в локальной таблице символов;
+/// читаем её из `LC_SYMTAB` образа.
+static void *engine_symbol(void *handle, const char *name)
+{
+    void *exported = dlsym(handle, name);
+    if (exported != NULL) {
+        return exported;
+    }
+#if defined(__APPLE__)
+    char underscored[192];
+    snprintf(underscored, sizeof(underscored), "_%s", name);
+    uint32_t count = _dyld_image_count();
+    for (uint32_t index = 0; index < count; index++) {
+        const char *image_name = _dyld_get_image_name(index);
+        if (image_name == NULL || strstr(image_name, STEAD_QEMU_LIBRARY) == NULL) {
+            continue;
+        }
+        const struct mach_header_64 *header =
+            (const struct mach_header_64 *)_dyld_get_image_header(index);
+        if (header == NULL || header->magic != MH_MAGIC_64) {
+            continue;
+        }
+        const struct load_command *command =
+            (const struct load_command *)(header + 1);
+        const struct symtab_command *symtab = NULL;
+        uint64_t text_vmaddr = 0;
+        int has_text = 0;
+        for (uint32_t i = 0; i < header->ncmds; i++) {
+            if (command->cmd == LC_SEGMENT_64) {
+                const struct segment_command_64 *segment =
+                    (const struct segment_command_64 *)command;
+                if (strcmp(segment->segname, "__TEXT") == 0) {
+                    text_vmaddr = segment->vmaddr;
+                    has_text = 1;
+                }
+            } else if (command->cmd == LC_SYMTAB) {
+                symtab = (const struct symtab_command *)command;
+            }
+            command = (const struct load_command *)((const char *)command
+                                                    + command->cmdsize);
+        }
+        if (symtab == NULL || !has_text) {
+            continue;
+        }
+        const struct nlist_64 *symbols =
+            (const struct nlist_64 *)((const char *)header + symtab->symoff);
+        const char *strings = (const char *)header + symtab->stroff;
+        for (uint32_t i = 0; i < symtab->nsyms; i++) {
+            uint32_t strx = symbols[i].n_un.n_strx;
+            if (strx == 0 || strx >= symtab->strsize || symbols[i].n_value == 0) {
+                continue;
+            }
+            if (strcmp(strings + strx, underscored) == 0) {
+                return (void *)((const char *)header
+                                + (symbols[i].n_value - text_vmaddr));
+            }
+        }
+    }
+#else
+    (void)name;
+#endif
+    return NULL;
+}
+
+/// Готовит статику QEMU к повторному `qemu_init` в том же процессе.
+///
+/// `qemu_init` каждый раз заново регистрирует списки опций в
+/// `vm_config_groups[48]`/`drive_config_groups[5]` и без очистки упирается в
+/// `abort()` «ran out of space in ...». Возвращает 1, если таблицы очищены.
+static int reset_engine_static_tables(void *handle)
+{
+    if (handle == NULL) {
+        return 0;
+    }
+    typedef void (*qemu_opts_reset_fn)(void *list);
+    qemu_opts_reset_fn opts_reset =
+        (qemu_opts_reset_fn)engine_symbol(handle, "qemu_opts_reset");
+    void **vm_groups = (void **)engine_symbol(handle, "vm_config_groups");
+    void **drive_groups = (void **)engine_symbol(handle, "drive_config_groups");
+    if (opts_reset == NULL || vm_groups == NULL || drive_groups == NULL) {
+        fprintf(stderr, "Stead: не найдены таблицы опций QEMU для перезапуска\n");
+        return 0;
+    }
+    for (int i = 0; i < 48 && vm_groups[i] != NULL; i++) {
+        opts_reset(vm_groups[i]);
+    }
+    for (int i = 0; i < 5 && drive_groups[i] != NULL; i++) {
+        opts_reset(drive_groups[i]);
+    }
+    memset(vm_groups, 0, sizeof(void *) * 48);
+    memset(drive_groups, 0, sizeof(void *) * 5);
+
+    // Списки `DeviceOption`/`ObjectOption` из разобранных аргументов QEMU не
+    // освобождает после запуска: без очистки второй запуск добавит их повторно.
+    void **device_opts = (void **)engine_symbol(handle, "device_opts");
+    if (device_opts != NULL) {
+        device_opts[0] = NULL;
+        device_opts[1] = NULL;
+    }
+    void **object_opts = (void **)engine_symbol(handle, "object_opts");
+    if (object_opts != NULL) {
+        object_opts[0] = NULL;
+        object_opts[1] = NULL;
+    }
+    return 1;
 }
 
 /// Аргументы потока QEMU вместе с указателем на сам экземпляр: поток должен
@@ -751,20 +862,26 @@ stead_qemu *stead_qemu_start(const char *kernel,
         }
     }
 
-    // Библиотека уже инициализировалась в этом процессе: `qemu_cleanup` +
-    // `dlclose` отпускают статику QEMU до следующего `qemu_init`. Отказ
-    // словами здесь оставлял приложение без среды до перезапуска.
+    // Повторный запуск в том же процессе: образ движка iOS не выгружает,
+    // поэтому чистим статические таблицы опций QEMU и списки аргументов, а
+    // затем разрешаем новый `qemu_init`.
     if (g_qemu_initialised && engine_image_loaded()) {
-        fprintf(stderr, "Stead: освобождаю статику перед повторным запуском\n");
+        fprintf(stderr, "Stead: освобождаю движок перед повторным запуском\n");
         release_engine_handle();
     }
-    // Образ библиотеки всё ещё в процессе (iOS не выгрузил dlclose) —
-    // второй qemu_init упадёт на заполненных drive_config_groups. Честный
-    // отказ лучше вылета приложения.
     if (g_static_tables_dirty && engine_image_loaded()) {
-        set_failure("engine-stale",
-                    "Docker уже запускался в этом процессе — перезапустите приложение");
-        return NULL;
+        void *handle = load_engine();
+        if (handle == NULL) {
+            return NULL;
+        }
+        if (!reset_engine_static_tables(handle)) {
+            set_failure("engine-stale",
+                        "движок не удалось подготовить к повторному запуску");
+            return NULL;
+        }
+        g_static_tables_dirty = 0;
+        g_qemu_initialised = 0;
+        fprintf(stderr, "Stead: статика QEMU очищена для перезапуска\n");
     }
 
     stead_qemu *instance = calloc(1, sizeof(stead_qemu));

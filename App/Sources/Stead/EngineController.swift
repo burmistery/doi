@@ -121,10 +121,7 @@ enum EngineRunner {
             // месте, делаем system_reset и ждём холодную загрузку в том же
             // процессе. Новый золотой снапшот снимаем сразу после загрузки.
             if let instance = handle.current {
-                guard stead_qemu_is_alive(instance) != 0 else {
-                    handle.set(nil)
-                    return await failed("движок уже остановлен в этом процессе — перезапуск QEMU невозможен")
-                }
+                if stead_qemu_is_alive(instance) != 0 {
                 log.info("engine", "сброс: останавливаю гостя для замены диска данных")
                 guard stead_qemu_pause(instance) == 0 else {
                     return await failed("пауза перед сбросом: \(String(cString: stead_qemu_last_error()))")
@@ -205,6 +202,10 @@ enum EngineRunner {
                 log.info("engine", "Docker готов за \(seconds) с (после сброса)")
                 await report(status)
                 return EngineRunResult(status: status, readySeconds: elapsed)
+                } else {
+                    log.warn("engine", "движок остановлен — поднимаю заново в текущем сеансе")
+                    handle.set(nil)
+                }
             }
 
             try? store.delete()
@@ -552,6 +553,8 @@ final class EngineController: ObservableObject {
     private let log: EngineLog
     private let handle = EngineHandle()
     private var started = false
+    private var monitorTask: Task<Void, Never>?
+    private var restartAttempts = 0
 
     init() {
         let manager = FileManager.default
@@ -620,12 +623,17 @@ final class EngineController: ObservableObject {
         }
     }
 
-    private func launch(reset: Bool) {
+    private func launch(reset: Bool, automatic: Bool = false) {
         guard !busy else { return }
         guard let templates else {
             status.fail("в сборке нет гостевых файлов")
             return
         }
+        if !automatic {
+            restartAttempts = 0
+        }
+        monitorTask?.cancel()
+        monitorTask = nil
         busy = true
         readySeconds = nil
         let log = self.log
@@ -655,6 +663,55 @@ final class EngineController: ObservableObject {
                 self.status = result.status
                 self.readySeconds = result.readySeconds
                 self.refreshLog()
+                if self.status.phase == .ready {
+                    self.restartAttempts = 0
+                    self.startMonitor()
+                } else if result.readySeconds == nil,
+                          self.status.detail.contains("движок завершился"),
+                          self.restartAttempts < 3 {
+                    self.restartAttempts += 1
+                    self.log.warn(
+                        "engine",
+                        "движок завершился при запуске — перезапускаю (\(self.restartAttempts) из 3)"
+                    )
+                    Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        await MainActor.run {
+                            self?.launch(reset: false, automatic: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Следит за живым движком: если QEMU завершился сам (краш гостя или
+    /// движка), поднимает его заново в этом же сеансе, а не оставляет
+    /// приложение с мёртвым Docker до перезапуска.
+    private func startMonitor() {
+        monitorTask?.cancel()
+        monitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard !self.busy, self.status.phase == .ready else { continue }
+                guard let instance = self.handle.current else { continue }
+                if stead_qemu_is_alive(instance) == 0 {
+                    self.restartAttempts += 1
+                    if self.restartAttempts > 3 {
+                        self.log.error("engine", "движок не поднялся после трёх перезапусков — нужен сброс")
+                        self.status.fail("движок не поднялся после трёх перезапусков — нажмите «Сбросить»")
+                        self.handle.set(nil)
+                        return
+                    }
+                    self.log.warn(
+                        "engine",
+                        "движок неожиданно завершился — перезапускаю (\(self.restartAttempts) из 3)"
+                    )
+                    self.handle.set(nil)
+                    self.launch(reset: false, automatic: true)
+                    return
+                }
             }
         }
     }
