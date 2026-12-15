@@ -19,7 +19,9 @@
   - добавлены `file_dev_name_set`, `file_dev_part_offset_set`,
     `file_dev_part_size_set` — образ открывается по пути и с учётом смещения
     и размера раздела;
-  - на `__APPLE__` размер блочного устройства (`/dev/diskN`) берётся через
-    `DKIOCGETBLOCKSIZE`/`DKIOCGETBLOCKCOUNT`, т.к. `ftello(SEEK_END)` даёт 0;
+  - на macOS (`TARGET_OS_OSX`) размер блочного устройства (`/dev/diskN`)
+    берётся через `DKIOCGETBLOCKSIZE`/`DKIOCGETBLOCKCOUNT`, т.к.
+    `ftello(SEEK_END)` даёт 0; на iOS (где нет `sys/disk.h`) используется
+    обычный `fseeko(SEEK_END)` + `ftello()` по файлу;
   - `file_dev_close` делает `fflush` и `fsync` перед `fclose` и возвращает `EIO`
     при ошибке сброса/закрытия.

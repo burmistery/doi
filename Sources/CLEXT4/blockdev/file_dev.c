@@ -38,9 +38,13 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
-#include <sys/disk.h>
+#include <TargetConditionals.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_OSX
+#include <sys/disk.h>
 
 /**@brief   ftello() for the end of the device. On macOS seeking to the end
  *          of a disk device (/dev/diskN, /dev/rdiskN) yields offset 0, so
