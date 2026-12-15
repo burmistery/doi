@@ -328,13 +328,10 @@ final class AppModel {
         case .retry(let previousMB, let newMB, let peak):
             // Страховка после jetsam: этот подъём идёт с меньшей RAM, чтобы
             // не убиться о память снова. Обычный старт всегда использует
-            // фиксированные 2048 МБ из `GuestResources.fixed`.
+            // фиксированные 2048 МБ из `GuestResources.fixed`. В интерфейс об
+            // этом не сообщаем — только в журнал.
             budget = SectionBudget(guestMemoryMB: newMB, cpuCount: budget.cpuCount)
             automaticMemoryRetry = true
-            let message = coreText(decision.notice ?? BootFailure(
-                kind: .outOfMemory(peakMB: peak, guestMB: previousMB)
-            ).message)
-            toast = message
             note(L("journal.boot.aborted.retry", peak, previousMB, newMB))
             Task { [weak self] in
                 guard let self else { return }
@@ -345,7 +342,7 @@ final class AppModel {
             bootFailure = failure
             engineState = .failed
             loadError = coreText(failure.message)
-            toast = coreText(decision.notice ?? failure.message)
+            toast = coreText(failure.message)
             note(L("journal.boot.aborted.giveup", guestMB, peak))
             note(L("journal.failure", coreText(failure.headline)))
             bootAttempts.clear()

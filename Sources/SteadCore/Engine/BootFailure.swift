@@ -135,7 +135,7 @@ public struct BootFailure: Equatable, Sendable {
         case .noSpace:
             return .text("boot.advice.space")
         case .outOfMemory:
-            return .text("boot.advice.reduce.memory")
+            return .text("boot.advice.restart")
         case .unknown:
             return .text("boot.advice.unknown")
         }

@@ -91,6 +91,22 @@ final class LocalizationUsageTests: XCTestCase {
         XCTAssertTrue(missing.isEmpty, "ключей сообщений нет в каталоге:\n" + missing.joined(separator: "\n"))
     }
 
+    /// Сообщений про подбор памяти в каталоге больше нет: память фиксированная
+    /// (2048 МБ), а уменьшение RAM после jetsam остаётся только в журнале.
+    func testMemorySelectionMessagesAreNotInCatalog() {
+        for key in [
+            "boot.memory.reduced",
+            "boot.memory.giveup",
+            "boot.advice.reduce.memory",
+        ] {
+            XCTAssertNil(catalog.entries[key], "сообщение про подбор памяти снова в каталоге: \(key)")
+        }
+        for key in catalog.keys {
+            let ru = catalog.translation(key, language: "ru") ?? ""
+            XCTAssertFalse(ru.contains("Уменьшил до"), key)
+        }
+    }
+
     /// У каждой формы множественного числа — свой ключ: иначе английский
     /// покажет русскую форму.
     func testPluralMessageFormsExist() throws {

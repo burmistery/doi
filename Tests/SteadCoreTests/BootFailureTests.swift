@@ -76,7 +76,7 @@ final class BootFailureTests: XCTestCase {
             failure.headline.logText,
             "boot.failure.out.of.memory(1400, 1024)"
         )
-        XCTAssertEqual(failure.advice.key, "boot.advice.reduce.memory")
+        XCTAssertEqual(failure.advice.key, "boot.advice.restart")
         XCTAssertEqual(failure.endReason, .notReady)
         XCTAssertEqual(RunRecord.failure(failure).code, .bootAborted)
     }

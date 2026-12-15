@@ -128,8 +128,8 @@ final class BootRecoveryTests: XCTestCase {
 
     func testRetryAfter1536JetsamGoesDownTo1024ThenStopsAfterSecondFailure() {
         let budget = MemoryBudget(appLimitMB: 3456)
-        // Первая попытка на 1536 убита jetsam: следующая — меньше, 1024, и с
-        // честным сообщением, а не возврат к максимуму 2816.
+        // Первая попытка на 1536 убита jetsam: следующая — меньше, 1024, а не
+        // возврат к максимуму 2816.
         let first = BootAttempt(
             runID: 11,
             startedAt: t0,
@@ -142,12 +142,8 @@ final class BootRecoveryTests: XCTestCase {
             firstDecision,
             .retry(previousMB: 1536, newMB: 1024, peakMemoryMB: 1873)
         )
-        XCTAssertEqual(
-            firstDecision.notice,
-            LocalizedMessage("boot.memory.reduced", .number(1536), .number(1024))
-        )
         // Вторая попытка (уже повтор) тоже убита: остановка, не более двух
-        // попыток на запуск, и сообщение остаётся человеку.
+        // попыток на запуск.
         var second = first
         second.guestMemoryMB = 1024
         second.isRetry = true
@@ -157,10 +153,50 @@ final class BootRecoveryTests: XCTestCase {
             .giveUp(peakMemoryMB: 1873, guestMB: 1024),
             "после двух неудач — остановка без третьего цикла"
         )
-        XCTAssertEqual(
-            secondDecision.notice,
-            LocalizedMessage("boot.memory.giveup", .number(1024))
-        )
+    }
+
+    /// Сообщения «с N МБ память не поднялась… уменьшил до M» больше нет в
+    /// интерфейсе: память фиксированная (2048 МБ), уменьшение RAM — только
+    /// журнальная строка `journal.boot.aborted.*`.
+    func testMemoryReductionMessagesAreAbsentFromUserCatalogAndApp() throws {
+        let catalog = StringsCatalog.bundled()
+        for key in [
+            "boot.memory.reduced",
+            "boot.memory.giveup",
+            "boot.advice.reduce.memory",
+        ] {
+            XCTAssertNil(catalog.entries[key], "пользовательская строка про подбор памяти вернулась: \(key)")
+        }
+        for key in catalog.keys {
+            let ru = catalog.translation(key, language: "ru") ?? ""
+            XCTAssertFalse(
+                ru.contains("Уменьшил до"),
+                "каталог снова предлагает уменьшить память: \(key)"
+            )
+        }
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()  // SteadCoreTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // корень пакета
+        let appSources = root.appendingPathComponent("App/Sources/Stead")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: appSources, includingPropertiesForKeys: nil))
+        while let url = files.nextObject() as? URL {
+            guard url.pathExtension == "swift" else { continue }
+            let source = try String(contentsOf: url, encoding: .utf8)
+            for key in [
+                "boot.memory.reduced",
+                "boot.memory.giveup",
+                "boot.advice.reduce.memory",
+                "resources.memory.proposal",
+                "resources.pending.memory",
+                "resources.rollback",
+            ] {
+                XCTAssertFalse(
+                    source.contains("\"\(key)\""),
+                    "\(url.lastPathComponent) снова показывает сообщение про подбор памяти: \(key)"
+                )
+            }
+        }
     }
 
     func testRetryNeverExceedsBudgetMaximum() {

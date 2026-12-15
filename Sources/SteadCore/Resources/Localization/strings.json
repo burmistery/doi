@@ -77,10 +77,6 @@
       "ru": "Диск с данными не читается. Перезапуск не поможет — откройте «Настройки» и посмотрите размер файла в диагностике; удалять его не нужно.",
       "en": "The data disk is unreadable. Restarting will not help — open Settings and check the file size in diagnostics; there is no need to delete it."
     },
-    "boot.advice.reduce.memory": {
-      "ru": "уменьшите память Docker в «Настройках → Ресурсы» до 1024 МБ — проверено: 1024 МБ поднимается, с 1536 МБ система убивала приложение за нехватку памяти",
-      "en": "reduce Docker memory in Settings → Resources to 1024 MB — verified: 1024 MB starts, while at 1536 MB the system killed the app for running out of memory"
-    },
     "boot.advice.reset": {
       "ru": "Перезапуск не поможет: сбросьте Docker в «Настройках» — он распакуется из приложения заново. Данные на диске данных при этом сохранятся.",
       "en": "Restarting will not help: reset Docker in Settings — it will be unpacked from the app again. Data on the data disk is kept."
@@ -132,14 +128,6 @@
     "boot.duration.seconds": {
       "ru": "%d с",
       "en": "%d s"
-    },
-    "boot.memory.giveup": {
-      "ru": "С %d МБ память не поднялась: системе не хватило. Попытки остановлены — уменьшите память Docker в «Настройках → Ресурсы» (рабочий объём — 1024 МБ)",
-      "en": "Memory did not start with %d MB: the system ran out. Attempts stopped — reduce Docker memory in Settings → Resources (the working size is 1024 MB)"
-    },
-    "boot.memory.reduced": {
-      "ru": "С %d МБ память не поднялась: системе не хватило. Уменьшил до %d",
-      "en": "Memory did not start with %d MB: the system ran out. Reduced to %d"
     },
     "boot.failure.accelerator": {
       "ru": "Docker не отвечает",

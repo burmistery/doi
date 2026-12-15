@@ -203,10 +203,6 @@ final class GuestResourcesTests: XCTestCase {
             "старое предложение и сохранённый выбор не подменяют фиксированные ресурсы"
         )
         XCTAssertNil(store.loadProposal(), "миграция молча убирает прежнее предложение")
-        XCTAssertEqual(
-            proposal.notice,
-            LocalizedMessage("boot.memory.reduced", .number(1536), .number(1024))
-        )
     }
 
     func testRollbackNoticeNamesBothConfigurations() {

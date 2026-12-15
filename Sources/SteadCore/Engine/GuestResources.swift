@@ -297,13 +297,4 @@ public struct MemoryProposal: Codable, Equatable, Sendable {
         self.failedMB = failedMB
         self.proposedMB = proposedMB
     }
-
-    /// Честное сообщение о неудачном подъёме и предложенном меньшем объёме.
-    public var notice: LocalizedMessage {
-        LocalizedMessage(
-            "boot.memory.reduced",
-            .number(failedMB),
-            .number(proposedMB)
-        )
-    }
 }
