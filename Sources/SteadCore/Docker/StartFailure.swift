@@ -391,8 +391,43 @@ public enum StartFailureRules {
         case .environmentUnavailable:
             return .text("start.failure.reason.environment")
         case .other:
+            if let daemon = daemonMessage(from: error) {
+                if case DockerClientError.unexpectedStatus = error {
+                    return LocalizedMessage("start.failure.reason.daemon", .text(daemon))
+                }
+                return LocalizedMessage("start.failure.reason.other.detail", .text(daemon))
+            }
             return .text("start.failure.reason.details")
         }
+    }
+
+    /// Одна человеческая строка с ответом демона: `{"message": …}` из тела
+    /// Docker API или первая непустая строка описания ошибки. Пробелы и
+    /// переводы строк схлопываются, длинный текст обрезается.
+    public static func daemonMessage(from error: Error) -> String? {
+        let raw: String
+        if case let DockerClientError.unexpectedStatus(_, message) = error {
+            raw = jsonMessage(message) ?? message
+        } else {
+            raw = "\(error)"
+        }
+        var cleaned = raw
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        for prefix in ["Error response from daemon:"] where cleaned.hasPrefix(prefix) {
+            cleaned = String(cleaned.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        }
+        guard !cleaned.isEmpty else { return nil }
+        return cleaned.count > 200 ? String(cleaned.prefix(200)) + "…" : cleaned
+    }
+
+    /// Поле `message` из JSON-ответа Docker (`{"message":"…"}`), если это JSON.
+    static func jsonMessage(_ raw: String) -> String? {
+        guard let data = raw.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let message = object["message"] as? String,
+              !message.isEmpty else { return nil }
+        return message
     }
 
     /// Что делать. Для ошибки Docker текст прямо говорит, что дело не в

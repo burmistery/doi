@@ -3533,6 +3533,10 @@
       "ru": "сервис %@: импортирую образ %@ из хранилища",
       "en": "service %@: importing image %@ from storage"
     },
+    "journal.service.waiting.image": {
+      "ru": "сервис %@: ждёт готовности образа %@ — запуск продолжится сам",
+      "en": "service %@: waiting for image %@ to be ready — the start will continue by itself"
+    },
     "journal.service.network.docker": {
       "ru": "сервис %@: сеть Docker — порт на телефон не проброшен",
       "en": "service %@: Docker network — the port is not forwarded to the phone"
@@ -4985,9 +4989,17 @@
       "ru": "Поднимите Docker и повторите запуск",
       "en": "Start Docker and retry the launch"
     },
+    "start.failure.reason.daemon": {
+      "ru": "Docker ответил: %@",
+      "en": "Docker said: %@"
+    },
     "start.failure.reason.details": {
       "ru": "причина в «Подробностях»",
       "en": "the cause is in Details"
+    },
+    "start.failure.reason.other.detail": {
+      "ru": "причина: %@",
+      "en": "reason: %@"
     },
     "start.failure.reason.environment": {
       "ru": "Docker не отвечает",
@@ -5044,6 +5056,10 @@
     "status.importing.image": {
       "ru": "импортирую образ…",
       "en": "importing the image…"
+    },
+    "status.preparing.image": {
+      "ru": "образ подключается…",
+      "en": "attaching the image…"
     },
     "status.preparing.volumes": {
       "ru": "готовлю папки с данными…",

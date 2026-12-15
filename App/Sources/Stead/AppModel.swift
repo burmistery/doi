@@ -4148,9 +4148,18 @@ final class AppModel {
             // Задачи уже нет (операция вернулась между этапами) — итог сразу.
             if startTasks[serviceID] == nil { completeCancelledStart(serviceID) }
         case .download:
-            let references = downloads.records
+            var references = downloads.records
                 .filter { $0.serviceID == serviceID && $0.isRunning }
                 .map(\.reference)
+            // Загрузка могла быть начата кнопкой (без сервиса), а запуск
+            // ждал её через `imageWaiters` — отменяем и её.
+            for (key, waiter) in imageWaiters where waiter == serviceID {
+                if let record = downloads.records.first(where: {
+                    ImageName.key($0.reference) == key && $0.isRunning
+                }), !references.contains(record.reference) {
+                    references.append(record.reference)
+                }
+            }
             guard !references.isEmpty else {
                 // Этап «проверка образа» идёт внутри задачи запуска, активной
                 // загрузки нет: отменяем задачу, как обычный этап запуска.
@@ -4342,7 +4351,20 @@ final class AppModel {
         // в запуске: именно нажатие «Запустить» и есть вход в подъём ВМ.
         cancelIdleStop(reason: L("journal.idle.cancelled.container"))
         if engineState != .ready {
-            servicePhases[service.id] = L("status.docker.starting")
+            // Образ из хранилища iPhone при подъёме среды подключается гостём
+            // из `oci.iso`: пока идёт этап образов, карточка говорит об этом,
+            // а не просто «запускаю Docker».
+            let booting = ImagePreparationRules.state(
+                reference: service.imageDisplay,
+                engine: engineReferences,
+                stored: storedReferences,
+                downloading: false,
+                importing: false,
+                engineReady: false
+            )
+            servicePhases[service.id] = booting == .importing
+                ? L("status.preparing.image")
+                : L("status.docker.starting")
             startOperations.advance(serviceID: service.id, to: .engine)
             record(L("journal.docker.off.starting"), for: service.id)
             note(L("journal.service.docker.off.starting", service.resolvedDisplayName))
@@ -4486,6 +4508,14 @@ final class AppModel {
             }
 
             try Task.checkCancellation()
+            // Образ ещё готовится (качается или импортируется): запуск не
+            // пытается создать контейнер и не пишет ошибку, а ждёт готовности
+            // и продолжится сам — одной операцией с той же кнопкой «Отменить».
+            let preparing = imagePreparation(for: reference)
+            if preparing.isPreparing {
+                await waitForImage(service: service, reference: reference, preparation: preparing)
+                return .importing
+            }
             servicePhases[service.id] = L("status.creating.container")
             startOperations.advance(serviceID: service.id, to: .creating)
             record(L("journal.container.creating", name, reference), for: service.id)
@@ -4533,6 +4563,13 @@ final class AppModel {
                 // в журнал (`docker info`, df, dmesg/ps гостя), чтобы следующий
                 // раз не гадать по скриншотам (`t_d1bb4b19`).
                 await noteDaemonHang(error, for: service.id)
+                // Образ мог исчезнуть из Docker, пока готовился (удаление,
+                // сброс) — это не отказ запуска: ждём ту же подготовку.
+                let latePreparation = imagePreparation(for: reference)
+                if Self.isMissingImage(error), latePreparation.isPreparing {
+                    await waitForImage(service: service, reference: reference, preparation: latePreparation)
+                    return .importing
+                }
                 guard Self.isMissingImage(error) else { throw error }
                 // Демон сказал «нет образа» — но это не значит «нет нигде».
                 // Скачанный на iPhone образ импортируется, и контейнер
@@ -4680,6 +4717,44 @@ final class AppModel {
             servicePhases[service.id] = nil
             return .failed
         }
+    }
+
+    /// Ставит запуск в ожидание готовности образа: запоминает сервис, чтобы
+    /// после загрузки/импорта он продолжился сам, и показывает прогресс вместо
+    /// «не удалось запустить».
+    private func waitForImage(
+        service: CatalogService,
+        reference: String,
+        preparation: ImagePreparation
+    ) async {
+        let key = ImageName.key(reference)
+        imageWaiters[key] = service.id
+        // Фазу не пишем в `servicePhases`: карточка берёт прогресс загрузки и
+        // импорта из тех же записей, что и вкладка «Образы».
+        servicePhases[service.id] = nil
+        // Сброс состояния зовёт запуск напрямую, без `begin`: операция должна
+        // существовать, иначе карточка предложит «Запустить» поверх ожидания.
+        if !startOperations.isRunning(serviceID: service.id) {
+            startOperations.begin(
+                serviceID: service.id,
+                stage: preparation == .downloading ? .digest : .importing,
+                at: Date()
+            )
+        }
+        if preparation == .downloading {
+            if let snapshot = downloads.record(reference)?.snapshot {
+                startOperations.advance(serviceID: service.id, to: Self.startStage(for: snapshot))
+            } else {
+                startOperations.advance(serviceID: service.id, to: .digest)
+            }
+        } else {
+            if let jobKey = importJobKey(for: reference) {
+                importThenStart[jobKey] = service.id
+            }
+            startOperations.advance(serviceID: service.id, to: .importing)
+        }
+        record(L("journal.service.waiting.image", reference), for: service.id)
+        note(L("journal.service.waiting.image", service.resolvedDisplayName, reference))
     }
 
     /// Образы, которые скачиваются прямо сейчас: имя образа → название сервиса.
@@ -5733,9 +5808,9 @@ final class AppModel {
     /// движка невозможно (`connectedClient()` бросает `engineMissing`), а образ
     /// нужен.
     private func runRegistryDownload(reference: String) async {
-        // Кто ждал этот образ: запись загрузки помнит сервис, а после
-        // `finishDownload` записи уже нет.
-        let waitingService = downloads.record(reference)?.serviceID
+        // Кто ждал этот образ: запись загрузки помнит сервис, а запуск,
+        // нажатый позже скачивания «кнопкой», — в `imageWaiters`.
+        let waitingService = waitingServiceForImage(reference)
         do {
             let stored = try await pullFromRegistry(reference: reference)
             // Отмену могли нажать в последний миг: образ ещё не числится
@@ -5750,6 +5825,7 @@ final class AppModel {
             note(L("journal.image.downloaded.phone", reference))
             noteDownloadFinish(reference)
             finishDownload(reference)
+            imageWaiters.removeValue(forKey: ImageName.key(reference))
             // `скачано` → сразу `импортируется в Docker`. Если движок выключен,
             // импорт встанет в очередь и сработает при его старте — статус
             // «скачано, ждёт Docker» это и говорит.
@@ -5763,6 +5839,7 @@ final class AppModel {
             guard !Self.isCancellation(error) else {
                 note(L("journal.image.cancelled", reference))
                 cancellationOutcome(reference)
+                imageWaiters.removeValue(forKey: ImageName.key(reference))
                 // Отмена скачивания из карточки запуска: итог «Запуск отменён».
                 if let waitingService { completeCancelledStart(waitingService) }
                 return
@@ -5771,11 +5848,29 @@ final class AppModel {
             // Отказ не прячем: запись с причиной остаётся в модели, и блок
             // загрузки показывает её на любой вкладке с «Повторить», плюс
             // кнопка входа в реестр, если дело в учётных данных.
+            let message = Self.downloadFailure(reference: reference, error: error)
             failDownload(
                 reference,
-                message: Self.downloadFailure(reference: reference, error: error),
+                message: message,
                 signIn: Self.signInTitle(for: error)
             )
+            // Запуск, ждавший этот образ, не должен остаться «идёт» навсегда:
+            // карточка получает причину отказа, как при любой ошибке запуска.
+            imageWaiters.removeValue(forKey: ImageName.key(reference))
+            if let waitingService {
+                let failure = StartFailure(
+                    kind: .imageCorrupted,
+                    reason: LocalizedMessage("start.failure.reason.other.detail", .text(message)),
+                    advice: .text("start.failure.advice.image"),
+                    details: message
+                )
+                startFailures[waitingService] = failure
+                if let service = allServices.first(where: { $0.id == waitingService }) {
+                    serviceError = "\(service.resolvedDisplayName): \(message)"
+                    note(L("journal.service.start.failed", service.resolvedDisplayName, message))
+                }
+                _ = startOperations.finish(serviceID: waitingService, running: false, failed: true, at: Date())
+            }
             await refreshEngineState()
         }
     }
@@ -5956,7 +6051,7 @@ final class AppModel {
         let now = Date()
         // Тот же снимок двигает этап запуска, если образ качают ради сервиса:
         // на карточке «скачиваю 120 из 377 МБ», а не безразмерное «загрузка».
-        if let serviceID = downloads.record(reference)?.serviceID {
+        if let serviceID = waitingServiceForImage(reference) {
             startOperations.advance(serviceID: serviceID, to: Self.startStage(for: snapshot))
         }
         let previous = downloads.record(reference)?.progress?.phase
@@ -6133,6 +6228,10 @@ final class AppModel {
     private var importRunningReference: String?
     /// Чей запуск ждёт импорта: после `docker load` этот сервис запускается сам.
     private var importThenStart: [String: String] = [:]
+    /// Чей запуск ждёт загрузки образа: ключ — каноническая ссылка. Нужен,
+    /// когда скачивание начали не ради сервиса (кнопкой во вкладке «Образы»),
+    /// а запуск нажали позже: «скачать и запустить» должно случиться и тогда.
+    private var imageWaiters: [String: String] = [:]
     /// Человек нажал «Отменить импорт»: отмену нельзя перепутать с отказом.
     private var importCancelRequested: Set<String> = []
     /// Импорт прерван уходом в фон/снимком: повторим при возврате.
@@ -6178,7 +6277,28 @@ final class AppModel {
 
     /// Идёт ли импорт этого образа прямо сейчас (для тикающей подписи).
     func isImportingImage(_ reference: String) -> Bool {
-        importJob(for: reference)?.isActive ?? false
+        importJob(for: reference)?.isActive == true
+    }
+
+    /// Что с образом, нужным сервису, прямо сейчас: готов, качается,
+    /// импортируется или его нет. Пока образ готовится, запуск ждёт, а не
+    /// записывает «не удалось запустить».
+    func imagePreparation(for reference: String) -> ImagePreparation {
+        ImagePreparationRules.state(
+            reference: reference,
+            engine: engineReferences,
+            stored: storedReferences,
+            downloading: downloads.record(reference)?.isRunning == true,
+            importing: importJob(for: reference)?.canCancel == true,
+            engineReady: engineState == .ready
+        )
+    }
+
+    /// Кто ждёт готовности образа: сервис из записи загрузки или из очереди
+    /// ожидания, поставленной нажатием «Запустить».
+    private func waitingServiceForImage(_ reference: String) -> String? {
+        if let id = downloads.record(reference)?.serviceID { return id }
+        return imageWaiters[ImageName.key(reference)]
     }
 
     /// Честный статус образа: где он и что с ним происходит прямо сейчас.
@@ -6223,6 +6343,7 @@ final class AppModel {
         guard DockerLoadFallback.isEnabled() else {
             guestLog.notice("образы: docker load выключен (флаг \(DockerLoadFallback.defaultsKey, privacy: .public)); образ \(reference, privacy: .public) подаётся через oci.iso")
             if let serviceID {
+                imageWaiters.removeValue(forKey: ImageName.key(reference))
                 servicePhases[serviceID] = nil
                 startOperations.clear(serviceID: serviceID)
             }
@@ -7674,6 +7795,9 @@ final class AppModel {
                 job.cancel(at: Date())
                 importJobs[reference] = job
             }
+        }
+        for key in imageWaiters.filter({ $0.value == serviceID }).map(\.key) {
+            imageWaiters[key] = nil
         }
         // Предложение скачать образ для этого сервиса больше не нужно.
         downloadOffers.removeAll { $0.serviceID == serviceID }
