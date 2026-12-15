@@ -105,6 +105,14 @@ int stead_qemu_resume(stead_qemu *instance);
 /// Возвращает 0 и слово состояния в `out`, -1 — если монитор не ответил.
 int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size);
 
+/// Сбрасывает кэш диска данных `data` на диск (HMP `qemu-io "data" "flush"`).
+///
+/// Диск данных подключён с `cache=writeback`, поэтому перед записью в его
+/// файл с iPhone-стороны (lwext4) нужно остановить VCPU (`stead_qemu_pause`)
+/// и сбросить кэш QEMU. Возвращает 0 при успехе, -1 с причиной в
+/// `stead_qemu_last_error`.
+int stead_qemu_flush_data_disk(stead_qemu *instance);
+
 /// Stops the guest and releases resources.
 ///
 /// The engine thread is waited for at most `STEAD_STOP_TIMEOUT_MS` (20 s).

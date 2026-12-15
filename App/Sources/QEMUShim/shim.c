@@ -1465,6 +1465,39 @@ int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size)
     return 0;
 }
 
+/// Сбрасывает кэш диска данных `data` на диск после остановки VCPU.
+///
+/// Диск `data` подключён с `cache=writeback` (shim.c, `-drive ... id=data`),
+/// поэтому данные, которые гость успел записать, могут лежать в кэше QEMU.
+/// Пока их не сбросить, запись в файл диска с iPhone-стороны (lwext4)
+/// конкурирует с кэшем QEMU. Вызывать только когда гость стоит на паузе
+/// (`stead_qemu_pause`). Через HMP `qemu-io "data" "flush"`: пустой `return` —
+/// успех, непустой `return` — текст ошибки qemu-io.
+int stead_qemu_flush_data_disk(stead_qemu *instance)
+{
+    if (instance == NULL) {
+        set_error("Docker не запущен");
+        return -1;
+    }
+    if (!stead_qemu_is_alive(instance)) {
+        set_error("Docker уже завершился — сброс диска данных невозможен");
+        return -1;
+    }
+    char response[4096];
+    if (qmp_exchange(instance->monitor_port,
+                     "{\"execute\":\"human-monitor-command\",\"arguments\":"
+                     "{\"command-line\":\"qemu-io \\\"data\\\" \\\"flush\\\"\"}}\n",
+                     response, sizeof(response)) != 0) {
+        return -1;
+    }
+    char value[STEAD_ERROR_MAX];
+    if (qmp_string_field(response, "return", value, sizeof(value)) && value[0] != '\0') {
+        set_failure(code_for_text(value), value);
+        return -1;
+    }
+    return 0;
+}
+
 int stead_qemu_stop(stead_qemu *instance)
 {
     if (instance == NULL) {

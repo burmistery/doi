@@ -43,6 +43,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     private var instance: OpaquePointer?
     private var client: DockerClient?
     private let queue = DispatchQueue(label: "dev.stead.engine", qos: .userInitiated)
+    /// Отдельная очередь для гостевого control-канала: команда `snapshots`
+    /// идёт десятки секунд, и держать на ней же `query-status`/`stop` нельзя.
+    private let controlQueue = DispatchQueue(label: "dev.stead.guest-control", qos: .userInitiated)
 
     /// Каталог с dylib'ами движка — сам бандл приложения.
     private static var libraryDirectory: String {
@@ -855,5 +858,61 @@ private final class TransferMark: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return value
+    }
+}
+// MARK: - Быстрая запись слоёв (заморозка ВМ и запись в vdb с iPhone)
+
+extension QEMUEngineHost: OfflineLayerFillHost {
+    /// Хост для примитива `OfflineLayerFill`: сам движок.
+    func offlineLayerFillHost() -> (any OfflineLayerFillHost)? { self }
+
+    /// Состояние ВМ по QMP. Незапущенный движок — это `stopped`: примитив
+    /// умеет офлайн-режим, и поднимать QEMU ради записи слоёв не нужно.
+    func vmState() async throws -> VMState {
+        try await runBlockingResult { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { return .stopped }
+            guard let word = guestStatusNow(instance) else {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+            }
+            switch word {
+            case "running":
+                return .running
+            case "paused":
+                return .paused
+            default:
+                throw HostError.startFailed("гость в неожиданном состоянии: \(word)")
+            }
+        }
+    }
+
+    /// HMP `qemu-io "data" "flush"` после QMP `stop`: кэш диска данных
+    /// сбрасывается на файл vdb до того, как в него пишет lwext4.
+    func flushDataDisk() async throws {
+        try await runBlocking { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard let instance else { throw HostError.engineNotStarted }
+            if stead_qemu_flush_data_disk(instance) != 0 {
+                throw HostError.startFailed(String(cString: stead_qemu_last_error()))
+            }
+        }
+    }
+
+    /// Одна команда гостевому control-каналу (порт 2376 в госте, у нас —
+    /// `dockerPort + 2`). Возвращает строку ответа как есть (`ok`, `err N`).
+    func control(_ command: String) async throws -> String {
+        let port = dockerPort + 2
+        return try await withCheckedThrowingContinuation { continuation in
+            controlQueue.async {
+                do {
+                    let reply = try GuestControlClient(port: port).send(command)
+                    continuation.resume(returning: reply)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 }

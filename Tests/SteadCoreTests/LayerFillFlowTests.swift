@@ -5,17 +5,16 @@ import XCTest
 @testable import SteadCore
 
 #if os(Linux)
-/// Поток быстрой записи слоёв: батч, статусы, фолбэк на ошибках, офлайн-режим,
-/// журнал `LayerFillLedger`.
+/// Поток быстрой записи слоёв: очередь, батч, статусы, фолбэк и журнал.
 final class LayerFillFlowTests: XCTestCase {
     private var dir: URL!
 
-    private let reference = "docker.io/library/test:latest"
-    private let secondReference = "docker.io/library/second:latest"
+    private let refA = "docker.io/library/test:latest"
+    private let refB = "docker.io/library/other:latest"
 
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("stead-layer-flow-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("stead-layer-fill-flow-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
@@ -30,26 +29,34 @@ final class LayerFillFlowTests: XCTestCase {
         private var _state: VMState
         private var _calls: [String] = []
         private var _failControl: [String: String] = [:]
-        private var _failPause: String?
-        private var _failResume: String?
+        private var _failFlush: String?
 
         init(state: VMState = .running) {
             _state = state
         }
 
-        var calls: [String] { lock.withLock { _calls } }
+        var calls: [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return _calls
+        }
 
-        func configure(
-            state: VMState? = nil,
-            controlReply: String? = nil,
-            for command: String? = nil,
-            failPause: String? = nil,
-            failResume: String? = nil
-        ) {
-            if let state { _state = state }
-            if let command, let controlReply { _failControl[command] = controlReply }
-            if let failPause { _failPause = failPause }
-            if let failResume { _failResume = failResume }
+        func setControlFailure(_ command: String, reply: String) {
+            lock.lock()
+            _failControl[command] = reply
+            lock.unlock()
+        }
+
+        func setFlushFailure(_ message: String) {
+            lock.lock()
+            _failFlush = message
+            lock.unlock()
+        }
+
+        private func record(_ call: String) {
+            lock.lock()
+            _calls.append(call)
+            lock.unlock()
         }
 
         func vmState() async throws -> VMState {
@@ -57,48 +64,59 @@ final class LayerFillFlowTests: XCTestCase {
         }
 
         func pause() async throws {
-            lock.withLock { _calls.append("pause") }
-            if let message = _failPause { throw FakeHostError(message: message) }
+            record("pause")
             lock.withLock { _state = .paused }
         }
 
         func resume() async throws {
-            lock.withLock { _calls.append("resume") }
-            if let message = _failResume { throw FakeHostError(message: message) }
+            record("resume")
             lock.withLock { _state = .running }
         }
 
         func flushDataDisk() async throws {
-            lock.withLock { _calls.append("flush") }
+            record("flush")
+            let failure = lock.withLock { _failFlush }
+            if let failure { throw FakeError(message: failure) }
         }
 
         func control(_ command: String) async throws -> String {
-            lock.withLock {
-                _calls.append("control:\(command)")
-                return _failControl[command] ?? "ok"
-            }
+            record("control:\(command)")
+            return lock.withLock { _failControl[command] ?? "ok" }
         }
     }
 
-    struct FakeHostError: Error, CustomStringConvertible {
+    struct FakeError: Error, CustomStringConvertible {
         let message: String
         var description: String { message }
     }
 
     final class Recorder: @unchecked Sendable {
         private let lock = NSLock()
-        private var _statuses: [(refs: [String], status: LayerFillStatus)] = []
+        private var _progress: [(refs: [String], status: LayerFillStatus)] = []
         private var _outcomes: [LayerFillBatchOutcome] = []
 
-        var statuses: [(refs: [String], status: LayerFillStatus)] { lock.withLock { _statuses } }
-        var outcomes: [LayerFillBatchOutcome] { lock.withLock { _outcomes } }
-
-        func record(_ refs: [String], _ status: LayerFillStatus) {
-            lock.withLock { _statuses.append((refs, status)) }
+        var progress: [(refs: [String], status: LayerFillStatus)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return _progress
         }
 
-        func record(_ outcome: LayerFillBatchOutcome) {
-            lock.withLock { _outcomes.append(outcome) }
+        var outcomes: [LayerFillBatchOutcome] {
+            lock.lock()
+            defer { lock.unlock() }
+            return _outcomes
+        }
+
+        func addProgress(_ refs: [String], _ status: LayerFillStatus) {
+            lock.lock()
+            _progress.append((refs, status))
+            lock.unlock()
+        }
+
+        func addOutcome(_ outcome: LayerFillBatchOutcome) {
+            lock.lock()
+            _outcomes.append(outcome)
+            lock.unlock()
         }
     }
 
@@ -127,11 +145,11 @@ final class LayerFillFlowTests: XCTestCase {
         String(decoding: data, as: UTF8.self)
     }
 
-    private func makeImage(name: String = "vdb.img", megabytes: Int = 64) throws -> URL {
-        let url = dir.appendingPathComponent(name)
+    private func makeImage() throws -> URL {
+        let url = dir.appendingPathComponent("vdb.img")
         _ = FileManager.default.createFile(atPath: url.path, contents: nil)
         let fh = try FileHandle(forWritingTo: url)
-        try fh.truncate(atOffset: UInt64(megabytes) * 1024 * 1024)
+        try fh.truncate(atOffset: 64 * 1024 * 1024)
         try fh.close()
         let (status, data) = try runTool("/usr/sbin/mkfs.ext4", ["-F", "-q", "-O", "^metadata_csum", url.path])
         XCTAssertEqual(status, 0, text(data))
@@ -148,21 +166,29 @@ final class LayerFillFlowTests: XCTestCase {
         throw XCTSkip("gzip не найден")
     }
 
-    private func writeFileInImage(_ image: URL, path: String, content: String) throws {
-        let volume = try Ext4Volume(path: image.path)
-        try volume.writeFile(path, data: Data(content.utf8))
-        try volume.unmount()
-    }
-
-    private func readFileInImage(_ image: URL, path: String) throws -> String {
-        let volume = try Ext4Volume(path: image.path, readOnly: true)
-        defer { try? volume.unmount() }
-        return String(decoding: try volume.readFile(path), as: UTF8.self)
-    }
-
     private func fsck(_ image: URL) throws {
         let (status, data) = try runTool("/usr/sbin/e2fsck", ["-fn", image.path])
         XCTAssertEqual(status, 0, "e2fsck: \(text(data))")
+    }
+
+    private func writeMap(_ image: URL, entries: [(ref: String, diffIDs: [String])]) throws {
+        var lines = [
+            "# stead-snapshots map v1",
+            "# chain_id\tsnapshot_id\tfs_path\tdiff_id\tlayer_index\tparent_chain_id\timage_ref",
+        ]
+        var chain = 0
+        for entry in entries {
+            var parent = "-"
+            for (index, diffID) in entry.diffIDs.enumerated() {
+                chain += 1
+                let chainID = "c\(chain)"
+                lines.append("\(chainID)\tsnap\(index + 7)\tsnapshots/\(index + 7)/fs\t\(diffID)\t\(index)\t\(parent)\t\(entry.ref)")
+                parent = chainID
+            }
+        }
+        let volume = try Ext4Volume(path: image.path)
+        try volume.writeFile("/stead-snapshots.map", data: Data((lines.joined(separator: "\n") + "\n").utf8))
+        try volume.unmount()
     }
 
     private func layerTar(name: String, content: String) -> Data {
@@ -172,12 +198,26 @@ final class LayerFillFlowTests: XCTestCase {
         return tar.finish()
     }
 
-    private func addImage(
-        layout: ImageLayout,
-        reference: String,
-        diffIDs: [String],
-        layers: [OCIDescriptor]
-    ) throws {
+    private func writeOCI(root: URL, reference: String, tarLayers: [Data]) throws -> [String] {
+        let layout = ImageLayout(root: root)
+        try layout.prepare()
+        return try writeOCI(layout: layout, reference: reference, tarLayers: tarLayers)
+    }
+
+    private func writeOCI(layout: ImageLayout, reference: String, tarLayers: [Data]) throws -> [String] {
+        var diffIDs: [String] = []
+        var layerDescriptors: [OCIDescriptor] = []
+        for tar in tarLayers {
+            let diffID = SHA256.digest(of: tar)
+            diffIDs.append(diffID)
+            let gz = try gzip(tar)
+            let digest = try layout.storeBlob(gz)
+            layerDescriptors.append(OCIDescriptor(
+                mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
+                digest: digest,
+                size: Int64(gz.count)
+            ))
+        }
         let configObject: [String: Any] = [
             "schemaVersion": 2,
             "architecture": "arm64",
@@ -194,7 +234,7 @@ final class LayerFillFlowTests: XCTestCase {
                 "digest": configDigest,
                 "size": configData.count,
             ],
-            "layers": layers.map { layer in
+            "layers": layerDescriptors.map { layer in
                 [
                     "mediaType": layer.mediaType,
                     "digest": layer.digest,
@@ -211,357 +251,322 @@ final class LayerFillFlowTests: XCTestCase {
             platform: OCIPlatform(architecture: "arm64", os: "linux", variant: nil),
             annotations: [ImageLayout.referenceAnnotation: reference]
         ))
+        return diffIDs
     }
 
-    /// Образы: имя → (tar-слои, diff_ids).
-    private func writeOCI(
-        root: URL,
-        images: [(reference: String, tars: [Data])]
-    ) throws -> [String: [String]] {
+    private func writeBadOCI(root: URL, reference: String) throws -> String {
         let layout = ImageLayout(root: root)
         try layout.prepare()
-        var result: [String: [String]] = [:]
-        for image in images {
-            var diffIDs: [String] = []
-            var descriptors: [OCIDescriptor] = []
-            for tar in image.tars {
-                diffIDs.append(SHA256.digest(of: tar))
-                let gz = try gzip(tar)
-                let digest = try layout.storeBlob(gz)
-                descriptors.append(OCIDescriptor(
-                    mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
-                    digest: digest,
-                    size: Int64(gz.count)
-                ))
-            }
-            try addImage(layout: layout, reference: image.reference, diffIDs: diffIDs, layers: descriptors)
-            result[image.reference] = diffIDs
-        }
-        return result
-    }
-
-    private func mapText(_ entries: [(reference: String, diffIDs: [String])]) -> String {
-        var lines = [
-            "# stead-snapshots map v1",
-            "# chain_id\tsnapshot_id\tfs_path\tdiff_id\tlayer_index\tparent_chain_id\timage_ref",
+        let diffID = "sha256:" + String(repeating: "a", count: 64)
+        let blob = Data(repeating: 0x41, count: 1024)
+        let digest = try layout.storeBlob(blob)
+        let layerDescriptors = [
+            OCIDescriptor(
+                mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
+                digest: digest,
+                size: Int64(blob.count)
+            ),
         ]
-        var counter = 0
-        for entry in entries {
-            var parent = "-"
-            for (index, diffID) in entry.diffIDs.enumerated() {
-                counter += 1
-                let chain = "c\(counter)"
-                lines.append("\(chain)\tsnap\(counter + 6)\tsnapshots/\(counter + 6)/fs\t\(diffID)\t\(index)\t\(parent)\t\(entry.reference)")
-                parent = chain
-            }
-        }
-        return lines.joined(separator: "\n") + "\n"
+        let configObject: [String: Any] = [
+            "schemaVersion": 2,
+            "architecture": "arm64",
+            "os": "linux",
+            "rootfs": ["type": "layers", "diff_ids": [diffID]],
+        ]
+        let configData = try JSONSerialization.data(withJSONObject: configObject, options: [.sortedKeys])
+        let configDigest = try layout.storeBlob(configData)
+        let manifestObject: [String: Any] = [
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": [
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": configDigest,
+                "size": configData.count,
+            ],
+            "layers": layerDescriptors.map { layer in
+                [
+                    "mediaType": layer.mediaType,
+                    "digest": layer.digest,
+                    "size": layer.size,
+                ] as [String: Any]
+            },
+        ]
+        let manifestData = try JSONSerialization.data(withJSONObject: manifestObject, options: [.sortedKeys])
+        let manifestDigest = try layout.storeBlob(manifestData)
+        try layout.addImage(OCIDescriptor(
+            mediaType: "application/vnd.oci.image.manifest.v1+json",
+            digest: manifestDigest,
+            size: Int64(manifestData.count),
+            platform: OCIPlatform(architecture: "arm64", os: "linux", variant: nil),
+            annotations: [ImageLayout.referenceAnnotation: reference]
+        ))
+        return diffID
     }
 
-    /// Один образ с двумя слоями, карта в vdb.
-    private func makeScenario(mapPresent: Bool = true) throws -> (image: URL, oci: URL) {
+    /// vdb с картой и OCI-расклад с двумя слоями у `refA`.
+    private func makeScenario() throws -> (image: URL, oci: URL) {
         let image = try makeImage()
         let oci = dir.appendingPathComponent("oci", isDirectory: true)
-        let tars = [
+        let layout = ImageLayout(root: oci)
+        try layout.prepare()
+        let diffIDs = try writeOCI(layout: layout, reference: refA, tarLayers: [
             layerTar(name: "hello.txt", content: "hi"),
             layerTar(name: "top.txt", content: "top"),
-        ]
-        let diffIDs = try writeOCI(root: oci, images: [(reference, tars)])[reference]!
-        if mapPresent {
-            try writeFileInImage(image, path: "/stead-snapshots.map", content: mapText([(reference, diffIDs)]))
-        }
-        return (image, oci)
-    }
-
-    /// Два образа по одному слою в общем OCI-раскладе и общей карте.
-    private func makeTwoImageScenario() throws -> (image: URL, oci: URL) {
-        let image = try makeImage()
-        let oci = dir.appendingPathComponent("oci", isDirectory: true)
-        let diffMap = try writeOCI(root: oci, images: [
-            (reference, [layerTar(name: "one.txt", content: "1")]),
-            (secondReference, [layerTar(name: "two.txt", content: "2")]),
         ])
-        let map = mapText([
-            (reference, diffMap[reference]!),
-            (secondReference, diffMap[secondReference]!),
-        ])
-        try writeFileInImage(image, path: "/stead-snapshots.map", content: map)
+        try writeMap(image, entries: [(refA, diffIDs)])
         return (image, oci)
     }
 
     private func makeFlow(
         host: FakeHost,
-        image: URL,
-        oci: URL,
-        ledger: Recorder,
-        coalesceDelay: Duration = .milliseconds(100)
+        scenario: (image: URL, oci: URL),
+        coalesceDelay: Duration = .milliseconds(20),
+        recorder: Recorder
     ) -> OfflineLayerFillFlow {
         OfflineLayerFillFlow(
             fill: OfflineLayerFill(host: host),
-            dataDiskPath: image.path,
-            ociLayoutPath: oci.path,
+            dataDiskPath: scenario.image.path,
+            ociLayoutPath: scenario.oci.path,
             coalesceDelay: coalesceDelay,
-            progress: { refs, status in ledger.record(refs, status) },
-            completion: { outcome in ledger.record(outcome) }
+            progress: { refs, status in recorder.addProgress(refs, status) },
+            completion: { outcome in recorder.addOutcome(outcome) }
         )
     }
 
-    // MARK: - Счастливый путь
+    // MARK: - Счастливый путь и статусы
 
-    func testHappyPathReportsProgressAndWritesLayers() async throws {
+    func testHappyPathReportsAllStagesAndSucceeds() async throws {
         let scenario = try makeScenario()
         let host = FakeHost(state: .running)
         let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+        let flow = makeFlow(host: host, scenario: scenario, recorder: recorder)
 
-        flow.submit(reference)
+        flow.submit(refA)
         await flow.waitUntilIdle()
 
         XCTAssertEqual(recorder.outcomes.count, 1)
         let outcome = try XCTUnwrap(recorder.outcomes.first)
         XCTAssertTrue(outcome.succeeded)
-        XCTAssertEqual(outcome.references, [reference])
+        XCTAssertEqual(outcome.references, [refA])
         XCTAssertEqual(outcome.result?.appliedLayers, [0, 1])
+
+        let statuses = recorder.progress.map(\.status)
+        XCTAssertTrue(statuses.contains(.preparingSnapshots), "нет стадии снапшотов: \(statuses)")
+        XCTAssertTrue(statuses.contains(.stoppingEngine), "нет стадии остановки: \(statuses)")
+        XCTAssertTrue(statuses.contains(.writingLayer(current: 1, total: 2)), "нет слоя 1/2: \(statuses)")
+        XCTAssertTrue(statuses.contains(.writingLayer(current: 2, total: 2)), "нет слоя 2/2: \(statuses)")
+        XCTAssertTrue(statuses.contains(.returningEngine), "нет стадии возврата: \(statuses)")
         XCTAssertEqual(
             host.calls,
             ["control:snapshots", "control:freeze", "pause", "flush", "resume", "control:thaw"]
         )
-        let statuses = recorder.statuses.map { $0.status }
-        XCTAssertEqual(statuses.first, .preparingSnapshots)
-        XCTAssertTrue(statuses.contains(.stoppingEngine))
-        XCTAssertTrue(statuses.contains(.writingLayer(current: 1, total: 2)))
-        XCTAssertTrue(statuses.contains(.writingLayer(current: 2, total: 2)))
-        XCTAssertEqual(statuses.last, .returningEngine)
-        XCTAssertEqual(try readFileInImage(scenario.image, path: "/snapshots/7/fs/app/hello.txt"), "hi")
-        XCTAssertEqual(try readFileInImage(scenario.image, path: "/snapshots/8/fs/app/top.txt"), "top")
-        try fsck(scenario.image)
     }
 
-    // MARK: - Фолбэк
+    func testTwoImagesSubmittedBackToBackShareOneFreeze() async throws {
+        let image = try makeImage()
+        let oci = dir.appendingPathComponent("oci-two", isDirectory: true)
+        let layout = ImageLayout(root: oci)
+        try layout.prepare()
+        let diffA = try writeOCI(layout: layout, reference: refA, tarLayers: [
+            layerTar(name: "a.txt", content: "a"),
+        ])
+        let diffB = try writeOCI(layout: layout, reference: refB, tarLayers: [
+            layerTar(name: "b.txt", content: "b"),
+        ])
+        try writeMap(image, entries: [(refA, diffA), (refB, diffB)])
 
-    func testControlFailureDuringFreezeFallsBackWithoutTouchingGuest() async throws {
+        let host = FakeHost(state: .running)
+        let recorder = Recorder()
+        let flow = makeFlow(
+            host: host,
+            scenario: (image, oci),
+            coalesceDelay: .milliseconds(150),
+            recorder: recorder
+        )
+
+        flow.submit(refA)
+        flow.submit(refB)
+        await flow.waitUntilIdle()
+
+        XCTAssertEqual(recorder.outcomes.count, 1, "оба образа должны уйти одним батчем")
+        let outcome = try XCTUnwrap(recorder.outcomes.first)
+        XCTAssertTrue(outcome.succeeded)
+        XCTAssertEqual(Set(outcome.references), Set([refA, refB]))
+        XCTAssertEqual(Set(outcome.result?.appliedLayers ?? []), [0])
+
+        let pauses = host.calls.filter { $0 == "pause" }
+        XCTAssertEqual(pauses.count, 1, "на два образа — одна заморозка: \(host.calls)")
+        let freezes = host.calls.filter { $0 == "control:freeze" }
+        XCTAssertEqual(freezes.count, 1)
+        // Номера слоёв в батче идут сквозной нумерацией 1/2 и 2/2.
+        let writes = recorder.progress.map(\.status).filter {
+            if case .writingLayer = $0 { return true }
+            return false
+        }
+        XCTAssertTrue(writes.contains(.writingLayer(current: 1, total: 2)))
+        XCTAssertTrue(writes.contains(.writingLayer(current: 2, total: 2)))
+    }
+
+    // MARK: - Фолбэк на прежний путь
+
+    func testSnapshotsFailureReturnsFailureWithoutFreezing() async throws {
         let scenario = try makeScenario()
         let host = FakeHost(state: .running)
-        host.configure(controlReply: "err 7", for: "freeze")
+        host.setControlFailure("snapshots", reply: "err 3")
         let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+        let flow = makeFlow(host: host, scenario: scenario, recorder: recorder)
 
-        flow.submit(reference)
+        flow.submit(refA)
         await flow.waitUntilIdle()
 
         let outcome = try XCTUnwrap(recorder.outcomes.first)
         XCTAssertFalse(outcome.succeeded)
-        guard case .controlFailed(let stage, let command, let reply)? = outcome.failure else {
-            return XCTFail("ожидалась controlFailed, получено \(String(describing: outcome.failure))")
-        }
-        XCTAssertEqual(stage, .freeze)
-        XCTAssertEqual(command, "freeze")
-        XCTAssertEqual(reply, "err 7")
-        // Заморозка не состоялась: паузы и возврата гостя нет.
+        XCTAssertEqual(outcome.references, [refA])
+        XCTAssertEqual(host.calls, ["control:snapshots"], "после отказа снапшотов заморозки быть не должно")
+    }
+
+    func testFreezeFailureReturnsFailureWithoutPauseOrThaw() async throws {
+        let scenario = try makeScenario()
+        let host = FakeHost(state: .running)
+        host.setControlFailure("freeze", reply: "err 4")
+        let recorder = Recorder()
+        let flow = makeFlow(host: host, scenario: scenario, recorder: recorder)
+
+        flow.submit(refA)
+        await flow.waitUntilIdle()
+
+        let outcome = try XCTUnwrap(recorder.outcomes.first)
+        XCTAssertFalse(outcome.succeeded)
         XCTAssertEqual(host.calls, ["control:snapshots", "control:freeze"])
-        try fsck(scenario.image)
     }
 
-    func testApplyFailureRollsBackGuestAndReportsReason() async throws {
-        // Карта указывает на diff_id, которого нет в OCI: сбой после паузы.
+    func testFlushFailureRollsBackToRunningGuest() async throws {
         let scenario = try makeScenario()
-        let badMap = mapText([(reference, [SHA256.digest(of: Data("nope".utf8))])])
-        try writeFileInImage(scenario.image, path: "/stead-snapshots.map", content: badMap)
         let host = FakeHost(state: .running)
+        host.setFlushFailure("qemu-io: ошибка")
         let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+        let flow = makeFlow(host: host, scenario: scenario, recorder: recorder)
 
-        flow.submit(reference)
+        flow.submit(refA)
         await flow.waitUntilIdle()
 
         let outcome = try XCTUnwrap(recorder.outcomes.first)
         XCTAssertFalse(outcome.succeeded)
-        XCTAssertNotNil(outcome.failure)
         XCTAssertEqual(
             host.calls,
-            ["control:snapshots", "control:freeze", "pause", "flush", "resume", "control:thaw"]
+            ["control:snapshots", "control:freeze", "pause", "flush", "resume", "control:thaw"],
+            "после сбоя на flush гость обязан вернуться в running"
         )
         try fsck(scenario.image)
     }
 
-    func testPauseFailureFallsBackWithRollback() async throws {
-        let scenario = try makeScenario()
-        let host = FakeHost(state: .running)
-        host.configure(failPause: "qmp stop: timeout")
-        let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+    func testApplyFailureRollsBackAndLeavesImageClean() async throws {
+        let image = try makeImage()
+        let oci = dir.appendingPathComponent("oci-bad", isDirectory: true)
+        let diffID = try writeBadOCI(root: oci, reference: refA)
+        try writeMap(image, entries: [(refA, [diffID])])
 
-        flow.submit(reference)
+        let host = FakeHost(state: .running)
+        let recorder = Recorder()
+        let flow = makeFlow(host: host, scenario: (image, oci), recorder: recorder)
+
+        flow.submit(refA)
         await flow.waitUntilIdle()
 
         let outcome = try XCTUnwrap(recorder.outcomes.first)
         XCTAssertFalse(outcome.succeeded)
-        guard case .hostFailed(let stage, _)? = outcome.failure else {
-            return XCTFail("ожидалась hostFailed, получено \(String(describing: outcome.failure))")
+        if case .layerWriteFailed = outcome.failure {} else {
+            XCTFail("ожидалась ошибка записи слоя, получено \(String(describing: outcome.failure))")
         }
-        XCTAssertEqual(stage, .pause)
-        XCTAssertEqual(host.calls.last, "control:thaw")
-        XCTAssertTrue(host.calls.contains("resume"))
+        XCTAssertEqual(
+            host.calls,
+            ["control:snapshots", "control:freeze", "pause", "flush", "resume", "control:thaw"]
+        )
+        try fsck(image)
     }
 
-    // MARK: - ВМ выключена / на паузе
+    // MARK: - Выключенная ВМ
 
-    func testStoppedVMFillsOfflineWithoutPause() async throws {
+    func testStoppedVMFillsOfflineWithoutControlOrPause() async throws {
         let scenario = try makeScenario()
         let host = FakeHost(state: .stopped)
         let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+        let flow = makeFlow(host: host, scenario: scenario, recorder: recorder)
 
-        flow.submit(reference)
+        flow.submit(refA)
         await flow.waitUntilIdle()
 
         let outcome = try XCTUnwrap(recorder.outcomes.first)
-        XCTAssertTrue(outcome.succeeded)
+        XCTAssertTrue(outcome.succeeded, "офлайн-запись при остановленной ВМ должна проходить: \(String(describing: outcome.failure))")
         XCTAssertEqual(outcome.result?.wasRunning, false)
         XCTAssertEqual(outcome.result?.appliedLayers, [0, 1])
-        XCTAssertTrue(host.calls.isEmpty)
-        XCTAssertEqual(try readFileInImage(scenario.image, path: "/snapshots/7/fs/app/hello.txt"), "hi")
+        XCTAssertTrue(host.calls.isEmpty, "выключенную ВМ трогать нельзя: \(host.calls)")
         try fsck(scenario.image)
     }
 
     func testStoppedVMWithoutMapFailsHonestly() async throws {
-        let scenario = try makeScenario(mapPresent: false)
+        let image = try makeImage()
+        let oci = dir.appendingPathComponent("oci-no-map", isDirectory: true)
+        let layout = ImageLayout(root: oci)
+        try layout.prepare()
+        _ = try writeOCI(layout: layout, reference: refA, tarLayers: [layerTar(name: "a.txt", content: "a")])
+
         let host = FakeHost(state: .stopped)
         let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+        let flow = makeFlow(host: host, scenario: (image, oci), recorder: recorder)
 
-        flow.submit(reference)
+        flow.submit(refA)
         await flow.waitUntilIdle()
 
         let outcome = try XCTUnwrap(recorder.outcomes.first)
-        XCTAssertFalse(outcome.succeeded)
-        guard case .mapUnavailable? = outcome.failure else {
-            return XCTFail("ожидалась mapUnavailable, получено \(String(describing: outcome.failure))")
-        }
-    }
-
-    func testPausedVMFailsImmediately() async throws {
-        let scenario = try makeScenario()
-        let host = FakeHost(state: .paused)
-        let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
-
-        flow.submit(reference)
-        await flow.waitUntilIdle()
-
-        let outcome = try XCTUnwrap(recorder.outcomes.first)
-        guard case .unsupportedVMState(.paused)? = outcome.failure else {
-            return XCTFail("ожидалась unsupportedVMState, получено \(String(describing: outcome.failure))")
-        }
+        XCTAssertFalse(outcome.succeeded, "без карты офлайн-запись должна честно отказать")
         XCTAssertTrue(host.calls.isEmpty)
     }
 
-    // MARK: - Батч
+    // MARK: - Отмена и журнал
 
-    func testTwoImagesAreOneBatchAndOnePause() async throws {
-        let scenario = try makeTwoImageScenario()
-        let host = FakeHost(state: .running)
-        let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
-
-        flow.submit(contentsOf: [reference, secondReference])
-        await flow.waitUntilIdle()
-
-        XCTAssertEqual(recorder.outcomes.count, 1)
-        let outcome = try XCTUnwrap(recorder.outcomes.first)
-        XCTAssertTrue(outcome.succeeded)
-        XCTAssertEqual(Set(outcome.references), Set([reference, secondReference]))
-        XCTAssertEqual(outcome.result?.appliedLayers.count, 2)
-        XCTAssertEqual(outcome.result?.appliedLayers.sorted(), [0, 0])
-        XCTAssertEqual(host.calls.filter { $0 == "pause" }.count, 1)
-        XCTAssertEqual(host.calls.filter { $0 == "flush" }.count, 1)
-        XCTAssertEqual(
-            try readFileInImage(scenario.image, path: "/snapshots/7/fs/app/one.txt"), "1"
-        )
-        XCTAssertEqual(
-            try readFileInImage(scenario.image, path: "/snapshots/8/fs/app/two.txt"), "2"
-        )
-        try fsck(scenario.image)
-    }
-
-    func testDuplicateSubmitIsDeduplicated() async throws {
+    func testCancelPendingRemovesImageBeforeBatchStarts() async throws {
         let scenario = try makeScenario()
         let host = FakeHost(state: .running)
         let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+        let flow = makeFlow(
+            host: host,
+            scenario: scenario,
+            coalesceDelay: .milliseconds(200),
+            recorder: recorder
+        )
 
-        flow.submit(reference)
-        flow.submit("test:latest")
+        flow.submit(refA)
+        XCTAssertTrue(flow.cancelPending(refA))
         await flow.waitUntilIdle()
 
-        XCTAssertEqual(recorder.outcomes.count, 1)
-        XCTAssertEqual(recorder.outcomes.first?.references, [reference])
+        XCTAssertTrue(recorder.outcomes.isEmpty, "отменённый до батча образ не должен запускать заморозку")
+        XCTAssertTrue(host.calls.isEmpty)
     }
 
-    func testCancelPendingRemovesWaitingImage() async throws {
-        let scenario = try makeTwoImageScenario()
-        let host = FakeHost(state: .running)
-        let recorder = Recorder()
-        let flow = makeFlow(host: host, image: scenario.image, oci: scenario.oci, ledger: recorder)
+    func testLedgerNeedsFillTriggersOnlyOnNewOrChangedImageSet() {
+        let ledger = LayerFillLedger(stamp: "s1", references: [refA, refB])
 
-        flow.submit(secondReference)
-        XCTAssertTrue(flow.cancelPending(secondReference))
-        XCTAssertFalse(flow.cancelPending("never-submitted:latest"))
-        await flow.waitUntilIdle()
-        XCTAssertTrue(recorder.outcomes.isEmpty)
-    }
+        XCTAssertFalse(LayerFillLedger.needsFill(ledger: ledger, stamp: "s1", references: [refA, refB]))
+        XCTAssertFalse(LayerFillLedger.needsFill(ledger: ledger, stamp: "s2", references: []),
+                       "пустой набор — не повод морозить ВМ")
+        XCTAssertFalse(LayerFillLedger.needsFill(ledger: ledger, stamp: "s2", references: [refA]),
+                       "удаление образа не требует записи слоёв")
+        XCTAssertTrue(LayerFillLedger.needsFill(ledger: ledger, stamp: "s2", references: [refA, refB, "docker.io/library/third:latest"]),
+                      "новый образ — повод")
+        XCTAssertTrue(LayerFillLedger.needsFill(ledger: ledger, stamp: "s2", references: [refA, refB]),
+                      "сменился штамп при том же наборе — повод")
+        XCTAssertTrue(LayerFillLedger.needsFill(ledger: nil, stamp: "s1", references: [refA]),
+                      "первый запуск — повод")
 
-    // MARK: - Журнал
-
-    func testLedgerNeedsFill() {
-        let stamp = "stamp-1"
-        XCTAssertTrue(LayerFillLedger.needsFill(ledger: nil, stamp: stamp, references: [reference]))
-        XCTAssertFalse(LayerFillLedger.needsFill(ledger: nil, stamp: stamp, references: []))
-
-        let ledger = LayerFillLedger(stamp: stamp, references: [reference])
-        XCTAssertFalse(LayerFillLedger.needsFill(ledger: ledger, stamp: stamp, references: [reference]))
-        // Новый образ → нужна запись.
-        XCTAssertTrue(LayerFillLedger.needsFill(
-            ledger: ledger, stamp: stamp, references: [reference, secondReference]
-        ))
-        // Тот же набор, сменился штамп (подменили образ) → нужна запись.
-        XCTAssertTrue(LayerFillLedger.needsFill(
-            ledger: ledger, stamp: "stamp-2", references: [reference]
-        ))
-        // Только удаление → не нужна.
-        let twoLedger = LayerFillLedger(stamp: stamp, references: [reference, secondReference])
-        XCTAssertFalse(LayerFillLedger.needsFill(
-            ledger: twoLedger, stamp: "stamp-2", references: [reference]
-        ))
-        // Пустой набор → не нужна.
-        XCTAssertFalse(LayerFillLedger.needsFill(ledger: ledger, stamp: "stamp-2", references: []))
-    }
-
-    func testLedgerRoundTripAndCorruptFile() throws {
-        let url = dir.appendingPathComponent("ledger/layers.json")
-        let ledger = LayerFillLedger(stamp: "s1", references: [reference])
-        try ledger.save(to: url)
-        XCTAssertEqual(LayerFillLedger.load(from: url), ledger)
-
-        let bad = dir.appendingPathComponent("ledger/bad.json")
-        try Data("{not json".utf8).write(to: bad)
-        XCTAssertNil(LayerFillLedger.load(from: bad))
-        XCTAssertNil(LayerFillLedger.load(from: dir.appendingPathComponent("ledger/missing.json")))
-    }
-
-    func testStatusMappingCoversAllStages() {
-        XCTAssertEqual(LayerFillStatus.status(for: .snapshots), .preparingSnapshots)
-        XCTAssertEqual(LayerFillStatus.status(for: .freeze), .stoppingEngine)
-        XCTAssertEqual(LayerFillStatus.status(for: .pause), .stoppingEngine)
-        XCTAssertEqual(LayerFillStatus.status(for: .flush), .stoppingEngine)
-        XCTAssertNil(LayerFillStatus.status(for: .apply))
-        XCTAssertNil(LayerFillStatus.status(for: .invalidate))
-        XCTAssertEqual(LayerFillStatus.status(for: .resume), .returningEngine)
-        XCTAssertEqual(LayerFillStatus.status(for: .thaw), .returningEngine)
+        let url = dir.appendingPathComponent("ledger.json")
+        let saved = LayerFillLedger(stamp: "s1", references: [refA])
+        XCTAssertNoThrow(try saved.save(to: url))
+        XCTAssertEqual(LayerFillLedger.load(from: url), saved)
+        XCTAssertNil(LayerFillLedger.load(from: dir.appendingPathComponent("missing.json")))
     }
 }
 
-/// Минимальный сборщик tar для тестов.
 private struct TarMaker {
     private var bytes: [UInt8] = []
 

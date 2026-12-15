@@ -171,6 +171,11 @@ extension EngineHosting {
     func createVolume(name: String) async throws -> VolumeSummary {
         try await createVolume(name: name, labels: [:])
     }
+
+    /// Хост быстрой записи слоёв (заморозка ВМ + запись в vdb с iPhone).
+    /// Заглушка и движки без такой возможности возвращают `nil` — вызывающий
+    /// честно идёт прежним путём (гость распакует слои сам).
+    func offlineLayerFillHost() -> (any OfflineLayerFillHost)? { nil }
 }
 
 /// Что известно о процессе движка на момент пробы.

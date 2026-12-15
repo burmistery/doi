@@ -238,3 +238,11 @@ Sources/SteadCore/OCI/RegistryAuth.swift	\\(host) — \\(login) (токен \\(m
 Sources/SteadCore/Sharing/ConfigImporter.swift	корень не объект
 Sources/SteadCore/TLS/MobileConfig.swift	Stead: локальный сертификат
 Sources/SteadCore/TLS/MobileConfig.swift	Корневой сертификат Stead. Он нужен только для https-адресов контейнеров \\\n    на этом устройстве. После установки включите «Полное доверие» в настройках \\\n    профиля, иначе Safari продолжит ругаться на сертификат.
+App/Sources/Stead/GuestControlClient.swift	control-канал 127.0.0.1:\\(port) недоступен: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	control-канал не ответил за \\(Int(seconds)) с
+App/Sources/Stead/GuestControlClient.swift	control-канал: запись не удалась: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	control-канал: непонятный ответ: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	control-канал: чтение не удалось: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	ответ не в UTF-8
+App/Sources/Stead/GuestControlClient.swift	сокет control-канала: \\(reason)
+App/Sources/Stead/QEMUEngineHost.swift	гость в неожиданном состоянии: \\(word)
