@@ -357,6 +357,10 @@
       "ru": "Переименовать…",
       "en": "Rename…"
     },
+    "card.hint.waitingImage": {
+      "ru": "образа ещё нет в Docker — запустится сам, когда появится",
+      "en": "the image is not in Docker yet — it will start by itself once it appears"
+    },
     "card.resetState": {
       "ru": "Сбросить состояние",
       "en": "Reset State"
@@ -393,6 +397,10 @@
       "ru": "на паузе",
       "en": "paused"
     },
+    "card.status.preparingImage": {
+      "ru": "образ подготавливается",
+      "en": "preparing the image"
+    },
     "card.status.removing": {
       "ru": "удаляется",
       "en": "removing"
@@ -428,6 +436,10 @@
     "card.status.stopping": {
       "ru": "останавливается",
       "en": "stopping"
+    },
+    "card.status.waitingImage": {
+      "ru": "ждёт образ",
+      "en": "waiting for the image"
     },
     "card.stop": {
       "ru": "Остановить",
@@ -3225,6 +3237,10 @@
       "ru": "образа %@ нет в госте — спрашиваю про скачивание",
       "en": "image %@ is not in the guest — asking about downloading"
     },
+    "journal.image.waiting": {
+      "ru": "образа %@ нет в Docker — жду, пока появится",
+      "en": "image %@ is not in Docker — waiting for it to appear"
+    },
     "journal.image.remove.failed": {
       "ru": "образ не удалился — %@",
       "en": "the image was not removed — %@"
@@ -3537,9 +3553,17 @@
       "ru": "сервис %@: образ загружен — запускаю контейнер",
       "en": "service %@: image loaded — starting the container"
     },
+    "journal.service.image.appeared": {
+      "ru": "сервис %@: образ %@ появился в Docker — запускаю без пересоздания",
+      "en": "service %@: image %@ appeared in Docker — starting without recreating"
+    },
     "journal.service.importing.image": {
       "ru": "сервис %@: импортирую образ %@ из хранилища",
       "en": "service %@: importing image %@ from storage"
+    },
+    "journal.service.waiting.image": {
+      "ru": "сервис %@: ждёт готовности образа %@ — запуск продолжится сам",
+      "en": "service %@: waiting for image %@ to be ready — the start will continue by itself"
     },
     "journal.service.network.docker": {
       "ru": "сервис %@: сеть Docker — порт на телефон не проброшен",
@@ -4993,9 +5017,17 @@
       "ru": "Поднимите Docker и повторите запуск",
       "en": "Start Docker and retry the launch"
     },
+    "start.failure.reason.daemon": {
+      "ru": "Docker ответил: %@",
+      "en": "Docker said: %@"
+    },
     "start.failure.reason.details": {
       "ru": "причина в «Подробностях»",
       "en": "the cause is in Details"
+    },
+    "start.failure.reason.other.detail": {
+      "ru": "причина: %@",
+      "en": "reason: %@"
     },
     "start.failure.reason.environment": {
       "ru": "Docker не отвечает",
@@ -5052,6 +5084,10 @@
     "status.importing.image": {
       "ru": "импортирую образ…",
       "en": "importing the image…"
+    },
+    "status.preparing.image": {
+      "ru": "образ подключается…",
+      "en": "attaching the image…"
     },
     "status.preparing.volumes": {
       "ru": "готовлю папки с данными…",
