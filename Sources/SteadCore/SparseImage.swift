@@ -1,4 +1,17 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+#if canImport(Darwin)
+private let seekDataFlag = Int32(4)
+private let seekHoleFlag = Int32(3)
+#else
+private let seekDataFlag = Int32(3)
+private let seekHoleFlag = Int32(4)
+#endif
 
 public enum SparseImageError: Error, CustomStringConvertible {
     case openFailed(String, Int32)
@@ -101,31 +114,38 @@ public enum SparseImage {
 
         var runs: [[Int64]] = []
         var buffer = [UInt8](repeating: 0, count: chunkSize)
-        var offset: Int64 = 0
+        let zeros = [UInt8](repeating: 0, count: chunkSize)
+        let ranges = try scanRanges(descriptor: reader, path: image.path, size: size)
+        let totalScan = ranges.reduce(Int64(0)) { $0 + ($1.upperBound - $1.lowerBound) }
+        var scanned: Int64 = 0
         var nextProgress = progressStep
-        while offset < size {
-            let want = Int(min(Int64(chunkSize), size - offset))
-            let got = buffer.withUnsafeMutableBufferPointer { buf in
-                pread(reader, buf.baseAddress, want, off_t(offset))
-            }
-            if got < 0 { throw SparseImageError.readFailed(image.path, errno) }
-            if got == 0 { break }
-            var nonZero = false
-            for index in 0..<got where buffer[index] != 0 {
-                nonZero = true
-                break
-            }
-            if nonZero {
-                if let last = runs.last, last[0] + last[1] == offset {
-                    runs[runs.count - 1][1] += Int64(got)
-                } else {
-                    runs.append([offset, Int64(got)])
+        for range in ranges {
+            var offset = range.lowerBound
+            while offset < range.upperBound {
+                let want = Int(min(Int64(chunkSize), range.upperBound - offset))
+                let got = buffer.withUnsafeMutableBufferPointer { buf in
+                    pread(reader, buf.baseAddress, want, off_t(offset))
                 }
-            }
-            offset += Int64(got)
-            if offset >= nextProgress {
-                progress?(offset, size)
-                nextProgress = offset + progressStep
+                if got < 0 { throw SparseImageError.readFailed(image.path, errno) }
+                if got == 0 { break }
+                let nonZero = buffer.withUnsafeBytes { raw in
+                    zeros.withUnsafeBytes { zeroRaw in
+                        memcmp(raw.baseAddress!, zeroRaw.baseAddress!, got) != 0
+                    }
+                }
+                if nonZero {
+                    if let last = runs.last, last[0] + last[1] == offset {
+                        runs[runs.count - 1][1] += Int64(got)
+                    } else {
+                        runs.append([offset, Int64(got)])
+                    }
+                }
+                offset += Int64(got)
+                scanned += Int64(got)
+                if scanned >= nextProgress {
+                    progress?(scanned, totalScan)
+                    nextProgress = scanned + progressStep
+                }
             }
         }
         let result = SparseMap(size: size, runs: runs)
@@ -211,5 +231,57 @@ public enum SparseImage {
             }
         }
         try reader.expectEnd()
+    }
+
+    /// Возвращает диапазоны файла, где вообще могут быть данные, выровненные по
+    /// 1 МиБ. На поддерживающих файловых системах (APFS, ext4) дыры пропускаются
+    /// через SEEK_DATA/SEEK_HOLE; если файловая система их не понимает — читаем
+    /// весь образ. Сами диапазоны всё равно проверяются на ненулевые куски.
+    private static func scanRanges(descriptor: Int32, path: String, size: Int64) throws -> [Range<Int64>] {
+        var allocated: [Range<Int64>] = []
+        var position: Int64 = 0
+        while position < size {
+            let data = lseek(descriptor, off_t(position), seekDataFlag)
+            if data < 0 {
+                let code = errno
+                if code == ENXIO { break }
+                if code == EINVAL || code == ENOTSUP || code == ENOSYS {
+                    return [0..<size]
+                }
+                throw SparseImageError.readFailed(path, code)
+            }
+            let start = Int64(data)
+            if start >= size { break }
+            let hole = lseek(descriptor, off_t(start), seekHoleFlag)
+            let end: Int64
+            if hole < 0 {
+                let code = errno
+                if code == ENXIO {
+                    end = size
+                } else if code == EINVAL || code == ENOTSUP || code == ENOSYS {
+                    return [0..<size]
+                } else {
+                    throw SparseImageError.readFailed(path, code)
+                }
+            } else {
+                end = min(Int64(hole), size)
+            }
+            guard end > start else { return [0..<size] }
+            allocated.append(start..<end)
+            position = end
+        }
+
+        var ranges: [Range<Int64>] = []
+        let chunk = Int64(chunkSize)
+        for range in allocated {
+            let start = (range.lowerBound / chunk) * chunk
+            let end = min(size, ((range.upperBound - 1) / chunk + 1) * chunk)
+            if let last = ranges.last, start <= last.upperBound {
+                ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, end)
+            } else {
+                ranges.append(start..<end)
+            }
+        }
+        return ranges
     }
 }

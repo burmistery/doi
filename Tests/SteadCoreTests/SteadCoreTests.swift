@@ -93,6 +93,48 @@ final class SparseImageTests: XCTestCase {
         XCTAssertLessThan(streamSize, 256 * 1024)
     }
 
+    func testPackSkipsUnallocatedHoles() throws {
+        let dir = TestSupport.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let image = dir.appendingPathComponent("sparse.bin")
+        let stream = dir.appendingPathComponent("sparse.zlib")
+        let map = dir.appendingPathComponent("sparse.map.json")
+        let restored = dir.appendingPathComponent("restored.bin")
+
+        let size: Int64 = 4 << 30
+        let offset: Int64 = (3 << 30) + 512 * 1024
+        let payload = [UInt8](repeating: 0xAB, count: 4096)
+        guard FileManager.default.createFile(atPath: image.path, contents: nil) else {
+            XCTFail("не создался образ")
+            return
+        }
+        let writer = try FileHandle(forWritingTo: image)
+        try writer.truncate(atOffset: UInt64(size))
+        try writer.seek(toOffset: UInt64(offset))
+        try writer.write(contentsOf: Data(payload))
+        try writer.close()
+
+        let started = Date()
+        let packedMap = try SparseImage.pack(image: image, stream: stream, map: map)
+        // На 4 ГиБ с одной занятой страницей старая побайтовая проверка шла минуты.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+        XCTAssertEqual(packedMap.size, size)
+        XCTAssertEqual(packedMap.extents.count, 1)
+        XCTAssertEqual(packedMap.extents[0].offset, 3 << 30)
+        XCTAssertEqual(packedMap.extents[0].length, Int64(1024 * 1024))
+        XCTAssertLessThan(TestSupport.fileSize(stream), 64 * 1024)
+
+        try SparseImage.unpack(stream: stream, map: map, image: restored)
+        let attributes = try FileManager.default.attributesOfItem(atPath: restored.path)
+        XCTAssertEqual((attributes[.size] as? NSNumber)?.int64Value, size)
+        let reader = try FileHandle(forReadingFrom: restored)
+        try reader.seek(toOffset: UInt64(offset))
+        XCTAssertEqual(try reader.read(upToCount: payload.count), Data(payload))
+        try reader.seek(toOffset: 0)
+        XCTAssertEqual(try reader.read(upToCount: 64), Data(repeating: 0, count: 64))
+        try reader.close()
+    }
+
     func testBadMapIsRejected() throws {
         let map = SparseMap(size: 4096, runs: [[0, 8192]])
         XCTAssertThrowsError(try map.validate())

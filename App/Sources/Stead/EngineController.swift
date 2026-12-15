@@ -371,6 +371,7 @@ enum EngineRunner {
 
         await progress("сохраняю состояние")
         let stateStart = Date()
+        log.info("golden", "этап сохранение состояния: начали")
         if stead_qemu_save_state(instance, vmstate.path) != 0 {
             let reason = String(cString: stead_qemu_last_error())
             return await fail(
@@ -383,6 +384,7 @@ enum EngineRunner {
 
         await progress("упаковываю диск данных")
         let packStart = Date()
+        log.info("golden", "этап упаковка диска данных: начали")
         do {
             _ = try SparseImage.pack(image: paths.dataDisk, stream: dataStream, map: dataMap)
         } catch {
