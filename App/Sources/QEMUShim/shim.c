@@ -309,16 +309,13 @@ static void close_listening_ports(int first_port, int second_port)
 
 /// Освобождает загруженную библиотеку движка и разрешает следующий `qemu_init`.
 ///
-/// `qemu_cleanup` (если символ есть в сборке) отпускает ресурсы QEMU до
-/// `dlclose`. Флаг инициализации снимается всегда: прежний отказ «второй Docker
+/// `qemu_cleanup` зовётся в потоке движка после `qemu_main_loop` (см. `run_qemu`),
+/// до `dlclose`: так его `blk_exp_close_all_type` попадает в домашний поток
+/// AIO-контекста. Флаг инициализации снимается всегда: прежний отказ «второй Docker
 /// в этом процессе не поднять» возвращал тупик «закройте приложение».
 static void release_engine_handle(void)
 {
     if (g_handle != NULL) {
-        void (*cleanup)(void) = (void (*)(void))dlsym(g_handle, "qemu_cleanup");
-        if (cleanup != NULL) {
-            cleanup();
-        }
         dlclose(g_handle);
         g_handle = NULL;
     }
@@ -408,6 +405,15 @@ static void *run_qemu(void *opaque)
     g_qemu_initialised = 1;
     qemu_init(argc, argv);
     qemu_main_loop();
+    // `qemu_cleanup` обязан идти в том же потоке, что и `qemu_init`: внутри
+    // `blk_exp_close_all_type` стоит assert на домашний поток AIO-контекста.
+    // Раньше cleanup звали из `release_engine_handle` уже из чужого потока —
+    // крэш `in_aio_context_home_thread` при остановке (snapshot.reset, #27).
+    typedef void (*qemu_cleanup_fn)(void);
+    qemu_cleanup_fn qemu_cleanup = (qemu_cleanup_fn)dlsym(handle, "qemu_cleanup");
+    if (qemu_cleanup != NULL) {
+        qemu_cleanup();
+    }
     mark_engine_finished(instance);
     return NULL;
 }

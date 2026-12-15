@@ -4953,6 +4953,10 @@
       "ru": "Docker отказался сохранить состояние",
       "en": "Docker refused to save the state"
     },
+    "snapshot.save.human.shared.directory": {
+      "ru": "снимки недоступны, пока подключён общий каталог образов",
+      "en": "snapshots are unavailable while the shared image directory is connected"
+    },
     "snapshot.save.human.timeout": {
       "ru": "не успели сохранить состояние",
       "en": "the state was not saved in time"
@@ -5868,6 +5872,10 @@
     "journal.snapshot.save.refused": {
       "ru": "snapshot.save: отказ — код=%@; %@",
       "en": "snapshot.save: refused — code=%@; %@"
+    },
+    "journal.snapshot.save.shared.directory": {
+      "ru": "снимки недоступны, пока подключён общий каталог образов",
+      "en": "snapshots are unavailable while the shared image directory is connected"
     },
     "journal.snapshot.save.retry": {
       "ru": "snapshot.save: повтор — код=%@; попытка %d из %d",

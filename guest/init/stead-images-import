@@ -129,8 +129,10 @@ mount_blob() {
 }
 
 do_prepare() {
-    mountpoint -q "$OCI" || { say "образы: $OCI не смонтирован"; return 1; }
-    [ -f "$OCI/index.json" ] || { say "образы: нет $OCI/index.json"; return 1; }
+    # Без шары шаг тихо пропускается: нет /mnt/steadimg/index.json — ничего.
+    if ! mountpoint -q "$OCI" || [ ! -f "$OCI/index.json" ]; then
+        return 0
+    fi
     command -v ctr >/dev/null 2>&1 || { say "образы: в гостя нет ctr"; return 1; }
 
     rm -rf "$STATE"
@@ -209,8 +211,8 @@ disk_written() {
 }
 
 do_import() {
-    if [ ! -f "$STATE/ready" ] || ! mountpoint -q "$OCI"; then
-        say "образы: шара не подготовлена — пропуск (образы импортирует приложение, docker load)"
+    # Без шары (нет index.json) шаг молча пропускается — работает docker load.
+    if [ ! -f "$STATE/ready" ] || ! mountpoint -q "$OCI" || [ ! -f "$OCI/index.json" ]; then
         return 0
     fi
     if ! command -v ctr >/dev/null 2>&1; then

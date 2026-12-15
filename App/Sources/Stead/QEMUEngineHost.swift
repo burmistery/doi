@@ -42,6 +42,8 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     private let lock = NSLock()
     private var instance: OpaquePointer?
     private var client: DockerClient?
+    /// Текущий движок запущен с `-virtfs` (только при включённом флаге).
+    private var shareActive = false
     private let queue = DispatchQueue(label: "dev.stead.engine", qos: .userInitiated)
 
     /// Каталог с dylib'ами движка — сам бандл приложения.
@@ -101,11 +103,16 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             // OCI-склад с iPhone — гостю ro через 9p. Если каталога ещё нет,
             // шару не отдаём: QEMU с несуществующим путём не стартует, а
             // текущий импорт через API обязан работать и без неё.
-            if let ociRoot = ImageStore.layout()?.root,
+            // -virtfs по умолчанию выключен: QEMU запрещает снимки, пока в
+            // машине есть 9p-шара. Включается только флагом `ImageShare`.
+            if ImageShare.isEnabled(),
+               let ociRoot = ImageStore.layout()?.root,
                FileManager.default.fileExists(atPath: ociRoot.path) {
                 stead_qemu_set_share_directory(ociRoot.path)
+                shareActive = true
             } else {
                 stead_qemu_set_share_directory(nil)
+                shareActive = false
             }
             defer { stead_qemu_set_share_directory(nil) }
 
@@ -210,6 +217,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             }
             instance = nil
             client = nil
+            shareActive = false
         }
     }
 
@@ -701,9 +709,18 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             if stead_qemu_save_state(instance, url.path) != 0 {
                 // Причину называет движок кодом (`timeout`, `no-space`, …), а не
                 // приложение по тексту: формулировки QEMU меняются, коды — нет.
+                let token = String(cString: stead_qemu_last_error_code())
+                let detail = String(cString: stead_qemu_last_error())
+                let failure = ImageShare.snapshotFailure(
+                    token: token,
+                    detail: detail,
+                    shareEnabled: shareActive
+                )
+                // При 9p-шаре QEMU отвечает сырым «Migration is disabled…»:
+                // человек получает понятную причину, сырой текст не нужен.
                 throw SnapshotSaveError(
-                    SnapshotSaveFailure(token: String(cString: stead_qemu_last_error_code())),
-                    detail: String(cString: stead_qemu_last_error())
+                    failure,
+                    detail: failure == .sharedDirectory ? nil : detail
                 )
             }
         }

@@ -35,7 +35,7 @@ public enum SnapshotRetry {
             return true
         case .timeout, .noSpace, .engineRefused, .engineGone,
              .needsQcow2, .backgroundExpired, .busy, .engineStale,
-             .monitorGone, .unknown:
+             .monitorGone, .unknown, .sharedDirectory:
             return false
         }
     }

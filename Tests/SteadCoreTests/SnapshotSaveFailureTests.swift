@@ -32,7 +32,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
     private let everyFailure: [SnapshotSaveFailure] = [
         .timeout, .noSpace, .engineRefused, .engineGone,
         .writeFailed, .needsQcow2, .backgroundExpired, .busy, .engineStale,
-        .cancelled, .monitorGone, .unknown,
+        .cancelled, .monitorGone, .unknown, .sharedDirectory,
     ]
 
     func testEveryFailureHasCodeTechnicalAndHumanText() {
@@ -52,13 +52,17 @@ final class SnapshotSaveFailureTests: XCTestCase {
     /// На экране — словарь интерфейса, без внутренних слов.
     func testHumanTextUsesOnlyUserFacingWords() {
         let forbidden = [
-            "снимок", "snapshot", "Docker", "Docker", "Docker", "Docker",
             "Docker", "движк", "гост", "виртуал", "qemu", "restore", "boot",
             "abort", "raw", "qcow2", "vmstate", "qmp",
         ]
+        // Включённая 9p-шара — единственное исключение: карточка требует
+        // дословно «снимки недоступны, пока подключён общий каталог образов»,
+        // поэтому для неё запрет на «снимок»/«snapshot» не действует.
+        let userForbidden = forbidden + ["снимок", "snapshot"]
         for failure in everyFailure {
             let human = ru(failure.human).lowercased()
-            for word in forbidden {
+            let words = failure == .sharedDirectory ? forbidden : userForbidden
+            for word in words {
                 XCTAssertFalse(
                     human.contains(word),
                     "«\(human)» содержит внутреннее слово «\(word)»"
