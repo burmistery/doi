@@ -249,23 +249,26 @@ enum EngineRunner {
     /// Дождаться окончания загрузки состояния и снять паузу, если гость стоял.
     private static func finishRestore(instance: OpaquePointer) async -> String? {
         let deadline = Date().addingTimeInterval(60)
-        var resumed = false
+        var resumeAttempted = false
         while Date() < deadline {
             if stead_qemu_is_alive(instance) == 0 {
                 return "движок завершился при восстановлении"
             }
             let state = guestStatus(instance)
-            if state == "paused" {
+            switch RestoreResume.next(state: state, resumeAttempted: resumeAttempted) {
+            case .pending:
+                break
+            case .resume:
                 if stead_qemu_resume(instance) != 0 {
                     return "не снялась пауза: \(String(cString: stead_qemu_last_error()))"
                 }
-                resumed = true
-            }
-            if !state.isEmpty && state != "inmigrate" && state != "paused" {
+                resumeAttempted = true
+                // Сразу перечитываем состояние, а не проверяем старое «paused».
+                continue
+            case .done:
                 return nil
-            }
-            if resumed && state == "paused" {
-                return "гость не вышел из паузы"
+            case .failed(let reason):
+                return reason
             }
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
