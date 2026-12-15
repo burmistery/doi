@@ -20,7 +20,7 @@ struct SteadApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            CoreRootView()
                 .environment(model)
                 .environment(localization)
                 .id(localization.generation)
@@ -28,7 +28,11 @@ struct SteadApp: App {
     }
 }
 
-struct RootView: View {
+/// Прежний корень с четырьмя вкладками и экранами образов/сервисов/контейнеров.
+///
+/// Выключен в ядре (карточка t_88a51acf): `CoreScope` и `CoreRootView` — активная
+/// точка входа. Код оставлен целиком, чтобы вернуть экраны по шагам.
+struct LegacyTabRootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

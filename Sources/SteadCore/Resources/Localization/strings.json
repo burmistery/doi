@@ -6544,6 +6544,30 @@
     "settings.about": {
       "ru": "О программе",
       "en": "About"
+    },
+    "core.title": {
+      "ru": "Docker",
+      "en": "Docker"
+    },
+    "core.start": {
+      "ru": "Запустить Docker",
+      "en": "Start Docker"
+    },
+    "core.stop": {
+      "ru": "Остановить Docker",
+      "en": "Stop Docker"
+    },
+    "core.reset.golden": {
+      "ru": "Сбросить к золотому образу",
+      "en": "Reset to golden image"
+    },
+    "core.reset.golden.confirm": {
+      "ru": "Вернуть среду к золотому образу? Текущее состояние гостя будет потеряно, сам золотой образ не изменится.",
+      "en": "Reset the environment to the golden image? Current guest state will be lost; the golden image itself will not change."
+    },
+    "core.reset.golden.hint": {
+      "ru": "Восстанавливает чистый QEMU + Alpine + Docker из сохранённого золотого образа.",
+      "en": "Restores a clean QEMU + Alpine + Docker environment from the saved golden image."
     }
   },
   "version": 1

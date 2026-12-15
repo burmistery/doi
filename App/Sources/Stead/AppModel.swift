@@ -295,11 +295,15 @@ final class AppModel {
     func launch() async {
         guard !launchStarted else { return }
         launchStarted = true
-        loadCatalog()
+        if CoreScope.imagesAndContainersEnabled {
+            loadCatalog()
+        }
         // Диагноз снимка — сразу при открытии: если восстановление невозможно,
         // причина видна до нажатия «Запустить», а не после.
         refreshSnapshotDiagnosis(snapshotLibrary)
-        note(L("journal.catalog.count", catalog.services.count))
+        if CoreScope.imagesAndContainersEnabled {
+            note(L("journal.catalog.count", catalog.services.count))
+        }
         // Прошлый подъём прервала система: решаем, повторять ли с меньшей RAM
         // или честно сказать про нехватку памяти.
         if let aborted = pendingAbortedBoot {
@@ -542,7 +546,9 @@ final class AppModel {
         // Сверка очереди импорта с фактическим списком Docker — один раз здесь,
         // в рамках шлюза «Получаю состояние…»: после restore очередь должна
         // отражать реальность до открытия операций.
-        await importQueuedImagesAtEngineStart()
+        if CoreScope.imagesAndContainersEnabled {
+            await importQueuedImagesAtEngineStart()
+        }
         // Очередь импорта и активные операции известны по состоянию модели:
         // перед сбором уход в фон уже прервал незавершённые передачи.
         readinessGate.collect(.imports)
@@ -784,7 +790,10 @@ final class AppModel {
         // переключены в начале подъёма.)
         // OCI-склад собираем до выбора снимка и старта ВМ: иначе новый образ
         // попадает в отпечаток, а диска образов у гостя ещё нет.
-        _ = await Task.detached(priority: .userInitiated) { ImageStore.prepareImageISO() }.value
+        // OCI-склад выключен в ядре: образы не собираем и `oci.iso` не обновляем.
+        if CoreScope.imagesAndContainersEnabled {
+            _ = await Task.detached(priority: .userInitiated) { ImageStore.prepareImageISO() }.value
+        }
         let stateURL = prepareRestoreSource()
         // Большие журналы перед стартом не держим целиком: хвост нужен для
         // разбора, а остальное — лишние мегабайты на диске и при чтении.
@@ -1076,8 +1085,9 @@ final class AppModel {
     /// сбрасываем всё VM.
     private static func guestStamp() -> String {
         let guest = GuestImage.bundleStamp()
-        guard let images = ImageStore.imageSetStamp(), !images.isEmpty else { return guest }
-        return "\(guest)|images:\(images)"
+        // Ядро: штамп золотого не зависит от набора образов (`images:` не
+        // добавляется). Ветка с образами выключена вместе с импортом.
+        return CoreScope.guestStamp(guest: guest, images: ImageStore.imageSetStamp())
     }
 
     /// Логический размер диска данных в гигабайтах — часть отпечатка: снимок
@@ -1121,7 +1131,12 @@ final class AppModel {
                 new: invalidation.newStamp
             ))
         }
-        let candidates = library.restoreCandidates()
+        // Ядро: только золотой. Временные снимки выключены, поэтому цепочка
+        // temp-N → temp-N-1 сводится к золотому (или холодной загрузке).
+        let allCandidates = library.restoreCandidates()
+        let candidates = CoreScope.temporarySnapshotsEnabled
+            ? allCandidates
+            : allCandidates.filter { CoreScope.allowsRestore(kind: $0.kind) }
         if snapshotUnfinished && candidates.isEmpty {
             note(SnapshotJournal.unfinishedSnapshot())
         }
@@ -1174,7 +1189,8 @@ final class AppModel {
     private var restoreReadyForNextStart: Bool {
         guard let library = snapshotLibrary else { return false }
         return library.restoreCandidates().contains { record in
-            diagnoseSnapshot(named: record.name, library: library).isRestorable
+            guard CoreScope.allowsRestore(kind: record.kind) else { return false }
+            return diagnoseSnapshot(named: record.name, library: library).isRestorable
         }
     }
 
@@ -1299,9 +1315,18 @@ final class AppModel {
         refreshSnapshots()
     }
 
+    /// «Сбросить к золотому образу» (ядро): вернуть среду к существующему
+    /// золотому образу, не пересоздавая и не перезаписывая его. В ядре
+    /// временных снимков нет, поэтому это и есть восстановление на золотой.
+    func resetToGolden() async {
+        await resetTemporarySnapshots()
+    }
+
     /// «Сбросить всё и создать новый золотой»: удалить все снимки, холодно
     /// поднять Docker и после готовности снять новый золотой.
     func resetAllAndCreateGolden() async {
+        // Ядро: золотой не пересоздаётся и не перезаписывается.
+        guard CoreScope.goldenRecreationEnabled else { return }
         guard snapshotReset.canStart else { return }
         snapshotReset.begin(.resettingTemporaries)
         guard let library = snapshotLibrary else {
@@ -1411,6 +1436,8 @@ final class AppModel {
         backgroundTimeGranted: Bool,
         phase known: SnapshotCaptureGate.Phase? = nil
     ) async {
+        // Ядро: временные снимки выключены — фон и простой их не пишут.
+        guard CoreScope.temporarySnapshotsEnabled else { return }
         guard let library = snapshotLibrary else {
             note(SnapshotJournal.saveSkipped(.text("guest.dir.missing"), code: "no-directory"))
             return
@@ -1703,6 +1730,8 @@ final class AppModel {
     /// продолжил работу с того места, где его сняли, и контейнеры в нём
     /// считают себя запущенными. Данные при остановке не теряются.
     private func stopContainersAfterRestore() async {
+        // Ядро: контейнеров нет — остановка после restore не нужна.
+        guard CoreScope.imagesAndContainersEnabled else { return }
         guard restoredFromSnapshot else { return }
         restoredFromSnapshot = false
         do {
@@ -2127,7 +2156,9 @@ final class AppModel {
                             note(SnapshotJournal.goldenKept())
                         }
                     } else {
-                        let containersReadable = (try? await host.containers()) != nil
+                        let containersReadable = CoreScope.imagesAndContainersEnabled
+                            ? ((try? await host.containers()) != nil)
+                            : true
                         await captureGoldenSnapshot(
                             dockerVersion: version,
                             phase: .ready(dockerAnswers: true, containersReadable: containersReadable)
@@ -2179,12 +2210,14 @@ final class AppModel {
                 // уже загружено вчерашней сессией.
                 Task { [weak self] in
                     await self?.refreshEngineState()
-                    await self?.prepareGroupNetworks()
-                    await self?.importQueuedImagesAtEngineStart()
-                    self?.resumeInterruptedImports()
-                    if self?.importsDeferredWhileBackground == true {
-                        self?.importsDeferredWhileBackground = false
+                    if CoreScope.imagesAndContainersEnabled {
+                        await self?.prepareGroupNetworks()
                         await self?.importQueuedImagesAtEngineStart()
+                        self?.resumeInterruptedImports()
+                        if self?.importsDeferredWhileBackground == true {
+                            self?.importsDeferredWhileBackground = false
+                            await self?.importQueuedImagesAtEngineStart()
+                        }
                     }
                     // Запуск отменили, пока движок ещё поднимался: отсчёт простоя
                     // начинается теперь, когда он готов (окно 60 с).
@@ -5483,17 +5516,25 @@ final class AppModel {
         // Таймер простоя в фоне не идёт: гость на паузе, отсчёт начнётся заново
         // после возврата.
         cancelIdleStop()
-        // Импорт и скачивание не должны «продолжаться» сквозь паузу: незавершённые
-        // передачи прерываются с понятным статусом.
-        suspendTransfersForBackground()
-        saveCachedContainers()
-        saveCachedImages()
-        let working = cards.filter { $0.isRunning }.count
-        note(L("journal.background.paused.services", working))
+        if CoreScope.imagesAndContainersEnabled {
+            // Импорт и скачивание не должны «продолжаться» сквозь паузу: незавершённые
+            // передачи прерываются с понятным статусом.
+            suspendTransfersForBackground()
+            saveCachedContainers()
+            saveCachedImages()
+        }
+        let working = CoreScope.imagesAndContainersEnabled
+            ? cards.filter { $0.isRunning }.count
+            : 0
+        if CoreScope.imagesAndContainersEnabled {
+            note(L("journal.background.paused.services", working))
+        }
         // Уведомление ставим **до** паузы, а не после: в фоне у приложения
         // считанные секунды, и запрос, поставленный по итогу паузы, система
         // может уже не принять. Тексты и правило повторов — в ``PauseNotice``.
-        PauseNotifier.schedulePaused(serviceCount: working)
+        if CoreScope.imagesAndContainersEnabled {
+            PauseNotifier.schedulePaused(serviceCount: working)
+        }
         // Фоновое время просим сразу и одно на весь уход в фон: под ним идут и
         // пауза гостя, и запись состояния. Иначе система усыпляет процесс
         // между ними — и в каталоге остаётся недописанный `vmstate.bin.part`.
@@ -5509,7 +5550,7 @@ final class AppModel {
     /// ставим паузу сразу или откладываем её до конца подъёма движка, а после
     /// паузы снимаем состояние.
     private func prepareBackgroundPark(backgroundTime: Bool, working: Int) async {
-        if criticalSections.contains(.imageImport) {
+        if CoreScope.imagesAndContainersEnabled, criticalSections.contains(.imageImport) {
             await waitForImportCriticalToEnd()
         }
         let action = ScenePark.action(
@@ -5556,7 +5597,11 @@ final class AppModel {
         // идёт через фон, и следующий процесс продолжит с этого места, а не
         // будет грузить систему с нуля. Каждый уход в фон создаёт новый
         // `temp-N` и не затирает ни прошлый временный, ни золотой.
-        await captureTemporarySnapshot(reason: .background, backgroundTimeGranted: backgroundTime)
+        // Временный снимок в ядре выключен: уход в фон только ставит гостя на
+        // паузу/останавливает, без записи `snapshot.save`.
+        if CoreScope.temporarySnapshotsEnabled {
+            await captureTemporarySnapshot(reason: .background, backgroundTimeGranted: backgroundTime)
+        }
         endSnapshotBackgroundTask()
     }
 
@@ -5815,12 +5860,14 @@ final class AppModel {
                         // демон, контейнеры, образы, импорт и операции.
                         await collectReadinessState()
                         // Прерванные снимком импорты повторяются сами.
-                        resumeInterruptedImports()
-                        if importsDeferredWhileBackground {
-                            // Очередь импорта не запускалась, пока приложение
-                            // было в фоне: запускаем теперь.
-                            importsDeferredWhileBackground = false
-                            await importQueuedImagesAtEngineStart()
+                        if CoreScope.imagesAndContainersEnabled {
+                            resumeInterruptedImports()
+                            if importsDeferredWhileBackground {
+                                // Очередь импорта не запускалась, пока приложение
+                                // было в фоне: запускаем теперь.
+                                importsDeferredWhileBackground = false
+                                await importQueuedImagesAtEngineStart()
+                            }
                         }
                         // Окно простоя не переживает фон: пока приложение спало,
                         // гость стоял на паузе, и отсчёт («остановлю через N с»)
@@ -5889,10 +5936,12 @@ final class AppModel {
         } else {
             await refreshEngineState()
         }
-        resumeInterruptedImports()
-        if importsDeferredWhileBackground {
-            importsDeferredWhileBackground = false
-            await importQueuedImagesAtEngineStart()
+        if CoreScope.imagesAndContainersEnabled {
+            resumeInterruptedImports()
+            if importsDeferredWhileBackground {
+                importsDeferredWhileBackground = false
+                await importQueuedImagesAtEngineStart()
+            }
         }
         // Вернулись к готовому Docker: если работающих контейнеров нет, отсчёт
         // до выключения начинается заново — в фоне он не мог дойти до конца.
@@ -6942,6 +6991,8 @@ final class AppModel {
     }
 
     func importQueuedImagesAtEngineStart() async {
+        // Ядро: импорт образов и очередь удалений выключены.
+        guard CoreScope.imagesAndContainersEnabled else { return }
         // Отложенные удаления образов из движка — первыми: движок только что
         // ответил, а образ, удалённый на iPhone, не должен остаться в docker.
         await processPendingImageDeletions()
