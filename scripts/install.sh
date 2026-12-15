@@ -11,8 +11,24 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IPA="$ROOT/dist/Stead.ipa"
 INSTALL_TIMEOUT=1200
 
-XTOOL="$(command -v xtool 2>/dev/null || true)"
-[ -n "$XTOOL" ] || XTOOL="$HOME/.local/bin/xtool"
+# Путь к инструменту: если рядом с обёрткой лежит <имя>.lib, берём его —
+# обёртки-гейты оставлены автоматике, установке и поиску телефона они мешают
+# (гейт отвечает отказом, а скрипт принимает это за «телефона нет»).
+find_tool() {
+    local name="$1" fallback="$2" found direct
+    found="$(command -v "$name" 2>/dev/null || true)"
+    [ -n "$found" ] || found="$fallback"
+    [ -x "$found" ] || return 0
+    direct="${found}.lib"
+    if [ -x "$direct" ]; then
+        printf '%s' "$direct"
+    else
+        printf '%s' "$found"
+    fi
+}
+
+XTOOL="$(find_tool xtool "$HOME/.local/bin/xtool")"
+PMD3="$(find_tool pymobiledevice3 "$HOME/.local/pymd3/bin/pymobiledevice3")"
 
 die()  { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*"; }
@@ -49,6 +65,11 @@ usb_connected() {
     return 1
 }
 
+wifi_visible() {
+    [ -n "$PMD3" ] || return 1
+    timeout 20 "$PMD3" bonjour mobdev2 2>/dev/null | grep -q '"UniqueDeviceID"'
+}
+
 rc=1
 if usb_connected; then
     info "установка по USB"
@@ -64,9 +85,12 @@ else
 fi
 
 if [ "$rc" != 0 ]; then
+    if ! wifi_visible; then
+        die "iPhone не найден ни по USB, ни по Wi-Fi: подключите кабелем или включите Wi-Fi-установку (телефон и компьютер в одной сети; один раз по кабелю: pymobiledevice3 lockdown wifi-connections on, затем переподключитесь по Wi-Fi). Собранный .ipa: $IPA"
+    fi
     info "установка по Wi-Fi"
     set +e
-    timeout "$INSTALL_TIMEOUT" "$XTOOL" install --network "$IPA"
+    timeout "$INSTALL_TIMEOUT" "$PMD3" apps install --mobdev2 "$IPA"
     rc=$?
     set -e
 fi
@@ -75,7 +99,7 @@ if [ "$rc" = 124 ]; then
     die "установка не завершилась за $INSTALL_TIMEOUT с — разблокируйте iPhone и повторите. Собранный .ipa: $IPA"
 fi
 if [ "$rc" != 0 ]; then
-    die "не удалось установить ни по USB, ни по Wi-Fi (код $rc): проверьте, что iPhone разблокирован, доверен компьютеру и включён режим разработчика. Собранный .ipa: $IPA"
+    die "не удалось установить (код $rc): проверьте, что iPhone разблокирован, доверен компьютеру и включён режим разработчика. Собранный .ipa: $IPA"
 fi
 
 BANNER="$("$ROOT/scripts/gen-build-info.sh" --banner "$ROOT/App/Resources/build-info.json" 2>/dev/null || true)"
