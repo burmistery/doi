@@ -857,6 +857,11 @@ xattr/chmod/mmap/flock) и целостность (sha256) проходят; и�
 
 ## Образы и снимки: совместимость
 
+**Итог (PR #74):** принят ISO9660+Joliet (`Store/oci.iso`) на read-only
+virtio-blk (`-drive ...,if=virtio,format=raw,readonly=on`). VirtFS/9p движком
+не используется и `-virtfs` в аргументы QEMU не собирается: монтирование 9p
+в гостя блокирует миграцию (снимки). Ниже — разбор, который к этому привёл.
+
 - Дата проверки: 2026-12-15, задача `t_ae139dad`
 - Проверено по: `~/.cache/stead/engine/frameworks/libqemu-aarch64-softmmu.dylib`
   (QEMU 10.0.12, символы `llvm-nm`, дизассемблер `llvm-objdump`),
