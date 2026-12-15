@@ -6723,6 +6723,7 @@ final class AppModel {
                 incomplete.insert(ImageName.key(image.reference))
             }
         }
+        let shared = ImageStore.layout().map { ImageImport.sharedKeys(in: $0) } ?? []
         let queue = ImageImport.queuedForEngineStart(
             references: storedImages.map(\.reference),
             engine: engineReferences,
@@ -6730,7 +6731,8 @@ final class AppModel {
             states: importStates,
             liveDigests: liveDigests,
             storedDigests: storedDigests,
-            incomplete: incomplete
+            incomplete: incomplete,
+            shared: shared
         )
         guard !queue.isEmpty else { return }
         note(L("journal.images.import.queue", queue.count, queue.joined(separator: ", ")))
