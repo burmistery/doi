@@ -89,7 +89,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         try await runBlocking { [self] in
             lock.lock()
             defer { lock.unlock() }
-            guard instance == nil else { return }
+            guard instance == nil else {
+                throw HostError.startFailed(L("engine.already.running"))
+            }
             guard stead_qemu_is_available() == 1 else { throw HostError.engineNotStarted }
 
             // Путь к состоянию ставится до запуска: `-incoming` читается
@@ -104,7 +106,7 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             // OCI-склад с iPhone — гостю ro через virtio-blk: ISO 9660
             // `Store/oci.iso` собирается здесь, пока ВМ ещё не запущена.
             // 9p (`-virtfs`) не используется: он запрещает снимки QEMU.
-            let isoPath = ImageStore.prepareImageISO()?.path
+            let isoPath = ImageStore.imageISOForEngine()?.path
             stead_qemu_set_image_iso(isoPath)
             defer { stead_qemu_set_image_iso(nil) }
 

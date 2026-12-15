@@ -1765,6 +1765,10 @@
       "ru": "Docker не поднялся",
       "en": "Docker did not come up"
     },
+    "engine.already.running": {
+      "ru": "Docker уже запущен — сначала остановите его",
+      "en": "Docker is already running — stop it first"
+    },
     "engine.not.ready": {
       "ru": "Docker не готов: %@",
       "en": "Docker is not ready: %@"
@@ -2992,6 +2996,10 @@
     "journal.docker.stop.failed": {
       "ru": "Docker: не остановился — %@",
       "en": "Docker: did not stop — %@"
+    },
+    "journal.docker.stop.previous": {
+      "ru": "Docker: предыдущий запуск ещё работает — останавливаю перед новым",
+      "en": "Docker: the previous run is still alive — stopping it before the new start"
     },
     "journal.docker.unpacking": {
       "ru": "Docker: распаковка…",
@@ -5936,6 +5944,10 @@
     "journal.snapshot.save.engine.gone": {
       "ru": "Docker завершился до съёмки состояния",
       "en": "Docker exited before the state was saved"
+    },
+    "journal.snapshot.save.engine.refused": {
+      "ru": "Docker отказал снимать состояние",
+      "en": "Docker refused to save the state"
     },
     "journal.snapshot.save.error": {
       "ru": "%@: %@",

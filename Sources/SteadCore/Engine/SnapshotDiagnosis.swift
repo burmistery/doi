@@ -708,7 +708,7 @@ public enum SnapshotJournal {
     public static func resetTemporaries(removed: [String]) -> LocalizedMessage {
         let list = removed.isEmpty
             ? LocalizedMessage.text("journal.snapshot.reset.temporaries.none")
-            : LocalizedMessage.text(removed.joined(separator: ", "))
+            : LocalizedMessage.untranslated(removed.joined(separator: ", "))
         return LocalizedMessage("journal.snapshot.reset.temporaries", .message(list))
     }
 

@@ -120,6 +120,41 @@ final class SnapshotRestoreTests: XCTestCase {
         XCTAssertTrue(row.detailsLine().contains("code=RUN-RESTORE-DISCARDED"))
     }
 
+    /// Золотой снимок восстанавливается при любом наборе пользовательских
+    /// образов (в т.ч. изменённом/пустом): в отпечатке сверяется только образ
+    /// гостя. Временный снимок от другого набора образов — не подходит.
+    func testGoldenRestoresWhenImageSetChangedButTemporaryDoesNot() {
+        let current = RuntimeFingerprint(
+            appVersion: fingerprint.appVersion,
+            qemuVersion: fingerprint.qemuVersion,
+            guestImageDigest: "\(fingerprint.guestImageDigest)|images:sha256:222"
+        )
+        var golden = manifest()
+        golden.kind = .golden
+        let goldenDecision = SnapshotPolicy.decide(
+            snapshot: golden,
+            currentFingerprint: current,
+            requestedMemoryMB: 1024,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: 64,
+            currentDisks: disks
+        )
+        XCTAssertEqual(goldenDecision, .restoreSnapshot)
+
+        var temporary = manifest()
+        temporary.kind = .temporary
+        temporary.fingerprint.guestImageDigest = "\(fingerprint.guestImageDigest)|images:sha256:111"
+        let temporaryDecision = SnapshotPolicy.decide(
+            snapshot: temporary,
+            currentFingerprint: current,
+            requestedMemoryMB: 1024,
+            requestedCPUCount: 2,
+            requestedDiskSizeGB: 64,
+            currentDisks: disks
+        )
+        XCTAssertEqual(temporaryDecision, .coldBoot(reason: .guestImageChanged))
+    }
+
     // MARK: - Файлы снимка
 
     private func temporaryDirectory() throws -> URL {

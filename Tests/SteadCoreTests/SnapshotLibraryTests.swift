@@ -83,16 +83,58 @@ final class SnapshotLibraryTests: XCTestCase {
     private func writeTemporary(
         _ library: SnapshotLibrary,
         reason: SnapshotReason = .background,
-        createdAt: Date = Date(timeIntervalSince1970: 2_000)
+        createdAt: Date = Date(timeIntervalSince1970: 2_000),
+        stamp: String? = nil
     ) throws -> SnapshotRecord {
         let staging = library.beginTemporary(reason: reason)
         try Data("QEVM-temp-\(createdAt.timeIntervalSince1970)".utf8).write(to: staging.partialURL)
         let value = manifest(
+            stamp: stamp,
             createdAt: createdAt,
             kind: .temporary,
             reason: reason
         )
         return try library.commitTemporary(staging: staging, manifest: value).record
+    }
+
+    /// Золотой не зависит от пользовательских образов: смена набора `images:`
+    /// не инвалидирует и не перезаписывает его, а временные снимки со старым
+    /// набором по-прежнему отбрасываются.
+    func testGoldenSurvivesImageSetChangeWhileOldTemporaryIsDropped() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = SnapshotLibrary(directory: directory)
+        let goldenStamp = SnapshotStamp.guestOnly(stamp)
+        try writeGolden(library, stamp: goldenStamp, createdAt: Date(timeIntervalSince1970: 1_000))
+        try writeTemporary(
+            library,
+            createdAt: Date(timeIntervalSince1970: 2_001),
+            stamp: "\(goldenStamp)|images:sha256:111"
+        )
+        let current = "\(goldenStamp)|images:sha256:222"
+
+        let invalidation = library.reconcile(guestStamp: current)
+        XCTAssertNil(invalidation, "смена набора образов не инвалидирует золотой")
+        XCTAssertTrue(library.hasValidGolden())
+        XCTAssertTrue(library.hasValidGolden(guestStamp: current))
+        XCTAssertTrue(library.hasValidGolden(guestStamp: goldenStamp))
+        XCTAssertEqual(library.restoreCandidates().map(\.name), ["golden"])
+        XCTAssertTrue(library.allTemporaries().isEmpty, "временный от другого набора образов удалён")
+    }
+
+    /// Смена самого образа гостя по-прежнему инвалидирует золотой — даже если
+    /// набор пользовательских образов не менялся.
+    func testGoldenStillInvalidatedWhenGuestImageChanges() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = SnapshotLibrary(directory: directory)
+        try writeGolden(library, stamp: "guest-a", createdAt: Date(timeIntervalSince1970: 1_000))
+        let invalidation = library.reconcile(guestStamp: "guest-b|images:sha256:111")
+        XCTAssertEqual(
+            invalidation,
+            GoldenInvalidation(oldStamp: "guest-a", newStamp: "guest-b|images:sha256:111")
+        )
+        XCTAssertFalse(library.hasValidGolden(guestStamp: "guest-b|images:sha256:111"))
     }
 
     // MARK: - Цепочка восстановления

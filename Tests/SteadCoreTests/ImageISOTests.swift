@@ -109,6 +109,27 @@ final class ImageISOTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: iso.stampURL.path))
     }
 
+    /// Постоянный ro-диск `vdc`: пустой ISO-заглушка собирается, даже когда
+    /// образов нет, и не перезаписывает готовый образ.
+    func testBuildsEmptyPlaceholderISOForFixedDiskTopology() throws {
+        let iso = ImageISO(layout: layout)
+        XCTAssertNil(try iso.buildIfNeeded())
+        let url = try iso.buildPlaceholder()
+        XCTAssertEqual(url.path, iso.isoURL.path)
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(data.count % 2048, 0)
+        XCTAssertEqual(data[16 * 2048], 1)
+        XCTAssertEqual(String(bytes: data[(16 * 2048 + 1)..<(16 * 2048 + 6)], encoding: .ascii), "CD001")
+
+        // С реальными образами заглушка не должна затирать готовый ISO.
+        _ = try seedLayout()
+        let real = try iso.buildIfNeeded()!
+        let realData = try Data(contentsOf: real)
+        let again = try iso.buildPlaceholder()
+        XCTAssertEqual(again, real)
+        XCTAssertEqual(try Data(contentsOf: again), realData)
+    }
+
     func testRebuildsMissingISOWithExistingStamp() throws {
         _ = try seedLayout()
         let iso = ImageISO(layout: layout)

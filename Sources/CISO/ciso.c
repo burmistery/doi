@@ -448,14 +448,14 @@ static int write_file_part(const CisoImageFile *file, uint64_t offset, ciso_writ
 }
 
 int ciso_write(const ciso_file *files, size_t n, ciso_write_fn write_fn, void *ctx) {
+    // Пустой ISO (без файлов) — допустимый образ: нужен как постоянный
+    // ro-диск `vdc`, чтобы набор устройств не зависел от наличия образов.
     if (!write_fn || (n > 0 && !files)) return CISO_ERR_ARG;
 
     int rc = CISO_OK;
     CisoDir *root = NULL;
     CisoDir **dirs = NULL;
     size_t ndirs = 0, capdirs = 0;
-
-    if (n == 0) return CISO_ERR_ARG;
 
     unsigned char root_id_init[1] = {0};
     root = dir_new(root_id_init, 1, NULL);

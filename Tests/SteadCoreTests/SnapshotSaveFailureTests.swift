@@ -120,6 +120,30 @@ final class SnapshotSaveFailureTests: XCTestCase {
         )
     }
 
+    /// Ошибка движка `engine-refused` в журнале не должна показывать сырые
+    /// `%@`: технический текст — обычная строка, формат — у внешней строки.
+    func testEngineRefusedHasNoRawFormatPlaceholders() {
+        let technical = ru(SnapshotSaveFailure.engineRefused.technical)
+        XCTAssertFalse(technical.contains("%@"), "сырой формат в тексте: \(technical)")
+        let line = ru(SnapshotJournal.saveFailed(
+            .engineRefused,
+            detail: .untranslated("Can't migrate the vm that was paused due to previous migration")
+        ))
+        XCTAssertFalse(line.contains("%@"), "сырой формат в строке журнала: \(line)")
+        XCTAssertTrue(line.contains("код=engine-refused"))
+        XCTAssertTrue(line.contains("Docker отказал снимать состояние"))
+        XCTAssertTrue(line.contains("Can't migrate"))
+    }
+
+    /// Список удалённых временных снимков — данные, а не ключ перевода.
+    func testResetTemporariesListIsNotRenderedAsMissingTranslation() {
+        let line = ru(SnapshotJournal.resetTemporaries(removed: ["temp-3", "temp-2", "temp-1"]))
+        XCTAssertEqual(
+            line,
+            "snapshot.reset: временные снимки удалены (temp-3, temp-2, temp-1)"
+        )
+    }
+
     /// Попытка запоминает код: следующий запуск называет причину, не разбирая текст.
     func testAttemptStoresCodeForNextLaunch() throws {
         let directory = FileManager.default.temporaryDirectory

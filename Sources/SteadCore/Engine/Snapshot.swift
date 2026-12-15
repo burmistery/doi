@@ -27,6 +27,21 @@ public struct RuntimeFingerprint: Equatable, Sendable, Codable {
     }
 }
 
+/// Отпечаток образа гостя в штампе снимка.
+///
+/// Штамп — это `guest`, а у временных снимков ещё `|images:<хеш набора
+/// образов>`. Золотой снимок не зависит от пользовательских образов: они
+/// лежат в `Store/oci.iso` (vdc) и подключаются отдельно, поэтому его
+/// сравнивают только по части `guest`.
+public enum SnapshotStamp {
+    public static let imagesSeparator = "|images:"
+
+    public static func guestOnly(_ stamp: String) -> String {
+        guard let range = stamp.range(of: imagesSeparator) else { return stamp }
+        return String(stamp[..<range.lowerBound])
+    }
+}
+
 /// Какой это снимок: золотой (одна точка отката после первой настройки) или
 /// временный (цепочка последних состояний при уходе в фон и выключении).
 public enum SnapshotKind: String, Equatable, Sendable, Codable {
@@ -361,7 +376,11 @@ public enum SnapshotPolicy {
         if snapshot.fingerprint.qemuVersion != currentFingerprint.qemuVersion {
             return .coldBoot(reason: .qemuChanged)
         }
-        if snapshot.fingerprint.guestImageDigest != currentFingerprint.guestImageDigest {
+        // Золотой не зависит от пользовательского набора образов: сравниваем
+        // только образ гостя, часть `|images:` — забота временных снимков.
+        guard snapshot.kind == .temporary ? snapshot.fingerprint.guestImageDigest == currentFingerprint.guestImageDigest
+            : SnapshotStamp.guestOnly(snapshot.fingerprint.guestImageDigest)
+                == SnapshotStamp.guestOnly(currentFingerprint.guestImageDigest) else {
             return .coldBoot(reason: .guestImageChanged)
         }
         if snapshot.memoryMB != requestedMemoryMB

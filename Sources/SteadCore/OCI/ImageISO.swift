@@ -113,6 +113,34 @@ public struct ImageISO: Sendable {
         return isoURL
     }
 
+    /// Пустой ISO-образ (без файлов) — постоянный ro-диск `vdc` движка.
+    ///
+    /// Нужен, когда образов на iPhone нет: диск всё равно подключается, и
+    /// набор устройств QEMU одинаков при снятии и восстановлении снимка.
+    /// Собирается атомарно; существующий непустой образ не трогается.
+    @discardableResult
+    public func buildPlaceholder() throws -> URL {
+        let fm = FileManager.default
+        let existingSize = (try? isoURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if existingSize > 0 { return isoURL }
+        try fm.createDirectory(at: isoURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let tempURL = isoURL.deletingLastPathComponent()
+            .appendingPathComponent(".oci.iso.\(UUID().uuidString).tmp")
+        let writeContext = try ISOWriteContext(url: tempURL)
+        let rc = ciso_write(nil, 0, isoWrite, Unmanaged.passUnretained(writeContext).toOpaque())
+        writeContext.finish()
+        guard rc == CISO_OK else {
+            try? fm.removeItem(at: tempURL)
+            throw ImageISOError.write(Int(rc))
+        }
+        guard rename(tempURL.path, isoURL.path) == 0 else {
+            let code = errno
+            try? fm.removeItem(at: tempURL)
+            throw ImageISOError.io("rename не удался (errno \(code))")
+        }
+        return isoURL
+    }
+
     // MARK: - Расклад
 
     private struct SourceFile {

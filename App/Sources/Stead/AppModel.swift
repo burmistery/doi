@@ -796,6 +796,13 @@ final class AppModel {
         // запуск увидит его и закроет журнал кодом BOOT-ABORTED с пиком памяти.
         beginBootAttempt()
         startingResources = budget.resources
+        // Прошлый движок обязан уйти до нового запуска: два QEMU в процессе
+        // (или второй qemu_init) — это jetsam и abort на drive_config_groups.
+        let liveness = await host.engineLiveness()
+        if liveness.alive == true {
+            note(L("journal.docker.stop.previous"))
+            try? await host.stop()
+        }
         criticalSections.begin(.engineStart)
         do {
             // Плановый холодный старт: только здесь применяются желаемые RAM и
@@ -1374,7 +1381,15 @@ final class AppModel {
         dockerVersion: String?
     ) -> SnapshotManifest {
         SnapshotManifest(
-            fingerprint: currentFingerprint,
+            // Золотой хранит только образ гостя: пользовательские образы на
+            // него не влияют (они в vdc и подключаются отдельно).
+            fingerprint: RuntimeFingerprint(
+                appVersion: currentFingerprint.appVersion,
+                qemuVersion: currentFingerprint.qemuVersion,
+                guestImageDigest: kind == .golden
+                    ? SnapshotStamp.guestOnly(currentFingerprint.guestImageDigest)
+                    : currentFingerprint.guestImageDigest
+            ),
             memoryMB: budget.guestMemoryMB,
             cpuCount: GuestResources.fixedCPUCount,
             diskSizeGB: dataDiskSizeGB,

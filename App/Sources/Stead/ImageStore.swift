@@ -48,6 +48,21 @@ enum ImageStore {
         }
     }
 
+    /// Готовит `Store/oci.iso` для движка и **всегда** возвращает путь к
+    /// существующему файлу: если образов нет — пустой ISO-заглушку. Диск `vdc`
+    /// тогда есть при любом наборе образов, и топология устройств QEMU
+    /// совпадает при снятии и восстановлении снимка.
+    static func imageISOForEngine() -> URL? {
+        if let real = prepareImageISO() { return real }
+        guard let iso = imageISO() else { return nil }
+        do {
+            return try iso.buildPlaceholder()
+        } catch {
+            storeLog.error("images: empty oci.iso build failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
     /// Хеш текущего набора образов — часть отпечатка снимка.
     static func imageSetStamp() -> String? {
         imageISO()?.currentStamp()

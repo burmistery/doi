@@ -183,6 +183,13 @@ static stead_qemu *g_running;
 /// число инициализаций: одна на жизнь процесса, пока библиотека загружена.
 static int g_qemu_initialised;
 
+/// Статические таблицы QEMU (в том числе `drive_config_groups`) заполнены и
+/// ещё находятся в процессе. Сбрасывается только когда образ библиотеки
+/// действительно выгружен (`engine_image_loaded() == 0`): `dlclose` на iOS не
+/// гарантирует выгрузку, а второй `qemu_init` поверх заполненных таблиц зовёт
+/// `exit(1)` («ran out of space in drive_config_groups»).
+static int g_static_tables_dirty;
+
 /// Загружена ли ещё библиотека движка.
 ///
 /// `dlclose` на iOS не всегда выгружает образ, а без выгрузки статические
@@ -318,6 +325,9 @@ static void release_engine_handle(void)
         g_handle = NULL;
     }
     g_qemu_initialised = 0;
+    if (!engine_image_loaded()) {
+        g_static_tables_dirty = 0;
+    }
 }
 
 /// Принудительно завершает поток движка после исчерпанного предела остановки.
@@ -326,10 +336,14 @@ static void release_engine_handle(void)
 /// ограниченное ожидание выхода, закрытие его слушающих портов, снятие
 /// регистрации `g_running`. Экземпляр не освобождается, если поток ещё жив:
 /// он может писать в него при завершении.
-static void force_release_engine(stead_qemu *instance)
+/// Возвращает 1, если поток гарантированно завершён, 0 — если он ещё жив.
+/// Второй QEMU в этом процессе при живом потоке запускать нельзя: это два
+/// одновременно работающих движка (jetsam) и второй `qemu_init`
+/// (`drive_config_groups`).
+static int force_release_engine(stead_qemu *instance)
 {
     if (instance == NULL) {
-        return;
+        return 1;
     }
     int exited = 1;
     if (instance->started) {
@@ -361,6 +375,7 @@ static void force_release_engine(stead_qemu *instance)
         pthread_mutex_destroy(&instance->lock);
         free(instance);
     }
+    return exited;
 }
 
 static void *run_qemu(void *opaque)
@@ -401,6 +416,7 @@ static void *run_qemu(void *opaque)
     // Отметка до вызова: с этого момента таблицы QEMU заполнены, и второй
     // `qemu_init` в этом процессе запрещён (см. `g_qemu_initialised`).
     g_qemu_initialised = 1;
+    g_static_tables_dirty = 1;
     qemu_init(argc, argv);
     qemu_main_loop();
     // `qemu_cleanup` обязан идти в том же потоке, что и `qemu_init`: внутри
@@ -734,7 +750,11 @@ stead_qemu *stead_qemu_start(const char *kernel,
     stead_qemu *running = g_running;
     pthread_mutex_unlock(&g_running_lock);
     if (running != NULL) {
-        force_release_engine(running);
+        if (!force_release_engine(running)) {
+            set_failure("engine-busy",
+                        "Docker: предыдущий запуск ещё не завершился — второй запуск запрещён");
+            return NULL;
+        }
     }
 
     // Библиотека уже инициализировалась в этом процессе: `qemu_cleanup` +
@@ -743,6 +763,14 @@ stead_qemu *stead_qemu_start(const char *kernel,
     if (g_qemu_initialised && engine_image_loaded()) {
         fprintf(stderr, "Stead: освобождаю статику перед повторным запуском\n");
         release_engine_handle();
+    }
+    // Образ библиотеки всё ещё в процессе (iOS не выгрузил dlclose) —
+    // второй qemu_init упадёт на заполненных drive_config_groups. Честный
+    // отказ лучше вылета приложения.
+    if (g_static_tables_dirty && engine_image_loaded()) {
+        set_failure("engine-stale",
+                    "Docker уже запускался в этом процессе — перезапустите приложение");
+        return NULL;
     }
 
     stead_qemu *instance = calloc(1, sizeof(stead_qemu));
@@ -1136,6 +1164,13 @@ static int save_state_body(stead_qemu *instance, const char *path)
     // открытым на запись» больше не может испортить новую попытку.
     unlink(path);
 
+    // Прошлая миграция могла оставить машину в состоянии «paused due to
+    // previous migration» — QEMU отказывает в новом migrate. Снимаем остаток
+    // миграции до паузы и съёмки.
+    (void)qmp_command(instance->monitor_port, "{\"execute\":\"migrate_cancel\"}\n");
+    g_last_error_code[0] = '\0';
+    g_last_error[0] = '\0';
+
     // Запоминаем, стоял ли гость на паузе до съёмки: от этого зависит, надо ли
     // возвращать его в работу. В фоне он уже на паузе, и `cont` был бы ошибкой.
     const int was_running = machine_running(instance->monitor_port);
@@ -1164,6 +1199,9 @@ static int save_state_body(stead_qemu *instance, const char *path)
     snprintf(command, sizeof(command),
              "{\"execute\":\"migrate\",\"arguments\":{\"uri\":\"file:%s\"}}\n", path);
     if (qmp_command(instance->monitor_port, command) != 0) {
+        // Отказ migrate тоже мог оставить машину в migration-paused: снимаем
+        // остаток миграции, иначе следующий снимок упадёт так же.
+        (void)qmp_command(instance->monitor_port, "{\"execute\":\"migrate_cancel\"}\n");
         if (was_running != 0) {
             qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
         }

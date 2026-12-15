@@ -230,7 +230,11 @@ public struct SnapshotLibrary: Sendable {
         let store = goldenStore
         guard store.isComplete, let manifest = store.loadManifest() else { return false }
         guard manifest.valid, manifest.status != .failed else { return false }
-        if let guestStamp, manifest.fingerprint.guestImageDigest != guestStamp { return false }
+        // Золотой не зависит от пользовательских образов: сверяем только образ
+        // гостя (без `|images:`).
+        if let guestStamp,
+           SnapshotStamp.guestOnly(manifest.fingerprint.guestImageDigest)
+            != SnapshotStamp.guestOnly(guestStamp) { return false }
         return true
     }
 
@@ -329,8 +333,11 @@ public struct SnapshotLibrary: Sendable {
             }
         }
 
+        // Золотой сверяем только по образу гостя (без `|images:`): смена
+        // набора пользовательских образов его не инвалидирует.
         guard let golden = goldenStore.loadManifest(),
-              golden.fingerprint.guestImageDigest != guestStamp else {
+              SnapshotStamp.guestOnly(golden.fingerprint.guestImageDigest)
+                != SnapshotStamp.guestOnly(guestStamp) else {
             _ = removedTemps
             return nil
         }

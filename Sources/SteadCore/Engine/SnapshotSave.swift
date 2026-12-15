@@ -64,7 +64,7 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         switch self {
         case .timeout: return .text("journal.snapshot.save.timeout")
         case .noSpace: return .text("journal.snapshot.save.no.space")
-        case .engineRefused: return .text("journal.snapshot.save.refused")
+        case .engineRefused: return .text("journal.snapshot.save.engine.refused")
         case .engineGone: return .text("journal.snapshot.save.engine.gone")
         case .writeFailed: return .text("journal.snapshot.save.write.failed")
         case .needsQcow2: return .text("journal.snapshot.save.needs.qcow2")
