@@ -197,6 +197,8 @@ mkdir -p "$ROOTFS/mnt/steadimg"
 mkdir -p "$ROOTFS/usr/local/bin"
 install -m 0755 "$ROOT/guest/init/stead-control-handler" "$ROOTFS/usr/local/bin/stead-control-handler"
 install -m 0755 "$ROOT/guest/init/stead-images-import" "$ROOTFS/usr/local/bin/stead-images-import"
+install -m 0755 "$ROOT/guest/init/stead-snapshots" "$ROOTFS/usr/local/bin/stead-snapshots"
+install -m 0755 "$ROOT/guest/init/stead-freeze" "$ROOTFS/usr/local/bin/stead-freeze"
 # Состояние containerd — на диске данных (/var/lib/docker, vdb), а корень
 # монтируется только для чтения: в образе /var/lib/containerd — симлинк.
 rm -rf "$ROOTFS/var/lib/containerd"

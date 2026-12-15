@@ -47,6 +47,8 @@ make_image() { # $1 — каталог, $2 — путь к .zlib, $3 — with|wi
     mkdir -p "$dir/usr/local/bin" "$dir/var/lib/docker"
     install -m 0755 "$ROOT/guest/init/stead-control-handler" "$dir/usr/local/bin/stead-control-handler"
     install -m 0755 "$ROOT/guest/init/stead-images-import" "$dir/usr/local/bin/stead-images-import"
+    install -m 0755 "$ROOT/guest/init/stead-snapshots" "$dir/usr/local/bin/stead-snapshots"
+    install -m 0755 "$ROOT/guest/init/stead-freeze" "$dir/usr/local/bin/stead-freeze"
     ln -sfn /var/lib/docker/containerd "$dir/var/lib/containerd"
     if [ "$dev" = with-dev ]; then
         install -m 0755 "$ROOT/guest/init/dev" "$dir/etc/init.d/dev"

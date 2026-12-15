@@ -134,6 +134,8 @@ def main():
             "stead-control-handler": ("/usr/local/bin/stead-control-handler", True),
             "stead-images": ("/etc/init.d/stead-images", True),
             "stead-images-import": ("/usr/local/bin/stead-images-import", True),
+            "stead-snapshots": ("/usr/local/bin/stead-snapshots", True),
+            "stead-freeze": ("/usr/local/bin/stead-freeze", True),
         }
         for source_name, (target_path, executable) in sorted(destinations.items()):
             source_path = os.path.join(init_dir, source_name)
