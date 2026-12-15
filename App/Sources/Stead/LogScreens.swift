@@ -308,7 +308,7 @@ struct LogsScreen: View {
             Spacer()
 
             Button {
-                UIPasteboard.general.string = copiedText
+                UIPasteboard.general.string = shareText
                 copied = true
             } label: {
                 Label(copied ? L("logs.copied") : L("logs.copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -316,8 +316,9 @@ struct LogsScreen: View {
             .accessibilityLabel(L("logs.copy"))
 
             // Длинный журнал читают не только глазами: строки уходят в
-            // «Поделиться», откуда их берёт VoiceOver, диктовка и почта.
-            ShareLink(item: copiedText) {
+            // штатный share sheet одной строкой — оттуда их берёт LocalSend,
+            // Telegram, почта, VoiceOver и диктовка.
+            ShareLink(item: shareText) {
                 Label(L("common.share"), systemImage: "square.and.arrow.up")
             }
             .accessibilityLabel(L("logs.share"))
@@ -328,10 +329,29 @@ struct LogsScreen: View {
         .background(.bar)
     }
 
-    /// Что попадает в буфер: показанные строки целиком, с номером запуска в
-    /// каждой — вставка в чат или в отчёт остаётся читаемой.
-    private var copiedText: String {
-        visible.joined(separator: "\n")
+    /// Что попадает в «Поделиться» и в буфер: шапка со сборкой и устройством
+    /// первой строкой и показанные строки целиком, с номером запуска в каждой —
+    /// вставка в чат или в отчёт остаётся читаемой.
+    private var shareText: String {
+        LogShareText.compose(
+            log: visible.joined(separator: "\n"),
+            build: model.buildInfo,
+            model: Self.deviceModel,
+            system: UIDevice.current.systemVersion
+        )
+    }
+
+    /// Модель устройства машинным именем (`iPhone15,2`): `UIDevice.current.model`
+    /// даёт только «iPhone» и не говорит, какое это железо.
+    private static var deviceModel: String {
+        var info = utsname()
+        guard uname(&info) == 0 else { return UIDevice.current.model }
+        var raw = info.machine
+        let machine = withUnsafeBytes(of: &raw) { bytes -> String in
+            guard let base = bytes.bindMemory(to: CChar.self).baseAddress else { return "" }
+            return String(cString: base)
+        }
+        return machine.isEmpty ? UIDevice.current.model : machine
     }
 
     private var visibleEmptyText: String {
