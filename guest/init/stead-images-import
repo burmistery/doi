@@ -250,16 +250,39 @@ do_import() {
         rm -rf "$stage" "$tarfile"
         return 0
     fi
+    # Диагностика зависания: раз в 15 с печатаем, что делают tar/ctr.
+    diag_watch() {
+        sleep 10
+        while :; do
+            say "диагностика: импорт ещё идёт; доступные pid: $(ls /proc 2>/dev/null | tr '\n' ' ')"
+            for name in tar ctr; do
+                for p in $(pidof $name 2>/dev/null); do
+                    say "диагностика: $name pid=$p cmd=$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-160) state=$(cut -d' ' -f3 /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null)"
+                    say "диагностика: $name fd: $(ls -l /proc/$p/fd 2>/dev/null | tr '\n' ';' | cut -c1-400)"
+                    say "диагностика: $name stack: $(cat /proc/$p/stack 2>/dev/null | tr '\n' ';' | cut -c1-400)"
+                done
+            done
+            say "диагностика: ps: $(ps 2>/dev/null | tr '\n' ';' | cut -c1-500)"
+            say "диагностика: dmesg: $(dmesg 2>/dev/null | tail -3 | tr '\n' ';' | cut -c1-300)"
+            sleep 15
+        done
+    }
+    diag_watch &
+    diag_pid=$!
     if ! err="$(tar -cf "$tarfile" -C "$stage" oci-layout index.json blobs 2>&1)"; then
         say "образы: не собрался tar расклада: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
+        kill "$diag_pid" 2>/dev/null
         umount "$stage/blobs/sha256" 2>/dev/null
         rm -rf "$stage" "$tarfile"
         return 0
     fi
+    say "образы: tar расклада собран ($(stat -c %s "$tarfile" 2>/dev/null) Б) за $(( $(date +%s) - started )) с"
     umount "$stage/blobs/sha256" 2>/dev/null
     rm -rf "$stage"
     out="$($CTR images import --no-unpack "$tarfile" 2>&1)"
     rc=$?
+    kill "$diag_pid" 2>/dev/null
+    say "образы: ctr import завершился rc=$rc за $(( $(date +%s) - started )) с"
     rm -f "$tarfile"
     if [ "$rc" -ne 0 ]; then
         say "образы: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
