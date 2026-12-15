@@ -18,6 +18,13 @@ case "$line" in
             echo err
         fi
         ;;
+    stage)
+        if /usr/local/bin/stead-freeze stage >/dev/null 2>&1; then
+            echo ok
+        else
+            echo err
+        fi
+        ;;
     thaw)
         if /usr/local/bin/stead-freeze thaw >/dev/null 2>&1; then
             echo ok

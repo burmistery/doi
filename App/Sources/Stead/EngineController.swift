@@ -109,10 +109,6 @@ enum EngineRunner {
         } catch {
             return await failed("гость: \(error)")
         }
-        let needsImageInstall = TestImageInstaller.needsInstall(
-            imagesDisk: paths.imagesDisk,
-            archive: templates.testImageArchive
-        )
 
         if reset {
             status.phase = .preparing
@@ -142,13 +138,19 @@ enum EngineRunner {
                     await resumeAfterFailure()
                     return await failed("сброс диска данных: \(reason)")
                 }
+                guard stead_qemu_flush_images_disk(instance) == 0 else {
+                    let reason = String(cString: stead_qemu_last_error())
+                    await resumeAfterFailure()
+                    return await failed("сброс диска образов: \(reason)")
+                }
                 try? store.delete()
                 log.info("golden", "золотой снапшот удалён")
                 do {
                     try assets.resetDataDisk(templates: templates)
+                    try assets.resetImagesDisk(templates: templates)
                 } catch {
                     await resumeAfterFailure()
-                    return await failed("сброс диска данных: \(error)")
+                    return await failed("сброс дисков: \(error)")
                 }
                 guard stead_qemu_reset(instance) == 0 else {
                     let reason = String(cString: stead_qemu_last_error())
@@ -178,29 +180,6 @@ enum EngineRunner {
                     return await failed(reason)
                 case .ready:
                     break
-                }
-
-                if needsImageInstall {
-                    status.detail = "устанавливаю тестовый образ в ext4-диск"
-                    await report(status)
-                    if let installError = await installTestImage(
-                        instance: instance,
-                        paths: paths,
-                        templates: templates,
-                        log: log
-                    ) {
-                        log.warn("образы", "тестовый образ не установлен: \(installError)")
-                        switch await waitForDocker(
-                            instance: instance,
-                            port: EngineStatus.defaultDockerPort,
-                            timeout: coldTimeout,
-                            log: log,
-                            console: paths.consoleLog
-                        ) {
-                        case .failed(let reason): return await failed(reason)
-                        case .ready: break
-                        }
-                    }
                 }
 
                 let elapsed = Date().timeIntervalSince(startedAt)
@@ -239,8 +218,9 @@ enum EngineRunner {
             log.info("golden", "золотой снапшот удалён")
             do {
                 try assets.resetDataDisk(templates: templates)
+                try assets.resetImagesDisk(templates: templates)
             } catch {
-                return await failed("сброс диска данных: \(error)")
+                return await failed("сброс дисков: \(error)")
             }
         }
 
@@ -271,6 +251,14 @@ enum EngineRunner {
         if let previous = handle.current {
             _ = stead_qemu_stop(previous)
             handle.set(nil)
+        }
+
+        if !golden {
+            do {
+                try assets.cleanupIncompleteTestInstall(templates: templates)
+            } catch {
+                log.warn("образы", "не удалось убрать незавершённую установку: \(error)")
+            }
         }
 
         stead_qemu_set_library_dir(Bundle.main.bundlePath)
@@ -332,30 +320,6 @@ enum EngineRunner {
             return await failed(reason)
         case .ready:
             break
-        }
-
-        if !golden && needsImageInstall {
-            status.phase = .waitingDocker
-            status.detail = "устанавливаю тестовый образ в ext4-диск"
-            await report(status)
-            if let installError = await installTestImage(
-                instance: instance,
-                paths: paths,
-                templates: templates,
-                log: log
-            ) {
-                log.warn("образы", "тестовый образ не установлен: \(installError)")
-                switch await waitForDocker(
-                    instance: instance,
-                    port: EngineStatus.defaultDockerPort,
-                    timeout: coldTimeout,
-                    log: log,
-                    console: paths.consoleLog
-                ) {
-                case .failed(let reason): return await failed(reason)
-                case .ready: break
-                }
-            }
         }
 
         let elapsed = Date().timeIntervalSince(startedAt)
@@ -433,75 +397,181 @@ enum EngineRunner {
         case failed(String)
     }
 
-    /// Нативная установка тестового образа: пауза Docker (гость размонтирует
-    /// диск образов) → пауза QEMU → сброс кэша диска образов → распаковка слоёв
-    /// силами iPhone (lwext4) → снятие паузы → thaw.
-    private static func installTestImage(
+    /// Нативная установка тестового образа по кнопке: Dockerd/containerd
+    /// останавливаются (freeze), iPhone пишет OCI-расклад и слои в ext4 (lwext4),
+    /// затем Docker поднимается (thaw). Пока идёт распаковка слоёв, dockerd
+    /// не запущен: образ регистрируется в containerd отдельным шагом `stage`.
+    static func installTestImage(
         instance: OpaquePointer,
         paths: SteadPaths,
         templates: GuestTemplates,
-        log: EngineLog
+        log: EngineLog,
+        progress: @escaping @Sendable (String) async -> Void = { _ in }
     ) async -> String? {
-        guard let archive = templates.testImageArchive else { return nil }
+        guard let archive = templates.testImageArchive else { return "в сборке нет тестового образа" }
         let started = Date()
-        log.info("образы", "установка тестового образа: останавливаю Docker в госте")
-        guard GuestControl.send(command: "freeze", timeout: 180) == "ok" else {
+        let port = EngineStatus.defaultDockerPort
+
+        func waitGuestControl() async -> Bool {
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                if GuestControl.send(command: "status", timeout: 5) != nil { return true }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            return false
+        }
+        guard await waitGuestControl() else {
+            log.error("образы", "тест: служба управления гостем не отвечает")
+            return "служба stead-sync не отвечает"
+        }
+
+        await progress("замораживаю Docker в госте")
+        log.info("образы", "тест: замораживаю Docker и containerd в госте (freeze)")
+        guard GuestControl.send(command: "freeze", timeout: 300) == "ok" else {
+            log.error("образы", "тест: гость не подтвердил freeze")
+            log.info("образы", "тест: пробую вернуть Docker через thaw")
+            _ = GuestControl.send(command: "thaw", timeout: 480)
+            _ = await waitForDocker(
+                instance: instance,
+                port: port,
+                timeout: 240,
+                log: log,
+                console: paths.consoleLog
+            )
             return "гость не подтвердил freeze"
         }
-        guard stead_qemu_pause(instance) == 0 else {
-            let reason = String(cString: stead_qemu_last_error())
-            _ = GuestControl.send(command: "thaw", timeout: 240)
-            return "пауза ВМ: \(reason)"
+        log.info("образы", "тест: Docker остановлен, диск образов размонтирован")
+
+        var paused = false
+        func pauseGuest() -> String? {
+            guard stead_qemu_pause(instance) == 0 else {
+                return "пауза ВМ: \(String(cString: stead_qemu_last_error()))"
+            }
+            paused = true
+            return nil
+        }
+        func resumeGuest() -> String? {
+            guard paused else { return nil }
+            guard stead_qemu_resume(instance) == 0 else {
+                return "снятие паузы ВМ: \(String(cString: stead_qemu_last_error()))"
+            }
+            paused = false
+            return nil
         }
         func rollback(_ reason: String) async -> String? {
-            _ = stead_qemu_resume(instance)
-            if GuestControl.send(command: "thaw", timeout: 240) != "ok" {
-                log.error("образы", "thaw после ошибки не удался")
+            if let resumeError = resumeGuest() {
+                log.error("образы", "тест: \(resumeError)")
+            }
+            log.warn("образы", "тест: откат: \(reason)")
+            if GuestControl.send(command: "thaw", timeout: 480) != "ok" {
+                log.error("образы", "тест: thaw после ошибки не удался")
+            } else {
+                _ = await waitForDocker(
+                    instance: instance,
+                    port: port,
+                    timeout: 240,
+                    log: log,
+                    console: paths.consoleLog
+                )
             }
             return reason
         }
+
+        // 1. OCI-расклад на ext4 (силами iPhone, без Docker).
+        if let error = pauseGuest() { return await rollback(error) }
         guard stead_qemu_flush_images_disk(instance) == 0 else {
             let reason = String(cString: stead_qemu_last_error())
             return await rollback("сброс кэша диска образов: \(reason)")
         }
+        await progress("раскладываю OCI-образ в ext4")
         do {
-            _ = try TestImageInstaller.apply(
+            let changed = try TestImageInstaller.ensureLayout(
                 imagesDisk: paths.imagesDisk,
                 archive: archive,
-                log: { log.info("образы", $0) }
+                log: { log.info("образы", "тест: \($0)") }
             )
+            if !changed {
+                log.info("образы", "тест: OCI-расклад уже лежит на диске образов")
+            }
+        } catch {
+            return await rollback("расклад OCI в ext4: \(error)")
+        }
+        if let error = resumeGuest() { return await rollback(error) }
+
+        // 2. Регистрация в containerd без запуска dockerd + карта снапшотов.
+        await progress("регистрирую образ в containerd (Docker остановлен)")
+        log.info("образы", "тест: регистрирую образ в containerd без dockerd (stage)")
+        guard GuestControl.send(command: "stage", timeout: 480) == "ok" else {
+            return await rollback("гость не подтвердил stage (регистрация образа)")
+        }
+        log.info("образы", "тест: образ зарегистрирован, карта снапшотов готова")
+
+        // 3. Нативная распаковка слоёв в fs снапшотов (lwext4).
+        if let error = pauseGuest() { return await rollback(error) }
+        guard stead_qemu_flush_images_disk(instance) == 0 else {
+            let reason = String(cString: stead_qemu_last_error())
+            return await rollback("сброс кэша диска образов: \(reason)")
+        }
+        await progress("распаковываю слои образа в ext4 (lwext4)")
+        log.info("образы", "тест: распаковываю слои OCI в ext4 силами iPhone")
+        do {
+            let layers = try TestImageInstaller.apply(
+                imagesDisk: paths.imagesDisk,
+                archive: archive,
+                log: { log.info("образы", "тест: \($0)") }
+            )
+            log.info("образы", "тест: распаковано слоёв \(layers)")
         } catch {
             return await rollback("распаковка в ext4: \(error)")
         }
-        guard stead_qemu_resume(instance) == 0 else {
-            let reason = String(cString: stead_qemu_last_error())
-            _ = GuestControl.send(command: "thaw", timeout: 240)
-            return "снятие паузы ВМ: \(reason)"
-        }
-        guard GuestControl.send(command: "thaw", timeout: 240) == "ok" else {
-            return "гость не подтвердил thaw"
+        if let error = resumeGuest() { return await rollback(error) }
+
+        // 4. Включаем Docker: монтирование диска, containerd, dockerd, API.
+        await progress("включаю Docker в госте (thaw)")
+        log.info("образы", "тест: включаю Docker в госте (thaw)")
+        guard GuestControl.send(command: "thaw", timeout: 480) == "ok" else {
+            return await rollback("гость не подтвердил thaw")
         }
         switch await waitForDocker(
             instance: instance,
-            port: EngineStatus.defaultDockerPort,
+            port: port,
             timeout: coldTimeout,
             log: log,
             console: paths.consoleLog
         ) {
         case .failed(let reason):
+            log.error("образы", "тест: Docker после thaw: \(reason)")
             return "Docker после thaw: \(reason)"
         case .ready:
             break
         }
-        do {
-            let oci = try OCIArchive.load(url: archive)
-            let visible = DockerProbe.hasImage(port: EngineStatus.defaultDockerPort, reference: oci.reference)
-            log.info("образы", visible ? "Docker видит образ \(oci.reference)" : "Docker пока не показывает \(oci.reference) в списке")
-        } catch {
-            log.warn("образы", "не проверил образ: \(error)")
+        if let images = DockerProbe.imageList(port: port) {
+            let names = images.isEmpty
+                ? "пусто"
+                : images.map { $0.displayName }.joined(separator: ", ")
+            log.info("образы", "тест: docker image list после установки: \(names)")
+            do {
+                let oci = try OCIArchive.load(url: archive)
+                let short = oci.reference.split(separator: "/").last.map(String.init) ?? oci.reference
+                let visible = images.contains { image in
+                    image.references.contains { ref in
+                        ref == oci.reference || ref == short || ref.hasSuffix("/" + short)
+                    }
+                }
+                log.info(
+                    "образы",
+                    visible
+                        ? "тест: Docker видит образ \(oci.reference)"
+                        : "тест: Docker НЕ показывает образ \(oci.reference)"
+                )
+            } catch {
+                log.warn("образы", "тест: не проверил образ: \(error)")
+            }
+        } else {
+            log.warn("образы", "тест: не удалось получить docker image list после установки")
         }
         let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
-        log.info("образы", "установка завершена за \(seconds) с")
+        log.info("образы", "тест: установка завершена за \(seconds) с")
         return nil
     }
 
@@ -671,6 +741,14 @@ final class EngineController: ObservableObject {
     @Published var busy = false
     @Published var readySeconds: Double?
 
+    /// Живой ответ `docker image list` (Docker API `/images/json`).
+    @Published var dockerImages: [DockerImage] = []
+    @Published var dockerImagesKnown = false
+    /// Состояние кнопки теста ext4-диска: заморозка → распаковка → запуск Docker.
+    @Published var imageTestBusy = false
+    @Published var imageTestStage = ""
+    @Published var imageTestError: String?
+
     let paths: SteadPaths
     private let templates: GuestTemplates?
     private let assets: GuestAssets
@@ -728,7 +806,106 @@ final class EngineController: ObservableObject {
         launch(reset: true)
     }
 
+    var hasTestImage: Bool {
+        templates?.testImageArchive != nil
+    }
+
+    var canInstallTestImage: Bool {
+        !busy && !imageTestBusy && status.isReady && hasTestImage && handle.current != nil
+    }
+
+    /// Перечитать `docker image list` у живого Docker API.
+    func refreshDockerImages(reason: String = "текущий список") {
+        guard status.isReady, handle.current != nil else { return }
+        let port = EngineStatus.defaultDockerPort
+        Task.detached(priority: .utility) { [weak self] in
+            let images = DockerProbe.imageList(port: port, timeout: 5)
+            await MainActor.run {
+                self?.applyDockerImages(images, reason: reason)
+            }
+        }
+    }
+
+    private func applyDockerImages(_ images: [DockerImage]?, reason: String) {
+        guard let images else {
+            dockerImagesKnown = false
+            log.warn("образы", "docker image list (\(reason)): Docker API не ответил")
+            return
+        }
+        dockerImages = images
+        dockerImagesKnown = true
+        let names = images.isEmpty
+            ? "пусто"
+            : images.map { "\($0.displayName) \($0.id.prefix(19)) \($0.sizeBytes / (1 << 20)) МБ" }.joined(separator: "; ")
+        log.info("образы", "docker image list (\(reason)): \(names)")
+        refreshLog()
+    }
+
+    /// Кнопка честной проверки: Docker с голым ext4 → freeze → распаковка
+    /// образа силами iPhone в ext4 → thaw → живой `docker image list`.
+    func installTestImage() {
+        guard canInstallTestImage,
+              let templates,
+              let instance = handle.current else { return }
+        imageTestBusy = true
+        imageTestError = nil
+        imageTestStage = "готовлюсь"
+        let paths = self.paths
+        let log = self.log
+        let port = EngineStatus.defaultDockerPort
+        log.info("образы", "тест: кнопка нажата")
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            // Показываем и записываем в лог реальный список ДО установки.
+            let before = DockerProbe.imageList(port: port, timeout: 8)
+            await MainActor.run {
+                self?.applyDockerImages(before, reason: "до установки")
+            }
+            let progress: @Sendable (String) async -> Void = { stage in
+                await MainActor.run {
+                    self?.imageTestStage = stage
+                }
+            }
+            let error = await EngineRunner.installTestImage(
+                instance: instance,
+                paths: paths,
+                templates: templates,
+                log: log,
+                progress: progress
+            )
+            var after: [DockerImage]?
+            if error == nil {
+                after = DockerProbe.imageList(port: port, timeout: 8)
+            }
+            var afterRollback: [DockerImage]?
+            if error != nil {
+                afterRollback = DockerProbe.imageList(port: port, timeout: 5)
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.imageTestBusy = false
+                self.imageTestStage = ""
+                self.imageTestError = error
+                if let error {
+                    self.log.warn("образы", "тест: не выполнено: \(error)")
+                }
+                if error == nil {
+                    if let after {
+                        self.applyDockerImages(after, reason: "после установки")
+                    } else {
+                        self.dockerImagesKnown = false
+                        self.log.warn("образы", "docker image list (после установки): Docker API не ответил")
+                    }
+                } else if let afterRollback {
+                    self.applyDockerImages(afterRollback, reason: "после отката")
+                }
+                self.refreshLog()
+            }
+        }
+    }
+
     func enterBackground() {
+        guard !imageTestBusy else { return }
         guard let instance = handle.current else { return }
         let log = log
         Task.detached {
@@ -739,6 +916,7 @@ final class EngineController: ObservableObject {
     }
 
     func enterForeground() {
+        guard !imageTestBusy else { return }
         guard let instance = handle.current else { return }
         let log = log
         Task.detached {
@@ -749,7 +927,7 @@ final class EngineController: ObservableObject {
     }
 
     private func launch(reset: Bool, automatic: Bool = false) {
-        guard !busy else { return }
+        guard !busy, !imageTestBusy else { return }
         guard let templates else {
             status.fail("в сборке нет гостевых файлов")
             return
@@ -761,6 +939,10 @@ final class EngineController: ObservableObject {
         monitorTask = nil
         busy = true
         readySeconds = nil
+        dockerImages = []
+        dockerImagesKnown = false
+        imageTestError = nil
+        imageTestStage = ""
         let log = self.log
         log.info("app", reset ? "сброс золотого снапшота" : "запуск движка")
 
@@ -791,6 +973,7 @@ final class EngineController: ObservableObject {
                 if self.status.phase == .ready {
                     self.restartAttempts = 0
                     self.startMonitor()
+                    self.refreshDockerImages(reason: "после запуска")
                 } else if result.readySeconds == nil,
                           self.status.detail.contains("движок завершился"),
                           self.restartAttempts < 3 {
@@ -819,7 +1002,7 @@ final class EngineController: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, !Task.isCancelled else { return }
-                guard !self.busy, self.status.phase == .ready else { continue }
+                guard !self.busy, !self.imageTestBusy, self.status.phase == .ready else { continue }
                 guard let instance = self.handle.current else { continue }
                 if stead_qemu_is_alive(instance) == 0 {
                     self.restartAttempts += 1

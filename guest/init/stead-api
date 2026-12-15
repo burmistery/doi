@@ -8,6 +8,6 @@ command_background=true
 pidfile="/run/stead-api.pid"
 
 depend() {
-    need stead-docker
+    need stead-docker stead-sync
     after networking
 }

@@ -6,6 +6,26 @@ import Darwin
 import Glibc
 #endif
 
+/// Строка `docker image list`, полученная из живого Docker API (`/images/json`).
+public struct DockerImage: Equatable, Sendable {
+    public let references: [String]
+    public let id: String
+    public let sizeBytes: Int64
+    public let created: Int64
+
+    public init(references: [String], id: String, sizeBytes: Int64, created: Int64 = 0) {
+        self.references = references
+        self.id = id
+        self.sizeBytes = sizeBytes
+        self.created = created
+    }
+
+    public var displayName: String {
+        if let first = references.first { return first }
+        return "<none> ( \(String(id.prefix(12))) )"
+    }
+}
+
 /// Проверка готовности Docker на loopback-порту.
 ///
 /// Готовность — это не «порт открылся», а настоящий ответ Docker API:
@@ -59,11 +79,40 @@ public enum DockerProbe {
 
     /// Есть ли в Docker образ с указанной ссылкой (по `GET /images/json`).
     public static func hasImage(port: UInt16, reference: String, timeout: TimeInterval = 3.0) -> Bool {
-        guard let response = httpGet(port: port, path: "/images/json", timeout: timeout) else {
-            return false
-        }
+        guard let images = imageList(port: port, timeout: timeout) else { return false }
         let short = reference.split(separator: "/").last.map(String.init) ?? reference
-        return response.contains("\"\(reference)\"") || response.contains("\"\(short)\"")
+        return images.contains { image in
+            image.references.contains { tag in
+                tag == reference || tag == short || tag.hasSuffix("/" + short)
+            }
+        }
+    }
+
+    /// Живой `docker image list`: `GET /images/json`.
+    /// Возвращает nil, если Docker API не ответил или ответ не разобрался;
+    /// пустой массив — Docker ответил, но образов нет.
+    public static func imageList(port: UInt16, timeout: TimeInterval = 5.0) -> [DockerImage]? {
+        guard let raw = httpGet(port: port, path: "/images/json", timeout: timeout) else { return nil }
+        guard let separator = raw.range(of: "\r\n\r\n") else { return nil }
+        let head = raw[..<separator.lowerBound]
+        guard head.hasPrefix("HTTP/1."), head.contains(" 200") else { return nil }
+        let body = String(raw[separator.upperBound...])
+        return parseImages(body)
+    }
+
+    /// Разбор тела ответа Docker API `/images/json`.
+    public static func parseImages(_ body: String) -> [DockerImage]? {
+        guard let data = body.data(using: .utf8) else { return nil }
+        guard let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return nil
+        }
+        return array.map { item in
+            let tags = item["RepoTags"] as? [String] ?? []
+            let id = item["Id"] as? String ?? ""
+            let size = (item["Size"] as? NSNumber)?.int64Value ?? 0
+            let created = (item["Created"] as? NSNumber)?.int64Value ?? 0
+            return DockerImage(references: tags, id: id, sizeBytes: size, created: created)
+        }
     }
 
     private static func httpGet(port: UInt16, path: String, timeout: TimeInterval) -> String? {

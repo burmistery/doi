@@ -3,16 +3,16 @@
 нативная установка тестового OCI-образа силами iPhone (тот же Swift-код
 TestImageInstaller/Ext4LayerWriter/lwext4, что в приложении).
 
-Сценарий:
-  1. Разворачиваем guest/data/images из App/Resources.
-  2. `steadimagetool layout` кладёт OCI-расклад в /steady-oci на images.img.
-  3. Загружаем гостя: stead-images монтирует vdc, containerd импортирует
-     образ без распаковки (`ctr images import --no-unpack`), stead-snapshots
-     создаёт пустые снапшоты с ключом=chainID и карту, dockerd отвечает.
-  4. `freeze`: демоны остановлены, vdc размонтирован; QMP stop.
-  5. `steadimagetool apply`: lwext4 читает карту и пишет 3 слоя в fs снапшотов.
-  6. QMP cont, `thaw`; dockerd снова отвечаешь и запускает контейнер:
-     проверяем файлы всех слоёв и whiteout.
+Сценарий (тот же, что кнопка в приложении):
+  1. Разворачиваем guest/data/images из App/Resources (диск образов голый).
+  2. Загружаем гостя; проверяем, что `docker image list` пуст — образа нет.
+  3. `freeze`: демоны остановлены, vdc размонтирован; QMP stop.
+  4. `steadimagetool layout` кладёт OCI-расклад в /steady-oci на images.img.
+  5. QMP cont, `stage`: containerd без dockerd импортирует образ
+     (`ctr images import --no-unpack`) и пишет карту снапшотов.
+  6. QMP stop; `steadimagetool apply`: lwext4 пишет 3 слоя в fs снапшотов.
+  7. QMP cont, `thaw`; проверяем живой `docker image list` (`/images/json`)
+     и запускаем контейнер: файлы всех слоёв и whiteout.
 """
 
 from __future__ import annotations
@@ -169,6 +169,21 @@ def docker_request(port: int, method: str, path: str, body: dict | None = None, 
         conn.close()
 
 
+def wait_docker(port: int, timeout: int = 900) -> None:
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        try:
+            status, _ = docker_request(port, "GET", "/_ping", timeout=15)
+            if status == 200:
+                return
+            last = f"HTTP {status}"
+        except OSError as exc:
+            last = str(exc)
+        time.sleep(3)
+    die(f"Docker API не ответил на /_ping ({last})")
+
+
 def main() -> int:
     global PID
 
@@ -188,10 +203,6 @@ def main() -> int:
     guest = TMP / "guest"
     images_img = guest / "images.img"
     data_img = guest / "data.img"
-
-    log("кладy OCI-расклад на диск образов (lwext4, iPhone-сторона)")
-    res = run([str(TOOL), "layout", str(images_img), str(RES / "test-oci.tar")])
-    print(res.stdout.strip(), flush=True)
 
     bios = os.environ.get("GUEST_SMOKE_BIOS", str(RES / "bios"))
     if not os.path.isdir(bios):
@@ -218,19 +229,35 @@ def main() -> int:
         "-qmp", f"tcp:127.0.0.1:{qport},server=on,wait=off",
         "-L", bios,
     ]
-    log("запускаю ВМ; ждём первый подъём Docker с регистрацией образа")
+    log("запускаю ВМ с голым ext4-диском образов; ждём Docker")
     with LOG.open("wb") as out:
         PID = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT)
     wait_log("docker отвечает", int(os.environ.get("E2E_BOOT_TIMEOUT", "900")))
-    log("Docker ответил; проверяю импорт образа и снапшоты")
-    # Даём образу шанс зарегистрироваться и карте закрыться до freeze.
-    wait_log("снапшоты: цепочки снапшотов: образов 1", 60)
+    wait_docker(dport)
+    log("Docker ответил; проверяю, что docker image list пуст (голый ext4)")
+    status, body = docker_request(dport, "GET", "/images/json", timeout=60)
+    if status != 200:
+        die(f"docker image list до установки: HTTP {status}: {body[:200]!r}")
+    if b"stead-test" in body:
+        die(f"на голом диске уже есть тестовый образ: {body[:300]!r}")
+    log(f"docker image list до установки: {body.decode(errors='replace')}")
 
     log("freeze: останавливаю Docker/containerd в госте и размонтирую vdc")
     if control(cport, "freeze") != "ok":
         die("freeze не вернул ok")
     wait_log("stead: freeze: ready", 60)
     log("QMP stop (ВМ на паузе)")
+    qmp(qport, "stop")
+
+    log("кладу OCI-расклад на диск образов (lwext4, iPhone-сторона)")
+    res = run([str(TOOL), "layout", str(images_img), str(RES / "test-oci.tar")])
+    print(res.stdout.strip(), flush=True)
+
+    log("QMP cont и stage: containerd без dockerd регистрирует образ и пишет карту")
+    qmp(qport, "cont")
+    if control(cport, "stage") != "ok":
+        die("stage не вернул ok")
+    wait_log("stead: stage: ready", 300)
     qmp(qport, "stop")
 
     log("нативная распаковка слоёв в ext4 силами iPhone-кода (lwext4)")
@@ -249,24 +276,14 @@ def main() -> int:
     qmp(qport, "cont")
     if control(cport, "thaw") != "ok":
         die("thaw не вернул ok")
-    off = log_size()
     wait_log("stead: thaw: ready", 300, offset=0)
     # После thaw ждём снова ответ Docker (новый заход dockerd).
-    deadline = time.time() + 900
-    while time.time() < deadline:
-        try:
-            status, _ = docker_request(dport, "GET", "/_ping", timeout=10)
-            if status == 200:
-                break
-        except OSError:
-            pass
-        time.sleep(3)
-    else:
-        die("Docker не поднялся после thaw")
+    wait_docker(dport)
 
     status, body = docker_request(dport, "GET", "/images/json", timeout=60)
     if status != 200 or b"stead-test" not in body:
         die(f"Docker не видит образ: HTTP {status}: {body[:200]!r}")
+    log(f"docker image list после установки: {body.decode(errors='replace')}")
     log("Docker видит образ в /images/json")
 
     log("запускаю контейнер и проверяю файлы слоёв/whiteout")

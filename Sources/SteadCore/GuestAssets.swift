@@ -162,20 +162,33 @@ public struct GuestAssets: Sendable {
             log("гость: диск образов готов, \(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ за \(seconds) с")
         }
 
-        // Тестовый образ кладём в ext4 силами iPhone (lwext4), чтобы гость
-        // зарегистрировал его в containerd без распаковки слоёв.
-        if let archive = templates.testImageArchive, GuestAssets.fileSize(paths.imagesDisk) >= (1 << 20) {
-            try TestImageInstaller.ensureLayout(
-                imagesDisk: paths.imagesDisk,
-                archive: archive,
-                log: { log("образы: \($0)") }
-            )
+    }
+
+    /// Убрать последствия незавершённой автоустановки тестового образа прежних
+    /// сборок (OCI-расклад есть, маркера готовности нет). Вызывать только
+    /// когда гость не работает или ВМ на паузе и диск не смонтирован.
+    /// Возвращает true, если диск был сброшен к шаблону.
+    @discardableResult
+    public func cleanupIncompleteTestInstall(templates: GuestTemplates) throws -> Bool {
+        guard templates.testImageArchive != nil,
+              GuestAssets.fileSize(paths.imagesDisk) >= (1 << 20),
+              TestImageInstaller.hasIncompleteInstall(imagesDisk: paths.imagesDisk) else {
+            return false
         }
+        log("гость: на диске образов незавершённая установка — возвращаю шаблон")
+        try SparseImage.unpack(
+            stream: templates.imagesDiskZlib,
+            map: templates.imagesDiskMap,
+            image: paths.imagesDisk
+        )
+        log("гость: диск образов сброшен на месте (\(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ)")
+        return true
     }
 
     /// Сброс диска данных к шаблону (после удаления золотого снапшота).
-    /// Диск образов (`images.img`) не сбрасывается: образы и контейнеры
-    /// живут отдельно от золотого снапшота и переживают сброс.
+    /// Диск данных сам по себе не сбрасывает диск образов: его возвращает
+    /// `resetImagesDisk` (вместе со сбросом золотого снапшота), а образы
+    /// переживают обычные перезапуски.
     ///
     /// Файл не удаляется, а перезаписывается на месте (`O_TRUNC` того же inode):
     /// так сброс безопасен при работающем QEMU — его дескриптор продолжает
@@ -188,6 +201,19 @@ public struct GuestAssets: Sendable {
             image: paths.dataDisk
         )
         log("гость: диск данных сброшен на месте (\(GuestAssets.fileSize(paths.dataDisk) / (1 << 20)) МБ)")
+    }
+
+    /// Сброс диска образов к шаблону (вместе со сбросом золотого снапшота).
+    /// Перезаписывает тот же inode на месте: уже открытый QEMU дескриптор после
+    /// `system_reset` видит голый ext4-диск без образов и контейнеров.
+    public func resetImagesDisk(templates: GuestTemplates) throws {
+        log("гость: возвращаю диск образов к шаблону")
+        try SparseImage.unpack(
+            stream: templates.imagesDiskZlib,
+            map: templates.imagesDiskMap,
+            image: paths.imagesDisk
+        )
+        log("гость: диск образов сброшен на месте (\(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ)")
     }
 
     public static func fileSize(_ url: URL) -> Int64 {

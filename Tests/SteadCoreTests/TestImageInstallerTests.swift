@@ -72,6 +72,7 @@ final class TestImageInstallerTests: XCTestCase {
         XCTAssertTrue(changed)
         XCTAssertFalse(try TestImageInstaller.ensureLayout(imagesDisk: image, archive: archive))
         XCTAssertTrue(TestImageInstaller.needsInstall(imagesDisk: image, archive: archive))
+        XCTAssertTrue(TestImageInstaller.hasIncompleteInstall(imagesDisk: image))
 
         let oci = try OCIArchive.load(url: archive)
         XCTAssertEqual(oci.reference, "docker.io/library/stead-test:latest")
@@ -91,6 +92,7 @@ final class TestImageInstallerTests: XCTestCase {
         let applied = try TestImageInstaller.apply(imagesDisk: image, archive: archive)
         XCTAssertEqual(applied, 3)
         XCTAssertFalse(TestImageInstaller.needsInstall(imagesDisk: image, archive: archive))
+        XCTAssertFalse(TestImageInstaller.hasIncompleteInstall(imagesDisk: image))
 
         let check = try Ext4Volume(path: image.path, readOnly: true)
         defer { try? check.unmount() }

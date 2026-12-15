@@ -8,5 +8,5 @@ command_background=true
 pidfile="/run/stead-sync.pid"
 
 depend() {
-    after networking
+    need networking
 }

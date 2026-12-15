@@ -9,11 +9,17 @@
 #                         останавливает VCPU (QMP stop), iPhone монтирует vdc
 #                         через lwext4 и наполняет fs снапшотов из
 #                         stead-snapshots.map.
-#   stead-freeze thaw   — после разморозки ВМ: e2fsck -p /dev/vdc, монтировать
-#                         vdc в /var/lib/containerd, стартовать containerd и
+#   stead-freeze stage   — смонтировать vdc, запустить один containerd (без
+#                         dockerd), зарегистрировать OCI-расклад из /steady-oci
+#                         (`ctr images import --no-unpack`) и создать карту
+#                         снапшотов, остановить containerd и размонтировать диск.
+#                         Нужно, чтобы хост мог наполнить слои в ext4 до запуска
+#                         Docker: dockerd при этом не стартует.
+#   stead-freeze thaw    — после разморозки ВМ: e2fsck -p /dev/vdc, монтировать
+#                         vdc в /var/lib/containerd, поднять containerd, затем
 #                         dockerd (stead-docker сам зарегистрирует образы и
-#                         поднимет Docker до ответа API).
-#   stead-freeze status — 0, если гость сообщил о готовности к заморозке.
+#                         поднимет Docker до ответа API) и stead-api.
+#   stead-freeze status  — 0, если гость сообщил о готовности к заморозке.
 #
 # Порядок остановки жёсткий: dockerd → containerd → sync → umount: пока пишут
 # демоны, sync и umount не дают согласованного образа ext4, а смонтированный
@@ -28,6 +34,7 @@ API_SVC="${STEAD_FREEZE_API_SVC:-stead-api}"
 STATE="${STEAD_FREEZE_STATE:-/run/stead-freeze}"
 LOG="${STEAD_FREEZE_LOG:-}"
 CONSOLE="${STEAD_FREEZE_CONSOLE:-/dev/console}"
+CONTAINERD_TIMEOUT="${STEAD_FREEZE_CONTAINERD_TIMEOUT:-600}"
 
 say() {
     { echo "stead: $*" >>"$CONSOLE"; } 2>/dev/null || true
@@ -36,16 +43,15 @@ say() {
     fi
 }
 
-stop_proc() { # $1 — имя процесса; rc-service уже вызван
+stop_proc() { # $1 — имя процесса
+    pidof "$1" >/dev/null 2>&1 || return 0
+    pids="$(pidof "$1" 2>/dev/null || true)"
+    [ -n "$pids" ] || return 0
+    say "стоп: останавливаю $1 ($pids)"
+    kill -TERM $pids 2>/dev/null || true
     i=0
     while pidof "$1" >/dev/null 2>&1; do
-        if [ "$i" -ge 15 ]; then
-            pids="$(pidof "$1" 2>/dev/null || true)"
-            [ -n "$pids" ] || break
-            say "freeze: добиваю остатки $1 ($pids)"
-            kill -TERM $pids 2>/dev/null || true
-        fi
-        if [ "$i" -ge 30 ]; then
+        if [ "$i" -ge 20 ]; then
             pids="$(pidof "$1" 2>/dev/null || true)"
             [ -n "$pids" ] && kill -KILL $pids 2>/dev/null || true
             sleep 1
@@ -58,6 +64,73 @@ stop_proc() { # $1 — имя процесса; rc-service уже вызван
         sleep 1
         i=$((i + 1))
     done
+    return 0
+}
+
+wait_containerd() {
+    waited=0
+    while [ "$waited" -lt "$CONTAINERD_TIMEOUT" ]; do
+        if [ -S /run/containerd/containerd.sock ] && \
+            socat /dev/null UNIX-CONNECT:/run/containerd/containerd.sock >/dev/null 2>&1; then
+            say "containerd готов, $waited с"
+            return 0
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    say "ошибка: containerd не ответил за $CONTAINERD_TIMEOUT с"
+    return 1
+}
+
+start_containerd() {
+    if pidof containerd >/dev/null 2>&1; then
+        wait_containerd
+        return $?
+    fi
+    mkdir -p /run/containerd /var/log 2>/dev/null || true
+    say "запускаю containerd"
+    /usr/bin/containerd >>/var/log/containerd.log 2>&1 &
+    wait_containerd
+}
+
+ensure_mounted() {
+    say "e2fsck -p $DEV"
+    e2fsck -p "$DEV"
+    rc=$?
+    if [ "$rc" -ge 4 ]; then
+        say "e2fsck -p дал код $rc — повторяю e2fsck -fy"
+        e2fsck -fy "$DEV"
+        rc=$?
+        if [ "$rc" -ge 4 ]; then
+            say "ошибка: e2fsck не справился с $DEV (код $rc)"
+            return 1
+        fi
+    fi
+
+    say "mount $DEV -> $MOUNT_POINT"
+    mkdir -p "$MOUNT_POINT" 2>/dev/null || true
+    if ! mount -t ext4 "$DEV" "$MOUNT_POINT" 2>/dev/null; then
+        say "mount не удался — повторяю e2fsck -fy"
+        e2fsck -fy "$DEV"
+        rc=$?
+        if [ "$rc" -ge 4 ]; then
+            say "ошибка: e2fsck -fy не справился (код $rc), монтаж запрещён"
+            return 1
+        fi
+        if ! mount -t ext4 "$DEV" "$MOUNT_POINT" 2>/dev/null; then
+            say "ошибка: $DEV не смонтирован"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+unmount_images() {
+    sync
+    if ! umount "$MOUNT_POINT" 2>/dev/null; then
+        say "ошибка: umount $MOUNT_POINT не удался"
+        return 1
+    fi
     return 0
 }
 
@@ -79,10 +152,7 @@ do_freeze() {
     sync
 
     say "freeze: umount $MOUNT_POINT"
-    if ! umount "$MOUNT_POINT" 2>/dev/null; then
-        say "ошибка: umount $MOUNT_POINT не удался"
-        return 1
-    fi
+    unmount_images || return 1
 
     mkdir -p "$STATE" 2>/dev/null || true
     : >"$STATE/ready"
@@ -90,41 +160,47 @@ do_freeze() {
     return 0
 }
 
+do_stage() {
+    say "stage: e2fsck и монтаж $DEV"
+    ensure_mounted || return 1
+
+    say "stage: containerd без dockerd"
+    if ! start_containerd; then
+        unmount_images || true
+        return 1
+    fi
+
+    say "stage: регистрация OCI без распаковки"
+    if ! /usr/local/bin/stead-images-import prepare; then
+        say "ошибка: stead-images-import prepare не удался"
+        stop_proc containerd || true
+        unmount_images || true
+        return 1
+    fi
+
+    say "stage: остановка containerd"
+    if ! stop_proc containerd; then
+        say "ошибка: containerd не остановлен"
+        unmount_images || true
+        return 1
+    fi
+
+    say "stage: sync и umount $MOUNT_POINT"
+    if ! unmount_images; then
+        return 1
+    fi
+    say "stage: ready"
+    return 0
+}
+
 do_thaw() {
     rm -f "$STATE/ready" 2>/dev/null || true
 
-    say "thaw: e2fsck -p $DEV"
-    e2fsck -p "$DEV"
-    rc=$?
-    if [ "$rc" -ge 4 ]; then
-        say "thaw: e2fsck -p дал код $rc — повторяю e2fsck -fy"
-        e2fsck -fy "$DEV"
-        rc=$?
-        if [ "$rc" -ge 4 ]; then
-            say "ошибка: e2fsck не справился с $DEV (код $rc)"
-            return 1
-        fi
-    fi
+    say "thaw: проверяю и монтирую $DEV"
+    ensure_mounted || return 1
 
-    say "thaw: mount $DEV -> $MOUNT_POINT"
-    mkdir -p "$MOUNT_POINT" 2>/dev/null || true
-    if ! mount -t ext4 "$DEV" "$MOUNT_POINT" 2>/dev/null; then
-        say "thaw: mount не удался — повторяю e2fsck -fy"
-        e2fsck -fy "$DEV"
-        rc=$?
-        if [ "$rc" -ge 4 ]; then
-            say "ошибка: e2fsck -fy не справился (код $rc), монтаж запрещён"
-            return 1
-        fi
-        if ! mount -t ext4 "$DEV" "$MOUNT_POINT" 2>/dev/null; then
-            say "ошибка: $DEV не смонтирован"
-            return 1
-        fi
-    fi
-
-    say "thaw: старт containerd ($CONTAINERD_SVC)"
-    if ! rc-service "$CONTAINERD_SVC" start >/dev/null 2>&1; then
-        say "ошибка: rc-service $CONTAINERD_SVC start не удался"
+    say "thaw: старт containerd"
+    if ! start_containerd; then
         return 1
     fi
 
@@ -145,6 +221,7 @@ do_thaw() {
 
 case "${1:-}" in
     freeze) do_freeze ;;
+    stage) do_stage ;;
     thaw) do_thaw ;;
     status)
         [ -f "$STATE/ready" ] && { echo "ready"; exit 0; }
@@ -152,7 +229,7 @@ case "${1:-}" in
         exit 1
         ;;
     *)
-        echo "usage: $0 freeze|thaw|status" >&2
+        echo "usage: $0 freeze|stage|thaw|status" >&2
         exit 2
         ;;
 esac

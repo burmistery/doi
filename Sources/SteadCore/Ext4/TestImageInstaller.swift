@@ -63,6 +63,16 @@ public enum TestImageInstaller {
         return !volume.exists(readyPath)
     }
 
+    /// Есть ли на диске незавершённая установка: OCI-расклад записан, а
+    /// маркера готовности нет. Такой диск нельзя оставлять: гость
+    /// зарегистрирует образ в containerd, но слои в снапшотах будут пустыми.
+    public static func hasIncompleteInstall(imagesDisk: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: imagesDisk.path) else { return false }
+        guard let volume = try? Ext4Volume(path: imagesDisk.path, readOnly: true) else { return false }
+        defer { try? volume.unmount() }
+        return volume.exists(layoutPath + "/index.json") && !volume.exists(readyPath)
+    }
+
     /// Распаковать слои OCI-образа в снапшоты containerd на `images.img`.
     ///
     /// Диск должен быть не смонтирован в госте (ВМ на паузе, dockerd и
