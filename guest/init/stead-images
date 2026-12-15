@@ -73,7 +73,7 @@ start() {
         say "образы: источник 9p (снимки недоступны, пока шара смонтирована)"
     else
         eend 1
-        say "9p-шара steadimg не смонтирована — образы через docker load"
+        say "образы: ro-диск образов не смонтирован — импорт образов пропущен"
         return 0
     fi
     if /usr/local/bin/stead-images-import prepare; then

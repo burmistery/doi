@@ -31,6 +31,28 @@ enum ImageStore {
         root().map(ImageCatalog.init(storeRoot:))
     }
 
+    /// `Store/oci.iso` — образы для гостя как ro virtio-blk.
+    static func imageISO() -> ImageISO? {
+        layout().map(ImageISO.init(layout:))
+    }
+
+    /// Собирает `Store/oci.iso`, если набор блобов изменился. Ошибка сборки
+    /// не валит запуск среды: гость поднимется без диска образов.
+    static func prepareImageISO() -> URL? {
+        guard let iso = imageISO() else { return nil }
+        do {
+            return try iso.buildIfNeeded()
+        } catch {
+            storeLog.error("образы: сборка oci.iso не удалась: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Хеш текущего набора образов — часть отпечатка снимка.
+    static func imageSetStamp() -> String? {
+        imageISO()?.currentStamp()
+    }
+
     static func volumesDirectory() -> URL? {
         root()?.appendingPathComponent("volumes", isDirectory: true)
     }

@@ -54,6 +54,9 @@ static int g_restore_armed;
 /// шары нет (гость поднимется без неё, текущий импорт через API работает).
 static char g_share_dir[PATH_MAX];
 
+/// ISO-образ OCI-склада (`Store/oci.iso`) для ro virtio-blk.
+static char g_image_iso[PATH_MAX];
+
 typedef void (*qemu_init_fn)(int argc, char **argv);
 typedef int (*qemu_main_loop_fn)(void);
 
@@ -777,7 +780,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
     char netdev_arg[256];
     char serial_arg[PATH_MAX + 32];
     char incoming_arg[PATH_MAX + 64];
-    char share_arg[PATH_MAX + 128];
+    char iso_arg[PATH_MAX + 128];
     char memory_arg[32];
     char smp_arg[32];
 
@@ -822,15 +825,15 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = root_arg;
     args[argc++] = "-drive";
     args[argc++] = data_arg;
-    // OCI-склад с iPhone (Store/oci) — гостю только на чтение через 9p:
-    // virtiofs в нашей сборке QEMU нет, а virtio-9p-pci есть. Гость сам
-    // монтирует шару по mount_tag=steadimg (guest/init/stead-images).
-    if (g_share_dir[0] != '\0') {
-        snprintf(share_arg, sizeof(share_arg),
-                 "local,path=%s,mount_tag=steadimg,security_model=none,readonly=on",
-                 g_share_dir);
-        args[argc++] = "-virtfs";
-        args[argc++] = share_arg;
+    // OCI-склад с iPhone (Store/oci.iso) — гостю только на чтение отдельным
+    // virtio-blk. 9p (`-virtfs`) не используется: он запрещает снимки QEMU,
+    // а read-only блочный диск мигрирует вместе с машиной.
+    if (g_image_iso[0] != '\0') {
+        snprintf(iso_arg, sizeof(iso_arg),
+                 "file=%s,if=virtio,format=raw,readonly=on,id=images",
+                 g_image_iso);
+        args[argc++] = "-drive";
+        args[argc++] = iso_arg;
     }
     args[argc++] = "-netdev";
     args[argc++] = netdev_arg;
@@ -1301,11 +1304,18 @@ void stead_qemu_clear_restore_source(void)
 /// лежит Store/oci (или что его нет), а шим решает, добавлять ли `-virtfs`.
 void stead_qemu_set_share_directory(const char *path)
 {
+    (void)path;
+    g_share_dir[0] = '\0';
+}
+
+/// Путь к `Store/oci.iso`: NULL или пустая строка снимает диск образов.
+void stead_qemu_set_image_iso(const char *path)
+{
     if (path == NULL || path[0] == '\0') {
-        g_share_dir[0] = '\0';
+        g_image_iso[0] = '\0';
         return;
     }
-    snprintf(g_share_dir, sizeof(g_share_dir), "%s", path);
+    snprintf(g_image_iso, sizeof(g_image_iso), "%s", path);
 }
 
 /// Похож ли файл на состояние QEMU: первые четыре байта — `QEVM`.

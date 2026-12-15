@@ -1048,8 +1048,18 @@ final class AppModel {
         RuntimeFingerprint(
             appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0",
             qemuVersion: QEMUEngineHost.engineVersion,
-            guestImageDigest: GuestImage.bundleStamp()
+            guestImageDigest: Self.guestStamp()
         )
+    }
+
+    /// Отпечаток гостя и набора образов: добавление или удаление образа в
+    /// `Store/oci` меняет ISO-диск, и старый снимок больше не продолжает
+    /// машину с тем же содержимым — его инвалидируем по stamp набора, а не
+    /// сбрасываем всё VM.
+    private static func guestStamp() -> String {
+        let guest = GuestImage.bundleStamp()
+        guard let images = ImageStore.imageSetStamp(), !images.isEmpty else { return guest }
+        return "\(guest)|images:\(images)"
     }
 
     /// Логический размер диска данных в гигабайтах — часть отпечатка: снимок

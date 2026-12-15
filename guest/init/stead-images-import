@@ -199,7 +199,7 @@ do_prepare() {
     fi
     printf '%s\n' "$n" >"$STATE/count"
     : >"$STATE/ready"
-    say "образы: расклад на 9p проверен (образов: $n, блобов: $blobs_total)"
+    say "образы: расклад на ro-диске проверен (образов: $n, блобов: $blobs_total)"
     return 0
 }
 
@@ -313,7 +313,7 @@ do_import() {
         for bak in "$STATE"/backup/*; do
             [ -f "$bak" ] && rm -f "$bak"
         done
-        say "образы: блобы на 9p подключены (bind-mount: $mounted)"
+        say "образы: блобы на ro-диске подключены (bind-mount: $mounted)"
     fi
     rm -rf "$STATE/backup"
     /usr/bin/containerd >>/var/log/containerd.log 2>&1 &

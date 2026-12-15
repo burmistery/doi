@@ -68,9 +68,15 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path);
 /// Следующий `stead_qemu_start` поднимется из файла состояния (`-incoming`).
 void stead_qemu_set_restore_source(const char *path);
 
-/// Каталог OCI-склада на телефоне для гостя: QEMU отдаёт его через
-/// virtio-9p только для чтения (`mount_tag=steadimg`). NULL или "" — без шары.
+/// Каталог OCI-склада на телефоне для гостя: устаревший путь через virtio-9p
+/// (`-virtfs`, `mount_tag=steadimg`). Больше не используется движком: он
+/// оставлен только для совместимости, `-virtfs` в конфиг не попадает.
 void stead_qemu_set_share_directory(const char *path);
+
+/// Путь к ISO 9660 `Store/oci.iso`: гость получает его как отдельный
+/// read-only virtio-blk (`-drive ...,if=virtio,format=raw,readonly=on`).
+/// NULL или "" — диска образов нет. Шина снимки не блокирует.
+void stead_qemu_set_image_iso(const char *path);
 
 /// Отменяет восстановление: следующий старт будет обычной загрузкой.
 void stead_qemu_clear_restore_source(void);
