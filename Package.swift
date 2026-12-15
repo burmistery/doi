@@ -7,7 +7,8 @@ let package = Package(
     name: "Stead",
     platforms: [.macOS(.v14), .iOS(.v18)],
     products: [
-        .library(name: "SteadCore", targets: ["SteadCore"])
+        .library(name: "SteadCore", targets: ["SteadCore"]),
+        .executable(name: "stead-ext4apply", targets: ["SteadExt4Apply"])
     ],
     targets: [
         // Правила и модели: только Foundation, собирается и тестируется где угодно.
@@ -30,9 +31,22 @@ let package = Package(
             path: "Sources/CLEXT4",
             publicHeadersPath: "include"
         ),
+        // CLI iPhone-стороны: дозапись OCI-слоёв в ext4-образ vdb по карте снапшотов.
+        .target(
+            name: "SteadExt4ApplyKit",
+            dependencies: ["SteadCore"]
+        ),
+        .executableTarget(
+            name: "SteadExt4Apply",
+            dependencies: ["SteadExt4ApplyKit"]
+        ),
         .testTarget(
             name: "SteadCoreTests",
             dependencies: ["SteadCore"]
+        ),
+        .testTarget(
+            name: "SteadExt4ApplyKitTests",
+            dependencies: ["SteadExt4ApplyKit", "SteadCore"]
         )
     ]
 )

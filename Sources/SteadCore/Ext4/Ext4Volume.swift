@@ -75,12 +75,18 @@ public final class Ext4Volume {
     private var mounted = false
     private var journalStarted = false
 
-    /// Открывает образ и монтирует его rw.
+    /// Открывает образ и монтирует его rw (или только чтение).
     /// - Parameters:
     ///   - path: путь к файлу образа.
     ///   - partitionOffset: смещение раздела в байтах (кратно 512).
     ///   - partitionSize: размер раздела в байтах, 0 — до конца файла.
-    public init(path: String, partitionOffset: UInt64 = 0, partitionSize: UInt64 = 0) throws {
+    ///   - readOnly: смонтировать только для чтения (для проверок).
+    public init(
+        path: String,
+        partitionOffset: UInt64 = 0,
+        partitionSize: UInt64 = 0,
+        readOnly: Bool = false
+    ) throws {
         self.path = path
         Self.lock.lock()
         defer { Self.lock.unlock() }
@@ -94,26 +100,28 @@ public final class Ext4Volume {
         var rc = ext4_device_register(file_dev_get(), Self.deviceName)
         guard rc == EOK else { throw Ext4Error(code: rc) }
 
-        rc = ext4_mount(Self.deviceName, Self.mountPoint, false)
+        rc = ext4_mount(Self.deviceName, Self.mountPoint, readOnly)
         guard rc == EOK else {
             _ = ext4_device_unregister(Self.deviceName)
             throw Ext4Error(code: rc)
         }
 
-        rc = ext4_recover(Self.mountPoint)
-        if rc != EOK && rc != ENOTSUP {
-            _ = ext4_umount(Self.mountPoint)
-            _ = ext4_device_unregister(Self.deviceName)
-            throw Ext4Error(code: rc)
-        }
+        if !readOnly {
+            rc = ext4_recover(Self.mountPoint)
+            if rc != EOK && rc != ENOTSUP {
+                _ = ext4_umount(Self.mountPoint)
+                _ = ext4_device_unregister(Self.deviceName)
+                throw Ext4Error(code: rc)
+            }
 
-        rc = ext4_journal_start(Self.mountPoint)
-        if rc != EOK && rc != ENOTSUP {
-            _ = ext4_umount(Self.mountPoint)
-            _ = ext4_device_unregister(Self.deviceName)
-            throw Ext4Error(code: rc)
+            rc = ext4_journal_start(Self.mountPoint)
+            if rc != EOK && rc != ENOTSUP {
+                _ = ext4_umount(Self.mountPoint)
+                _ = ext4_device_unregister(Self.deviceName)
+                throw Ext4Error(code: rc)
+            }
+            journalStarted = (rc == EOK)
         }
-        journalStarted = (rc == EOK)
         mounted = true
         Self.active = true
     }
