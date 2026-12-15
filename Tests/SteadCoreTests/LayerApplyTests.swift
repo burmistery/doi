@@ -43,6 +43,19 @@ final class LayerApplyTests: XCTestCase {
         try applier().apply(data: tar.finish())
     }
 
+    /// lchown из тестового tar (uid 1000) на CI-раннере не под root не пройдёт —
+    /// это единственное предупреждение, которое тесты допускают.
+    private func assertNoWarnings(
+        _ report: LayerApplyReport,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let unexpected = report.warnings.filter { warning in
+            !(warning.kind == .ownershipNotApplied && geteuid() != 0)
+        }
+        XCTAssertTrue(unexpected.isEmpty, "\(report.warnings)", file: file, line: line)
+    }
+
     private func read(_ relative: String) throws -> String {
         String(decoding: try Data(contentsOf: root.appendingPathComponent(relative)), as: UTF8.self)
     }
@@ -74,7 +87,7 @@ final class LayerApplyTests: XCTestCase {
 
         let report = try apply(layer)
 
-        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        assertNoWarnings(report)
         XCTAssertEqual(report.appliedEntries, 5)
         XCTAssertEqual(try read("etc/hostname"), "box\n")
         XCTAssertEqual(try read("readme.txt"), "read me")
@@ -98,7 +111,7 @@ final class LayerApplyTests: XCTestCase {
         upper.add("etc/added.conf", mode: 0o640, data: Array("added\n".utf8))
         let report = try apply(upper)
 
-        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        assertNoWarnings(report)
         XCTAssertEqual(try read("etc/hostname"), "new\n")
         XCTAssertEqual(try permissions("etc/hostname"), 0o600)
         XCTAssertEqual(try read("etc/keep.conf"), "keep\n")
@@ -123,7 +136,7 @@ final class LayerApplyTests: XCTestCase {
         upper.add("dir/.wh.sub", data: [])
         let report = try apply(upper)
 
-        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        assertNoWarnings(report)
         XCTAssertFalse(exists("a.txt"))
         XCTAssertFalse(exists("dir/sub"))
         XCTAssertTrue(exists("dir/b.txt"))
@@ -154,7 +167,7 @@ final class LayerApplyTests: XCTestCase {
         upper.add("app/.wh..wh..opq", data: [])
         let report = try apply(upper)
 
-        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        assertNoWarnings(report)
         XCTAssertFalse(exists("app/old.txt"))
         XCTAssertFalse(exists("app/sub"))
         XCTAssertEqual(try read("app/new.txt"), "new")
@@ -175,7 +188,7 @@ final class LayerApplyTests: XCTestCase {
         layer.add("lib/x.so", data: Array("elf".utf8))
         let report = try apply(layer)
 
-        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        assertNoWarnings(report)
         let fm = FileManager.default
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("relative").path), "target.txt")
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("absolute").path), "/etc/passwd")
@@ -315,7 +328,7 @@ final class LayerApplyTests: XCTestCase {
         let gz = Data(gzipStored(tar))
 
         let report = try applier().apply(data: gz)
-        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        assertNoWarnings(report)
         XCTAssertEqual(try read("etc/msg.txt"), "hello gzip")
     }
 
@@ -358,7 +371,7 @@ final class LayerApplyTests: XCTestCase {
         layer.addLongName(longName)
         layer.add("short", data: Array("long".utf8))
         let report = try apply(layer)
-        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        assertNoWarnings(report)
         XCTAssertEqual(try read(longName), "long")
     }
 

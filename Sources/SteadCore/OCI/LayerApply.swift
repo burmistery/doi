@@ -740,19 +740,11 @@ private final class Extraction {
             nsec -= 1_000_000_000
         }
         if nsec < 0 { nsec = 0 }
-        #if canImport(Darwin)
-        var times = [
-            timeval(tv_sec: sec, tv_usec: Int32(nsec / 1000)),
-            timeval(tv_sec: sec, tv_usec: Int32(nsec / 1000))
-        ]
-        return utimes(path, &times) == 0
-        #else
         var times = [
             timespec(tv_sec: sec, tv_nsec: nsec),
             timespec(tv_sec: sec, tv_nsec: nsec)
         ]
         return utimensat(AT_FDCWD, path, &times, AT_SYMLINK_NOFOLLOW) == 0
-        #endif
     }
 
     // MARK: C helpers
