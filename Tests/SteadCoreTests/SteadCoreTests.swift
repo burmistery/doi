@@ -297,6 +297,15 @@ final class GuestAssetsTests: XCTestCase {
         let dataMap = bundle.appendingPathComponent("data.img.map.json")
         try SparseImage.pack(image: dataImage, stream: dataZlib, map: dataMap)
 
+        // Синтетический диск образов (отдельный ext4) и его шаблон.
+        let imagesImage = dir.appendingPathComponent("source-images.img")
+        var imagesBytes = [UInt8](repeating: 0, count: 2 * 1024 * 1024)
+        imagesBytes[456] = 0x33
+        try TestSupport.write(imagesBytes, to: imagesImage)
+        let imagesZlib = bundle.appendingPathComponent("images.img.zlib")
+        let imagesMap = bundle.appendingPathComponent("images.img.map.json")
+        try SparseImage.pack(image: imagesImage, stream: imagesZlib, map: imagesMap)
+
         let stamp = bundle.appendingPathComponent("guest.img.stamp")
         try Data("alpine: 3.20\nsha256: abc\n".utf8).write(to: stamp)
 
@@ -309,6 +318,8 @@ final class GuestAssetsTests: XCTestCase {
             guestDiskZlib: guestZlib,
             dataDiskZlib: dataZlib,
             dataDiskMap: dataMap,
+            imagesDiskZlib: imagesZlib,
+            imagesDiskMap: imagesMap,
             stamp: stamp
         )
 
@@ -317,6 +328,7 @@ final class GuestAssetsTests: XCTestCase {
         XCTAssertTrue(assets.isComplete)
         XCTAssertEqual(try Data(contentsOf: paths.guestDisk), Data(guestBytes))
         XCTAssertEqual(try Data(contentsOf: paths.dataDisk), Data(dataBytes))
+        XCTAssertEqual(try Data(contentsOf: paths.imagesDisk), Data(imagesBytes))
         XCTAssertEqual(assets.guestIdentity(templates: templates), "alpine: 3.20\nsha256: abc")
         XCTAssertTrue(warnings.lines.contains { $0.contains("корневой диск готов") })
 
@@ -329,6 +341,10 @@ final class GuestAssetsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: paths.dataDisk), Data(dataBytes))
         try openBeforeReset.seek(toOffset: 0)
         XCTAssertEqual(try openBeforeReset.read(upToCount: dataBytes.count), Data(dataBytes))
+        // Диск образов сброс не трогает.
+        try TestSupport.write([9, 9, 9], to: paths.imagesDisk)
+        try assets.resetDataDisk(templates: templates)
+        XCTAssertEqual(try Data(contentsOf: paths.imagesDisk), Data([9, 9, 9]))
     }
 }
 

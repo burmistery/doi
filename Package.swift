@@ -8,15 +8,27 @@ let package = Package(
     name: "Stead",
     platforms: [.iOS(.v18), .macOS(.v14)],
     products: [
-        .library(name: "SteadCore", targets: ["SteadCore"])
+        .library(name: "SteadCore", targets: ["SteadCore"]),
+        .executable(name: "steadimagetool", targets: ["SteadImageTool"])
     ],
     targets: [
         // zlib напрямую: Swift-модуля для неё нет, подключаем через system library.
         .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
+        // lwext4 (ext4 rw для образа): C-таргет собирается SwiftPM напрямую.
+        .target(
+            name: "CLEXT4",
+            path: "Sources/CLEXT4",
+            publicHeadersPath: "include"
+        ),
         .target(
             name: "SteadCore",
-            dependencies: ["CZlib"],
+            dependencies: ["CZlib", "CLEXT4"],
             path: "Sources/SteadCore"
+        ),
+        .executableTarget(
+            name: "SteadImageTool",
+            dependencies: ["SteadCore"],
+            path: "Sources/SteadImageTool"
         ),
         .testTarget(
             name: "SteadCoreTests",

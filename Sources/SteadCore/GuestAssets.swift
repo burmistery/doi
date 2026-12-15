@@ -7,6 +7,10 @@ public struct GuestTemplates: Sendable {
     public let guestDiskZlib: URL
     public let dataDiskZlib: URL
     public let dataDiskMap: URL
+    public let imagesDiskZlib: URL
+    public let imagesDiskMap: URL
+    /// Тестовый OCI-образ (временно в бандле, до проверки на устройстве).
+    public let testImageArchive: URL?
     public let stamp: URL
 
     public init(
@@ -15,6 +19,9 @@ public struct GuestTemplates: Sendable {
         guestDiskZlib: URL,
         dataDiskZlib: URL,
         dataDiskMap: URL,
+        imagesDiskZlib: URL,
+        imagesDiskMap: URL,
+        testImageArchive: URL? = nil,
         stamp: URL
     ) {
         self.kernel = kernel
@@ -22,6 +29,9 @@ public struct GuestTemplates: Sendable {
         self.guestDiskZlib = guestDiskZlib
         self.dataDiskZlib = dataDiskZlib
         self.dataDiskMap = dataDiskMap
+        self.imagesDiskZlib = imagesDiskZlib
+        self.imagesDiskMap = imagesDiskMap
+        self.testImageArchive = testImageArchive
         self.stamp = stamp
     }
 }
@@ -37,7 +47,9 @@ extension GuestTemplates {
             let initramfs = asset("initramfs-virt"),
             let guestDisk = asset("guest.img.zlib"),
             let dataDisk = asset("data.img.zlib"),
-            let dataMap = asset("data.img.map.json")
+            let dataMap = asset("data.img.map.json"),
+            let imagesDisk = asset("images.img.zlib"),
+            let imagesMap = asset("images.img.map.json")
         else { return nil }
         // Штампа в бандле может не быть: тогда отпечаток считается по размеру диска.
         let stamp = asset("guest.img.stamp")
@@ -48,6 +60,9 @@ extension GuestTemplates {
             guestDiskZlib: guestDisk,
             dataDiskZlib: dataDisk,
             dataDiskMap: dataMap,
+            imagesDiskZlib: imagesDisk,
+            imagesDiskMap: imagesMap,
+            testImageArchive: asset("test-oci.tar"),
             stamp: stamp
         )
     }
@@ -79,7 +94,8 @@ public struct GuestAssets: Sendable {
             (paths.kernel, 1),
             (paths.initramfs, 1),
             (paths.guestDisk, 1 << 20),
-            (paths.dataDisk, 1 << 20)
+            (paths.dataDisk, 1 << 20),
+            (paths.imagesDisk, 1 << 20)
         ]
         for (url, minimum) in required where GuestAssets.fileSize(url) < minimum {
             return false
@@ -133,9 +149,33 @@ public struct GuestAssets: Sendable {
             let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
             log("гость: диск данных готов, \(GuestAssets.fileSize(paths.dataDisk) / (1 << 20)) МБ за \(seconds) с")
         }
+
+        if GuestAssets.fileSize(paths.imagesDisk) < (1 << 20) {
+            log("гость: разворачиваю диск образов из шаблона")
+            let started = Date()
+            try SparseImage.unpack(
+                stream: templates.imagesDiskZlib,
+                map: templates.imagesDiskMap,
+                image: paths.imagesDisk
+            )
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            log("гость: диск образов готов, \(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ за \(seconds) с")
+        }
+
+        // Тестовый образ кладём в ext4 силами iPhone (lwext4), чтобы гость
+        // зарегистрировал его в containerd без распаковки слоёв.
+        if let archive = templates.testImageArchive, GuestAssets.fileSize(paths.imagesDisk) >= (1 << 20) {
+            try TestImageInstaller.ensureLayout(
+                imagesDisk: paths.imagesDisk,
+                archive: archive,
+                log: { log("образы: \($0)") }
+            )
+        }
     }
 
     /// Сброс диска данных к шаблону (после удаления золотого снапшота).
+    /// Диск образов (`images.img`) не сбрасывается: образы и контейнеры
+    /// живут отдельно от золотого снапшота и переживают сброс.
     ///
     /// Файл не удаляется, а перезаписывается на месте (`O_TRUNC` того же inode):
     /// так сброс безопасен при работающем QEMU — его дескриптор продолжает

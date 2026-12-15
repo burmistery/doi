@@ -1,0 +1,71 @@
+#!/sbin/openrc-run
+# Диск образов и контейнеров (/dev/vdc): отдельный ext4-образ iPhone.
+#
+# Внутри лежит корень containerd (/var/lib/containerd): content store,
+# metadata и snapshots. Золотой снапшот ВМ этот диск не упаковывает, поэтому
+# образы не попадают ни в снапшот, ни в data.img и их можно править с iPhone
+# (lwext4) при остановленном Docker.
+description="Диск образов Docker (containerd root)"
+
+depend() {
+    need localmount
+    before stead-docker
+}
+
+say() {
+    echo "stead: $*" >>/dev/console 2>&1
+}
+
+start() {
+    if [ ! -b /dev/vdc ]; then
+        eerror "нет диска образов /dev/vdc"
+        say "ошибка: нет диска образов /dev/vdc"
+        return 1
+    fi
+    mkdir -p /var/lib/containerd
+    ebegin "проверяю диск образов /dev/vdc"
+    e2fsck -p /dev/vdc
+    local rc=$?
+    say "e2fsck -p /dev/vdc: код $rc"
+    if [ "$rc" -ge 4 ]; then
+        say "e2fsck -p не справился (код $rc) — пробую e2fsck -fy"
+        e2fsck -fy /dev/vdc
+        rc=$?
+        say "e2fsck -fy /dev/vdc: код $rc"
+    fi
+    if [ "$rc" -ge 4 ]; then
+        eend 1
+        eerror "диск образов повреждён, e2fsck не справился — не монтирую"
+        say "ошибка: e2fsck не справился с /dev/vdc"
+        return 1
+    fi
+    eend 0
+    ebegin "монтирую диск образов в /var/lib/containerd"
+    if mount -t ext4 /dev/vdc /var/lib/containerd; then
+        eend 0
+        say "диск образов смонтирован в /var/lib/containerd"
+        return 0
+    fi
+    eend 1
+    say "mount /dev/vdc не удался — повторяю e2fsck -fy"
+    e2fsck -fy /dev/vdc
+    rc=$?
+    say "e2fsck -fy /dev/vdc (повтор): код $rc"
+    if [ "$rc" -ge 4 ]; then
+        eerror "e2fsck -fy не справился (код $rc)"
+        say "ошибка: e2fsck -fy не справился (код $rc)"
+        return 1
+    fi
+    if mount -t ext4 /dev/vdc /var/lib/containerd; then
+        say "диск образов смонтирован в /var/lib/containerd (повтор)"
+        return 0
+    fi
+    say "ошибка: /dev/vdc не смонтировался"
+    return 1
+}
+
+stop() {
+    sync
+    umount /var/lib/containerd 2>/dev/null
+    return 0
+}

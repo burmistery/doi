@@ -26,6 +26,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
                          const char *initramfs,
                          const char *disk,
                          const char *data_disk,
+                         const char *images_disk,
                          const char *console_path,
                          int memory_mb,
                          int cpus,
@@ -107,6 +108,12 @@ int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size);
 /// и сбросить кэш QEMU. Возвращает 0 при успехе, -1 с причиной в
 /// `stead_qemu_last_error`.
 int stead_qemu_flush_data_disk(stead_qemu *instance);
+
+/// Сбрасывает кэш любого virtio-диска по id (`data`, `images`, `root`).
+int stead_qemu_flush_disk(stead_qemu *instance, const char *disk_id);
+
+/// Сбрасывает кэш диска образов `images` на диск.
+int stead_qemu_flush_images_disk(stead_qemu *instance);
 
 /// Stops the guest and releases resources.
 ///

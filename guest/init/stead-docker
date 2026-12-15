@@ -21,6 +21,7 @@ depend() {
     need localmount
     need networking
     need stead-data
+    need stead-images
 }
 
 say() {
@@ -83,6 +84,15 @@ start() {
         say "загрузка встала на этапе containerd"
         return 1
     }
+
+    # Регистрируем образы с отдельного ext4-диска без распаковки слоёв:
+    # сами слои в снапшоты пишет iPhone, пока ВМ заморожена. Затем dockerd
+    # штатно видит образы.
+    if [ -x /usr/local/bin/stead-images-import ]; then
+        say "этап=образы"
+        /usr/local/bin/stead-images-import prepare >>/dev/console 2>&1 || \
+            say "предупреждение: stead-images-import prepare завершился с ошибкой"
+    fi
 
     say "этап=dockerd"
     attempt=1

@@ -15,6 +15,8 @@ SRC="$ROOT/dist/guest"
 DISK_SIZE="${DISK_SIZE:-2G}"
 DATA_SIZE="${DATA_SIZE:-16G}"
 DATA_SPEC="size=${DATA_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off"
+IMAGES_SIZE="${IMAGES_SIZE:-1G}"
+IMAGES_SPEC="size=${IMAGES_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off dirs=steady-oci,content,metadata,snapshots"
 BUILD_HASH="$(sha256sum "$ROOT/guest/build.sh" | cut -d' ' -f1)"
 
 die() { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
@@ -27,6 +29,7 @@ stamp_matches() {
     [ -f "$stamp" ] || return 1
     [ "$(awk -F': ' '$1 == "build" {print $2; exit}' "$stamp")" = "$BUILD_HASH" ] || return 1
     [ "$(awk -F': ' '$1 == "data" {print $2; exit}' "$stamp")" = "$DATA_SPEC" ] || return 1
+    [ "$(awk -F': ' '$1 == "images" {print $2; exit}' "$stamp")" = "$IMAGES_SPEC" ] || return 1
     for path in "$ROOT"/guest/init/*; do
         [ -f "$path" ] || continue
         name="$(basename "$path")"
@@ -39,7 +42,7 @@ stamp_matches() {
 
 cache_guest_ready() {
     local f
-    for f in vmlinuz initramfs-virt guest.img.zlib data.img.zlib data.img.map.json; do
+    for f in vmlinuz initramfs-virt guest.img.zlib data.img.zlib data.img.map.json images.img.zlib images.img.map.json; do
         [ -s "$CACHE/$f" ] || return 1
     done
     stamp_matches "$CACHE/guest.img.stamp"
@@ -60,6 +63,17 @@ cache_put() {
     mv -f "$CACHE/.$name.tmp.$$" "$CACHE/$name"
 }
 
+make_test_oci() {
+    local work="$1" stage="$1.dir"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    python3 "$ROOT/scripts/make-test-oci.py" build "$CACHE/rootfs.tar.zst" "$stage" >/dev/null \
+        || die "не удалось собрать тестовый OCI-образ"
+    tar -cf "$OUT/.test-oci.tar.tmp.$$" -C "$stage" oci-layout index.json blobs
+    mv -f "$OUT/.test-oci.tar.tmp.$$" "$OUT/test-oci.tar"
+    rm -rf "$stage"
+}
+
 mkdir -p "$OUT"
 TMP="$(mktemp -d)"
 trap 'chmod -R u+w "$TMP" 2>/dev/null || true; rm -rf "$TMP"' EXIT
@@ -67,9 +81,10 @@ trap 'chmod -R u+w "$TMP" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 ROOTFS="$TMP/rootfs"
 SYSTEM_IMG="$TMP/guest.img"
 DATA_IMG="$TMP/data.img"
+IMAGES_IMG="$TMP/images.img"
 TMP_OUT="$TMP/out"
 mkdir -p "$ROOTFS" "$TMP_OUT"
-ARTIFACTS="guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json vmlinuz initramfs-virt"
+ARTIFACTS="guest.img.zlib guest.img.stamp data.img.zlib data.img.map.json images.img.zlib images.img.map.json vmlinuz initramfs-virt"
 
 if [ "${FORCE:-0}" != "1" ] && cache_guest_ready; then
     for name in $ARTIFACTS; do
@@ -79,6 +94,7 @@ if [ "${FORCE:-0}" != "1" ] && cache_guest_ready; then
         mv -f "$TMP_OUT/$name" "$OUT/$name"
     done
     touch "$OUT/guest.img.zlib" "$OUT/guest.img.stamp"
+    make_test_oci "$TMP/test-oci"
     echo "==> гостевой образ готов"
     exit 0
 fi
@@ -94,7 +110,7 @@ if [ "${FORCE:-0}" = "1" ] || ! cache_sources_ready; then
 fi
 
 echo "==> распаковываю rootfs"
-zstd -dc "$CACHE/rootfs.tar.zst" \
+zstd -dc --long=31 "$CACHE/rootfs.tar.zst" \
     | tar -x -C "$ROOTFS" --no-same-owner --no-same-permissions \
         --exclude=./dev --exclude=./proc --exclude=./sys
 chmod u+w "$ROOTFS"
@@ -112,17 +128,20 @@ install -m 0644 "$ROOT/guest/init/hostname" "$ROOTFS/etc/hostname"
 # Штатный docker в runlevel не ставим: dockerd поднимает stead-docker.
 rm -f "$ROOTFS/etc/runlevels/default/docker" "$ROOTFS/etc/runlevels/boot/docker"
 install -m 0755 "$ROOT/guest/init/dev" "$ROOTFS/etc/init.d/dev"
-for service in stead-data stead-docker stead-api stead-sync; do
+for service in stead-images stead-data stead-docker stead-api stead-sync; do
     install -m 0755 "$ROOT/guest/init/$service" "$ROOTFS/etc/init.d/$service"
 done
 install -m 0755 "$ROOT/guest/init/stead-sync-handler" "$ROOTFS/usr/local/bin/stead-sync-handler"
+install -m 0755 "$ROOT/guest/init/stead-freeze" "$ROOTFS/usr/local/bin/stead-freeze"
+install -m 0755 "$ROOT/guest/init/stead-snapshots" "$ROOTFS/usr/local/bin/stead-snapshots"
+install -m 0755 "$ROOT/guest/init/stead-images-import" "$ROOTFS/usr/local/bin/stead-images-import"
 mkdir -p "$ROOTFS/etc/runlevels/default"
-for service in stead-data stead-docker stead-api stead-sync; do
+for service in stead-images stead-data stead-docker stead-api stead-sync; do
     ln -sfn "/etc/init.d/$service" "$ROOTFS/etc/runlevels/default/$service"
 done
-# Состояние containerd живёт на диске данных.
+# Корень containerd — отдельный диск образов (/dev/vdc), не симлинк.
 rm -rf "$ROOTFS/var/lib/containerd"
-ln -sfn /var/lib/docker/containerd "$ROOTFS/var/lib/containerd"
+mkdir -p "$ROOTFS/var/lib/containerd"
 
 printf '==> собираю системный образ %s\n' "$DISK_SIZE"
 truncate -s "$DISK_SIZE" "$SYSTEM_IMG"
@@ -135,15 +154,20 @@ has_file() {
 has_file "$SYSTEM_IMG" /usr/bin/dockerd "Type: regular" || die "в образе нет /usr/bin/dockerd"
 has_file "$SYSTEM_IMG" /usr/local/bin/stead-sync-handler "Type: regular" \
     || die "в образе нет stead-sync-handler"
-for service in dev stead-data stead-docker stead-api stead-sync; do
+for service in dev stead-images stead-data stead-docker stead-api stead-sync; do
     has_file "$SYSTEM_IMG" "/etc/init.d/$service" "Type: regular" \
         || die "в образе нет /etc/init.d/$service"
 done
-for service in stead-data stead-docker stead-api stead-sync; do
+for tool in stead-sync-handler stead-freeze stead-snapshots stead-images-import; do
+    has_file "$SYSTEM_IMG" "/usr/local/bin/$tool" "Type: regular" \
+        || die "в образе нет /usr/local/bin/$tool"
+done
+has_file "$SYSTEM_IMG" /usr/bin/ctr "Type: regular" || die "в образе нет /usr/bin/ctr"
+for service in stead-images stead-data stead-docker stead-api stead-sync; do
     has_file "$SYSTEM_IMG" "/etc/runlevels/default/$service" "Type: symlink" \
         || die "$service не в runlevel default"
 done
-for legacy in stead-lockdown stead-status stead-control stead-images stead-images-import stead-agent stead-freeze stead-snapshots; do
+for legacy in stead-lockdown stead-status stead-control stead-agent; do
     if debugfs -R "stat /etc/init.d/$legacy" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
         die "в образе осталась служба $legacy"
     fi
@@ -169,6 +193,24 @@ e2fsck -fn "$DATA_IMG" >/dev/null
 python3 "$ROOT/scripts/pack-sparse.py" \
     "$DATA_IMG" "$TMP_OUT/data.img.zlib" "$TMP_OUT/data.img.map.json"
 
+printf '==> собираю диск образов %s\n' "$IMAGES_SIZE"
+truncate -s "$IMAGES_SIZE" "$IMAGES_IMG"
+mke2fs -q -t ext4 -O ^metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 -F "$IMAGES_IMG"
+for dir in \
+    /steady-oci \
+    /io.containerd.content.v1.content \
+    /io.containerd.content.v1.content/blobs \
+    /io.containerd.content.v1.content/blobs/sha256 \
+    /io.containerd.content.v1.content/ingest \
+    /io.containerd.metadata.v1.bolt \
+    /io.containerd.snapshotter.v1.overlayfs \
+    /io.containerd.snapshotter.v1.overlayfs/snapshots; do
+    debugfs -w -R "mkdir $dir" "$IMAGES_IMG" >/dev/null 2>&1 || die "не удалось создать $dir в images.img"
+done
+e2fsck -fn "$IMAGES_IMG" >/dev/null || die "e2fsck images.img не прошёл"
+python3 "$ROOT/scripts/pack-sparse.py" \
+    "$IMAGES_IMG" "$TMP_OUT/images.img.zlib" "$TMP_OUT/images.img.map.json"
+
 cp "$CACHE/vmlinuz" "$TMP_OUT/vmlinuz"
 install -m 0644 "$CACHE/initramfs-virt" "$TMP_OUT/initramfs-virt"
 zcat "$TMP_OUT/initramfs-virt" | grep -ac 'virtio_blk' >/dev/null \
@@ -180,12 +222,15 @@ zcat "$TMP_OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
     echo "собрано: $(date -Iseconds)"
     echo "alpine: $ALPINE_RELEASE"
     echo "data: $DATA_SPEC"
+    echo "images: $IMAGES_SPEC"
     echo "build: $BUILD_HASH"
     for script in "$ROOT"/guest/init/*; do
         [ -f "$script" ] || continue
         printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
     done
 } > "$TMP_OUT/guest.img.stamp"
+
+make_test_oci "$TMP/test-oci"
 
 for name in $ARTIFACTS; do
     cache_put "$TMP_OUT/$name" "$name"

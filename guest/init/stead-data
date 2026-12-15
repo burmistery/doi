@@ -63,9 +63,6 @@ start() {
     if mount -t ext4 /dev/vdb /var/lib/docker; then
         eend 0
         say "диск данных смонтирован в /var/lib/docker"
-        mkdir -p /var/lib/docker/containerd
-        rm -rf /var/lib/containerd
-        ln -sfn /var/lib/docker/containerd /var/lib/containerd
         return 0
     fi
     eend 1
@@ -88,9 +85,6 @@ start() {
         return 1
     fi
     say "диск данных смонтирован в /var/lib/docker"
-    mkdir -p /var/lib/docker/containerd
-    rm -rf /var/lib/containerd
-    ln -sfn /var/lib/docker/containerd /var/lib/containerd
     return 0
 }
 

@@ -25,6 +25,8 @@ public struct SteadPaths: Sendable {
     public var guestDisk: URL { guestDir.appendingPathComponent("guest.img") }
     /// Диск данных (`/var/lib/docker`).
     public var dataDisk: URL { guestDir.appendingPathComponent("data.img") }
+    /// Диск образов и контейнеров (`/var/lib/containerd`, отдельный ext4).
+    public var imagesDisk: URL { guestDir.appendingPathComponent("images.img") }
     /// Консоль гостя за текущий запуск (`-serial file:…`).
     public var consoleLog: URL { guestDir.appendingPathComponent("console.log") }
 

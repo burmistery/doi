@@ -26,6 +26,9 @@ resources:
 - Resources/guest.img.zlib
 - Resources/data.img.zlib
 - Resources/data.img.map.json
+- Resources/images.img.zlib
+- Resources/images.img.map.json
+- Resources/test-oci.tar
 - Resources/guest.img.stamp
 - Frameworks/libcrypto.1.1.dylib
 - Frameworks/libepoxy.0.dylib

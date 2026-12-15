@@ -834,12 +834,14 @@ stead_qemu *stead_qemu_start(const char *kernel,
                          const char *initramfs,
                          const char *disk,
                          const char *data_disk,
+                         const char *images_disk,
                          const char *console_path,
                          int memory_mb,
                          int cpus,
                          int docker_port)
 {
-    if (kernel == NULL || initramfs == NULL || disk == NULL || data_disk == NULL) {
+    if (kernel == NULL || initramfs == NULL || disk == NULL || data_disk == NULL
+        || images_disk == NULL) {
         set_error("не переданы пути к ядру, initramfs или дискам");
         return NULL;
     }
@@ -909,6 +911,7 @@ stead_qemu *stead_qemu_start(const char *kernel,
 
     char root_arg[PATH_MAX + 64];
     char data_arg[PATH_MAX + 64];
+    char images_arg[PATH_MAX + 64];
     char kernel_arg[PATH_MAX + 16];
     char monitor_arg[PATH_MAX + 32];
     char netdev_arg[256];
@@ -923,6 +926,10 @@ stead_qemu *stead_qemu_start(const char *kernel,
     // пережить откат к снапшоту.
     snprintf(data_arg, sizeof(data_arg),
              "file=%s,if=virtio,format=raw,cache=writeback,snapshot=off,id=data", data_disk);
+    // Диск образов (/var/lib/containerd в госте) — отдельный ext4-файл iPhone:
+    // в снапшот ВМ не входит, правится с iPhone при остановленном Docker.
+    snprintf(images_arg, sizeof(images_arg),
+             "file=%s,if=virtio,format=raw,cache=writeback,snapshot=off,id=images", images_disk);
     snprintf(kernel_arg, sizeof(kernel_arg), "%s", kernel);
     snprintf(monitor_arg, sizeof(monitor_arg), "tcp:127.0.0.1:%d,server,nowait", instance->monitor_port);
     snprintf(netdev_arg, sizeof(netdev_arg),
@@ -958,6 +965,8 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = root_arg;
     args[argc++] = "-drive";
     args[argc++] = data_arg;
+    args[argc++] = "-drive";
+    args[argc++] = images_arg;
     args[argc++] = "-netdev";
     args[argc++] = netdev_arg;
     args[argc++] = "-device";
@@ -1602,21 +1611,27 @@ int stead_qemu_guest_status(stead_qemu *instance, char *out, size_t out_size)
 /// конкурирует с кэшем QEMU. Вызывать только когда гость стоит на паузе
 /// (`stead_qemu_pause`). Через HMP `qemu-io "data" "flush"`: пустой `return` —
 /// успех, непустой `return` — текст ошибки qemu-io.
-int stead_qemu_flush_data_disk(stead_qemu *instance)
+int stead_qemu_flush_disk(stead_qemu *instance, const char *disk_id)
 {
     if (instance == NULL) {
         set_error("Docker не запущен");
+        return -1;
+    }
+    if (disk_id == NULL || disk_id[0] == '\0') {
+        set_error("не указан диск для сброса кэша");
         return -1;
     }
     if (!stead_qemu_is_alive(instance)) {
         set_error("Docker уже завершился — сброс диска данных невозможен");
         return -1;
     }
+    char command[512];
+    snprintf(command, sizeof(command),
+             "{\"execute\":\"human-monitor-command\",\"arguments\":"
+             "{\"command-line\":\"qemu-io \\\"%s\\\" \\\"flush\\\"\"}}\n",
+             disk_id);
     char response[4096];
-    if (qmp_exchange(instance->monitor_port,
-                     "{\"execute\":\"human-monitor-command\",\"arguments\":"
-                     "{\"command-line\":\"qemu-io \\\"data\\\" \\\"flush\\\"\"}}\n",
-                     response, sizeof(response)) != 0) {
+    if (qmp_exchange(instance->monitor_port, command, response, sizeof(response)) != 0) {
         return -1;
     }
     char value[STEAD_ERROR_MAX];
@@ -1625,6 +1640,16 @@ int stead_qemu_flush_data_disk(stead_qemu *instance)
         return -1;
     }
     return 0;
+}
+
+int stead_qemu_flush_data_disk(stead_qemu *instance)
+{
+    return stead_qemu_flush_disk(instance, "data");
+}
+
+int stead_qemu_flush_images_disk(stead_qemu *instance)
+{
+    return stead_qemu_flush_disk(instance, "images");
 }
 
 int stead_qemu_stop(stead_qemu *instance)

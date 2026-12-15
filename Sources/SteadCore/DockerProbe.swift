@@ -57,6 +57,50 @@ public enum DockerProbe {
         return head.contains(" 200")
     }
 
+    /// Есть ли в Docker образ с указанной ссылкой (по `GET /images/json`).
+    public static func hasImage(port: UInt16, reference: String, timeout: TimeInterval = 3.0) -> Bool {
+        guard let response = httpGet(port: port, path: "/images/json", timeout: timeout) else {
+            return false
+        }
+        let short = reference.split(separator: "/").last.map(String.init) ?? reference
+        return response.contains("\"\(reference)\"") || response.contains("\"\(short)\"")
+    }
+
+    private static func httpGet(port: UInt16, path: String, timeout: TimeInterval) -> String? {
+        guard port > 0 else { return nil }
+        let descriptor = socket(AF_INET, socketStreamType, 0)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        var tv = timeval()
+        tv.tv_sec = Int(timeout)
+        tv.tv_usec = 0
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_in()
+        #if canImport(Darwin)
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                connect(descriptor, socketAddress, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return nil }
+        let request = "GET \(path) HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        guard sendAll(descriptor, bytes: Array(request.utf8)) else { return nil }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let received = read(descriptor, &buffer, buffer.count)
+            if received <= 0 { break }
+            data.append(buffer, count: received)
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     private static func sendAll(_ descriptor: Int32, bytes: [UInt8]) -> Bool {
         var offset = 0
         var sent = 0

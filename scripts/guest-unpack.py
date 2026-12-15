@@ -83,6 +83,11 @@ def main():
         os.path.join(resources, "data.img.map.json"),
         os.path.join(output, "data.img"),
     )
+    unpack_sparse(
+        os.path.join(resources, "images.img.zlib"),
+        os.path.join(resources, "images.img.map.json"),
+        os.path.join(output, "images.img"),
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,132 @@
+import Foundation
+
+/// Нативная установка тестового OCI-образа в отдельный ext4-диск iPhone.
+///
+/// Последовательность в приложении:
+/// 1. `ensureLayout` кладёт OCI-расклад в `/steady-oci` на `images.img` (lwext4).
+/// 2. Гость монтирует `images.img` в `/var/lib/containerd`, регистрирует образ
+///    в containerd без распаковки (`ctr images import --no-unpack`) и создаёт
+///    пустые цепочки снапшотов с ключом chainID, записывая карту
+///    `/stead-snapshots.map`.
+/// 3. `apply` (ВМ на паузе, dockerd/containerd остановлены, диск размонтирован
+///    в госте) читает карту и пишет распакованные слои прямо в `fs` снапшотов.
+/// 4. После `thaw` containerd видит готовые снапшоты и не распаковывает слои,
+///    Docker сразу видит образ.
+public enum TestImageInstaller {
+    public static let layoutPath = "/steady-oci"
+    public static let mapPath = "/stead-snapshots.map"
+    public static let readyPath = "/stead-test-image.ready"
+
+    public enum Error: Swift.Error, Equatable, CustomStringConvertible {
+        case mapMissing
+        case noSnapshotForImage(String)
+        case badFsPath(String)
+        case layerMissing(String, Int)
+
+        public var description: String {
+            switch self {
+            case .mapMissing: return "карта снапшотов \(mapPath) не найдена"
+            case .noSnapshotForImage(let ref): return "для образа \(ref) нет снапшотов в карте"
+            case .badFsPath(let path): return "негодный fs_path в карте: \(path)"
+            case .layerMissing(let ref, let index): return "в OCI-архиве нет слоя \(index) для \(ref)"
+            }
+        }
+    }
+
+    /// Положить OCI-расклад в `/steady-oci` на диске образов, если его там нет.
+    /// Возвращает true, если расклад был записан.
+    @discardableResult
+    public static func ensureLayout(
+        imagesDisk: URL,
+        archive: URL,
+        log: @Sendable (String) -> Void = { _ in }
+    ) throws -> Bool {
+        let volume = try Ext4Volume(path: imagesDisk.path)
+        if volume.exists(layoutPath + "/index.json") {
+            try volume.unmount()
+            return false
+        }
+        log("раскладываю OCI-образ в \(layoutPath) на ext4")
+        let oci = try OCIArchive.load(url: archive)
+        try oci.write(to: volume, root: layoutPath)
+        try volume.unmount()
+        log("OCI-образ записан: слоёв \(oci.layers.count), файлов \(oci.files.count)")
+        return true
+    }
+
+    /// Нужна ли ещё нативная распаковка слоёв в этот диск.
+    public static func needsInstall(imagesDisk: URL, archive: URL?) -> Bool {
+        guard let archive, FileManager.default.fileExists(atPath: archive.path) else { return false }
+        guard FileManager.default.fileExists(atPath: imagesDisk.path) else { return false }
+        guard let volume = try? Ext4Volume(path: imagesDisk.path, readOnly: true) else { return true }
+        defer { try? volume.unmount() }
+        return !volume.exists(readyPath)
+    }
+
+    /// Распаковать слои OCI-образа в снапшоты containerd на `images.img`.
+    ///
+    /// Диск должен быть не смонтирован в госте (ВМ на паузе, dockerd и
+    /// containerd остановлены): lwext4 открывает файл образа монопольно.
+    @discardableResult
+    public static func apply(
+        imagesDisk: URL,
+        archive: URL,
+        reference: String? = nil,
+        log: @Sendable (String) -> Void = { _ in }
+    ) throws -> Int {
+        let oci = try OCIArchive.load(url: archive)
+        let targetRef = reference ?? oci.reference
+        let volume = try Ext4Volume(path: imagesDisk.path)
+        defer { try? volume.unmount() }
+
+        if volume.exists(readyPath) {
+            log("образ уже установлен — пропускаю")
+            return 0
+        }
+        guard volume.exists(mapPath) else { throw Error.mapMissing }
+        let mapData = try volume.readFile(mapPath)
+        let allRows = try SnapshotMap.parse(mapData)
+        let rows = SnapshotMap.rows(forImage: targetRef, in: allRows)
+        guard !rows.isEmpty else { throw Error.noSnapshotForImage(targetRef) }
+
+        var applied = 0
+        for row in rows {
+            guard row.layerIndex < oci.layers.count else {
+                throw Error.layerMissing(targetRef, row.layerIndex)
+            }
+            guard row.fsPath != "-", !row.fsPath.isEmpty else {
+                throw Error.badFsPath(row.fsPath)
+            }
+            let fsRoot = "/" + row.fsPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard fsRoot != "/" else { throw Error.badFsPath(row.fsPath) }
+            let layer = oci.layers[row.layerIndex]
+            try clearDirectory(volume, path: fsRoot)
+            let writer = Ext4LayerWriter(volume: volume, root: fsRoot)
+            let report = try writer.apply(
+                data: layer.data,
+                compression: .auto,
+                whiteoutMode: .native
+            )
+            log("слой \(row.layerIndex) (\(layer.diffID.prefix(19))…): записей \(report.appliedEntries), предупреждений \(report.warnings.count), слой \(fsRoot)")
+            applied += 1
+        }
+
+        let marker = Data("\(targetRef)\nlayers=\(applied)\n".utf8)
+        try volume.writeFile(readyPath, data: marker)
+        log("образ установлен: \(targetRef), слоёв \(applied)")
+        return applied
+    }
+
+    private static func clearDirectory(_ volume: Ext4Volume, path: String) throws {
+        let entries = (try? volume.listDirectory(path)) ?? []
+        for entry in entries {
+            let child = path + "/" + entry.name
+            if entry.isDirectory {
+                try clearDirectory(volume, path: child)
+                try volume.removeDirectory(child)
+            } else {
+                try? volume.removeFile(child)
+            }
+        }
+    }
+}

@@ -1,9 +1,34 @@
 #!/bin/sh
-# Одна строка "sync" → сброс кэшей ФС и ответ "ok".
+# Команды управления гостем поверх TCP 2376:
+#   sync          — сброс кэшей ФС, ответ "ok";
+#   freeze        — остановить dockerd/containerd и размонтировать диск образов;
+#   thaw          — проверить/смонтировать диск образов и поднять Docker;
+#   status        — готов ли гость к заморозке (ready|not-ready).
+# Ответ — одна строка; ошибка — "err".
 IFS= read -r line
-if [ "$line" = "sync" ]; then
-    sync
-    echo ok
-else
-    echo err
-fi
+case "$line" in
+    sync)
+        sync
+        echo ok
+        ;;
+    freeze)
+        if /usr/local/bin/stead-freeze freeze >/dev/null 2>&1; then
+            echo ok
+        else
+            echo err
+        fi
+        ;;
+    thaw)
+        if /usr/local/bin/stead-freeze thaw >/dev/null 2>&1; then
+            echo ok
+        else
+            echo err
+        fi
+        ;;
+    status)
+        /usr/local/bin/stead-freeze status 2>/dev/null || true
+        ;;
+    *)
+        echo err
+        ;;
+esac
