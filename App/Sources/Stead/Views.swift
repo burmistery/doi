@@ -175,7 +175,7 @@ struct ContainersView: View {
                 ?? downloadPhase(for: card)
                 ?? (model.isBusy(serviceID: card.id) ? L("containers.phase.starting") : nil),
             start: model.startButton(serviceID: card.id),
-            importStatus: model.isImportingImage(card.subtitle)
+            importStatus: (model.isImportingImage(card.subtitle) || model.hasLayerFillStatus(card.subtitle))
                 ? model.imageStatus(for: card.subtitle)
                 : nil,
             stop: model.stopButton(serviceID: card.id),
@@ -1457,6 +1457,12 @@ struct ServiceCardView: View {
             .font(.footnote)
             .foregroundStyle(.primary)
             .lineLimit(2)
+        } else if let importStatus, importStatus.isImporting, let title = importStatus.title {
+            // Быстрая запись слоёв: та же подпись `ImageStatus`, без секундомера.
+            Text(coreText(title))
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
         } else {
             Text(statusText)
                 .font(.footnote)

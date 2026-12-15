@@ -81,6 +81,9 @@ public struct ImageStatus: Equatable, Sendable {
     public var inDocker: Bool
     /// Живой импорт, если он идёт: из него подпись берёт секундомер и прогресс.
     public var importJob: ImageImportJob?
+    /// Идёт быстрая запись слоёв в диск данных — стадия видна в той же
+    /// строке статуса, что и `docker load` (без отдельной косметики).
+    public var layerFill: LayerFillStatus?
 
     public init(
         phase: Phase,
@@ -88,7 +91,8 @@ public struct ImageStatus: Equatable, Sendable {
         failureReason: String? = nil,
         inStore: Bool = false,
         inDocker: Bool = false,
-        importJob: ImageImportJob? = nil
+        importJob: ImageImportJob? = nil,
+        layerFill: LayerFillStatus? = nil
     ) {
         self.phase = phase
         self.title = title
@@ -96,6 +100,7 @@ public struct ImageStatus: Equatable, Sendable {
         self.inStore = inStore
         self.inDocker = inDocker
         self.importJob = importJob
+        self.layerFill = layerFill
     }
 
     /// Подпись на момент `now`: секундомер и процент идут от живой метки, а не
@@ -180,6 +185,7 @@ public enum ImageImport {
         stored: Set<String>,
         importState: ImageImportState = .idle,
         job: ImageImportJob? = nil,
+        layerFill: LayerFillStatus? = nil,
         now: Date = Date()
     ) -> ImageStatus {
         let wanted = ImageName.key(reference)
@@ -189,6 +195,7 @@ public enum ImageImport {
             inDocker: engine.contains(where: { ImageName.key($0) == wanted }),
             importState: job?.state ?? importState,
             job: job,
+            layerFill: layerFill,
             now: now
         )
     }
@@ -202,6 +209,7 @@ public enum ImageImport {
         inDocker: Bool,
         importState: ImageImportState = .idle,
         job: ImageImportJob? = nil,
+        layerFill: LayerFillStatus? = nil,
         now: Date = Date()
     ) -> ImageStatus {
         let effective = job?.state ?? importState
@@ -213,6 +221,17 @@ public enum ImageImport {
                 title: ImageStatus.presence(inStore: inStore, inDocker: true),
                 inStore: inStore,
                 inDocker: true
+            )
+        }
+        if let layerFill {
+            // Быстрая запись слоёв идёт в той же модели, что и импорт:
+            // карточка и раздел «Образы» показывают стадию без особого UI.
+            return ImageStatus(
+                phase: .importing,
+                title: layerFill.message,
+                inStore: inStore,
+                inDocker: false,
+                layerFill: layerFill
             )
         }
         switch effective {

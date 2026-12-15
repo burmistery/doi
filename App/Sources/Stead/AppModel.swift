@@ -6494,10 +6494,20 @@ final class AppModel {
     /// Зависание `docker load`: причина, с которой импорт погашен сторожевым
     /// таймером (`ImageImportJob.stallLimit`).
     private var importTimeoutReasons: [String: String] = [:]
-    /// Исполнитель быстрой записи слоёв (одна заморозка на батч образов).
-    private var layerFillFlow: OfflineLayerFillFlow?
+    /// Стадии быстрой записи по канонической ссылке образа — для общей модели
+    /// `ImageStatus`, а не только для строки ожидающего сервиса.
+    private var layerFillStatuses: [String: LayerFillStatus] = [:]
     /// Сервисы, которым сейчас показывается стадия быстрой записи слоёв.
     private var layerFillServiceIDs: Set<String> = []
+    /// Активный исполнитель записи (для отмены ещё не начатого батча).
+    private var activeLayerFillController: LayerFillAppController?
+    /// Владелец стадии по канонической ссылке: запоздалый прогресс не должен
+    /// воскрешать статус после завершения/отмены.
+    private var layerFillTokens: [String: UUID] = [:]
+    /// Образы, добавленные при работающей ВМ, ждущие склейки в один батч.
+    private var pendingLayerFillRefs: [String] = []
+    /// Отложенный запуск батча новых образов.
+    private var layerFillBatchTask: Task<Void, Never>?
 
     /// Образы, которые лежат в хранилище iPhone.
     var storedReferences: Set<String> {
@@ -6570,8 +6580,20 @@ final class AppModel {
             stored: storedReferences,
             importState: job?.state ?? .idle,
             job: job,
+            layerFill: layerFillStatus(for: reference),
             now: now
         )
+    }
+
+    /// Идёт ли сейчас быстрая запись слоёв этого образа.
+    func hasLayerFillStatus(_ reference: String) -> Bool {
+        layerFillStatus(for: reference) != nil
+    }
+
+    private func layerFillStatus(for reference: String) -> LayerFillStatus? {
+        if let direct = layerFillStatuses[reference] { return direct }
+        let wanted = ImageName.key(reference)
+        return layerFillStatuses.first { ImageName.key($0.key) == wanted }?.value
     }
 
     /// То же для строки списка: признаки места берутся у самой строки — они
@@ -6589,6 +6611,7 @@ final class AppModel {
             inDocker: image.inDocker,
             importState: job?.state ?? .idle,
             job: job,
+            layerFill: layerFillStatus(for: reference) ?? layerFillStatus(for: storedRef),
             now: now
         )
     }
@@ -6597,6 +6620,16 @@ final class AppModel {
     /// продолжится сам, как только `docker load` пройдёт.
     func importStoredImage(_ reference: String, thenStart serviceID: String? = nil) {
         guard !reference.isEmpty else { return }
+        // Новый образ при уже работающей ВМ: быстрая запись слоёв не ждёт
+        // перезапуска среды. Пока батч пишется, сервис не стартует; после
+        // успеха и подтверждения видимости запуск продолжится сам.
+        if engineState == .ready,
+           !engineImageTags.contains(ImageName.key(reference)),
+           host.offlineLayerFillHost() != nil {
+            if let serviceID { importThenStart[reference] = serviceID }
+            scheduleLayerFill(reference)
+            return
+        }
         // Рабочий путь — `Store/oci.iso` как ro virtio-blk: гость сам
         // импортирует образы через `ctr images import --no-unpack`. `docker
         // load` из приложения — аварийный флаг (по умолчанию выключен), но
@@ -6613,6 +6646,13 @@ final class AppModel {
             }
             return
         }
+        enqueueDockerImport(reference, thenStart: serviceID)
+    }
+
+    /// Прежний путь импорта (`docker load`) без проверки флага: им же
+    /// пользуется честный фолбэк после неудачной быстрой записи слоёв.
+    private func enqueueDockerImport(_ reference: String, thenStart serviceID: String? = nil) {
+        guard !reference.isEmpty else { return }
         if let serviceID { importThenStart[reference] = serviceID }
         if importQueue.contains(reference) { return }
         if let job = importJobs[reference], job.isActive { return }
@@ -6621,6 +6661,57 @@ final class AppModel {
         }
         importQueue.append(reference)
         pumpImportQueue()
+    }
+
+    /// Копит новые образы в один батч: два образа, добавленные подряд, — одна
+    /// заморозка ВМ. Пауза склейки совпадает с `OfflineLayerFillFlow`.
+    private func scheduleLayerFill(_ reference: String) {
+        let key = ImageName.key(reference)
+        if pendingLayerFillRefs.contains(where: { ImageName.key($0) == key }) { return }
+        pendingLayerFillRefs.append(reference)
+        guard layerFillBatchTask == nil else { return }
+        layerFillBatchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await self?.flushPendingLayerFill()
+        }
+    }
+
+    /// Запускает склеенный батч и продолжает запуски, ждавшие образы.
+    private func flushPendingLayerFill() async {
+        layerFillBatchTask = nil
+        let references = pendingLayerFillRefs
+        pendingLayerFillRefs.removeAll()
+        guard !references.isEmpty else { return }
+        let filled = await fillLayersIfNeeded(references: references)
+        resumeImageWaits(forFilled: filled)
+    }
+
+    /// Сервис, чей образ записан быстрой записью и подтверждён в Docker,
+    /// продолжает запуск сразу — но только после конца записи.
+    private func resumeImageWaits(forFilled references: [String]) {
+        guard !references.isEmpty else { return }
+        let keys = Set(references.map(ImageName.key))
+        for (serviceID, wait) in Array(imageWaits) where keys.contains(ImageName.key(wait.reference)) {
+            imageWaits.removeValue(forKey: serviceID)
+            imageWaiters.removeValue(forKey: ImageName.key(wait.reference))
+            if let reference = importThenStart.first(where: { $0.value == serviceID })?.key {
+                importThenStart[reference] = nil
+            }
+            guard let service = allServices.first(where: { $0.id == serviceID }) else { continue }
+            if startOperations.isCancelling(serviceID: serviceID) {
+                completeCancelledStart(serviceID)
+                continue
+            }
+            servicePhases[serviceID] = nil
+            note(L("journal.service.image.appeared", service.resolvedDisplayName, wait.reference))
+            record(L("journal.service.image.appeared", service.resolvedDisplayName, wait.reference), for: serviceID)
+            if startOperations.isRunning(serviceID: serviceID) {
+                continueStartAfterImport(service)
+            } else if !busyServiceIDs.contains(serviceID), startTasks[serviceID] == nil {
+                start(service)
+            }
+        }
     }
 
     /// «Повторить импорт»: тот же путь, но начатый человеком.
@@ -6738,6 +6829,9 @@ final class AppModel {
                 if let index = importQueue.firstIndex(of: reference) {
                     importQueue.remove(at: index)
                 }
+                let key = ImageName.key(reference)
+                pendingLayerFillRefs.removeAll { ImageName.key($0) == key }
+                activeLayerFillController?.cancelPending(reference)
                 if var job = importJobs[reference], job.canCancel {
                     job.cancel(at: Date())
                     importJobs[reference] = job
@@ -7053,73 +7147,131 @@ final class AppModel {
     /// Перед постановкой в очередь сверяемся с фактическим списком демона:
     /// после восстановления снимка кэш `engineImageTags` мог не знать об уже
     /// загруженном образе, и очередь грузила его второй раз (`t_cacac10e`).
-    /// Быстрая запись слоёв новых образов при замороженной ВМ (`OfflineLayerFillFlow`).
-    /// При любой ошибке честно возвращается к прежнему пути: гость распакует сам.
-    private func fillLayersIfNeeded(references: [String]) async {
-        guard !references.isEmpty,
-              let root = ImageStore.root(),
+    /// Быстрая запись слоёв новых образов при замороженной ВМ
+    /// (`OfflineLayerFillFlow`). Повторяет сверку видимости в Docker и при
+    /// любой неудаче честно уходит на прежний путь — `docker load`.
+    @discardableResult
+    private func fillLayersIfNeeded(references: [String]) async -> [String] {
+        guard !references.isEmpty else { return [] }
+        guard let root = ImageStore.root(),
               let stamp = ImageStore.imageSetStamp(),
               let dataDisk = try? GuestImage.dataDiskURL(),
-              let fillHost = host.offlineLayerFillHost() else { return }
+              let fillHost = host.offlineLayerFillHost() else {
+            for reference in references {
+                enqueueDockerImport(reference, thenStart: importThenStart[reference])
+            }
+            return []
+        }
+        // Батчи быстрой записи идут по очереди: второй поток не должен
+        // морозить ВМ и трогать vdb, пока первый ещё пишет слои.
+        while activeLayerFillController != nil {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
         let ledgerURL = root.appendingPathComponent("layer-fill.json")
         let ledger = LayerFillLedger.load(from: ledgerURL)
-        guard LayerFillLedger.needsFill(ledger: ledger, stamp: stamp, references: references) else { return }
+        guard LayerFillLedger.needsFill(ledger: ledger, stamp: stamp, references: references) else {
+            return references
+        }
         note(L("journal.layers.schedule", references.joined(separator: ", ")))
-        let box = LayerFillOutcomeBox()
-        let flow = OfflineLayerFillFlow(
-            fill: OfflineLayerFill(host: fillHost),
-            dataDiskPath: dataDisk.path,
-            ociLayoutPath: root.appendingPathComponent("oci", isDirectory: true).path,
-            progress: { [weak self] _, status in
-                Task { @MainActor [weak self] in
-                    self?.applyLayerFillStatus(status)
-                }
+        let token = UUID()
+        for reference in references { layerFillTokens[ImageName.key(reference)] = token }
+        let engineHost = host
+        let controller = LayerFillAppController(
+            settings: LayerFillAppSettings(
+                fillHost: fillHost,
+                dataDiskPath: dataDisk.path,
+                ociLayoutPath: root.appendingPathComponent("oci", isDirectory: true).path,
+                ledgerURL: ledgerURL,
+                stamp: stamp,
+                visibilityTimeout: .seconds(120),
+                visibilityPoll: .seconds(2)
+            ),
+            probe: {
+                let images = try await engineHost.images()
+                return Set(images.flatMap(\.repoTags).map(ImageName.key))
             },
-            completion: { outcome in box.set(outcome) }
+            progress: { [weak self] refs, status in
+                Task { @MainActor [weak self] in
+                    self?.applyLayerFillStatus(status, references: refs, token: token)
+                }
+            }
         )
-        layerFillFlow = flow
-        flow.submit(contentsOf: references)
-        await flow.waitUntilIdle()
-        layerFillFlow = nil
-        clearLayerFillStatus()
-        guard let outcome = box.get() else {
-            note(L("journal.layers.fallback", "reason=no-outcome", "result missing"))
-            return
-        }
-        if let failure = outcome.failure {
-            note(L("journal.layers.fallback", "stage=failed", "\(failure)"))
-            return
-        }
-        let result = outcome.result
-        do {
-            try LayerFillLedger(stamp: stamp, references: references).save(to: ledgerURL)
+        activeLayerFillController = controller
+        let result = await controller.run(references: references)
+        activeLayerFillController = nil
+        clearLayerFillStatus(references: references, token: token)
+        switch result {
+        case .filled(let outcome):
+            let result = outcome.result
             note(L("journal.layers.filled", references.joined(separator: ", "),
                    result?.appliedLayers.count ?? 0, result?.skippedLayers.count ?? 0))
-        } catch {
-            note(L("journal.layers.fallback", "reason=ledger", "\(error)"))
+            for reference in references {
+                knownImages.insert(ImageName.key(reference))
+                engineImageTags.insert(ImageName.key(reference))
+            }
+            await refreshEngineState()
+            return references
+        case .skipped:
+            return references
+        case .fallback(let reason, let refs, let notVisible):
+            if reason == "stage=failed" || reason == "reason=no-outcome" {
+                note(L("journal.layers.fallback", reason, "reported by flow"))
+            }
+            for reference in refs {
+                if notVisible.contains(reference) {
+                    note(L("journal.layers.image.not.visible", reference))
+                }
+                enqueueDockerImport(reference, thenStart: importThenStart[reference])
+            }
+            return []
+        case .unavailable(let refs):
+            for reference in refs {
+                enqueueDockerImport(reference, thenStart: importThenStart[reference])
+            }
+            return []
+        case .cancelled:
+            return []
         }
     }
 
-    private func applyLayerFillStatus(_ status: LayerFillStatus) {
-        let text: String
-        switch status {
-        case .preparingSnapshots:
-            text = L("status.layers.snapshots")
-        case .stoppingEngine:
-            text = L("status.layers.stopping")
-        case .writingLayer(let current, let total):
-            text = L("status.layers.writing", current, total)
-        case .returningEngine:
-            text = L("status.layers.returning")
-        }
-        layerFillServiceIDs.removeAll()
-        for serviceID in imageWaiters.values {
-            servicePhases[serviceID] = text
-            layerFillServiceIDs.insert(serviceID)
+    private func applyLayerFillStatus(_ status: LayerFillStatus?, references: [String], token: UUID) {
+        let keys = references.map(ImageName.key)
+        if let status {
+            let text: String
+            switch status {
+            case .preparingSnapshots:
+                text = L("status.layers.snapshots")
+            case .stoppingEngine:
+                text = L("status.layers.stopping")
+            case .writingLayer(let current, let total):
+                text = L("status.layers.writing", current, total)
+            case .returningEngine:
+                text = L("status.layers.returning")
+            }
+            var applied = false
+            for key in keys where layerFillTokens[key] == token {
+                layerFillStatuses[key] = status
+                applied = true
+            }
+            guard applied else { return }
+            layerFillServiceIDs.removeAll()
+            for serviceID in imageWaiters.values {
+                servicePhases[serviceID] = text
+                layerFillServiceIDs.insert(serviceID)
+            }
+        } else {
+            clearLayerFillStatus(references: references, token: token)
         }
     }
 
-    private func clearLayerFillStatus() {
+    private func clearLayerFillStatus(references: [String], token: UUID) {
+        for reference in references {
+            let key = ImageName.key(reference)
+            if layerFillTokens[key] == token {
+                layerFillTokens[key] = nil
+                layerFillStatuses[key] = nil
+            }
+        }
         for serviceID in layerFillServiceIDs {
             servicePhases[serviceID] = nil
         }
@@ -7157,23 +7309,31 @@ final class AppModel {
             let tags = Set(fromEngine.flatMap { $0.repoTags }.map(ImageName.key))
             engineImageTags = tags
             knownImages = engineImageTags.union(storedImages.map(\.canonical))
-            let fillRefs = storedImages.map(\.reference).filter { reference in
-                let key = ImageName.key(reference)
-                guard engineImageTags.contains(key) else { return false }
-                guard !deletingImageIDs.contains(key) else { return false }
-                return !deletingImageIDs.contains("tag:\(reference)")
-            }
-            await fillLayersIfNeeded(references: fillRefs)
+            let pendingKeys = Set((pendingDeletionQueue()?.load() ?? []).map(\.reference))
+            // Кандидаты — образы из хранилища, которых ещё нет в Docker, и не
+            // удаляемые. Образ, добавленный при выключенной ВМ, попадает сюда
+            // при следующем старте и пишется офлайн, без распаковки гостем.
+            let fillRefs = LayerFillAppController.referencesToFill(
+                stored: storedImages.map(\.reference),
+                engine: engineImageTags,
+                deleting: deletingImageIDs,
+                pendingDeletions: pendingKeys
+            )
+            let filled = await fillLayersIfNeeded(references: fillRefs)
             resumeImageWaits()
-            liveEngine = tags
+            resumeImageWaits(forFilled: filled)
+            var liveTags = tags
+            if !filled.isEmpty {
+                let filledKeys = Set(filled.map(ImageName.key))
+                liveTags.formUnion(filledKeys)
+                engineImageTags.formUnion(filledKeys)
+            }
+            liveEngine = liveTags
             for image in fromEngine {
                 for tag in image.repoTags {
                     liveDigests[ImageName.key(tag), default: []].formUnion(image.manifestDigests)
                 }
             }
-            // Сверка «docker ↔ хранилище iPhone»: образ, оставшийся только в
-            // docker (удалён на iPhone), убираем из движка (`t_71caa17a`).
-            let pendingKeys = Set((pendingDeletionQueue()?.load() ?? []).map(\.reference))
             let reconcile = ImageReconcile.plan(
                 stored: storedImages,
                 engine: fromEngine,
@@ -8182,6 +8342,9 @@ final class AppModel {
                 importTask?.cancel()
             }
             if let index = importQueue.firstIndex(of: reference) { importQueue.remove(at: index) }
+            let key = ImageName.key(reference)
+            pendingLayerFillRefs.removeAll { ImageName.key($0) == key }
+            activeLayerFillController?.cancelPending(reference)
             importThenStart[reference] = nil
             if var job = importJobs[reference], job.canCancel {
                 job.cancel(at: Date())
@@ -8764,21 +8927,6 @@ final class AppModel {
         // Среды больше нет: диагноз снимка пересчитываем по желаемым ресурсам,
         // чтобы причина холодного старта была видна до нажатия.
         refreshSnapshotDiagnosis(snapshotLibrary)
-    }
-}
-
-/// Ящик для итога батча: `OfflineLayerFillFlow` отдаёт результат через
-/// `@Sendable`-замыкание, а вызывающий ждёт его после `waitUntilIdle()`.
-private final class LayerFillOutcomeBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var outcome: LayerFillBatchOutcome?
-
-    func set(_ value: LayerFillBatchOutcome) {
-        lock.withLock { outcome = value }
-    }
-
-    func get() -> LayerFillBatchOutcome? {
-        lock.withLock { outcome }
     }
 }
 
