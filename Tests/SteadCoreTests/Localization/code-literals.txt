@@ -81,6 +81,22 @@ Sources/SteadCore/Engine/EngineState.swift	переход \\(event) невозм
 Sources/SteadCore/Engine/GuestDisk.swift	диск данных \\(path) есть, но его блоки не читаются — файл не тронут
 Sources/SteadCore/Engine/GuestStall.swift	\\(seconds) с
 Sources/SteadCore/Engine/GuestStall.swift	гость: soft lockup — \\(what); ядро гостя не получало процессор
+Sources/SteadCore/Engine/OfflineLayerFill.swift	OCI-расклад не годится: \\(detail)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	\\(fsPath) слоя \\(job.row.layerIndex) существует, но это не каталог
+Sources/SteadCore/Engine/OfflineLayerFill.swift	diff_id слоя \\(row.layerIndex) не совпадает: в карте \\(row.diffID), в OCI \\(layer.diffID)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	vdb изменён: записаны слои \\(applied.map(String.init).joined(separator:
+Sources/SteadCore/Engine/OfflineLayerFill.swift	ВМ в состоянии \\(state.rawValue): заморозка невозможна
+Sources/SteadCore/Engine/OfflineLayerFill.swift	в карте снапшотов нет строк для образа \\(reference)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	в образе \\(canonical) только \\(layers.count) слоёв, а в карте layer_index=\\(row.layerIndex)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	в образе нет \\(path); нужен запуск ВМ, чтобы гость создал карту
+Sources/SteadCore/Engine/OfflineLayerFill.swift	гость не выполнил \\(command) на шаге \\(stage.rawValue): \\(reply)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	карта снапшотов не разбирается: \\(detail)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	карта снапшотов недоступна на шаге \\(stage.rawValue): \\(detail)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	образ vdb не годится на шаге \\(stage.rawValue): \\(detail)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	сбой на шаге \\(stage.rawValue) (\\(original)), вернуть гостя не удалось: \\(rollback)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	слой \\(layerIndex) не записан в vdb: \\(detail)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	у слоя \\(row.layerIndex) образа \\(canonical) нет fs_path (снапшот не закоммичен)
+Sources/SteadCore/Engine/OfflineLayerFill.swift	хост-шаг \\(stage.rawValue) не удался: \\(detail)
 Sources/SteadCore/Engine/RunLog.swift	не остановился
 Sources/SteadCore/Engine/RunLog.swift	не отвечает
 Sources/SteadCore/Engine/RunLog.swift	не поднялась
@@ -105,6 +121,15 @@ Sources/SteadCore/Engine/RunRecord.swift	подробности:
 Sources/SteadCore/Engine/RunRecord.swift	процесс Docker завершился
 Sources/SteadCore/Engine/RunRecord.swift	процесс Docker остановлен
 Sources/SteadCore/Engine/RunRecord.swift	файл образа Docker пуст
+Sources/SteadCore/Engine/SnapshotMap.swift	layer_index «\\(layerIndexText)» не неотрицательное число
+Sources/SteadCore/Engine/SnapshotMap.swift	в карте дважды указан слой \\(layerIndex) образа \\(imageRef)
+Sources/SteadCore/Engine/SnapshotMap.swift	карта не формата v1: \\(detail)
+Sources/SteadCore/Engine/SnapshotMap.swift	не удалось прочитать карту: \\(detail)
+Sources/SteadCore/Engine/SnapshotMap.swift	нет заголовка «# \\(formatVersion)»
+Sources/SteadCore/Engine/SnapshotMap.swift	ожидалась строка «# \\(formatVersion)», встретилась «\\(header)»
+Sources/SteadCore/Engine/SnapshotMap.swift	ожидалось 7 колонок через табуляцию, найдено \\(columns.count)
+Sources/SteadCore/Engine/SnapshotMap.swift	пустое обязательное поле
+Sources/SteadCore/Engine/SnapshotMap.swift	строка \\(line) карты некорректна: \\(reason)
 Sources/SteadCore/Engine/StartBlock.swift	Docker загружается
 Sources/SteadCore/Engine/StartBlock.swift	Docker на паузе
 Sources/SteadCore/Engine/StartBlock.swift	Docker не запустился
@@ -189,6 +214,26 @@ Sources/SteadCore/OCI/LayerApply.swift	слишком много кодов в d
 Sources/SteadCore/OCI/LayerApply.swift	устройство/fifo/служебная запись пропущены
 Sources/SteadCore/OCI/LayerApply.swift	цель хардлинка: \\(entry.linkname)
 Sources/SteadCore/OCI/LayerApply.swift	цель хардлинка: \\(entry.linkname)
+Sources/SteadCore/OCI/OCILayerResolver.swift	в OCI-раскладе нет блоба \\(digest)
+Sources/SteadCore/OCI/OCILayerResolver.swift	в манифесте \\(layers) слоёв, а в rootfs.diff_ids \\(diffIDs)
+Sources/SteadCore/OCI/OCILayerResolver.swift	конфиг образа не разбирается: \\(detail)
+Sources/SteadCore/OCI/OCILayerResolver.swift	манифест образа не разбирается: \\(detail)
+Sources/SteadCore/OCI/OCILayerResolver.swift	не JSON: \\(error.localizedDescription)
+Sources/SteadCore/OCI/OCILayerResolver.swift	не JSON: \\(error.localizedDescription)
+Sources/SteadCore/OCI/OCILayerResolver.swift	не удалось прочитать OCI-расклад: \\(detail)
+Sources/SteadCore/OCI/OCILayerResolver.swift	не удалось прочитать образ: \\(detail)
+Sources/SteadCore/OCI/OCILayerResolver.swift	нет config.digest
+Sources/SteadCore/OCI/OCILayerResolver.swift	нет rootfs.diff_ids
+Sources/SteadCore/OCI/OCILayerResolver.swift	нет массива layers
+Sources/SteadCore/OCI/OCILayerResolver.swift	образ \\(path) создан с metadata_csum: lwext4 умеет писать только ext4 без него (mkfs.ext4 -O ^metadata_csum)
+Sources/SteadCore/OCI/OCILayerResolver.swift	образ \\(reference) не найден в OCI-раскладе (index.json)
+Sources/SteadCore/OCI/OCILayerResolver.swift	образ не является ext4: \\(detail)
+Sources/SteadCore/OCI/OCILayerResolver.swift	ожидался JSON-объект
+Sources/SteadCore/OCI/OCILayerResolver.swift	ожидался JSON-объект
+Sources/SteadCore/OCI/OCILayerResolver.swift	сигнатура суперблока \\(String(format:
+Sources/SteadCore/OCI/OCILayerResolver.swift	у дочернего манифеста нет digest
+Sources/SteadCore/OCI/OCILayerResolver.swift	у слоя \\(index) нет digest
+Sources/SteadCore/OCI/OCILayerResolver.swift	файл короче суперблока
 Sources/SteadCore/OCI/RegistryAuth.swift	\\(host) — \\(login) (токен \\(maskedToken))
 Sources/SteadCore/Sharing/ConfigImporter.swift	корень не объект
 Sources/SteadCore/TLS/MobileConfig.swift	Stead: локальный сертификат

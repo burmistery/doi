@@ -1,5 +1,4 @@
 import Foundation
-import SteadCore
 
 /// Строка карты снапшотов v1 (`/var/lib/docker/stead-snapshots.map`).
 public struct SnapshotMapRow: Equatable, Sendable {

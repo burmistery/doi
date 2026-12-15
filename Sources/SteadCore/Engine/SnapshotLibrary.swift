@@ -351,6 +351,34 @@ public struct SnapshotLibrary: Sendable {
         )
     }
 
+    /// Пометить снимки недействительными после изменения диска данных (vdb)
+    /// на хосте: в файле состояния хранится старый RAM containerd и кэш ФС,
+    /// поэтому ни золотой, ни временные снимки больше не годятся.
+    ///
+    /// Механика та же, что у ``reconcile(guestStamp:)``: все временные
+    /// удаляются, золотой получает маркер `golden.invalid`. Каталог золотого
+    /// не трогается — его снесёт следующий успешный `commitGolden`.
+    ///
+    /// - Returns: были ли снимки (маркер/временные), которые пришлось погасить.
+    @discardableResult
+    public func invalidateForDataDiskChange(reason: String) -> Bool {
+        var changed = false
+        for name in temporaryNames() {
+            removeDirectory(named: name)
+            changed = true
+        }
+        if cleanupStaging(prefix: ".staging-") > 0 {
+            changed = true
+        }
+        let alreadyInvalid = FileManager.default.fileExists(atPath: invalidMarkerURL.path)
+        if !alreadyInvalid {
+            ensureRoot()
+            try? Data(reason.utf8).write(to: invalidMarkerURL, options: .atomic)
+            changed = true
+        }
+        return changed
+    }
+
     // MARK: - Запись
 
     /// Начать запись временного снимка в скрытый каталог.

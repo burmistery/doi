@@ -1,5 +1,4 @@
 import Foundation
-import SteadCore
 
 public struct ResolvedOCILayer: Equatable, Sendable {
     public let blobDigest: String
