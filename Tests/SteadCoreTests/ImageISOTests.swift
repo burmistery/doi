@@ -108,4 +108,16 @@ final class ImageISOTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: iso.isoURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: iso.stampURL.path))
     }
+
+    func testRebuildsMissingISOWithExistingStamp() throws {
+        _ = try seedLayout()
+        let iso = ImageISO(layout: layout)
+        let first = try iso.buildIfNeeded()
+        XCTAssertNotNil(first)
+        try FileManager.default.removeItem(at: iso.isoURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: iso.stampURL.path))
+        let rebuilt = try iso.buildIfNeeded()
+        XCTAssertEqual(rebuilt?.path, iso.isoURL.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: iso.isoURL.path))
+    }
 }

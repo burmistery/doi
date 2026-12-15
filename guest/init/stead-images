@@ -3,8 +3,7 @@
 # (ISO 9660 level 3 + Joliet, virtio-blk `-drive ...,readonly=on`).
 #
 # Блочный диск мигрируем (VIRTIO_BLK_F_RO, без migrate_add_blocker), поэтому
-# снимки `savevm`/`migrate` с ним проходят. 9p/VirtFS не используется: он
-# блокирует миграцию, пока смонтирован.
+# снимки `savevm`/`migrate` с ним проходят.
 description="OCI image store from iPhone (ro virtio-blk ISO 9660+Joliet)"
 
 depend() {
@@ -15,6 +14,13 @@ depend() {
 
 say() {
     echo "stead: $*" >>/dev/console 2>&1
+}
+
+has_disk() {
+    for dev in /dev/vdc /dev/vdd /dev/vde; do
+        [ -b "$dev" ] && return 0
+    done
+    return 1
 }
 
 mount_iso() {
@@ -41,6 +47,10 @@ mount_iso() {
 }
 
 start() {
+    if ! has_disk; then
+        say "образы: образов на iPhone нет — пропускаю"
+        return 0
+    fi
     mkdir -p /mnt/steadimg
     ebegin "монтирую образы с iPhone (ro virtio-blk)"
     if mount_iso; then

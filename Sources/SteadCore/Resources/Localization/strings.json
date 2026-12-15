@@ -6126,8 +6126,12 @@
       "en": "snapshot.golden: ok — created (%@), Docker %@"
     },
     "journal.snapshot.golden.invalidated": {
-      "ru": "snapshot.golden: инвалидирован — образ гостя изменился (%@ → %@)",
-      "en": "snapshot.golden: invalidated — the guest image changed (%@ → %@)"
+      "ru": "снимок устарел: обновился образ гостя — поднимаю с нуля",
+      "en": "the snapshot is out of date: the guest image changed — booting from scratch"
+    },
+    "journal.snapshot.golden.invalidated.images": {
+      "ru": "снимок устарел: изменился набор образов — поднимаю с нуля",
+      "en": "the snapshot is out of date: the image set changed — booting from scratch"
     },
     "journal.snapshot.golden.kept": {
       "ru": "snapshot.golden: уже есть — временные его не перезаписывают",
@@ -6192,6 +6196,10 @@
     "journal.snapshot.temporary.failed": {
       "ru": "snapshot.save: %@ отказ (%@)",
       "en": "snapshot.save: %@ failed (%@)"
+    },
+    "journal.snapshot.unfinished": {
+      "ru": "снимок не дописан при закрытии — поднимаю с нуля",
+      "en": "the snapshot was not finished when the app closed — booting from scratch"
     },
     "snapshot.reason.background": {
       "ru": "фон",

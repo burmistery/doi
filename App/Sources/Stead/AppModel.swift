@@ -50,7 +50,15 @@ final class AppModel {
     /// пользовательскими сервисами и переживают перезапуск.
     var groups: [ServiceGroup] = []
     /// Состояние подготовки гостевой среды (распаковка образа).
-    var guestStatus: String = L("guest.status.not.prepared")
+    private var guestStatusText: String?
+    /// Статус подготовки среды. Значение по умолчанию берётся из каталога в
+    /// момент чтения: снимок строки, сделанный при создании модели до выбора
+    /// языка, потом показывался по-русски в английском журнале.
+    var guestStatus: String {
+        get { guestStatusText ?? L("guest.status.not.prepared") }
+        set { guestStatusText = newValue }
+    }
+    private var unfinishedSnapshotSeen = false
     var isPreparingGuest = false
     /// Строки экрана диагностики: ресурсы бандла, проба декодера, файлы среды.
     var diagnostics: [String] = []
@@ -255,7 +263,7 @@ final class AppModel {
         // обернулось холодной загрузкой; список снимков — для экрана «Состояние».
         if let library = snapshotLibrary {
             _ = library.migrateLegacyIfNeeded()
-            library.cleanupStaging()
+            if library.cleanupStaging() > 0 { unfinishedSnapshotSeen = true }
             snapshots = library.records()
         }
     }
@@ -774,6 +782,9 @@ final class AppModel {
         // в фон, поэтому следующий подъём продолжает работу, а не грузит
         // систему с нуля девяносто секунд. (Состояние, счётчик и прогресс уже
         // переключены в начале подъёма.)
+        // OCI-склад собираем до выбора снимка и старта ВМ: иначе новый образ
+        // попадает в отпечаток, а диска образов у гостя ещё нет.
+        _ = await Task.detached(priority: .userInitiated) { ImageStore.prepareImageISO() }.value
         let stateURL = prepareRestoreSource()
         // Большие журналы перед стартом не держим целиком: хвост нужен для
         // разбора, а остальное — лишние мегабайты на диске и при чтении.
@@ -1085,7 +1096,9 @@ final class AppModel {
             return nil
         }
         _ = library.migrateLegacyIfNeeded()
-        library.cleanupStaging()
+        let removedStaging = library.cleanupStaging()
+        var snapshotUnfinished = unfinishedSnapshotSeen || removedStaging > 0
+        unfinishedSnapshotSeen = false
         // `.part` в каталоге среды — сирота оборванного снятия прежней сборки.
         // В новом формате недописанный файл живёт в скрытом staging-каталоге и
         // убирается `cleanupStaging()` выше; здесь — только остаток прошлого
@@ -1093,6 +1106,7 @@ final class AppModel {
         let legacy = SnapshotStore(directory: library.directory)
         if let partialBytes = legacy.removePartial() {
             note(SnapshotJournal.stalePartialRemoved(bytes: partialBytes))
+            snapshotUnfinished = true
         }
         if let invalidation = library.reconcile(guestStamp: currentFingerprint.guestImageDigest) {
             note(SnapshotJournal.goldenInvalidated(
@@ -1101,6 +1115,9 @@ final class AppModel {
             ))
         }
         let candidates = library.restoreCandidates()
+        if snapshotUnfinished && candidates.isEmpty {
+            note(SnapshotJournal.unfinishedSnapshot())
+        }
         for (index, candidate) in candidates.enumerated() {
             note(SnapshotJournal.restoreTry(name: candidate.name))
             let diagnosis = diagnoseSnapshot(named: candidate.name, library: library)

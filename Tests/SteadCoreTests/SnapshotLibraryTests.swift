@@ -269,8 +269,9 @@ final class SnapshotLibraryTests: XCTestCase {
             )
         )
 
-        // Сироту убираем при следующем открытии каталога.
-        library.cleanupStaging()
+        // Сироту убираем при следующем открытии каталога; старт по числу
+        // убранных staging-каталогов понимает, что снимок не был дописан.
+        XCTAssertEqual(library.cleanupStaging(), 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.directory.path))
 
         // Теперь нормальная запись появляется целиком.
@@ -350,7 +351,14 @@ final class SnapshotLibraryTests: XCTestCase {
         let line = ruText(SnapshotJournal.goldenInvalidated(old: "old-stamp", new: "new-stamp"))
         XCTAssertEqual(
             line,
-            "snapshot.golden: инвалидирован — образ гостя изменился (old-stamp → new-stamp)"
+            "снимок устарел: обновился образ гостя — поднимаю с нуля"
+        )
+        XCTAssertEqual(
+            ruText(SnapshotJournal.goldenInvalidated(
+                old: "guest-a|images:sha256:111",
+                new: "guest-a|images:sha256:222"
+            )),
+            "снимок устарел: изменился набор образов — поднимаю с нуля"
         )
 
         // Первый успешный подъём на новом образе создаёт новый золотой, и

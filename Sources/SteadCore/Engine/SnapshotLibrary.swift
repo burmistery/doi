@@ -516,15 +516,21 @@ public struct SnapshotLibrary: Sendable {
     }
 
     /// Убрать сирот прошлых оборванных записей из скрытых каталогов.
-    public func cleanupStaging(prefix: String = ".staging-") {
+    /// Возвращает число убранных staging-каталогов: по нему старт понимает,
+    /// что прошлое сохранение снимка не дописали при закрытии приложения.
+    @discardableResult
+    public func cleanupStaging(prefix: String = ".staging-") -> Int {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: rootURL.path)) ?? []
+        var removedStaging = 0
         for name in names where name.hasPrefix(prefix) {
             removeDirectory(at: rootURL.appendingPathComponent(name))
+            removedStaging += 1
         }
         let leftovers = names.filter { $0.hasPrefix(".old-golden-") }
         for name in leftovers {
             removeDirectory(at: rootURL.appendingPathComponent(name))
         }
+        return removedStaging
     }
 
     // MARK: - Перенос одиночного снимка прежней сборки

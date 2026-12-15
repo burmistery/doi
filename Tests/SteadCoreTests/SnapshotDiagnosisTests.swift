@@ -438,6 +438,10 @@ final class SnapshotDiagnosisTests: XCTestCase {
             ruText(SnapshotJournal.coldBoot(.noStateFile(lastSaveFailure: nil)))
                 .hasPrefix("boot.cold: причина — код=no-state; файла состояния нет")
         )
+        XCTAssertEqual(
+            ruText(SnapshotJournal.unfinishedSnapshot()),
+            "снимок не дописан при закрытии — поднимаю с нуля"
+        )
     }
 
     // MARK: - Файлы попытки

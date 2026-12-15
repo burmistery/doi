@@ -670,9 +670,28 @@ public enum SnapshotJournal {
         .text("journal.snapshot.golden.kept")
     }
 
-    /// Гость обновился: `snapshot.golden: инвалидирован — образ гостя изменился (old → new)`.
+    /// Гость обновился или изменился набор образов: для человека это
+    /// «снимок устарел», без внутренних отпечатков и «guest image changed».
     public static func goldenInvalidated(old: String, new: String) -> LocalizedMessage {
-        LocalizedMessage("journal.snapshot.golden.invalidated", .text(old), .text(new))
+        let oldParts = stampParts(old)
+        let newParts = stampParts(new)
+        if oldParts.guest == newParts.guest,
+           let oldImages = oldParts.images,
+           let newImages = newParts.images,
+           oldImages != newImages {
+            return .text("journal.snapshot.golden.invalidated.images")
+        }
+        return .text("journal.snapshot.golden.invalidated")
+    }
+
+    /// Снимок не дописан при закрытии приложения: staging убран, старт с нуля.
+    public static func unfinishedSnapshot() -> LocalizedMessage {
+        .text("journal.snapshot.unfinished")
+    }
+
+    private static func stampParts(_ stamp: String) -> (guest: String, images: String?) {
+        guard let range = stamp.range(of: "|images:") else { return (stamp, nil) }
+        return (String(stamp[..<range.lowerBound]), String(stamp[range.upperBound...]))
     }
 
     /// Старый временный снимок вытеснен новым.

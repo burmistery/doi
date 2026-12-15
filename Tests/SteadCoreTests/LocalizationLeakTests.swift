@@ -85,6 +85,34 @@ final class LocalizationLeakTests: XCTestCase {
         )
     }
 
+    /// Локализованная строка не должна запоминаться в свойстве при создании
+    /// модели: язык тогда мог быть ещё не выбран, и значение оставалось
+    /// русским в английском журнале (так было с «Docker: не подготовлена»).
+    func testNoStoredLocalizedStringProperty() throws {
+        let pattern = try NSRegularExpression(
+            pattern: #"(?m)^\s*(?:(?:private|public|internal|fileprivate)\s+)?var\s+\w+\s*:\s*String\s*=\s*L\("#
+        )
+        var found: [String] = []
+        for directory in ["App/Sources/Stead", "Sources/SteadCore"] {
+            let folder = root.appendingPathComponent(directory)
+            let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+            while let url = files?.nextObject() as? URL {
+                guard url.pathExtension == "swift" else { continue }
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                for match in pattern.matches(in: text, range: range) {
+                    let line = (text as NSString).substring(with: match.range)
+                    found.append("\(directory)/\(url.lastPathComponent): \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        XCTAssertTrue(
+            found.isEmpty,
+            "строка каталога снята в свойство при создании модели — не переведётся при смене языка:\n"
+                + found.joined(separator: "\n")
+        )
+    }
+
     func testMissingEnglishKeyIsNotRussian() {
         StringMisses.shared.reset()
         let partial = StringsCatalog(languages: ["ru", "en"], entries: ["only.ru": ["ru": "Только по-русски"]])

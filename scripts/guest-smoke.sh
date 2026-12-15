@@ -161,9 +161,12 @@ if [ -n "$ISO" ]; then
     python3 "$ROOT/scripts/guest-smoke-docker.py" "$DOCKER_PORT" "$SOURCE" \
         || die "образы из расклада не видны в Docker / контейнер не запускается"
 else
-    grep -q 'образы: ro-диск образов не смонтирован' "$LOG" \
-        || { tail -n 40 "$LOG"; die "без ro-диска нет признака пропуска импорта"; }
-    echo "OK: фолбэк — ro-диска образов нет, гость поднялся и работает через docker load"
+    grep -q 'образов на iPhone нет — пропускаю' "$LOG" \
+        || { tail -n 40 "$LOG"; die "без образов нет признака пропуска импорта"; }
+    if grep -q '9p-шара steadimg' "$LOG"; then
+        tail -n 40 "$LOG"; die "9p-шара steadimg в консоли (не должна)"
+    fi
+    echo "OK: образов нет — импорт пропущен, гость поднялся и работает через docker load"
 fi
 
 # Снимок и восстановление с ro virtio-blk (вариант 4): шим снимает состояние
