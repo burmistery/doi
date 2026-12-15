@@ -295,23 +295,101 @@ beat_run() {
     rm -f "$STATE/beat.rc"
 }
 
-# Подтверждение от живого containerd: теги образов и content-записи
-# манифеста/конфига на месте. Одна метка-файл может лежать на диске, пока
-# meta.db пуст или без тегов — тогда честнее импортировать заново.
+# Подтверждение от живого containerd по одному образу: тег, манифест и конфиг
+# на месте. Общий слой другого образа трогать не нужно — проверка идёт по
+# digest'ам конкретного образа, а не по всему набору.
+store_has_ref() {
+    h_ref="$1"
+    h_mhex="$2"
+    h_chex="$3"
+    h_tags="$($CTR images ls -q 2>/dev/null || true)"
+    h_digests="$($CTR content ls -q 2>/dev/null || true)"
+    [ -n "$h_tags" ] || return 1
+    [ -n "$h_digests" ] || return 1
+    printf '%s\n' "$h_tags" | grep -qxF "$h_ref" || return 1
+    printf '%s\n' "$h_digests" | grep -qxF "sha256:$h_mhex" || return 1
+    printf '%s\n' "$h_digests" | grep -qxF "sha256:$h_chex" || return 1
+    return 0
+}
+
 store_has_image() {
-    store_tags="$($CTR images ls -q 2>/dev/null || true)"
-    store_digests="$($CTR content ls -q 2>/dev/null || true)"
-    [ -n "$store_tags" ] || return 1
-    [ -n "$store_digests" ] || return 1
     for i in $(cat "$STATE/list" 2>/dev/null); do
         ref="$(canonical_ref "$(cat "$STATE/img.$i.ref" 2>/dev/null)")"
         mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
         chex="$(cat "$STATE/img.$i.chex" 2>/dev/null)"
-        printf '%s\n' "$store_tags" | grep -qxF "$ref" || return 1
-        printf '%s\n' "$store_digests" | grep -qxF "sha256:$mhex" || return 1
-        printf '%s\n' "$store_digests" | grep -qxF "sha256:$chex" || return 1
+        store_has_ref "$ref" "$mhex" "$chex" || return 1
     done
     return 0
+}
+
+# Импортирует в containerd один образ: индекс-заглушка содержит только его
+# дескриптор, tar-поток отдаётся в stdin `ctr images import`. Уже
+# импортированные образы не перечитываются (инкрементальный импорт).
+import_one_image() {
+    idx="$1"
+    desc="$(cat "$STATE/img.$idx.desc" 2>/dev/null)"
+    ref="$(cat "$STATE/img.$idx.ref" 2>/dev/null)"
+    canon="$(canonical_ref "$ref")"
+    stage="$DOCKER_DIR/.stead-import-stage.$$"
+    rm -rf "$stage"
+    mkdir -p "$stage/blobs/sha256" || { say "образы: нет места в /var/lib/docker для stage"; return 1; }
+    cp "$OCI/oci-layout" "$stage/oci-layout" || { say "образы: не скопировался oci-layout"; rm -rf "$stage"; return 1; }
+    newdesc="$(printf '%s' "$desc" | sed "s|\"org.opencontainers.image.ref.name\":\"[^\"]*\"|\"org.opencontainers.image.ref.name\":\"$canon\"|")"
+    printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[%s]}' "$newdesc" >"$stage/index.json"
+    if ! mount --bind "$OCI/blobs/sha256" "$stage/blobs/sha256" 2>/dev/null \
+        && ! mount -o bind "$OCI/blobs/sha256" "$stage/blobs/sha256" 2>/dev/null; then
+        say "образы: не удалось подключить blobs в stage"
+        rm -rf "$stage"
+        return 1
+    fi
+    run_ctr_import_one() {
+        tar -cf - -C "$stage" oci-layout index.json blobs \
+            | $CTR images import --no-unpack -
+    }
+    images="$ref"
+    beat_run "ctr import" run_ctr_import_one
+    rc=$BEAT_RC
+    out="$(cat "$BEAT_OUT" 2>/dev/null || true)"
+    umount "$stage/blobs/sha256" 2>/dev/null
+    rm -rf "$stage"
+    if [ "$rc" -ne 0 ]; then
+        say "образы: ошибка импорта $ref: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
+        return 1
+    fi
+    return 0
+}
+
+# Накрывает блобы одного образа (манифест, конфиг, слои) ro bind-mount'ом
+# поверх скопированных content store файлов. Общие слои другого образа не
+# удаляются и не переносятся — они остаются на месте.
+swap_blobs_for_image() {
+    s_mhex="$1"
+    s_manifest="$OCI/blobs/sha256/$s_mhex"
+    [ -f "$s_manifest" ] || return 0
+    s_hexes="$s_mhex"
+    s_flat="$(tr -d '[:space:]' <"$s_manifest" 2>/dev/null || true)"
+    for hex in $(printf '%s' "$s_flat" | grep -o '"digest":"sha256:[0-9a-f]*"' | sed 's/.*"sha256://;s/"//'); do
+        [ "${#hex}" -eq 64 ] || continue
+        s_hexes="$s_hexes $hex"
+    done
+    for hex in $s_hexes; do
+        case "$hex" in *[!0-9a-f]*|"") continue ;; esac
+        [ "${#hex}" -eq 64 ] || continue
+        dst="$BLOBS/$hex"
+        if grep -qF " $dst " /proc/mounts 2>/dev/null; then
+            mounted=$((mounted + 1))
+            continue
+        fi
+        [ -f "$dst" ] || continue
+        src="$OCI/blobs/sha256/$hex"
+        [ -f "$src" ] || continue
+        if mount --bind "$src" "$dst" 2>/dev/null || mount -o bind "$src" "$dst" 2>/dev/null; then
+            printf '%s\n' "$dst" >>"$STATE/mounted"
+            mounted=$((mounted + 1))
+        else
+            swap_failed=1
+        fi
+    done
 }
 
 do_import() {
@@ -340,15 +418,48 @@ do_import() {
         say "образы: готово"
         return 0
     fi
-    # Импорт идёт в живой containerd. Снимать bind-mount'ы, которые prepare
-    # поставил для уже зарегистрированных образов, нельзя: containerd
+    # Инкрементальный импорт в живой containerd. Снимать bind-mount'ы, которые
+    # prepare поставил для уже зарегистрированных образов, нельзя: containerd
     # работает и может читать эти блобы прямо сейчас. Новые блобы ctr import
     # пишет в свободные пути content store — им mount'ы prepare не мешают.
+    #
+    # Набор образа сверяем по одному: для удалённого на iPhone образа — только
+    # `ctr images rm <ref>` (дёшево, без чтения блобов), для новых — импорт
+    # только отсутствующих в meta.db образов. Уже импортированные не трогаем.
+    desired="$STATE/desired.refs"
+    missing="$STATE/missing.list"
+    : >"$desired"
+    : >"$missing"
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        ref="$(canonical_ref "$(cat "$STATE/img.$i.ref" 2>/dev/null)")"
+        [ -n "$ref" ] || continue
+        printf '%s\n' "$ref" >>"$desired"
+        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
+        chex="$(cat "$STATE/img.$i.chex" 2>/dev/null)"
+        if [ ! -f "$META" ] || ! store_has_ref "$ref" "$mhex" "$chex"; then
+            printf '%s\n' "$i" >>"$missing"
+        fi
+    done
+    sort -u "$desired" -o "$desired"
 
-    # Порядок прототипа A+: полный импорт расклада создаёт записи content
-    # store в meta.db (без них containerd не отдаёт слои при распаковке),
-    # затем скопированные блобы заменяются bind-mount'ами с ro-источника —
-    # на диске гостя остаются только метаданные.
+    removed_engine=0
+    rm_failed=0
+    store_tags="$($CTR images ls -q 2>/dev/null || true)"
+    for tag in $store_tags; do
+        [ -n "$tag" ] || continue
+        grep -qxF "$tag" "$desired" && continue
+        if $CTR images rm "$tag" >/dev/null 2>&1; then
+            say "образы: убран из containerd удалённый образ $tag"
+            removed_engine=$((removed_engine + 1))
+        else
+            say "образы: не удалось убрать из containerd удалённый образ $tag"
+            rm_failed=1
+        fi
+    done
+    if [ "$rm_failed" != 0 ]; then
+        return 1
+    fi
+
     started="$(date +%s)"
     du_before="$(du -sb "$DOCKER_DIR/containerd" 2>/dev/null | awk '{print $1}')"
     images=""
@@ -358,46 +469,22 @@ do_import() {
         images="${images:+$images, }$ref"
     done
     [ -n "$images" ] || images="образы"
-    # /tmp — tmpfs 64 МБ, а блобы — сотни МБ, поэтому stage живёт на data.img.
-    # busybox tar понимает только один -C: индекс кладём в stage рядом с
-    # bind-mount каталога blobs с ro-источника (ISO).
-    # Отдельный tar-файл на диске не собираем (это лишние 21 с записи 377 МБ):
-    # tar -cf - отдаёт поток прямо в stdin `ctr images import --no-unpack -`.
-    stage="$DOCKER_DIR/.stead-import-stage.$$"
-    rm -rf "$stage"
-    mkdir -p "$stage/blobs/sha256" || { say "образы: нет места в /var/lib/docker для stage"; return 0; }
-    cp "$OCI/oci-layout" "$stage/oci-layout" || { say "образы: не скопировался oci-layout"; rm -rf "$stage"; return 0; }
-    printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[' >"$stage/index.json"
-    sep=""
-    for i in $(cat "$STATE/list" 2>/dev/null); do
-        desc="$(cat "$STATE/img.$i.desc" 2>/dev/null)"
+
+    imported=0
+    while IFS= read -r i; do
+        [ -n "$i" ] || continue
         ref="$(cat "$STATE/img.$i.ref" 2>/dev/null)"
-        canon="$(canonical_ref "$ref")"
-        newdesc="$(printf '%s' "$desc" | sed "s|\"org.opencontainers.image.ref.name\":\"[^\"]*\"|\"org.opencontainers.image.ref.name\":\"$canon\"|")"
-        printf '%s%s' "$sep" "$newdesc" >>"$stage/index.json"
-        sep=","
-    done
-    printf ']}' >>"$stage/index.json"
-    if ! mount --bind "$OCI/blobs/sha256" "$stage/blobs/sha256" 2>/dev/null \
-        && ! mount -o bind "$OCI/blobs/sha256" "$stage/blobs/sha256" 2>/dev/null; then
-        say "образы: не удалось подключить blobs в stage"
-        rm -rf "$stage"
-        return 0
+        if ! import_one_image "$i"; then
+            return 1
+        fi
+        imported=$((imported + 1))
+        say "образы: импортирован $ref"
+    done <"$missing"
+    if [ "$imported" -eq 0 ]; then
+        say "образы: все образы уже в containerd — импорт не требуется"
+    else
+        say "образы: импортировано образов: $imported за $(( $(date +%s) - started )) с"
     fi
-    run_ctr_import() {
-        tar -cf - -C "$stage" oci-layout index.json blobs \
-            | $CTR images import --no-unpack -
-    }
-    beat_run "ctr import" run_ctr_import
-    rc=$BEAT_RC
-    out="$(cat "$BEAT_OUT" 2>/dev/null || true)"
-    umount "$stage/blobs/sha256" 2>/dev/null
-    rm -rf "$stage"
-    if [ "$rc" -ne 0 ]; then
-        say "образы: ошибка импорта: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
-        return 1
-    fi
-    say "образы: метаданные и блобы импортированы за $(( $(date +%s) - started )) с"
 
     # Демон не трогаем: ctr import уже записал блобы в живой content store.
     # Накрываем их ro bind-mount'ом из ISO поверх того же пути (тот же
@@ -406,23 +493,10 @@ do_import() {
     # файлов живого containerd.
     mounted=0
     swap_failed=0
-    for src in "$OCI"/blobs/sha256/*; do
-        [ -f "$src" ] || continue
-        hex="${src##*/}"
-        case "$hex" in *[!0-9a-f]*|"") continue ;; esac
-        [ "${#hex}" -eq 64 ] || continue
-        dst="$BLOBS/$hex"
-        if grep -qF " $dst " /proc/mounts 2>/dev/null; then
-            mounted=$((mounted + 1))
-            continue
-        fi
-        [ -f "$dst" ] || continue
-        if mount --bind "$src" "$dst" 2>/dev/null || mount -o bind "$src" "$dst" 2>/dev/null; then
-            printf '%s\n' "$dst" >>"$STATE/mounted"
-            mounted=$((mounted + 1))
-        else
-            swap_failed=1
-        fi
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
+        [ -n "$mhex" ] || continue
+        swap_blobs_for_image "$mhex"
     done
     if [ "$swap_failed" != 0 ]; then
         say "образы: не удалось накрыть часть блобов bind-mount'ами — оставляю копии, containerd не трогаю"
@@ -439,7 +513,7 @@ do_import() {
     du_after="$(du -sb "$DOCKER_DIR/containerd" 2>/dev/null | awk '{print $1}')"
     du_docker_after="$(du -sb "$DOCKER_DIR" 2>/dev/null | awk '{print $1}')"
     say "образы: content-записей в containerd: ${content_count:-0}; du -sb /var/lib/docker/containerd ${du_before:-0} -> ${du_after:-0} Б; /var/lib/docker ${du_docker_after:-0} Б"
-    say "образы: подключено $mounted блобов за $elapsed с"
+    say "образы: подключено $mounted блобов за $elapsed с (импортировано: $imported, убрано: $removed_engine)"
     say "образы: готово"
     return 0
 }

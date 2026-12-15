@@ -56,6 +56,26 @@ make_image() { # $1 — hex манифеста
     printf 'layer-bytes' >"$OCI/blobs/sha256/$L"
 }
 
+# Два образа в одном раскладе: it-tools:latest (H) и extra:latest (H2).
+# Общий слой L у обоих — его нельзя удалять при удалении одного образа.
+make_two_images() {
+    printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":10,"annotations":{"org.opencontainers.image.ref.name":"it-tools:latest"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":10,"annotations":{"org.opencontainers.image.ref.name":"extra:latest"}}]}' "$H" "$H2" >"$OCI/index.json"
+    printf '{"schemaVersion":2}' >"$OCI/oci-layout"
+    printf '{"config":{"digest":"sha256:%s"},"layers":[{"digest":"sha256:%s"}]}' "$C" "$L" >"$OCI/blobs/sha256/$H"
+    printf '{"config":{"digest":"sha256:%s"},"layers":[{"digest":"sha256:%s"}]}' "$C" "$L" >"$OCI/blobs/sha256/$H2"
+    printf 'config-bytes' >"$OCI/blobs/sha256/$C"
+    printf 'layer-bytes' >"$OCI/blobs/sha256/$L"
+}
+
+# Только второй образ: it-tools:latest удалён на iPhone.
+make_extra_only() {
+    printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":10,"annotations":{"org.opencontainers.image.ref.name":"extra:latest"}}]}' "$H2" >"$OCI/index.json"
+    printf '{"schemaVersion":2}' >"$OCI/oci-layout"
+    printf '{"config":{"digest":"sha256:%s"},"layers":[{"digest":"sha256:%s"}]}' "$C" "$L" >"$OCI/blobs/sha256/$H2"
+    printf 'config-bytes' >"$OCI/blobs/sha256/$C"
+    printf 'layer-bytes' >"$OCI/blobs/sha256/$L"
+}
+
 # Заглушка ctr: логирует вызовы; на запросы к store отвечает содержимым
 # файлов STORE_TAGS / STORE_CONTENT (имитирует то, что отдал бы containerd).
 cat >"$TMP/bin/ctr" <<EOF
@@ -187,6 +207,35 @@ rm -f "$META"
 : >"$CTRLOG"
 run import
 ctr_has "images import" && ok "нет meta.db: ctr import вызван" || bad "нет meta.db: ctr import не вызван"
+
+# 7. Новый образ в наборе при уже импортированном старом: импортируется
+#    только новый (один вызов ctr images import), старый не переимпортируется.
+make_two_images
+printf '%s\n' "$REF" >"$STORE_TAGS"
+printf 'sha256:%s\nsha256:%s\nsha256:%s\n' "$H" "$C" "$L" >"$STORE_CONTENT"
+echo "meta" >"$META"
+run prepare
+: >"$CTRLOG"
+run import
+n_import="$(grep -c 'images import' "$CTRLOG" 2>/dev/null || true)"
+[ "${n_import:-0}" -eq 1 ] && ok "новый при существующем: импортирован только новый образ (1 вызов)" || bad "новый при существующем: вызовов импорта ${n_import:-0}, ожидался 1"
+ctr_has "images rm" && bad "новый при существующем: images rm не должен вызываться" || ok "новый при существующем: удалений нет"
+grep -q "docker.io/library/extra:latest" "$MARKER" && ok "новый при существующем: маркер знает оба образа" || bad "новый при существующем: маркер без нового образа"
+
+# 8. Образ удалён на iPhone (it-tools остался только в docker): в containerd
+#    убирается дешёвым images rm, импорт и чтение/удаление блобов не нужны.
+make_extra_only
+printf '%s\n%s\n' "$REF" "docker.io/library/extra:latest" >"$STORE_TAGS"
+printf 'sha256:%s\nsha256:%s\nsha256:%s\nsha256:%s\n' "$H" "$H2" "$C" "$L" >"$STORE_CONTENT"
+run prepare
+: >"$CTRLOG"
+run import
+ctr_has "images rm docker.io/library/it-tools:latest" && ok "удалённый образ: вызван ctr images rm" || bad "удалённый образ: ctr images rm не вызван"
+n_import="$(grep -c 'images import' "$CTRLOG" 2>/dev/null || true)"
+[ "${n_import:-0}" -eq 0 ] && ok "удалённый образ: ctr import не вызывался" || bad "удалённый образ: ctr import вызван ${n_import:-0} раз"
+ctr_has "content rm" && bad "удалённый образ: общий слой удалять нельзя" || ok "удалённый образ: content rm не вызывался (общие блобы на месте)"
+grep -q "^$H " "$MARKER" && bad "удалённый образ: маркер всё ещё содержит удалённый образ" || ok "удалённый образ: маркер обновлён без него"
+grep -q "^$H2 " "$MARKER" && ok "удалённый образ: оставшийся образ в маркере" || bad "удалённый образ: маркер потерял оставшийся образ"
 
 if [ "$fails" -ne 0 ]; then
     printf '%d FAIL\n' "$fails" >&2
