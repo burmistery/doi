@@ -2021,6 +2021,14 @@
       "ru": "запуск контейнера %@: Docker не поднялся — %@",
       "en": "starting container %@: Docker did not come up — %@"
     },
+    "error.guest.control.timeout": {
+      "ru": "канал управления гостем не ответил за %d с",
+      "en": "guest control channel did not answer within %d s"
+    },
+    "error.guest.control.failed": {
+      "ru": "канал управления гостем: %@",
+      "en": "guest control channel: %@"
+    },
     "error.volume.create": {
       "ru": "Не удалось создать папку с данными %@: %@",
       "en": "Could not create the data folder %@: %@"
@@ -3272,6 +3280,22 @@
     "journal.images.import.queue": {
       "ru": "образы: в очереди на импорт — %@ (%@)",
       "en": "images: queued for import — %@ (%@)"
+    },
+    "journal.layers.schedule": {
+      "ru": "быстрая запись слоёв: готовлю заморозку для образов — %@",
+      "en": "fast layer write: preparing a freeze for images — %@"
+    },
+    "journal.layers.filled": {
+      "ru": "слои образов записаны в диск данных: %@ (записано %d, уже было %d)",
+      "en": "image layers written to the data disk: %@ (written %d, already present %d)"
+    },
+    "journal.layers.fallback": {
+      "ru": "быстрая запись слоёв не удалась (%@): %@ — перехожу на прежний путь, гость распакует сам",
+      "en": "fast layer write failed (%@): %@ — falling back to the previous path, the guest will unpack by itself"
+    },
+    "journal.layers.image.not.visible": {
+      "ru": "образ %@ не появился в Docker после записи слоёв — импортирую через docker load",
+      "en": "image %@ did not appear in Docker after the layer write — importing via docker load"
     },
     "journal.images.list.failed": {
       "ru": "список образов iPhone: %@",
@@ -5104,6 +5128,22 @@
     "status.preparing.image": {
       "ru": "образ подключается…",
       "en": "attaching the image…"
+    },
+    "status.layers.snapshots": {
+      "ru": "готовлю снапшоты…",
+      "en": "preparing snapshots…"
+    },
+    "status.layers.stopping": {
+      "ru": "останавливаю движок…",
+      "en": "stopping the engine…"
+    },
+    "status.layers.writing": {
+      "ru": "записываю слой %d/%d",
+      "en": "writing layer %d/%d"
+    },
+    "status.layers.returning": {
+      "ru": "возвращаю движок…",
+      "en": "returning the engine…"
     },
     "status.preparing.volumes": {
       "ru": "готовлю папки с данными…",

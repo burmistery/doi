@@ -240,7 +240,8 @@ public struct OfflineLayerFill: Sendable {
 
     public func run(
         _ request: OfflineLayerFillRequest,
-        progress: (@Sendable (OfflineLayerFillStage) -> Void)? = nil
+        progress: (@Sendable (OfflineLayerFillStage) -> Void)? = nil,
+        layerProgress: (@Sendable (_ current: Int, _ total: Int) -> Void)? = nil
     ) async throws -> OfflineLayerFillResult {
         progress?(.inspect)
         let state: VMState
@@ -254,9 +255,9 @@ public struct OfflineLayerFill: Sendable {
         case .paused:
             throw OfflineLayerFillError.unsupportedVMState(.paused)
         case .stopped:
-            return try await fillOffline(request, progress: progress)
+            return try await fillOffline(request, progress: progress, layerProgress: layerProgress)
         case .running:
-            return try await fillLive(request, progress: progress)
+            return try await fillLive(request, progress: progress, layerProgress: layerProgress)
         }
     }
 
@@ -264,7 +265,8 @@ public struct OfflineLayerFill: Sendable {
 
     private func fillLive(
         _ request: OfflineLayerFillRequest,
-        progress: (@Sendable (OfflineLayerFillStage) -> Void)?
+        progress: (@Sendable (OfflineLayerFillStage) -> Void)?,
+        layerProgress: (@Sendable (_ current: Int, _ total: Int) -> Void)?
     ) async throws -> OfflineLayerFillResult {
         progress?(.snapshots)
         _ = try await sendControl("snapshots", stage: .snapshots)
@@ -290,7 +292,12 @@ public struct OfflineLayerFill: Sendable {
                 throw OfflineLayerFillError.hostFailed(stage: .flush, detail: "\(error)")
             }
 
-            let result = try await writeLayers(request, state: .running, progress: progress)
+            let result = try await writeLayers(
+                request,
+                state: .running,
+                progress: progress,
+                layerProgress: layerProgress
+            )
 
             progress?(.resume)
             do {
@@ -322,9 +329,10 @@ public struct OfflineLayerFill: Sendable {
 
     private func fillOffline(
         _ request: OfflineLayerFillRequest,
-        progress: (@Sendable (OfflineLayerFillStage) -> Void)?
+        progress: (@Sendable (OfflineLayerFillStage) -> Void)?,
+        layerProgress: (@Sendable (_ current: Int, _ total: Int) -> Void)?
     ) async throws -> OfflineLayerFillResult {
-        try await writeLayers(request, state: .stopped, progress: progress)
+        try await writeLayers(request, state: .stopped, progress: progress, layerProgress: layerProgress)
     }
 
     // MARK: - Карта, OCI и запись
@@ -344,7 +352,8 @@ public struct OfflineLayerFill: Sendable {
     private func writeLayers(
         _ request: OfflineLayerFillRequest,
         state: VMState,
-        progress: (@Sendable (OfflineLayerFillStage) -> Void)?
+        progress: (@Sendable (OfflineLayerFillStage) -> Void)?,
+        layerProgress: (@Sendable (_ current: Int, _ total: Int) -> Void)?
     ) async throws -> OfflineLayerFillResult {
         let wasRunning = state == .running
 
@@ -388,7 +397,8 @@ public struct OfflineLayerFill: Sendable {
                 throw OfflineLayerFillError.imageFailed(stage: .apply, detail: "\(error)")
             }
             do {
-                for item in pending {
+                for (index, item) in pending.enumerated() {
+                    layerProgress?(index + 1, pending.count)
                     let writer = Ext4LayerWriter(volume: volume, root: item.fsPath)
                     let report = try writer.apply(
                         layerAt: item.job.blobURL,
