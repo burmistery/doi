@@ -116,6 +116,19 @@ final class BootFailureTests: XCTestCase {
         XCTAssertEqual(failure?.detail?.contains("guest.img"), true, "путь сохранён в детали")
     }
 
+    func testGuestImportFailureIsRecognised() {
+        let line = "stead: образы: ошибка импорта: ctr import rc=1: unexpected EOF"
+        let failure = EngineLogScan.failure(in: line)
+        guard case .imageImportFailed? = failure?.kind else {
+            return XCTFail("ошибка импорта образов не опознана")
+        }
+        XCTAssertEqual(failure?.detail, line)
+        XCTAssertEqual(failure?.headline.key, "boot.failure.image.import")
+        XCTAssertEqual(failure?.advice.key, "boot.advice.restart")
+        XCTAssertEqual(failure?.endReason, .notReady)
+        XCTAssertEqual(RunRecord.failure(failure!).code, .bootImageImport)
+    }
+
     func testQmpAndKvmTroubleIsRecognised() {
         guard case .acceleratorUnavailable? = EngineLogScan.failure(in: "QMP: connection refused")?.kind else {
             return XCTFail("QMP")

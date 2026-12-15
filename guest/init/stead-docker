@@ -98,9 +98,12 @@ start() {
 
     say "этап=images (подключаю образы с ro-диска)"
     if [ -x /usr/local/bin/stead-images-import ]; then
-        /usr/local/bin/stead-images-import import 2>&1 | while IFS= read -r line; do
-            say "$line"
-        done
+        rc=0
+        /usr/local/bin/stead-images-import import || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            say "ошибка: образы не импортированы с ro-диска (rc=$rc) — dockerd не запускаем"
+            return 1
+        fi
     fi
 
     say "этап=dockerd"

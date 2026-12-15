@@ -153,6 +153,10 @@
       "ru": "файл образа Docker пуст",
       "en": "the Docker image file is empty"
     },
+    "boot.failure.image.import": {
+      "ru": "не удалось импортировать образы с ro-диска",
+      "en": "could not import images from the read-only disk"
+    },
     "boot.failure.image.missing": {
       "ru": "образ Docker не найден",
       "en": "the Docker image was not found"
@@ -208,6 +212,10 @@
     "boot.stage.dockerd": {
       "ru": "демон dockerd",
       "en": "the dockerd daemon"
+    },
+    "boot.stage.images": {
+      "ru": "импорт образов",
+      "en": "importing images"
     },
     "boot.stage.kernel": {
       "ru": "ядро гостя",

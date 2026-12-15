@@ -26,6 +26,8 @@ public struct BootFailure: Equatable, Sendable {
         case imageEmpty(String)
         /// Образ есть, но это не файловая система: испорченные байты.
         case imageCorrupt(String)
+        /// Гость не смог импортировать образы с ro-диска (`ctr import` rc≠0).
+        case imageImportFailed(String)
         /// Диск данных существует, но блоки не читаются.
         case dataDiskUnreadable(String)
         /// Свободного места меньше, чем нужно на распаковку и диски.
@@ -85,6 +87,8 @@ public struct BootFailure: Equatable, Sendable {
             return .text("boot.failure.image.empty")
         case .imageCorrupt:
             return .text("boot.failure.image.corrupt")
+        case .imageImportFailed:
+            return .text("boot.failure.image.import")
         case .dataDiskUnreadable:
             return .text("boot.failure.data.disk")
         case .noSpace(let freeMB, let neededMB):
@@ -126,7 +130,8 @@ public struct BootFailure: Equatable, Sendable {
     public var advice: LocalizedMessage {
         switch kind {
         case .engineExited, .acceleratorUnavailable, .mountFailed, .progressTimeout,
-             .stageTimeout, .tookTooLong, .guestRebootLoop, .guestKernelPanic:
+             .stageTimeout, .tookTooLong, .guestRebootLoop, .guestKernelPanic,
+             .imageImportFailed:
             return .text("boot.advice.restart")
         case .imageMissing, .imageEmpty, .imageCorrupt:
             return .text("boot.advice.reset")
@@ -192,6 +197,11 @@ public enum EngineLogScan {
 
         if text.contains("no space left on device") || text.contains("disk quota exceeded") {
             return BootFailure(kind: .noSpace(freeMB: 0, neededMB: 0), detail: line)
+        }
+        // Импорт образов с ro-диска упал в госте (`ctr import` rc≠0): причина
+        // и вывод ctr — в самой строке, её показываем в «Подробнее».
+        if text.contains("образы: ошибка импорта") {
+            return BootFailure(kind: .imageImportFailed(line), detail: line)
         }
         // Паника из-за корня/образа — это по-прежнему повреждённый образ;
         // остальные паники (память, драйвер, чужой модуль) называем паникой

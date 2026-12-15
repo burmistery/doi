@@ -45,6 +45,8 @@ public enum RunEventCode: String, Sendable, Equatable, CaseIterable {
     case bootImageEmpty = "BOOT-IMG-EMPTY"
     /// Образ есть, но это не файловая система.
     case bootImageCorrupt = "BOOT-IMG-CORRUPT"
+    /// Гость не смог импортировать образы с ro-диска (`ctr import` rc≠0).
+    case bootImageImport = "BOOT-IMG-IMPORT"
     /// Диск данных существует, но блоки не читаются.
     case bootDataDisk = "BOOT-DATA-DISK"
     /// Свободного места меньше, чем нужно.
@@ -401,6 +403,7 @@ extension RunRecord {
         case .imageMissing: return .bootImageMissing
         case .imageEmpty: return .bootImageEmpty
         case .imageCorrupt: return .bootImageCorrupt
+        case .imageImportFailed: return .bootImageImport
         case .dataDiskUnreadable: return .bootDataDisk
         case .noSpace: return .bootNoSpace
         case .acceleratorUnavailable: return .bootAccelerator
@@ -460,6 +463,7 @@ extension RunRecord {
         ("boot.failure.image.missing", .bootImageMissing),
         ("boot.failure.image.empty", .bootImageEmpty),
         ("boot.failure.image.corrupt", .bootImageCorrupt),
+        ("boot.failure.image.import", .bootImageImport),
         ("boot.failure.data.disk", .bootDataDisk),
         ("boot.failure.no.space", .bootNoSpace),
         ("boot.failure.accelerator", .bootAccelerator),

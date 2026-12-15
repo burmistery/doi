@@ -13,6 +13,8 @@ final class BootStageTests: XCTestCase {
         XCTAssertEqual(BootStage.stage(in: "stead: этап=dockerd"), .dockerd)
         XCTAssertEqual(BootStage.stage(in: "stead: docker отвечает — этап=ready (29.10.2)"), .ready)
         XCTAssertEqual(BootStage.stage(in: "stead: этап=openrc"), .openrc)
+        XCTAssertEqual(BootStage.stage(in: "stead: этап=images (подключаю образы с ro-диска)"), .images)
+        XCTAssertEqual(BootStage.stage(in: "stead: этап=образы"), .images)
     }
 
     func testServiceLinesWithoutMarkerAreRead() {
@@ -55,7 +57,8 @@ final class BootStageTests: XCTestCase {
     func testStagesOnlyMoveForward() {
         XCTAssertLessThan(BootStage.kernel, BootStage.openrc)
         XCTAssertLessThan(BootStage.openrc, BootStage.containerd)
-        XCTAssertLessThan(BootStage.containerd, BootStage.dockerd)
+        XCTAssertLessThan(BootStage.containerd, BootStage.images)
+        XCTAssertLessThan(BootStage.images, BootStage.dockerd)
         XCTAssertLessThan(BootStage.dockerd, BootStage.ready)
         XCTAssertEqual(BootStage.allCases.sorted(), BootStage.allCases)
     }

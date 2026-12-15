@@ -16,9 +16,9 @@ import Foundation
 /// не завершилась на этапе «демон dockerd»», а не «Docker упал».
 ///
 /// Этапы идут по порядку и только вперёд: ядро → службы OpenRC → containerd →
-/// dockerd → готово. Окно консоли на устройстве читается хвостом (2 КБ), поэтому
-/// прежние строки из него выпадают — вернуться на прошлый этап нельзя, и
-/// ``BootWatch`` держит максимум.
+/// импорт образов → dockerd → готово. Окно консоли на устройстве читается
+/// хвостом (2 КБ), поэтому прежние строки из него выпадают — вернуться на
+/// прошлый этап нельзя, и ``BootWatch`` держит максимум.
 public enum BootStage: Int, Comparable, Equatable, Sendable, CaseIterable {
     /// Ядро и initramfs: консоль ещё пуста или печатает загрузку Linux.
     case kernel = 0
@@ -26,10 +26,13 @@ public enum BootStage: Int, Comparable, Equatable, Sendable, CaseIterable {
     case openrc = 1
     /// containerd стартовал (или уже инициализируется).
     case containerd = 2
+    /// Импорт образов с ro-диска (`ctr import`): под TCI длится минутами
+    /// (замер на code-server ISO — 94–141 с), и молчание здесь — не отказ.
+    case images = 3
     /// dockerd запускается и ждёт ответа API.
-    case dockerd = 3
+    case dockerd = 4
     /// Демон ответил: загрузка завершена.
-    case ready = 4
+    case ready = 5
 
     public static func < (lhs: BootStage, rhs: BootStage) -> Bool { lhs.rawValue < rhs.rawValue }
 
@@ -39,6 +42,7 @@ public enum BootStage: Int, Comparable, Equatable, Sendable, CaseIterable {
         case .kernel: return .text("boot.stage.kernel")
         case .openrc: return .text("boot.stage.openrc")
         case .containerd: return .text("boot.stage.containerd")
+        case .images: return .text("boot.stage.images")
         case .dockerd: return .text("boot.stage.dockerd")
         case .ready: return .text("boot.stage.ready")
         }
@@ -85,6 +89,7 @@ public enum BootStage: Int, Comparable, Equatable, Sendable, CaseIterable {
         case "kernel", "ядро": return .kernel
         case "openrc": return .openrc
         case "containerd": return .containerd
+        case "images", "образы": return .images
         case "dockerd": return .dockerd
         case "ready", "готово": return .ready
         default: return nil
