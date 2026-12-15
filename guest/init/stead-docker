@@ -96,17 +96,15 @@ start() {
         return 1
     }
 
-    say "этап=images (подключаю образы с ro-диска)"
-    if [ -x /usr/local/bin/stead-images-import ]; then
-        rc=0
-        /usr/local/bin/stead-images-import import || rc=$?
-        if [ "$rc" -ne 0 ]; then
-            say "ошибка: образы не импортированы с ro-диска (rc=$rc) — dockerd не запускаем"
-            return 1
-        fi
-    fi
-
     say "этап=dockerd"
+    # Импорт образов с ro-диска больше не держит dockerd: он запускается в
+    # фоне одновременно со стартом демона (образы, уже зарегистрированные в
+    # meta.db, prepare привязал к content store до containerd, и docker видит
+    # их сразу). Прогресс «образы: … идёт N с» по-прежнему печатается в
+    # консоль, но загрузку не блокирует и её ошибка не валит dockerd.
+    if [ -x /usr/local/bin/stead-images-import ]; then
+        /usr/local/bin/stead-images-import import &
+    fi
     attempt=1
     while [ "$attempt" -le "$stead_docker_attempts" ]; do
         # Живой dockerd не трогаем: под эмуляцией он грузит правила и образы

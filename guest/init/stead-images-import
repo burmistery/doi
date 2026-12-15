@@ -6,12 +6,15 @@
 #
 # Режимы:
 #   prepare — до старта containerd: для каждого блоба из index.json/манифестов
-#             создать пустой файл в blobs/sha256 и mount --bind с ro-диска;
-#             запомнить список образов для импорта в /tmp/stead-images.
-#   import  — после готовности сокета containerd (до dockerd): импортировать
-#             только метаданные (oci-layout, index.json, манифест, конфиг)
-#             через `ctr -n moby images import --no-unpack`; слои берутся из
-#             bind-mount'ов, а не копируются.
+#             проверить расклад ro-диска и привязать bind-mount'ы в content store
+#             для образов, уже зарегистрированных в meta.db (метка прошлого
+#             импорта на диске данных); новые образы остаются импорту.
+#             Запомнить список образов для импорта в /tmp/stead-images.
+#   import  — в фоне после старта dockerd (сокет containerd уже готов): живому
+#             containerd отдать метаданные и недостающие блобы через
+#             `ctr -n moby images import --no-unpack`; containerd и dockerd не
+#             останавливаются. После импорта блобы накрываются ro bind-mount'ом
+#             из ISO поверх того же пути (тот же digest/содержимое).
 #   cleanup — снять bind-mount'ы (при остановке службы).
 #
 # Любая ошибка — не повод валить загрузку: приложение поднимается без
@@ -210,31 +213,6 @@ do_prepare() {
         return 1
     fi
     printf '%s\n' "$n" >"$STATE/count"
-    # Блобы сразу привязываем к content store: для прогретого диска это и есть
-    # всё, что нужно (метаданные уже в meta.db), а на чистом старте do_import
-    # снимет эти привязки перед импортом.
-    mounted=0
-    bound_all=0
-    for i in $(cat "$STATE/list" 2>/dev/null); do
-        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
-        manifest="$OCI/blobs/sha256/$mhex"
-        [ -f "$manifest" ] || continue
-        # Манифест тоже блоб content store: без него containerd не отдаст образ.
-        if mount_blob "$mhex"; then
-            mounted=$((mounted + 1))
-        else
-            bound_all=1
-        fi
-        flat="$(tr -d '[:space:]' <"$manifest" 2>/dev/null || true)"
-        for hex in $(printf '%s' "$flat" | grep -o '"digest":"sha256:[0-9a-f]*"' | sed 's/.*"sha256://;s/"//'); do
-            [ "${#hex}" -eq 64 ] || continue
-            if mount_blob "$hex"; then
-                mounted=$((mounted + 1))
-            else
-                bound_all=1
-            fi
-        done
-    done
     # Отпечаток набора образов: digest'ы манифестов/конфигов + canonical-ref'ы.
     : >"$STATE/stamp"
     for i in $(cat "$STATE/list" 2>/dev/null); do
@@ -244,7 +222,42 @@ do_prepare() {
         printf '%s %s %s\n' "$mhex" "$chex" "$ref" >>"$STATE/stamp"
     done
     sort "$STATE/stamp" -o "$STATE/stamp"
-    if [ "$bound_all" = 0 ]; then
+    # Блобы сразу привязываем только к образам, уже зарегистрированным в
+    # meta.db (их строка набора есть в метке прошлого импорта на диске
+    # данных): docker видит их сразу после старта containerd. Блобы чистого
+    # или нового набора не монтируем — их запишет фоновый импорт в живой
+    # containerd (ctr import не может писать поверх bind-mount'а).
+    mounted=0
+    all_bound=1
+    [ "$n" -gt 0 ] || all_bound=0
+    for i in $(cat "$STATE/list" 2>/dev/null); do
+        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
+        chex="$(cat "$STATE/img.$i.chex" 2>/dev/null)"
+        ref="$(canonical_ref "$(cat "$STATE/img.$i.ref" 2>/dev/null)")"
+        line="$mhex $chex $ref"
+        if [ ! -f "$MARKER" ] || [ ! -f "$META" ] || ! grep -qxF "$line" "$MARKER" 2>/dev/null; then
+            all_bound=0
+            continue
+        fi
+        manifest="$OCI/blobs/sha256/$mhex"
+        [ -f "$manifest" ] || { all_bound=0; continue; }
+        # Манифест тоже блоб content store: без него containerd не отдаст образ.
+        if mount_blob "$mhex"; then
+            mounted=$((mounted + 1))
+        else
+            all_bound=0
+        fi
+        flat="$(tr -d '[:space:]' <"$manifest" 2>/dev/null || true)"
+        for hex in $(printf '%s' "$flat" | grep -o '"digest":"sha256:[0-9a-f]*"' | sed 's/.*"sha256://;s/"//'); do
+            [ "${#hex}" -eq 64 ] || continue
+            if mount_blob "$hex"; then
+                mounted=$((mounted + 1))
+            else
+                all_bound=0
+            fi
+        done
+    done
+    if [ "$all_bound" = 1 ]; then
         : >"$STATE/bound"
     fi
     : >"$STATE/ready"
@@ -327,9 +340,10 @@ do_import() {
         say "образы: готово"
         return 0
     fi
-    # Чистый старт или новый образ: снимаем предварительные bind-mount'ы,
-    # иначе ctr import не сможет записать блобы в content store.
-    cleanup_mounts
+    # Импорт идёт в живой containerd. Снимать bind-mount'ы, которые prepare
+    # поставил для уже зарегистрированных образов, нельзя: containerd
+    # работает и может читать эти блобы прямо сейчас. Новые блобы ctr import
+    # пишет в свободные пути content store — им mount'ы prepare не мешают.
 
     # Порядок прототипа A+: полный импорт расклада создаёт записи content
     # store в meta.db (без них containerd не отдаёт слои при распаковке),
@@ -385,13 +399,11 @@ do_import() {
     fi
     say "образы: метаданные и блобы импортированы за $(( $(date +%s) - started )) с"
 
-    # Останавливаем containerd и подменяем скопированные блобы bind-mount'ами.
-    p="$(pidof containerd 2>/dev/null || true)"
-    [ -n "$p" ] && kill -TERM $p 2>/dev/null
-    w=0
-    while pidof containerd >/dev/null 2>&1 && [ "$w" -lt 60 ]; do sleep 1; w=$((w + 1)); done
-    sync
-    mkdir -p "$BLOBS" "$STATE/backup"
+    # Демон не трогаем: ctr import уже записал блобы в живой content store.
+    # Накрываем их ro bind-mount'ом из ISO поверх того же пути (тот же
+    # digest и содержимое): открытые fd продолжают читать прежний inode,
+    # новые открытия видят ro-источник. Никаких kill/umount и удалений
+    # файлов живого containerd.
     mounted=0
     swap_failed=0
     for src in "$OCI"/blobs/sha256/*; do
@@ -400,51 +412,28 @@ do_import() {
         case "$hex" in *[!0-9a-f]*|"") continue ;; esac
         [ "${#hex}" -eq 64 ] || continue
         dst="$BLOBS/$hex"
-        bak="$STATE/backup/$hex"
-        if [ -f "$dst" ]; then
-            mv -f "$dst" "$bak" || { swap_failed=1; break; }
+        if grep -qF " $dst " /proc/mounts 2>/dev/null; then
+            mounted=$((mounted + 1))
+            continue
         fi
-        : >"$dst" || { swap_failed=1; break; }
+        [ -f "$dst" ] || continue
         if mount --bind "$src" "$dst" 2>/dev/null || mount -o bind "$src" "$dst" 2>/dev/null; then
             printf '%s\n' "$dst" >>"$STATE/mounted"
             mounted=$((mounted + 1))
         else
-            rm -f "$dst"
-            [ -f "$bak" ] && mv -f "$bak" "$dst"
             swap_failed=1
-            break
         fi
     done
     if [ "$swap_failed" != 0 ]; then
-        say "образы: не удалось заменить блобы bind-mount'ами — оставляю копии"
-        cleanup_mounts
-        for bak in "$STATE"/backup/*; do
-            [ -f "$bak" ] && mv -f "$bak" "$BLOBS/${bak##*/}"
-        done
+        say "образы: не удалось накрыть часть блобов bind-mount'ами — оставляю копии, containerd не трогаю"
     else
-        for bak in "$STATE"/backup/*; do
-            [ -f "$bak" ] && rm -f "$bak"
-        done
         say "образы: блобы на ro-диске подключены (bind-mount: $mounted)"
     fi
-    rm -rf "$STATE/backup"
     # Метка успешного импорта на vdb: следующий старт с тем же набором
     # образов пропустит ctr import целиком.
     if [ -n "$stamp_now" ]; then
         printf '%s\n' "$stamp_now" >"$MARKER.tmp" && mv -f "$MARKER.tmp" "$MARKER"
     fi
-    "$CONTAINERD" >>"$DOCKER_DIR/containerd.log" 2>&1 &
-    w=0
-    while [ "$w" -lt 180 ]; do
-        if [ -S "$CTR_SOCK" ] && socat /dev/null "UNIX-CONNECT:$CTR_SOCK" >/dev/null 2>&1; then
-            break
-        fi
-        sleep 1
-        w=$((w + 1))
-        if [ $((w % 5)) -eq 0 ]; then
-            say "образы: жду containerd после замены блобов, $w с"
-        fi
-    done
     elapsed=$(( $(date +%s) - started ))
     content_count="$($CTR content ls -q 2>/dev/null | wc -l | tr -d ' ')"
     du_after="$(du -sb "$DOCKER_DIR/containerd" 2>/dev/null | awk '{print $1}')"

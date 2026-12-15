@@ -31,6 +31,9 @@ SOCK="$TMP/ctr.sock"
 MARKER="$DOCKER/.stead-images-ready"
 LOG="$TMP/log"
 CTRLOG="$TMP/ctr.log"
+PIDLOG="$TMP/pidof.log"
+CONTAINERDLOG="$TMP/containerd.log"
+UMOUNTLOG="$TMP/umount.log"
 STORE_TAGS="$TMP/store.tags"
 STORE_CONTENT="$TMP/store.content"
 mkdir -p "$OCI/blobs/sha256" "$DOCKER/containerd" "$TMP/bin"
@@ -74,20 +77,23 @@ cat >"$TMP/bin/mountpoint" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
-cat >"$TMP/bin/umount" <<'EOF'
+cat >"$TMP/bin/umount" <<EOF
 #!/bin/sh
+echo "\$*" >>"$UMOUNTLOG"
 exit 0
 EOF
 cat >"$TMP/bin/socat" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
-cat >"$TMP/bin/pidof" <<'EOF'
+cat >"$TMP/bin/pidof" <<EOF
 #!/bin/sh
+echo "\$*" >>"$PIDLOG"
 exit 1
 EOF
-cat >"$TMP/bin/containerd" <<'EOF'
+cat >"$TMP/bin/containerd" <<EOF
 #!/bin/sh
+echo "start \$*" >>"$CONTAINERDLOG"
 exit 0
 EOF
 chmod +x "$TMP/bin/"*
@@ -109,13 +115,20 @@ store_populated() {
 # 1. prepare раскладывает state и монтирует блобы; метки ещё нет.
 make_image "$H"
 run prepare
-[ -f "$STATE/stamp" ] && [ -f "$STATE/bound" ] && ok "prepare: state/stamp/bound созданы" || bad "prepare: нет state/stamp/bound"
+[ -f "$STATE/stamp" ] && ok "prepare: state/stamp созданы" || bad "prepare: нет state/stamp"
+[ -f "$STATE/bound" ] && bad "prepare без метки не должен ставить bound (блобы не привязаны)" || ok "prepare: bound не ставится до импорта"
 [ -f "$MARKER" ] && bad "маркер не должен появляться после prepare" || ok "маркера нет до импорта"
 
 # 2. Первый импорт: ctr import вызывается, маркер пишется.
-: >"$CTRLOG"
+#    Живой containerd не останавливаем: ни kill (pidof), ни umount, ни
+#    перезапуск containerd во время импорта не должны вызываться.
+: >"$CTRLOG" ; : >"$PIDLOG" ; : >"$CONTAINERDLOG" ; : >"$UMOUNTLOG"
 run import
 ctr_has "images import" && ok "чистый старт: ctr import вызван" || bad "чистый старт: ctr import не вызван"
+[ ! -s "$PIDLOG" ] && ok "импорт: containerd не ищут/не убивают (pidof не звался)" || bad "импорт: pidof звался (kill containerd)"
+[ ! -s "$CONTAINERDLOG" ] && ok "импорт: containerd не перезапускается" || bad "импорт: containerd перезапущен во время импорта"
+! grep -q "$CS" "$UMOUNTLOG" && ok "импорт: bind-mount'ы content store не снимаются" || bad "импорт: umount content store во время импорта"
+has "образы: готово" && ok "импорт: дописан при живом containerd" || bad "импорт: нет строки готово"
 [ -f "$MARKER" ] && grep -q "$H" "$MARKER" && ok "маркер записан на диск данных" || bad "маркер не записан"
 echo "meta" >"$META"
 store_populated
