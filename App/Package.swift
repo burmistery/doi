@@ -24,15 +24,12 @@ let package = Package(
         ),
         // zlib напрямую: libcompression отдавала 76 КБ из 2 ГБ и рапортовала
         // конец потока, поэтому распаковка идёт через проверенную zlib.
-        .systemLibrary(
-            name: "CZlib",
-            path: "Sources/CZlib"
-        ),
+        // CZlib объявлен в корневом пакете (SteadCore) — дублировать нельзя,
+        // SwiftPM не допускает одинаковых имён таргетов в графе пакетов.
         .target(
             name: "Stead",
             dependencies: [
                 "QEMUShim",
-                "CZlib",
                 .product(name: "SteadCore", package: "Stead")
             ],
             path: "Sources/Stead"

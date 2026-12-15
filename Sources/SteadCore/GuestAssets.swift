@@ -1,0 +1,158 @@
+import Foundation
+
+/// Файлы золотого образа в бандле приложения.
+public struct GuestTemplates: Sendable {
+    public let kernel: URL
+    public let initramfs: URL
+    public let guestDiskZlib: URL
+    public let dataDiskZlib: URL
+    public let dataDiskMap: URL
+    public let stamp: URL
+
+    public init(
+        kernel: URL,
+        initramfs: URL,
+        guestDiskZlib: URL,
+        dataDiskZlib: URL,
+        dataDiskMap: URL,
+        stamp: URL
+    ) {
+        self.kernel = kernel
+        self.initramfs = initramfs
+        self.guestDiskZlib = guestDiskZlib
+        self.dataDiskZlib = dataDiskZlib
+        self.dataDiskMap = dataDiskMap
+        self.stamp = stamp
+    }
+}
+
+extension GuestTemplates {
+    /// Шаблоны из бандла приложения (ресурсы лежат в корне `.app`).
+    public static func inBundle(_ bundle: Bundle = .main) -> GuestTemplates? {
+        func asset(_ name: String) -> URL? {
+            bundle.url(forResource: name, withExtension: nil)
+        }
+        guard
+            let kernel = asset("vmlinuz"),
+            let initramfs = asset("initramfs-virt"),
+            let guestDisk = asset("guest.img.zlib"),
+            let dataDisk = asset("data.img.zlib"),
+            let dataMap = asset("data.img.map.json")
+        else { return nil }
+        // Штампа в бандле может не быть: тогда отпечаток считается по размеру диска.
+        let stamp = asset("guest.img.stamp")
+            ?? bundle.bundleURL.appendingPathComponent("guest.img.stamp")
+        return GuestTemplates(
+            kernel: kernel,
+            initramfs: initramfs,
+            guestDiskZlib: guestDisk,
+            dataDiskZlib: dataDisk,
+            dataDiskMap: dataMap,
+            stamp: stamp
+        )
+    }
+}
+
+/// Гость в рабочем каталоге приложения: разворачивает шаблоны из бандла
+/// (первый запуск) и следит, чтобы ядро и диски были на месте.
+public struct GuestAssets: Sendable {
+    public let paths: SteadPaths
+    private let log: @Sendable (String) -> Void
+
+    public init(paths: SteadPaths, log: @escaping @Sendable (String) -> Void = { _ in }) {
+        self.paths = paths
+        self.log = log
+    }
+
+    /// Отпечаток золотого образа: текст `guest.img.stamp` (sha256 файлов гостя).
+    /// Нет стампа — отпечаток по размеру корневого диска.
+    public func guestIdentity(templates: GuestTemplates) -> String {
+        if let text = try? String(contentsOf: templates.stamp, encoding: .utf8) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return "guest-size-\(GuestAssets.fileSize(paths.guestDisk))"
+    }
+
+    public var isComplete: Bool {
+        let required: [(URL, Int64)] = [
+            (paths.kernel, 1),
+            (paths.initramfs, 1),
+            (paths.guestDisk, 1 << 20),
+            (paths.dataDisk, 1 << 20)
+        ]
+        for (url, minimum) in required where GuestAssets.fileSize(url) < minimum {
+            return false
+        }
+        return true
+    }
+
+    /// Доготовить гостя: чего-то нет — развернуть из шаблонов.
+    public func prepare(templates: GuestTemplates) throws {
+        let manager = FileManager.default
+        try paths.ensureDirectories()
+        log("гость: проверяю ресурсы")
+
+        for (source, destination, name) in [
+            (templates.kernel, paths.kernel, "ядро"),
+            (templates.initramfs, paths.initramfs, "initramfs")
+        ] {
+            let have = GuestAssets.fileSize(destination)
+            let want = GuestAssets.fileSize(source)
+            if have != want || want == 0 {
+                if manager.fileExists(atPath: destination.path) {
+                    try manager.removeItem(at: destination)
+                }
+                try manager.copyItem(at: source, to: destination)
+                log("гость: \(name) скопирован (\(want / 1024) КБ)")
+            }
+        }
+
+        if GuestAssets.fileSize(paths.guestDisk) < (1 << 20) {
+            log("гость: разворачиваю корневой диск (guest.img.zlib → guest.img), это долго")
+            let started = Date()
+            let temporary = paths.guestDir.appendingPathComponent("guest.img.tmp")
+            try? manager.removeItem(at: temporary)
+            let size = try ZlibFile.inflate(from: templates.guestDiskZlib, to: temporary)
+            if manager.fileExists(atPath: paths.guestDisk.path) {
+                try manager.removeItem(at: paths.guestDisk)
+            }
+            try manager.moveItem(at: temporary, to: paths.guestDisk)
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            log("гость: корневой диск готов, \(size / (1 << 20)) МБ за \(seconds) с")
+        }
+
+        if GuestAssets.fileSize(paths.dataDisk) < (1 << 20) {
+            log("гость: разворачиваю диск данных из шаблона")
+            let started = Date()
+            try SparseImage.unpack(
+                stream: templates.dataDiskZlib,
+                map: templates.dataDiskMap,
+                image: paths.dataDisk
+            )
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            log("гость: диск данных готов, \(GuestAssets.fileSize(paths.dataDisk) / (1 << 20)) МБ за \(seconds) с")
+        }
+    }
+
+    /// Сброс диска данных к шаблону (после удаления золотого снапшота).
+    public func resetDataDisk(templates: GuestTemplates) throws {
+        let manager = FileManager.default
+        log("гость: возвращаю диск данных к шаблону")
+        if manager.fileExists(atPath: paths.dataDisk.path) {
+            try manager.removeItem(at: paths.dataDisk)
+        }
+        try SparseImage.unpack(
+            stream: templates.dataDiskZlib,
+            map: templates.dataDiskMap,
+            image: paths.dataDisk
+        )
+        log("гость: диск данных сброшен (\(GuestAssets.fileSize(paths.dataDisk) / (1 << 20)) МБ)")
+    }
+
+    public static func fileSize(_ url: URL) -> Int64 {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let number = attributes[.size] as? NSNumber else { return 0 }
+        return number.int64Value
+    }
+}

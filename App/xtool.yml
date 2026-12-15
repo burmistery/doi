@@ -26,6 +26,7 @@ resources:
 - Resources/guest.img.zlib
 - Resources/data.img.zlib
 - Resources/data.img.map.json
+- Resources/guest.img.stamp
 - Frameworks/libcrypto.1.1.dylib
 - Frameworks/libepoxy.0.dylib
 - Frameworks/libffi.8.dylib

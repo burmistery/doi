@@ -1,0 +1,43 @@
+import Foundation
+
+/// Каталоги и файлы Stead на устройстве.
+///
+/// Всё принадлежащее Stead лежит в одном корне (Application Support/Stead):
+/// гостевые диски, золотой снапшот и логи. Корень задаёт приложение — ядро
+/// ничего не знает про UIKit и легко тестируется во временном каталоге.
+public struct SteadPaths: Sendable {
+    public let root: URL
+
+    public init(root: URL) {
+        self.root = root
+    }
+
+    /// Гостевые ресурсы: ядро, initramfs, диски, консоль.
+    public var guestDir: URL { root.appendingPathComponent("Guest", isDirectory: true) }
+    /// Золотой снапшот.
+    public var snapshotsDir: URL { root.appendingPathComponent("Snapshots", isDirectory: true) }
+    /// Сессии логов (по файлу на запуск приложения).
+    public var logsDir: URL { root.appendingPathComponent("Logs", isDirectory: true) }
+
+    public var kernel: URL { guestDir.appendingPathComponent("vmlinuz") }
+    public var initramfs: URL { guestDir.appendingPathComponent("initramfs-virt") }
+    /// Корневой диск гостя (Alpine, только чтение после загрузки).
+    public var guestDisk: URL { guestDir.appendingPathComponent("guest.img") }
+    /// Диск данных (`/var/lib/docker`).
+    public var dataDisk: URL { guestDir.appendingPathComponent("data.img") }
+    /// Консоль гостя за текущий запуск (`-serial file:…`).
+    public var consoleLog: URL { guestDir.appendingPathComponent("console.log") }
+
+    public var goldenDir: URL { snapshotsDir.appendingPathComponent("golden", isDirectory: true) }
+    public var goldenVMState: URL { goldenDir.appendingPathComponent("vmstate.bin") }
+    public var goldenDataStream: URL { goldenDir.appendingPathComponent("data.img.zlib") }
+    public var goldenDataMap: URL { goldenDir.appendingPathComponent("data.img.map.json") }
+    public var goldenMeta: URL { goldenDir.appendingPathComponent("meta.json") }
+
+    public func ensureDirectories() throws {
+        let manager = FileManager.default
+        for dir in [root, guestDir, snapshotsDir, logsDir] {
+            try manager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+    }
+}

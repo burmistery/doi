@@ -1,1 +1,0 @@
-[2026-12-12 20:53:00.951127][dev.stead.app][docker][2924][Stead] <Default>: → POST /containers/create?name=nginx-8e11dc {"Labels":{"stead.service":"custom-4e8e11dc"},"ExposedPorts":{},"HostConfig":{"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"PortBindings":{},"Binds":[],"Memory":256000000},"Image":"nginx:alpine","Env":["STEAD_PROBE=probe123"]}

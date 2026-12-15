@@ -1,66 +1,24 @@
-.DS_Store
-*.swp
-
-# Бэкапы и остатки патчей: git stash делает их вне дерева, а `patch` и
-# редакторы оставляют рядом с файлом — в репозиторий они попадать не должны.
-*~
-*.bak
-*.orig
-*.rej
-
-# Журналы: qemu.log, console.log и docker-api.log живут на телефоне, но
-# отладочные прогоны с хоста кладут копии в дерево.
-*.log
-
-# IDE
-.idea/
-.vscode/
-*.xcuserstate
-
-# Подписанные сборки и отчёты прогонов
-*.ipa
-*.dSYM/
-*.xcresult/
-
-# Файл менеджера файлов KDE (иконка каталога), не часть проекта
-.directory
-
-# Swift
+# Артефакты сборки и крупные бинарные ресурсы: в git не входят.
+# Готовятся скриптами: scripts/fetch-engine.sh (движок), scripts/prepare-guest.sh (гость).
+.App/
+dist/
 .build/
 .swiftpm/
 *.xcodeproj/
-*.xcworkspace/
 
-# Артефакты сборки
-dist/
-Frameworks/
-DerivedData/
-
-# xtool
-.xtool-tmp/
-
-# Гостевые артефакты (собираются scripts/prepare-guest.sh)
-App/Resources/vmlinuz
-App/Resources/initramfs-virt
-App/Resources/guest.img.zlib
-App/Resources/guest.img
-App/Resources/data.img.zlib
-App/Resources/data.img.map.json
-# Отметка, из каких init-скриптов собран образ (пишет scripts/prepare-guest.sh)
-App/Resources/guest.img.stamp
-
-# артефакты сборки приложения (xtool кладёт .app сюда)
-App/xtool/
-
-# Сведения о сборке: генерируются scripts/gen-build-info.sh перед компиляцией
-App/Support/Info.plist
-App/Resources/build-info.json
-
-# Движок: dylib'ы QEMU из sysroot UTM и rom-файлы (готовит scripts/fetch-engine.sh)
-App/Frameworks/
+App/Frameworks/*.dylib
+App/Frameworks/*
+App/Resources/*
+!App/Resources/.gitkeep
 App/Resources/bios/
-dist/
-.worktrees/
 
-# Python
-__pycache__/
+.DS_Store
+*.swp
+
+# Локальные отчёты и логи прогонов
+*.log
+
+# Сборка приложения и сгенерированные файлы
+App/xtool/
+App/.build/
+App/Support/Info.plist
