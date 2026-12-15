@@ -86,15 +86,6 @@ public struct EngineStatus: Equatable, Sendable {
         }
     }
 
-    /// Остановить ВМ после сброса снапшота: состояние не ошибка, а ожидание
-    /// нового запуска приложения.
-    public static func afterReset() -> EngineStatus {
-        EngineStatus(
-            phase: .idle,
-            detail: "снапшот и диск данных сброшены — закройте и откройте Stead"
-        )
-    }
-
     public mutating func markReady(_ source: ReadySource) {
         phase = .ready
         self.source = source

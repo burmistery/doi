@@ -320,10 +320,15 @@ final class GuestAssetsTests: XCTestCase {
         XCTAssertEqual(assets.guestIdentity(templates: templates), "alpine: 3.20\nsha256: abc")
         XCTAssertTrue(warnings.lines.contains { $0.contains("корневой диск готов") })
 
-        // Сброс диска данных возвращает шаблон.
+        // Сброс диска данных возвращает шаблон на месте: уже открытый QEMU
+        // дескриптор того же файла должен увидеть новое содержимое.
         try TestSupport.write([1, 1, 1], to: paths.dataDisk)
+        let openBeforeReset = try FileHandle(forReadingFrom: paths.dataDisk)
+        defer { try? openBeforeReset.close() }
         try assets.resetDataDisk(templates: templates)
         XCTAssertEqual(try Data(contentsOf: paths.dataDisk), Data(dataBytes))
+        try openBeforeReset.seek(toOffset: 0)
+        XCTAssertEqual(try openBeforeReset.read(upToCount: dataBytes.count), Data(dataBytes))
     }
 }
 

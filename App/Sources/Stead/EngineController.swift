@@ -114,10 +114,99 @@ enum EngineRunner {
             status.phase = .preparing
             status.detail = "сбрасываю золотой снапшот"
             await report(status)
+            let identity = assets.guestIdentity(templates: templates)
+
+            // Если ВМ уже работает, не поднимаем QEMU заново (второй qemu_init
+            // на iOS невозможен): останавливаем гостя, подменяем диск данных на
+            // месте, делаем system_reset и ждём холодную загрузку в том же
+            // процессе. Новый золотой снапшот снимаем сразу после загрузки.
             if let instance = handle.current {
-                _ = stead_qemu_stop(instance)
-                handle.set(nil)
+                guard stead_qemu_is_alive(instance) != 0 else {
+                    handle.set(nil)
+                    return await failed("движок уже остановлен в этом процессе — перезапуск QEMU невозможен")
+                }
+                log.info("engine", "сброс: останавливаю гостя для замены диска данных")
+                guard stead_qemu_pause(instance) == 0 else {
+                    return await failed("пауза перед сбросом: \(String(cString: stead_qemu_last_error()))")
+                }
+                func resumeAfterFailure() async {
+                    if stead_qemu_resume(instance) == 0 {
+                        log.info("engine", "сброс прерван, гость продолжает работу")
+                    } else {
+                        log.error("engine", "не удалось вернуть гостя к работе: \(String(cString: stead_qemu_last_error()))")
+                    }
+                }
+                guard stead_qemu_flush_data_disk(instance) == 0 else {
+                    let reason = String(cString: stead_qemu_last_error())
+                    await resumeAfterFailure()
+                    return await failed("сброс диска данных: \(reason)")
+                }
+                try? store.delete()
+                log.info("golden", "золотой снапшот удалён")
+                do {
+                    try assets.resetDataDisk(templates: templates)
+                } catch {
+                    await resumeAfterFailure()
+                    return await failed("сброс диска данных: \(error)")
+                }
+                guard stead_qemu_reset(instance) == 0 else {
+                    let reason = String(cString: stead_qemu_last_error())
+                    await resumeAfterFailure()
+                    return await failed("перезагрузка гостя: \(reason)")
+                }
+                let startedAt = Date()
+                guard stead_qemu_resume(instance) == 0 else {
+                    return await failed("гость не продолжил работу после сброса: \(String(cString: stead_qemu_last_error()))")
+                }
+                log.info("engine", "гость перезагружен после сброса в текущем процессе")
+
+                status.phase = .booting
+                status.detail = "загружаю Alpine после сброса"
+                await report(status)
+                status.phase = .waitingDocker
+                status.detail = "жду ответа Docker API"
+                await report(status)
+                switch await waitForDocker(
+                    instance: instance,
+                    port: EngineStatus.defaultDockerPort,
+                    timeout: coldTimeout,
+                    log: log,
+                    console: paths.consoleLog
+                ) {
+                case .failed(let reason):
+                    return await failed(reason)
+                case .ready:
+                    break
+                }
+
+                let elapsed = Date().timeIntervalSince(startedAt)
+                let seconds = String(format: "%.1f", elapsed)
+                status.phase = .savingGolden
+                status.detail = "Docker ответил за \(seconds) с, снимаю снапшот"
+                await report(status)
+                let base = EngineStatus(
+                    phase: .savingGolden,
+                    detail: "",
+                    dockerPort: status.dockerPort
+                )
+                _ = await saveGolden(
+                    instance: instance,
+                    paths: paths,
+                    store: store,
+                    identity: identity,
+                    log: log
+                ) { stage in
+                    var next = base
+                    next.detail = "снимаю снапшот: \(stage)"
+                    await report(next)
+                }
+                status.markReady(.cold)
+                status.detail = "сброс: готово за \(seconds) с"
+                log.info("engine", "Docker готов за \(seconds) с (после сброса)")
+                await report(status)
+                return EngineRunResult(status: status, readySeconds: elapsed)
             }
+
             try? store.delete()
             log.info("golden", "золотой снапшот удалён")
             do {
@@ -125,14 +214,6 @@ enum EngineRunner {
             } catch {
                 return await failed("сброс диска данных: \(error)")
             }
-            // Библиотека QEMU не выгружается из процесса на iOS, поэтому
-            // второй `qemu_init` здесь привёл бы к отказу/крэшу. По спеке сброс
-            // останавливает ВМ, а чистый снапшот снимается при следующем
-            // запуске приложения — холодный старт в новом процессе.
-            let stopped = EngineStatus.afterReset()
-            log.info("engine", "сброс завершён: ВМ остановлена, новый снапшот будет снят при следующем запуске")
-            await report(stopped)
-            return EngineRunResult(status: stopped, readySeconds: nil)
         }
 
         let identity = assets.guestIdentity(templates: templates)
