@@ -53,7 +53,7 @@ struct AboutView: View {
     var body: some View {
         List {
             Section {
-                LabeledContent(L("about.program")) {
+                LabeledContent {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(programLine)
                             .multilineTextAlignment(.trailing)
@@ -63,8 +63,14 @@ struct AboutView: View {
                                 .foregroundStyle(SteadTheme.secondaryText)
                         }
                     }
+                } label: {
+                    Label(L("about.program"), systemImage: "info.circle")
                 }
-                LabeledContent(L("about.docker"), value: dockerText)
+                LabeledContent {
+                    Text(dockerText)
+                } label: {
+                    Label(L("about.docker"), systemImage: "shippingbox")
+                }
                 Text(L(
                     "about.docker.resources",
                     GuestResources.gigabytes(GuestResources.fixedMemoryMB),
@@ -72,8 +78,16 @@ struct AboutView: View {
                 ))
                 .font(.footnote)
                 .foregroundStyle(SteadTheme.secondaryText)
-                LabeledContent(L("about.alpine"), value: alpineText)
-                LabeledContent(L("about.qemu"), value: qemuText)
+                LabeledContent {
+                    Text(alpineText)
+                } label: {
+                    Label(L("about.alpine"), systemImage: "mountain.2")
+                }
+                LabeledContent {
+                    Text(qemuText)
+                } label: {
+                    Label(L("about.qemu"), systemImage: "cpu")
+                }
                 Button {
                     UIPasteboard.general.string = copyLine
                     copied = true
