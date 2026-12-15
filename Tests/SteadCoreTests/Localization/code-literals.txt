@@ -109,6 +109,17 @@ Sources/SteadCore/Engine/StartBlock.swift	Docker загружается
 Sources/SteadCore/Engine/StartBlock.swift	Docker на паузе
 Sources/SteadCore/Engine/StartBlock.swift	Docker не запустился
 Sources/SteadCore/Engine/StartBlock.swift	идёт восстановление, подождите
+Sources/SteadCore/Ext4/Ext4Volume.swift	каталог не пуст
+Sources/SteadCore/Ext4/Ext4Volume.swift	не каталог
+Sources/SteadCore/Ext4/Ext4Volume.swift	недопустимый аргумент
+Sources/SteadCore/Ext4/Ext4Volume.swift	нет места в образе
+Sources/SteadCore/Ext4/Ext4Volume.swift	образ только для чтения
+Sources/SteadCore/Ext4/Ext4Volume.swift	операция не поддерживается
+Sources/SteadCore/Ext4/Ext4Volume.swift	ошибка ext4 (\\(code))
+Sources/SteadCore/Ext4/Ext4Volume.swift	ошибка ввода-вывода
+Sources/SteadCore/Ext4/Ext4Volume.swift	уже существует
+Sources/SteadCore/Ext4/Ext4Volume.swift	файл или каталог не найден
+Sources/SteadCore/Ext4/Ext4Volume.swift	это каталог
 Sources/SteadCore/Localization/StringMisses.swift	строки: нет перевода «\\(key)» на «\\(language)» — на экране плейсхолдер
 Sources/SteadCore/Localization/StringsCatalog.swift	каталог строк: \\(why)
 Sources/SteadCore/Localization/StringsCatalog.swift	корень не объект
