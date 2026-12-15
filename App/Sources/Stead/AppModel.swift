@@ -7212,7 +7212,12 @@ final class AppModel {
             await refreshEngineState()
             return references
         case .skipped:
-            return references
+            // Журнал уже покрывает образ, но в Docker его не видно (иначе он
+            // не попал бы в кандидаты) — честно идём прежним путём.
+            for reference in references {
+                enqueueDockerImport(reference, thenStart: importThenStart[reference])
+            }
+            return []
         case .fallback(let reason, let refs, let notVisible):
             if reason == "stage=failed" || reason == "reason=no-outcome" {
                 note(L("journal.layers.fallback", reason, "reported by flow"))

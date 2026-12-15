@@ -186,18 +186,18 @@ public final class LayerFillAppController: @unchecked Sendable {
             return .fallback(reason: "stage=failed", references: outcome.references, notVisible: [])
         }
         let result = outcome.result
-        do {
-            try LayerFillLedger(stamp: stamp, references: references).save(to: ledgerURL)
-            log?("journal.layers.filled: \(references.joined(separator: ", ")) applied=\(result?.appliedLayers.count ?? 0) skipped=\(result?.skippedLayers.count ?? 0)")
-        } catch {
-            log?("journal.layers.fallback: reason=ledger \(error)")
-        }
         let missing = await missingVisibility(references)
         if !missing.isEmpty {
             for reference in missing {
                 log?("journal.layers.image.not.visible: \(reference)")
             }
             return .fallback(reason: "not-visible", references: missing, notVisible: missing)
+        }
+        do {
+            try LayerFillLedger(stamp: stamp, references: references).save(to: ledgerURL)
+            log?("journal.layers.filled: \(references.joined(separator: ", ")) applied=\(result?.appliedLayers.count ?? 0) skipped=\(result?.skippedLayers.count ?? 0)")
+        } catch {
+            log?("journal.layers.ledger.failed: \(error)")
         }
         return .filled(outcome)
     }

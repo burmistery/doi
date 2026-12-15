@@ -413,6 +413,8 @@ final class LayerFillAppControllerTests: XCTestCase {
         XCTAssertEqual(refs, [refA])
         XCTAssertEqual(notVisible, [refA])
         XCTAssertTrue(recorder.logs.contains { $0.contains("journal.layers.image.not.visible") })
+        XCTAssertNil(LayerFillLedger.load(from: dir.appendingPathComponent("layer-fill.json")),
+                     "журнал не сохраняется, пока видимость не подтверждена")
     }
 
     func testVisibilityWaitsUntilImageAppears() async throws {
