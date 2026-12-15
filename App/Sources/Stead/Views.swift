@@ -1306,6 +1306,7 @@ struct ServiceCardView: View {
 
     private var statusColor: Color {
         if card.hasFailed { return SteadTheme.failed }
+        if card.hasImageWait { return SteadTheme.attention }
         if card.stopping || phase != nil { return SteadTheme.attention }
         if !card.startBlock.isAllowed { return SteadTheme.attention }
         return card.isRunning ? SteadTheme.running : SteadTheme.stoppedDot
@@ -1315,7 +1316,7 @@ struct ServiceCardView: View {
     /// остановка. Остановленный — без рамки: точку и текст уже видно.
     private var stateFrameColor: Color {
         if card.hasFailed { return SteadTheme.failed }
-        if phase != nil || busy || card.stopping { return SteadTheme.attention }
+        if card.hasImageWait || phase != nil || busy || card.stopping { return SteadTheme.attention }
         return card.isRunning ? SteadTheme.running : .clear
     }
 
@@ -1379,6 +1380,7 @@ struct ServiceCardView: View {
     /// причина стоит постоянно: её лечат с карточки.
     private var statusHint: String? {
         if let failure = card.failure { return failure }
+        if card.hasImageWait { return L("card.hint.waitingImage") }
         if let blockedHint { return blockedHint }
         if let hint = stop?.hint { return coreText(hint) }
         if let reason = card.stoppedReason { return coreText(reason) }
@@ -1474,6 +1476,9 @@ struct ServiceCardView: View {
         if let stopPhase { return stopPhase }
         if recovering { return phase ?? L("card.recreating") }
         if let phase { return phase }
+        // Ожидание образа — не ошибка: «ждёт образ»/«образ подготавливается»
+        // вместо «остановлен» и без «Пересоздать»/«Сбросить состояние».
+        if let wait = card.imageWait { return coreText(wait.title) }
         return coreText(
             ContainerStatusSpeech.message(
                 .init(

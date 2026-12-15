@@ -349,6 +349,10 @@
       "ru": "Переименовать…",
       "en": "Rename…"
     },
+    "card.hint.waitingImage": {
+      "ru": "образа ещё нет в Docker — запустится сам, когда появится",
+      "en": "the image is not in Docker yet — it will start by itself once it appears"
+    },
     "card.resetState": {
       "ru": "Сбросить состояние",
       "en": "Reset State"
@@ -385,6 +389,10 @@
       "ru": "на паузе",
       "en": "paused"
     },
+    "card.status.preparingImage": {
+      "ru": "образ подготавливается",
+      "en": "preparing the image"
+    },
     "card.status.removing": {
       "ru": "удаляется",
       "en": "removing"
@@ -420,6 +428,10 @@
     "card.status.stopping": {
       "ru": "останавливается",
       "en": "stopping"
+    },
+    "card.status.waitingImage": {
+      "ru": "ждёт образ",
+      "en": "waiting for the image"
     },
     "card.stop": {
       "ru": "Остановить",
@@ -3217,6 +3229,10 @@
       "ru": "образа %@ нет в госте — спрашиваю про скачивание",
       "en": "image %@ is not in the guest — asking about downloading"
     },
+    "journal.image.waiting": {
+      "ru": "образа %@ нет в Docker — жду, пока появится",
+      "en": "image %@ is not in Docker — waiting for it to appear"
+    },
     "journal.image.remove.failed": {
       "ru": "образ не удалился — %@",
       "en": "the image was not removed — %@"
@@ -3528,6 +3544,10 @@
     "journal.service.image.loaded": {
       "ru": "сервис %@: образ загружен — запускаю контейнер",
       "en": "service %@: image loaded — starting the container"
+    },
+    "journal.service.image.appeared": {
+      "ru": "сервис %@: образ %@ появился в Docker — запускаю без пересоздания",
+      "en": "service %@: image %@ appeared in Docker — starting without recreating"
     },
     "journal.service.importing.image": {
       "ru": "сервис %@: импортирую образ %@ из хранилища",
