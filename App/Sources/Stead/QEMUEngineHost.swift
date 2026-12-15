@@ -100,21 +100,13 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             }
             defer { stead_qemu_clear_restore_source() }
 
-            // OCI-склад с iPhone — гостю ro через 9p. Если каталога ещё нет,
-            // шару не отдаём: QEMU с несуществующим путём не стартует, а
-            // текущий импорт через API обязан работать и без неё.
-            // -virtfs по умолчанию выключен: QEMU запрещает снимки, пока в
-            // машине есть 9p-шара. Включается только флагом `ImageShare`.
-            if ImageShare.isEnabled(),
-               let ociRoot = ImageStore.layout()?.root,
-               FileManager.default.fileExists(atPath: ociRoot.path) {
-                stead_qemu_set_share_directory(ociRoot.path)
-                shareActive = true
-            } else {
-                stead_qemu_set_share_directory(nil)
-                shareActive = false
-            }
-            defer { stead_qemu_set_share_directory(nil) }
+            // OCI-склад с iPhone — гостю ro через virtio-blk: ISO 9660
+            // `Store/oci.iso` собирается здесь, пока ВМ ещё не запущена.
+            // 9p (`-virtfs`) не используется: он запрещает снимки QEMU.
+            let isoPath = ImageStore.prepareImageISO()?.path
+            stead_qemu_set_image_iso(isoPath)
+            shareActive = false
+            defer { stead_qemu_set_image_iso(nil) }
 
             let console = Self.consoleLogURL?.path ?? "/dev/null"
             guard let started = stead_qemu_start(kernel, initramfs, disk, dataDisk, console, memory, Int32(cpus), port) else {
