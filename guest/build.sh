@@ -53,7 +53,9 @@ fi
         if ls /apks/*.apk >/dev/null 2>&1; then
             apk add --no-network --allow-untrusted /apks/*.apk
         else
-            apk add --no-cache docker docker-cli-compose openrc socat zstd util-linux e2fsprogs \
+            # containerd-ctr — отдельный пакет с Alpine 3.25: без него в образе
+            # нет /usr/bin/ctr, и stead-images-import не может импортировать образы.
+            apk add --no-cache docker containerd-ctr docker-cli-compose openrc socat zstd util-linux e2fsprogs \
                 linux-virt mkinitfs nftables
         fi
         # Штатный сервис docker в runlevel не ставим: dockerd поднимает

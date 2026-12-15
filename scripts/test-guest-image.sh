@@ -57,7 +57,8 @@ make_image() { # $1 — каталог, $2 — путь к .zlib, $3 — with|wi
     done
     printf '#!/bin/sh\nexit 0\n' >"$dir/usr/bin/dockerd"
     printf '#!/bin/sh\nexit 0\n' >"$dir/usr/bin/containerd"
-    chmod 0755 "$dir/usr/bin/dockerd" "$dir/usr/bin/containerd"
+    printf '#!/bin/sh\nexit 0\n' >"$dir/usr/bin/ctr"
+    chmod 0755 "$dir/usr/bin/dockerd" "$dir/usr/bin/containerd" "$dir/usr/bin/ctr"
 
     local raw="$TMP/fake-$(basename "$out").img"
     truncate -s 8M "$raw"
