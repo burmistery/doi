@@ -231,12 +231,197 @@ public final class Ext4Volume {
         guard rc == EOK else { throw Ext4Error(code: rc) }
     }
 
+    /// Потоковая запись файла: срез байтов пишется кусками, без копии всего
+    /// файла в память (важно для 8+ МиБ слоёв и image-слоёв).
+    public func writeFile(_ path: String, bytes: ArraySlice<UInt8>, chunkSize: Int = 64 * 1024) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+
+        let step = max(4096, chunkSize)
+        try withWriteHandle(path) { file in
+            var offset = bytes.startIndex
+            while offset < bytes.endIndex {
+                let end = min(offset + step, bytes.endIndex)
+                let chunk = Array(bytes[offset..<end])
+                try chunk.withUnsafeBytes { raw in
+                    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                    var done = 0
+                    while done < raw.count {
+                        var written = 0
+                        let rc = ext4_fwrite(&file, base + done, raw.count - done, &written)
+                        guard rc == EOK else { throw Ext4Error(code: rc) }
+                        guard written > 0 else { throw Ext4Error.io }
+                        done += written
+                    }
+                }
+                offset = end
+            }
+        }
+    }
+
+    private func withWriteHandle(_ path: String, _ body: (inout ext4_file) throws -> Void) throws {
+        var file = ext4_file()
+        let flags = O_CREAT | O_TRUNC | O_RDWR
+        let rc = ext4_fopen2(&file, Self.fullPath(path), flags)
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+        var closed = false
+        defer { if !closed { _ = ext4_fclose(&file) } }
+        try body(&file)
+        let closeRC = ext4_fclose(&file)
+        closed = true
+        guard closeRC == EOK else { throw Ext4Error(code: closeRC) }
+    }
+
+    /// Создать симлинк `path` с целью `target` (`ext4_fsymlink`).
+    public func createSymlink(target: String, at path: String) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let rc = target.withCString { targetPtr in
+            Self.fullPath(path).withCString { pathPtr in
+                ext4_fsymlink(targetPtr, pathPtr)
+            }
+        }
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+    }
+
+    /// Создать хардлинк `destination` на существующий `source` (`ext4_flink`).
+    public func createHardlink(from source: String, to destination: String) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let rc = Self.fullPath(source).withCString { sourcePtr in
+            Self.fullPath(destination).withCString { destinationPtr in
+                ext4_flink(sourcePtr, destinationPtr)
+            }
+        }
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+    }
+
+    /// Создать специальный узел (`ext4_mknod`). Для whiteout overlayfs —
+    /// символьное устройство 0:0 (`major:minor`).
+    public func createCharDevice(at path: String, major: UInt32 = 0, minor: UInt32 = 0) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let dev = (major << 8) | (minor & 0xFF)
+        let rc = Self.fullPath(path).withCString { pathPtr in
+            ext4_mknod(pathPtr, Int32(EXT4_DE_CHRDEV), dev)
+        }
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+    }
+
+    public func setMode(_ path: String, mode: Int) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let rc = Self.fullPath(path).withCString { pathPtr in
+            ext4_mode_set(pathPtr, UInt32(mode) & 0o7777)
+        }
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+    }
+
+    public func setOwner(_ path: String, uid: UInt32, gid: UInt32) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let rc = Self.fullPath(path).withCString { pathPtr in
+            ext4_owner_set(pathPtr, uid, gid)
+        }
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+    }
+
+    /// Установить atime/mtime/ctime (секунды Unix). На симлинках и node-узлах
+    /// lwext4 может не уметь менять время — ошибка честно возвращается.
+    public func setTimes(_ path: String, mtime: UInt32) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let full = Self.fullPath(path)
+        let r1 = full.withCString { ext4_atime_set($0, mtime) }
+        let r2 = full.withCString { ext4_mtime_set($0, mtime) }
+        let r3 = full.withCString { ext4_ctime_set($0, mtime) }
+        let rc = [r1, r2, r3].first { $0 != EOK } ?? EOK
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+    }
+
+    /// Установить xattr по полному имени (`trusted.overlay.opaque`, `user.*`,
+    /// `security.capability`). lwext4 разбирает префикс в индекс xattr.
+    public func setXattr(_ path: String, name: String, value: Data) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let rc = Self.fullPath(path).withCString { pathPtr in
+            name.withCString { namePtr in
+                value.withUnsafeBytes { raw in
+                    ext4_setxattr(
+                        pathPtr,
+                        namePtr,
+                        name.utf8.count,
+                        raw.baseAddress,
+                        value.count
+                    )
+                }
+            }
+        }
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+    }
+
+    public func exists(_ path: String) -> Bool {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        guard mounted else { return false }
+        return Self.fullPath(path).withCString { pathPtr in
+            ext4_inode_exist(pathPtr, Int32(EXT4_DE_UNKNOWN)) == EOK
+        }
+    }
+
+    public func isDirectory(_ path: String) -> Bool {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        guard mounted else { return false }
+        return Self.fullPath(path).withCString { pathPtr in
+            ext4_inode_exist(pathPtr, Int32(EXT4_DE_DIR)) == EOK
+        }
+    }
+
+    public func readLink(_ path: String) throws -> String {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        var buffer = [CChar](repeating: 0, count: 4096)
+        var count = 0
+        let rc = Self.fullPath(path).withCString { pathPtr in
+            ext4_readlink(pathPtr, &buffer, buffer.count - 1, &count)
+        }
+        guard rc == EOK else { throw Ext4Error(code: rc) }
+        let bytes = buffer[0..<count].map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
     public func mkdir(_ path: String) throws {
         Self.lock.lock()
         defer { Self.lock.unlock() }
         try Self.ensureMounted(self)
         let rc = ext4_dir_mk(Self.fullPath(path))
         guard rc == EOK || rc == EEXIST else { throw Ext4Error(code: rc) }
+    }
+
+    /// Рекурсивно создать каталог (`/a/b/c`), существующие не трогает.
+    public func ensureDirectory(_ path: String) throws {
+        var components: [String] = []
+        for part in path.split(separator: "/", omittingEmptySubsequences: true) {
+            components.append(String(part))
+        }
+        if components.isEmpty { return }
+        var current = ""
+        for component in components {
+            current += "/" + component
+            if !exists(current) {
+                try mkdir(current)
+            }
+        }
     }
 
     public func removeFile(_ path: String) throws {

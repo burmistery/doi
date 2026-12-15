@@ -70,6 +70,14 @@ public enum LayerCompression: String, Sendable {
     case zstd
 }
 
+/// Как обходиться с whiteout-записями слоя: `flatten` — удалять запись
+/// нижнего слоя (результат наложения в одном дереве), `native` — оставлять
+/// маркеры overlayfs (char-устройство 0:0 и `trusted.overlay.opaque=y`).
+public enum LayerWhiteoutMode: String, Sendable {
+    case flatten
+    case native
+}
+
 /// Применение OCI-слоя к обычному каталогу-корню снапшота по правилам
 /// containerd/overlayfs.
 ///
@@ -113,7 +121,7 @@ public struct LayerApplier: Sendable {
         return try applier.apply(entries)
     }
 
-    private static func decompress(_ bytes: [UInt8], compression: LayerCompression) throws -> [UInt8] {
+    static func decompress(_ bytes: [UInt8], compression: LayerCompression) throws -> [UInt8] {
         switch compression {
         case .none:
             return bytes
@@ -138,7 +146,7 @@ public struct LayerApplier: Sendable {
 
 // MARK: - Tar
 
-private enum TarEntryKind: Equatable {
+enum TarEntryKind: Equatable {
     case file
     case directory
     case symlink
@@ -146,7 +154,7 @@ private enum TarEntryKind: Equatable {
     case other
 }
 
-private struct TarEntry {
+struct TarEntry {
     var path: String
     var kind: TarEntryKind
     var mode: Int
@@ -158,7 +166,7 @@ private struct TarEntry {
     var payload: Range<Int>
 }
 
-private enum TarParser {
+enum TarParser {
     static func parse(_ bytes: [UInt8]) throws -> [TarEntry] {
         var entries: [TarEntry] = []
         var offset = 0
