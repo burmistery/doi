@@ -70,8 +70,10 @@ static off_t file_dev_ftello(FILE *f)
 #define ftello(f) file_dev_ftello(f)
 #endif
 
-/**@brief   Default filename.*/
-static const char *fname = "ext2";
+/**@brief   Default filename and its owned copy. lwext4 stores the pointer
+ *          and opens the file later, so the caller's string must be copied.*/
+static char fname_buf[4096] = "ext2";
+static const char *fname = fname_buf;
 
 /**@brief   Byte offset of the partition within the file.*/
 static uint64_t part_offset;
@@ -225,7 +227,12 @@ struct ext4_blockdev *file_dev_get(void)
 /******************************************************************************/
 void file_dev_name_set(const char *n)
 {
-	fname = n;
+	if (!n) {
+		snprintf(fname_buf, sizeof(fname_buf), "%s", "ext2");
+	} else {
+		snprintf(fname_buf, sizeof(fname_buf), "%s", n);
+	}
+	fname = fname_buf;
 }
 /******************************************************************************/
 void file_dev_part_offset_set(uint64_t offset)

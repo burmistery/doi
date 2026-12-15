@@ -18,7 +18,8 @@
 - `file_dev.c`:
   - добавлены `file_dev_name_set`, `file_dev_part_offset_set`,
     `file_dev_part_size_set` — образ открывается по пути и с учётом смещения
-    и размера раздела;
+    и размера раздела; `file_dev_name_set` копирует путь в собственный буфер
+    (lwext4 открывает файл позже, а Swift-строка живёт только на время вызова);
   - на macOS (`TARGET_OS_OSX`) размер блочного устройства (`/dev/diskN`)
     берётся через `DKIOCGETBLOCKSIZE`/`DKIOCGETBLOCKCOUNT`, т.к.
     `ftello(SEEK_END)` даёт 0; на iOS (где нет `sys/disk.h`) используется
