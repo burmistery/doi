@@ -221,7 +221,7 @@ struct ContainersView: View {
                 do {
                     try model.cloneService(service)
                 } catch {
-                    cloneError = "\(error)"
+                    cloneError = coreText(error)
                 }
             },
             onResetData: { if let live = liveCard(cardID) { pendingReset = live } },
@@ -315,7 +315,7 @@ struct ContainersView: View {
                     let warning = try model.renameService(id: cardID, to: cardRenameText)
                     if let warning { model.flash(warning) }
                 } catch {
-                    cardRenameError = "\(error)"
+                    cardRenameError = coreText(error)
                 }
                 renamingCardID = nil
             }
@@ -341,7 +341,7 @@ struct ContainersView: View {
                 do {
                     try model.renameGroup(group.id, to: renameText)
                 } catch {
-                    groupError = "\(error)"
+                    groupError = coreText(error)
                 }
                 renamingGroup = nil
             }
