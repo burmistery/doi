@@ -94,6 +94,41 @@ final class ISO9660WriterTests: XCTestCase {
             length: Int(try findDirectoryLength(image: image, extent: Int(rootExtent), length: Int(rootLength), name: "BLOBS"))
         )
         XCTAssertEqual(blobRaw, ["SHA256"])
+
+        if let sevenZip = ["/usr/sbin/7z", "/usr/bin/7z", "/usr/local/bin/7z"].first(where: {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }) {
+            let listing = String(decoding: try runTool(sevenZip, ["l", imageURL.path]).stdout, as: UTF8.self)
+            XCTAssertTrue(listing.contains("INDEX.JSON"), listing)
+            XCTAssertTrue(listing.contains("OCI-LAYOUT"), listing)
+            XCTAssertTrue(listing.contains("BLOBS"), listing)
+            let extracted = try runTool(
+                sevenZip,
+                ["x", "-so", imageURL.path, "INDEX.JSON"]
+            ).stdout
+            XCTAssertEqual(extracted, index)
+            let extractedBlob = try runTool(
+                sevenZip,
+                ["x", "-so", imageURL.path, "BLOBS/SHA256/\(digest("A"))"]
+            ).stdout
+            XCTAssertEqual(extractedBlob, shortBlob)
+            print("7z l:\n\(listing)")
+        }
+    }
+
+    private func runTool(_ path: String, _ arguments: [String]) throws -> (status: Int32, stdout: Data) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertEqual(process.terminationStatus, 0, "\(path) \(arguments.joined(separator: " ")): \(text)")
+        return (process.terminationStatus, data)
     }
 
     // MARK: - Маленький читатель для проверки
