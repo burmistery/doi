@@ -2,8 +2,8 @@
 version: 1
 bundleID: dev.stead.app
 
-# Info.plist приложения: NSBonjourServices и разрешение на локальную сеть.
-# xtool накладывает этот словарь на свои умолчания (CFBundle* он добавляет сам).
+# Info.plist приложения: xtool накладывает этот словарь на свои умолчания
+# (CFBundle* он добавляет сам).
 infoPath: Support/Info.plist
 
 # SourceKit-LSP в проекте не нужен: собираем и проверяем через CI.

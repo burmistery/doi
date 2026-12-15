@@ -1,23 +1,17 @@
 #!/usr/bin/env bash
 # Генерирует сведения о сборке до компиляции приложения.
 #
-#   ./scripts/gen-build-info.sh                 собрать сведения и ресурсы
+#   ./scripts/gen-build-info.sh                 сведения и Info.plist
 #   ./scripts/gen-build-info.sh --banner FILE   строка «Stead 0.5 (214) @ abc1234»
 #
-# Что пишет (всё, кроме шаблона Info.template.plist, — артефакты сборки и в git
-# не попадают):
+# Пишет (всё — артефакты сборки, в git не попадают):
 #   App/Resources/build-info.json   версия, номер сборки, sha, дата, ветка, Alpine
 #   App/Support/Info.plist          из Info.template.plist с версией и сборкой
 #   dist/build-number               счётчик: +1 на каждую пересборку
 #
-# Версия продукта — MARKETING_VERSION из project.yml (меняется руками при
-# значимых изменениях). Номер сборки растёт сам: каждый запуск скрипта, даже на
-# том же коммите, получает следующее число. Счётчик лежит в dist/ (gitignored),
-# начальное значение — число коммитов HEAD, поэтому номера не прыгают назад при
-# переходе на новую ветку.
-#
-# Версия Alpine берётся из отметки гостевого образа (guest.img.stamp, строку
-# «alpine: …» пишет scripts/prepare-guest.sh из /etc/alpine-release).
+# Версия продукта — VERSION в корне. Номер сборки растёт сам: каждый запуск
+# получает следующее число, начальное значение — число коммитов HEAD.
+# Версия Alpine берётся из отметки гостевого образа (guest.img.stamp).
 #
 # Переменные для тестов: STEAD_ROOT, STEAD_BUILD_NUMBER_FILE,
 # STEAD_BUILD_INFO_OUT, STEAD_INFO_TEMPLATE, STEAD_INFO_OUT, STEAD_GUEST_STAMP.
@@ -29,6 +23,7 @@ INFO_OUT="${STEAD_INFO_OUT:-$ROOT/App/Support/Info.plist}"
 BUILD_INFO_OUT="${STEAD_BUILD_INFO_OUT:-$ROOT/App/Resources/build-info.json}"
 COUNTER="${STEAD_BUILD_NUMBER_FILE:-$ROOT/dist/build-number}"
 GUEST_STAMP="${STEAD_GUEST_STAMP:-$ROOT/App/Resources/guest.img.stamp}"
+VERSION_FILE="${STEAD_VERSION_FILE:-$ROOT/VERSION}"
 
 banner_from_file() {
     local file="$1" version build sha
@@ -45,12 +40,8 @@ if [ "${1:-}" = "--banner" ]; then
     exit 0
 fi
 
-if [ -f "$ROOT/project.yml" ]; then
-    version="$(sed -n 's/.*MARKETING_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/project.yml" | head -1)"
-else
-    version=""
-fi
-[ -n "$version" ] || { printf 'ОШИБКА: нет MARKETING_VERSION в %s/project.yml\n' "$ROOT" >&2; exit 1; }
+version="$(tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null || true)"
+[ -n "$version" ] || { printf 'ОШИБКА: нет версии в %s\n' "$VERSION_FILE" >&2; exit 1; }
 
 commits=0
 sha="unknown"

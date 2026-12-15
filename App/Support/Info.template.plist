@@ -48,12 +48,6 @@
     <array>
         <string>arm64</string>
     </array>
-    <key>NSLocalNetworkUsageDescription</key>
-    <string>Stead публикует сервис _stead._tcp и порты запущенных контейнеров в локальной сети, чтобы их можно было открыть с другого устройства.</string>
-    <key>NSBonjourServices</key>
-    <array>
-        <string>_stead._tcp</string>
-    </array>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
 </dict>

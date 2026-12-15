@@ -49,9 +49,6 @@ static void *g_handle;
 static char g_restore_path[PATH_MAX];
 static int g_restore_armed;
 
-/// ISO-образ OCI-склада (`Store/oci.iso`) для ro virtio-blk.
-static char g_image_iso[PATH_MAX];
-
 typedef void (*qemu_init_fn)(int argc, char **argv);
 typedef int (*qemu_main_loop_fn)(void);
 
@@ -117,7 +114,7 @@ static void *load_engine(void)
 ///
 /// Константа прослойки, а не вызов в библиотеке: версия нужна экрану «О
 /// программе» при выключенной среде, то есть без dlopen и запуска ВМ. При
-/// обновлении движка строку обновить здесь (docs/qemu.md).
+/// обновлении движка строку обновить здесь.
 #define STEAD_QEMU_VERSION "10.0.12"
 
 const char *stead_qemu_version(void)
@@ -155,9 +152,8 @@ struct stead_qemu {
 /// Предел ожидания остановки движка. Продублирован в SteadCore
 /// (`EngineStop.timeout`): там он объяснён человеку, здесь — исполняется.
 ///
-/// 20 с, а не 5: `quit` и остановка гостя под TCI идут секундами (запуск #4,
-/// 14.12: на пяти секундах остановка обрывалась на живом движке, и порты
-/// оставались занятыми навсегда).
+/// 20 с, а не 5: `quit` и остановка гостя под TCI идут секундами, и короткий
+/// предел обрывал остановку на живом движке — порты оставались занятыми.
 #define STEAD_STOP_TIMEOUT_MS 20000
 
 /// Движок, который ещё жив в этом процессе. Второй QEMU поднимать нельзя: он
@@ -175,8 +171,7 @@ static stead_qemu *g_running;
 /// `bdrv_runtime_opts`), поэтому **второй** `qemu_init` в той же загруженной
 /// библиотеке зовёт `error_report("ran out of space in drive_config_groups")`
 /// и `exit(1)`. В приложении, где QEMU живёт в одном процессе с интерфейсом,
-/// это выглядит как вылет приложения при перезапуске Docker (13.12, 12:26 и
-/// 12:29).
+/// это выглядит как вылет приложения при перезапуске Docker.
 ///
 /// Значит, «сколько дисков можно передать» — вопрос не про наши `-drive`: их у
 /// нас два и они всегда одни и те же (root + data). Ограничение одно и оно про
@@ -437,11 +432,10 @@ static void *run_qemu(void *opaque)
 /// `connect()` на loopback ждёт, пока соединение примет слушающий сокет, а
 /// принимает его главный поток QEMU. Пока поток занят (гость пишет диск,
 /// приложение приостановлено системой), подключение висит до системного
-/// предела macOS — замер 14.12, запуск #110: пауза в фоне вернулась через 88 с
-/// с текстом «QMP-монитор недоступен», а гость всё это время стоял в
-/// watchdog-локе на 81 с. Одно подключение ограничено половиной секунды, а
-/// повторяем мы его до пяти секунд: перезапуск движка (запуск #4, 14.12) не
-/// должен сдаваться после одной секунды, пока главный поток ещё занят.
+/// предела macOS — пауза в фоне возвращалась через 88 с с текстом
+/// «QMP-монитор недоступен». Одно подключение ограничено половиной секунды,
+/// а повторяем мы его до пяти секунд: перезапуск движка не должен сдаваться
+/// после одной секунды, пока главный поток ещё занят.
 #define STEAD_QMP_CONNECT_TIMEOUT_MS 500
 #define STEAD_QMP_CONNECT_WAIT_MS 5000
 #define STEAD_TCP_CONNECT_TIMEOUT_MS 1000
@@ -671,7 +665,7 @@ static int qmp_exchange(int monitor_port, const char *command_json, char *out, s
 {
     // Подключение — с пределом в секунду и одной быстрой повторной попыткой:
     // зависший `connect()` держал очередь движка почти полторы минуты, и всё
-    // это время ни пауза, ни остановка не выполнялись (замер 14.12, #110).
+    // это время ни пауза, ни остановка не выполнялись.
     int fd = qmp_connect_with_retry(monitor_port);
     if (fd < 0) {
         return -1;
@@ -803,7 +797,6 @@ stead_qemu *stead_qemu_start(const char *kernel,
     char netdev_arg[256];
     char serial_arg[PATH_MAX + 32];
     char incoming_arg[PATH_MAX + 64];
-    char iso_arg[PATH_MAX + 128];
     char memory_arg[32];
     char smp_arg[32];
 
@@ -848,16 +841,6 @@ stead_qemu *stead_qemu_start(const char *kernel,
     args[argc++] = root_arg;
     args[argc++] = "-drive";
     args[argc++] = data_arg;
-    // OCI-склад с iPhone (Store/oci.iso) — гостю только на чтение отдельным
-    // virtio-blk. 9p (`-virtfs`) не используется: он запрещает снимки QEMU,
-    // а read-only блочный диск мигрирует вместе с машиной.
-    if (g_image_iso[0] != '\0') {
-        snprintf(iso_arg, sizeof(iso_arg),
-                 "file=%s,if=virtio,format=raw,readonly=on,id=images",
-                 g_image_iso);
-        args[argc++] = "-drive";
-        args[argc++] = iso_arg;
-    }
     args[argc++] = "-netdev";
     args[argc++] = netdev_arg;
     args[argc++] = "-device";
@@ -1081,9 +1064,9 @@ static int guest_status_word(const char *response, char *out, size_t out_size)
 /// Работала ли машина до съёмки.
 ///
 /// `stop` перед миграцией останавливает VCPU, но вернуть `cont` нужно только
-/// тогда, когда гость не стоял на паузе сам: в фоне его уже поставил на паузу
-/// `ScenePark`, и `cont` после съёмки снова заставлял бы эмулятор жечь CPU в
-/// фоне — ровно то, из-за чего сторож сцен убивал приложение (`0x8BADF00D`).
+/// тогда, когда гость не стоял на паузе сам: в фоне его уже поставили на
+/// паузу, и `cont` после съёмки снова заставлял бы эмулятор жечь CPU в
+/// фоне — за это система убивает приложение по watchdog (`0x8BADF00D`).
 ///
 /// Ответ: 1 — работала, 0 — стояла, -1 — спросить не удалось.
 static int machine_running(int monitor_port)
@@ -1186,9 +1169,8 @@ static int save_state_body(stead_qemu *instance, const char *path)
     //
     // Побочное следствие: вместе с памятью QEMU пишет и состояние машины
     // (`paused`), а `-incoming` поднимает её в нём же. Поэтому после
-    // восстановления паузу снимают явно (`RestoreResume` + `cont`): без этого
-    // гость стоит, VCPU не запускаются, и `dockerd` не отвечает никогда
-    // (запуск #104, 13.12: 135 с «нет ответа» при поднятом состоянии).
+    // восстановления паузу снимают явно (`cont`): без этого гость стоит,
+    // VCPU не запускаются, и `dockerd` не отвечает никогда.
     if (qmp_command(instance->monitor_port, "{\"execute\":\"stop\"}\n") != 0) {
         return -1;
     }
@@ -1235,8 +1217,8 @@ static int save_state_body(stead_qemu *instance, const char *path)
     }
 
     // Гость остаётся в том состоянии, в котором его застали: работал — работаем
-    // дальше, стоял на паузе в фоне — стоит до возврата на экран (`ScenePark`
-    // снимет паузу сам).
+    // дальше, стоял на паузе в фоне — стоит до возврата на экран (паузу
+    // снимет приложение, когда понадобится).
     if (was_running != 0) {
         qmp_command(instance->monitor_port, "{\"execute\":\"cont\"}\n");
     }
@@ -1332,16 +1314,6 @@ void stead_qemu_clear_restore_source(void)
     g_restore_path[0] = '\0';
 }
 
-/// Путь к `Store/oci.iso`: NULL или пустая строка снимает диск образов.
-void stead_qemu_set_image_iso(const char *path)
-{
-    if (path == NULL || path[0] == '\0') {
-        g_image_iso[0] = '\0';
-        return;
-    }
-    snprintf(g_image_iso, sizeof(g_image_iso), "%s", path);
-}
-
 /// Похож ли файл на состояние QEMU: первые четыре байта — `QEVM`.
 ///
 /// Проверка дешёвая, но нужная: `-incoming` с посторонним файлом QEMU не
@@ -1373,8 +1345,8 @@ int stead_qemu_state_file_valid(const char *path)
 ///
 /// Нужна «Перезапустить среду» из состояния `failed`, когда движок жив:
 /// второй `qemu_init` в том же процессе невозможен — QEMU вызывает `abort()`
-/// («ran out of space in drive_config_groups», крэш 13.12 12:26), а сброс
-/// машины начинает загрузку с того же процесса и того же образа.
+/// («ran out of space in drive_config_groups»), а сброс машины начинает
+/// загрузку с того же процесса и того же образа.
 int stead_qemu_reset(stead_qemu *instance)
 {
     if (instance == NULL) {
@@ -1393,8 +1365,8 @@ int stead_qemu_reset(stead_qemu *instance)
 /// Ответ `return` на `stop` — ещё не доказательство, что VCPU встали: без
 /// подтверждённого `paused` приложение считает гостя на паузе, система
 /// усыпляет процесс, а гость остаётся с остановленным CPU — это и даёт
-/// `soft lockup` при возврате (запуск #4, 14.12). Поэтому после `stop`
-/// спрашиваем состояние и повторяем команду, пока не увидим `paused`.
+/// `soft lockup` при возврате. Поэтому после `stop` спрашиваем состояние и
+/// повторяем команду, пока не увидим `paused`.
 int stead_qemu_pause(stead_qemu *instance)
 {
     if (instance == NULL) {
@@ -1550,7 +1522,7 @@ int stead_qemu_stop(stead_qemu *instance)
         // `quit` может не дойти: QMP-монитор уже не принимает подключение, и
         // тогда поток QEMU не выйдет сам. Ждём его с пределом — без предела
         // `pthread_join` занимал очередь движка навсегда, и приложение не могло
-        // ни остановиться, ни загрузиться заново (замер 13.12).
+        // ни остановиться, ни загрузиться заново.
         qmp_command(instance->monitor_port, "{\"execute\":\"quit\"}\n");
         if (!wait_for_engine_exit(instance, STEAD_STOP_TIMEOUT_MS)) {
             char message[STEAD_ERROR_MAX];
@@ -1578,7 +1550,7 @@ int stead_qemu_stop(stead_qemu *instance)
     // Движок выгружается: его статические таблицы (например
     // drive_config_groups в vl.c) рассчитаны на один `qemu_init` за жизнь
     // процесса, и второй запуск в той же загруженной библиотеке зовёт
-    // abort() — крэш 13.12 12:26 при нажатии «Перезапустить среду».
+    // abort() при нажатии «Перезапустить среду».
     // `qemu_cleanup` + dlclose дают следующему запуску чистые глобальные
     // переменные; если образ всё же остался в процессе, флаг снимается:
     // второй Docker в этом процессе должен подниматься.

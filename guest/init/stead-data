@@ -1,12 +1,10 @@
 #!/sbin/openrc-run
 # Диск данных Docker (/dev/vdb).
 #
-# Перед монтированием r/w ФС обязательно проверяется e2fsck: после
-# некорректных остановок (пауза/снимок/убийство гостя посреди записи) на vdb
-# оставался журнал и битые битмапы, а молчаливое монтирование давало
-# «EXT4-fs error: bad block bitmap checksum» и медленный ext4lazyinit.
-# Чистая ФС проходит `e2fsck -p` за доли секунды и дальше не трогается.
-description="Docker data disk"
+# Перед монтированием r/w ФС проверяется e2fsck: после жёстких остановок
+# (пауза/снимок/обрыв) на vdb мог остаться журнал и битые битмапы. Чистая ФС
+# проходит `e2fsck -p` за доли секунды и дальше не трогается.
+description="Диск данных Docker"
 
 depend() {
     need localmount
@@ -41,36 +39,33 @@ start() {
         return 1
     fi
     mkdir -p /var/lib/docker
-    # Пустой диск (после «Сбросить контейнеры» его обнулили или удалили, а
-    # приложение развернуло шаблон) — новый слой контейнеров, а не ошибка:
-    # создаём чистую ext4 без lazy init.
+    # Пустой диск — новый слой контейнеров, а не ошибка: создаём чистую ext4
+    # без lazy init и без metadata_csum.
     if ! blkid /dev/vdb >/dev/null 2>&1; then
         ebegin "форматирую пустой диск данных"
         say "диск данных без ФС — форматирую /dev/vdb"
-        # lwext4 (iPhone-сторона) не понимает metadata_csum: новый диск данных
-        # форматируем без него, даже если mkfs.ext4 включает его по умолчанию.
         if mkfs.ext4 -q -F -O ^metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 /dev/vdb; then
             eend 0
             say "диск данных отформатирован"
         else
             eend 1
             eerror "не удалось отформатировать диск данных"
-            say "ошибка: mkfs.ext4 /dev/vdb не удался — r/w не монтирую"
+            say "ошибка: mkfs.ext4 /dev/vdb не удался"
             return 1
         fi
     fi
     if ! check_filesystem; then
         eerror "диск данных повреждён, e2fsck не справился — r/w не монтирую"
-        say "ошибка: e2fsck не справился с /dev/vdb — монтаж r/w запрещён"
+        say "ошибка: e2fsck не справился с /dev/vdb"
         return 1
     fi
     ebegin "монтирую диск данных в /var/lib/docker"
     if mount -t ext4 /dev/vdb /var/lib/docker; then
         eend 0
         say "диск данных смонтирован в /var/lib/docker"
-        # Состояние containerd — на диске данных: /var/lib/containerd в
-        # образе — симлинк сюда, а корень гостя монтируется только для чтения.
         mkdir -p /var/lib/docker/containerd
+        rm -rf /var/lib/containerd
+        ln -sfn /var/lib/docker/containerd /var/lib/containerd
         return 0
     fi
     eend 1
@@ -81,7 +76,7 @@ start() {
     say "e2fsck -fy /dev/vdb (повтор): код $rc"
     if [ "$rc" -ge 4 ]; then
         eerror "e2fsck -fy не справился (код $rc) — r/w не монтирую"
-        say "ошибка: e2fsck -fy не справился (код $rc), монтаж r/w запрещён"
+        say "ошибка: e2fsck -fy не справился (код $rc)"
         return 1
     fi
     ebegin "монтирую диск данных в /var/lib/docker (повтор)"
@@ -94,6 +89,8 @@ start() {
     fi
     say "диск данных смонтирован в /var/lib/docker"
     mkdir -p /var/lib/docker/containerd
+    rm -rf /var/lib/containerd
+    ln -sfn /var/lib/docker/containerd /var/lib/containerd
     return 0
 }
 

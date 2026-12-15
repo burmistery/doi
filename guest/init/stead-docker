@@ -1,21 +1,14 @@
 #!/sbin/openrc-run
-# dockerd с собственным containerd и повторами.
+# dockerd с отдельным containerd и повторами.
 #
-# Почему не штатный сервис `docker`: dockerd сам поднимает containerd и ждёт
-# его готовности 15 секунд. Под интерпретатором TCI containerd стартует
-# минутами, поэтому штатный запуск гарантированно падает с
-# «failed to start containerd: timeout waiting for containerd to start»,
-# причём каждый повтор убивает уже начавший грузиться containerd.
+# Штатный сервис docker сам поднимает containerd и ждёт его готовности 15 с;
+# под интерпретатором TCI containerd стартует минутами, поэтому штатный запуск
+# падает по таймауту. Здесь containerd поднимается один раз, затем ждём
+# готовности его сокета и только потом запускаем dockerd, повторяя попытки,
+# пока не появится /run/docker.sock.
 #
-# Поэтому: containerd поднимается один раз, затем ждём готовности его сокета и
-# только потом запускаем dockerd, повторяя попытки, пока не появится
-# /run/docker.sock.
-#
-# Этапы и шаги печатаются в консоль гостя (`stead: этап=…`). Это не украшение:
-# запуск #118 (14.12) замолчал после `* containerd ... [ ok ]`, и приложение,
-# читающее консоль, насчитало «3 минуты без признаков прогресса» — хотя гость
-# как раз поднимал containerd. Молчаливое ожидание под интерпретатором TCI
-# неотличимо от вставшей загрузки, поэтому каждый шаг называет себя.
+# Шаги подъёма печатаются в консоль (`stead: этап=…`): по ним приложение видит,
+# что гость жив и на каком этапе находится загрузка.
 description="Docker daemon (containerd поднимается отдельно)"
 
 stead_docker_attempts="${STEAD_DOCKER_ATTEMPTS:-30}"
@@ -30,14 +23,11 @@ depend() {
     need stead-data
 }
 
-# Строка в консоль гостя: её читает приложение (console.log) и по ней видит
-# этап подъёма.
 say() {
     echo "stead: $*" >>/dev/console 2>&1
 }
 
 socket_ready() {
-    # socat возвращает 0, если соединение с unix-сокетом установилось.
     socat /dev/null "UNIX-CONNECT:$1" >/dev/null 2>&1
 }
 
@@ -45,8 +35,6 @@ wait_for_containerd() {
     local waited=0
     say "этап=containerd"
     if ! command -v socat >/dev/null 2>&1; then
-        # Без socat готовность сокета не проверить: цикл молча ждал бы весь
-        # `warmup`, и dockerd не запустился бы вовсе. Причину называем сразу.
         eerror "нет socat — готовность containerd проверить нечем"
         say "ошибка: нет socat, dockerd не будет запущен"
         return 1
@@ -97,18 +85,9 @@ start() {
     }
 
     say "этап=dockerd"
-    # Импорт образов с ro-диска больше не держит dockerd: он запускается в
-    # фоне одновременно со стартом демона (образы, уже зарегистрированные в
-    # meta.db, prepare привязал к content store до containerd, и docker видит
-    # их сразу). Прогресс «образы: … идёт N с» по-прежнему печатается в
-    # консоль, но загрузку не блокирует и её ошибка не валит dockerd.
-    if [ -x /usr/local/bin/stead-images-import ]; then
-        /usr/local/bin/stead-images-import import &
-    fi
     attempt=1
     while [ "$attempt" -le "$stead_docker_attempts" ]; do
-        # Живой dockerd не трогаем: под эмуляцией он грузит правила и образы
-        # минутами, и убийство по таймеру отбрасывает прогресс назад.
+        # Живой dockerd не трогаем: под эмуляцией он поднимается минутами.
         if ! pidof dockerd >/dev/null 2>&1; then
             ebegin "dockerd (запуск, попытка $attempt из $stead_docker_attempts)"
             say "dockerd: запуск, попытка $attempt из $stead_docker_attempts"
@@ -123,7 +102,7 @@ start() {
         waited=0
         while [ "$waited" -lt "$stead_docker_delay" ]; do
             # timeout щедрый: под эмуляцией `docker version` отвечает десятками
-            # секунд, и короткий таймаут даёт ложное «не поднялся».
+            # секунд, короткий таймаут даёт ложное «не поднялся».
             if timeout 180 docker version >/dev/null 2>&1; then
                 einfo "docker отвечает"
                 say "docker отвечает — этап=ready ($(docker version --format '{{.Server.Version}}' 2>/dev/null))"

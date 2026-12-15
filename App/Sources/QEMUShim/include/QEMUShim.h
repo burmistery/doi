@@ -38,8 +38,8 @@ int stead_qemu_wait_ready(stead_qemu *instance, int timeout_ms);
 /// Жив ли поток движка: 1 — работает, 0 — завершился (или экземпляра нет).
 ///
 /// Нужен сторожу подъёма: смерть движка — это отказ, а не медленная загрузка.
-/// Без этой пробы приложение видело только «демон не отвечает» и продолжало
-/// крутить секунды (владелец: «больше 10 минут и никаких ошибок»).
+/// Без этой пробы приложение видит только «демон не отвечает» и продолжает
+/// ждать без ошибки.
 int stead_qemu_is_alive(stead_qemu *instance);
 
 /// Adds a TCP forward from the app's loopback to a port inside the guest.
@@ -55,9 +55,9 @@ int stead_qemu_savevm(stead_qemu *instance);
 
 /// Снимает состояние машины в файл (QEMU `migrate` в `file:`), VCPU на время
 /// снятия стоят. После съёмки гость остаётся в том состоянии, в котором его
-/// застали: работал — продолжает, стоял на паузе в фоне — стоит до возврата на
-/// экран (`ScenePark` снимает паузу сам). Возвращает 0 при успехе, -1 с
-/// причиной в `stead_qemu_last_error`.
+/// застали: работал — продолжает, стоял на паузе в фоне — стоит до возврата
+/// на экран. Возвращает 0 при успехе, -1 с причиной в
+/// `stead_qemu_last_error`.
 ///
 /// Файл состояния — единственный способ пережить перезапуск приложения:
 /// второй `qemu_init` в том же процессе QEMU не переживает, а холодная
@@ -67,11 +67,6 @@ int stead_qemu_save_state(stead_qemu *instance, const char *path);
 
 /// Следующий `stead_qemu_start` поднимется из файла состояния (`-incoming`).
 void stead_qemu_set_restore_source(const char *path);
-
-/// Путь к ISO 9660 `Store/oci.iso`: гость получает его как отдельный
-/// read-only virtio-blk (`-drive ...,if=virtio,format=raw,readonly=on`).
-/// NULL или "" — диска образов нет. Шина снимки не блокирует.
-void stead_qemu_set_image_iso(const char *path);
 
 /// Отменяет восстановление: следующий старт будет обычной загрузкой.
 void stead_qemu_clear_restore_source(void);

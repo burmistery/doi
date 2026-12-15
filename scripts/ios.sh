@@ -2,10 +2,10 @@
 # Сборка iOS-приложения Stead на Linux через xtool.
 #
 #   ./scripts/ios.sh build    debug .app в App/xtool/
-#   ./scripts/ios.sh ipa      .ipa в dist/ (для передачи, не для App Store)
+#   ./scripts/ios.sh ipa      подписанный .ipa в dist/
 #
-# Установка на телефон — одной командой: ./scripts/install.sh
-# Этот скрипт устройство не трогает: ни установки, ни запуска, ни снимков.
+# Установка на телефон — ./scripts/install.sh.
+# Скрипт устройство не трогает: ни установки, ни запуска.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,27 +23,21 @@ fi
 die() { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*"; }
 
-require_tool() {
-    [ -x "$XTOOL" ] || die "xtool не найден. Установите его по шагам из docs/ios-device.md."
-}
-
-# Ресурсы гостя (ядро, initramfs, образы дисков, dylib'ы движка, rom-файлы)
-# в git не входят. Единый кэш — ~/.cache/stead (scripts/cache-env.sh):
-# ensure-guest-resources.sh кладёт их в App из кэша, а если кэш пуст или
-# устарел — сам готовит prepare-guest.sh и fetch-engine.sh.
-ensure_guest_resources() {
-    local helper="$ROOT/scripts/ensure-guest-resources.sh"
-    [ -x "$helper" ] || die "нет скрипта подхвата ресурсов гостя: $helper"
-    "$helper" "$APP"
+prepare() {
+    [ -x "$XTOOL" ] || die "не найден xtool"
+    "$ROOT/scripts/prepare-guest.sh"
+    "$ROOT/scripts/fetch-engine.sh" "$APP"
+    "$ROOT/scripts/gen-build-info.sh"
+    local icon missing=0
+    for icon in AppIcon60x60@2x.png AppIcon60x60@3x.png AppIcon76x76@2x.png AppIcon83.5x83.5@2x.png; do
+        [ -f "$ROOT/App/Resources/$icon" ] || missing=1
+    done
+    [ "$missing" = 0 ] || "$ROOT/scripts/make-appicon.sh"
+    bash "$ROOT/scripts/check-engine.sh" "$APP"
 }
 
 cmd_build() {
-    require_tool
-    # Версия, номер сборки, sha, дата и Info.plist — до компиляции.
-    "$ROOT/scripts/gen-build-info.sh"
-    ensure_guest_resources
-    # Движок — до сборки, а не «на телефоне»: без QEMU сборка не выпускается.
-    bash "$ROOT/scripts/check-engine.sh" "$APP"
+    prepare
     info "xtool dev build (debug)"
     cd "$APP"
     "$ROOT/scripts/filter-noise.sh" "$XTOOL" dev build -c debug "$@"
@@ -53,10 +47,7 @@ cmd_build() {
 }
 
 cmd_ipa() {
-    require_tool
-    "$ROOT/scripts/gen-build-info.sh"
-    ensure_guest_resources
-    bash "$ROOT/scripts/check-engine.sh" "$APP"
+    prepare
     mkdir -p "$ROOT/dist"
     info "подписанный .ipa (debug)"
     cd "$APP"
@@ -82,11 +73,6 @@ usage() {
 main() {
     local cmd="${1:-}"
     [ $# -gt 0 ] && shift || true
-    # Сборка в основном дереве владельца пишет App/xtool, dist и .build в его
-    # рабочую копию: боту — отказ, владельцу — предупреждение (docs/dev.md).
-    case "$cmd" in
-        build|ipa) "$ROOT/scripts/guard-main-build.sh" || exit $? ;;
-    esac
     case "$cmd" in
         build) cmd_build "$@" ;;
         ipa)   cmd_ipa "$@" ;;

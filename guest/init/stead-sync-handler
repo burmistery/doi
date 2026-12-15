@@ -1,0 +1,9 @@
+#!/bin/sh
+# Одна строка "sync" → сброс кэшей ФС и ответ "ok".
+IFS= read -r line
+if [ "$line" = "sync" ]; then
+    sync
+    echo ok
+else
+    echo err
+fi

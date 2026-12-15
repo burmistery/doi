@@ -6,7 +6,7 @@
 
 guest.img.zlib — сплошной zlib-поток образа 2 ГБ; data.img — разреженный
 диск: map.json (размер, block_size, runs [[offset, length]]) + zlib-поток
-занятых участков. Приложение разворачивает их так же (GuestImage.swift).
+занятых участков. Приложение разворачивает их так же (Sources/SteadCore/SparseImage.swift, GuestAssets.swift).
 """
 import json
 import os
