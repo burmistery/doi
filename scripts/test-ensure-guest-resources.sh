@@ -60,6 +60,7 @@ make_stamp() { # $1 — файл отметки (хеши текущих guest/i
     {
         echo "собрано: 2026-12-14T00:00:00+03:00"
         echo "alpine: 3.25.0"
+        echo "data: size=16G lazy_itable_init=0 lazy_journal_init=0"
         for script in "$ROOT"/guest/init/*; do
             [ -f "$script" ] || continue
             printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
@@ -78,6 +79,7 @@ if [ "$5" = "full" ]; then
     {
         echo "собрано: 2026-12-14T00:00:00+03:00"
         echo "alpine: 3.25.0"
+        echo "data: size=16G lazy_itable_init=0 lazy_journal_init=0"
         for script in "$ROOT"/guest/init/*; do
             [ -f "\$script" ] || continue
             printf '%s %s\n' "\$(sha256sum "\$script" | cut -d' ' -f1)" "\$(basename "\$script")"
@@ -216,7 +218,7 @@ fi
 app="$TMP/case9/App"; make_app "$app"
 put_app "$app" Resources/vmlinuz Resources/guest.img.zlib Resources/bios/bios.bin Frameworks/libzstd.1.dylib
 make_stamp "$app/Resources/guest.img.stamp"
-sed -i '3s/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' "$app/Resources/guest.img.stamp"
+sed -i '/^[0-9a-f]\{64\} /s/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' "$app/Resources/guest.img.stamp"
 make_prepare_hook "$TMP/case9/prep.sh" "$app" "$TMP/case9/prep.log" 0 full
 make_engine_hook "$TMP/case9/eng.sh" "$app" "$TMP/case9/eng.log" 9
 run "$app" STEAD_CACHE="$TMP/case9/cache" STEAD_PREPARE_GUEST="$TMP/case9/prep.sh" STEAD_FETCH_ENGINE="$TMP/case9/eng.sh"
