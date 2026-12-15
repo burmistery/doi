@@ -1,17 +1,12 @@
 #!/sbin/openrc-run
-# Образы с iPhone: OCI-склад приложения, смонтированный в гостя через 9p
-# только для чтения.
+# Образы с iPhone: OCI-склад (`Store/oci`) на read-only блочном диске
+# (ISO 9660 level 3 + Joliet, virtio-blk `-drive ...,readonly=on`).
 #
-# QEMU передаёт каталог `Store/oci` как
-# `-virtfs local,path=…,mount_tag=steadimg,security_model=none,readonly=on`.
-# В ядре гостя 9p — модули (`9p`, `9pnet`, `9pnet_virtio`), в initramfs их
-# нет, поэтому грузим их здесь после switch_root.
-#
-# Если шары нет (старый QEMU без -virtfs, Linux-смоук без неё) или склад
-# пуст/битый — служба ничего не ломает и завершается успешно: гость
-# поднимается, образы в Docker импортирует приложение прежним путём
-# (`docker load`).
-description="OCI image store from iPhone (9p read-only)"
+# Блочный диск мигрируем (VIRTIO_BLK_F_RO, без migrate_add_blocker), поэтому
+# снимки `savevm`/`migrate` с ним проходят. 9p-шара, наоборот, запрещает
+# миграцию, пока смонтирована, поэтому её не монтируем, если есть блочный диск.
+# Резервный путь 9p (`-virtfs`, флаг ImageShare) остаётся для старого QEMU.
+description="OCI image store from iPhone (ro virtio-blk ISO 9660+Joliet)"
 
 depend() {
     need localmount
@@ -23,14 +18,34 @@ say() {
     echo "stead: $*" >>/dev/console 2>&1
 }
 
-start() {
+mount_iso() {
+    modprobe isofs 2>&1 || say "образы: modprobe isofs не удался"
+    for dev in /dev/vdc /dev/vdd /dev/vde; do
+        [ -b "$dev" ] || continue
+        mout=$(mount -t iso9660 -o ro,joliet "$dev" /mnt/steadimg 2>&1); mrc=$?; if [ "$mrc" -ne 0 ]; then mout=$(mount -t iso9660 -o ro "$dev" /mnt/steadimg 2>&1); mrc=$?; fi; if [ "$mrc" -ne 0 ]; then say "образы: $dev: iso9660 mount rc=$mrc: $mout"; continue; fi; if true; then
+            say "образы: ro virtio-blk $dev смонтирован в /mnt/steadimg (iso9660+joliet)"
+            if touch /mnt/steadimg/.stead-write-test 2>/dev/null; then
+                rm -f /mnt/steadimg/.stead-write-test 2>/dev/null
+                say "ошибка: запись в ro-диск образов прошла, а должна быть запрещена"
+            else
+                say "образы: ro virtio-blk: запись запрещена (ro)"
+            fi
+            if [ ! -f /mnt/steadimg/index.json ] || [ ! -f /mnt/steadimg/oci-layout ]; then
+                say "образы: на $dev нет OCI-расклада (index.json/oci-layout)"
+                umount /mnt/steadimg 2>/dev/null
+                continue
+            fi
+            return 0
+        fi
+    done
+    return 1
+}
+
+mount_9p() {
     modprobe 9pnet_virtio >/dev/null 2>&1
     modprobe 9pnet >/dev/null 2>&1
     modprobe 9p >/dev/null 2>&1
-    mkdir -p /mnt/steadimg
-    ebegin "монтирую 9p-шару steadimg (ro)"
     if mount -t 9p -o trans=virtio,version=9p2000.L,ro,access=any,msize=262144 steadimg /mnt/steadimg; then
-        eend 0
         say "9p-шара steadimg смонтирована (ro) в /mnt/steadimg"
         if touch /mnt/steadimg/.stead-write-test 2>/dev/null; then
             rm -f /mnt/steadimg/.stead-write-test 2>/dev/null
@@ -41,18 +56,32 @@ start() {
         if [ ! -f /mnt/steadimg/index.json ] || [ ! -f /mnt/steadimg/oci-layout ]; then
             say "9p-шара steadimg: нет OCI-расклада (index.json/oci-layout) — fallback на docker load"
             umount /mnt/steadimg 2>/dev/null
-            return 0
-        fi
-        if /usr/local/bin/stead-images-import prepare; then
-            say "образы: блобы с 9p подготовлены (bind-mount в content store)"
-        else
-            say "образы: подготовка блобов с 9p не удалась — fallback на docker load"
-            umount /mnt/steadimg 2>/dev/null
+            return 1
         fi
         return 0
     fi
-    eend 1
-    say "9p-шара steadimg не смонтирована — образы через docker load"
+    return 1
+}
+
+start() {
+    mkdir -p /mnt/steadimg
+    ebegin "монтирую образы с iPhone (ro virtio-blk / 9p)"
+    if mount_iso; then
+        eend 0
+    elif mount_9p; then
+        eend 0
+        say "образы: источник 9p (снимки недоступны, пока шара смонтирована)"
+    else
+        eend 1
+        say "9p-шара steadimg не смонтирована — образы через docker load"
+        return 0
+    fi
+    if /usr/local/bin/stead-images-import prepare; then
+        say "образы: блобы подготовлены (bind-mount в content store)"
+    else
+        say "образы: подготовка блобов не удалась — fallback на docker load"
+        umount /mnt/steadimg 2>/dev/null
+    fi
     return 0
 }
 
