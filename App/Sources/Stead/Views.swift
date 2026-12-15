@@ -910,6 +910,12 @@ struct ServiceCardView: View {
                     // в подписи карточки. Иначе VoiceOver читает «Круг» перед
                     // каждым именем.
                     .accessibilityHidden(true)
+                Image(systemName: ServiceIcon.symbol(for: card.subtitle))
+                    .font(.caption)
+                    .foregroundStyle(SteadTheme.secondaryText)
+                    // Иконка только для глаз: тип образа уже назван строкой
+                    // `card.subtitle`, VoiceOver не должен читать её дважды.
+                    .accessibilityHidden(true)
                 Text(card.name)
                     .font(.subheadline.weight(.semibold))
                     .adaptiveLineLimit()
@@ -2374,6 +2380,10 @@ struct ImagesView: View {
         let status = model.imageStatus(for: image)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
+                Image(systemName: ServiceIcon.symbol(for: reference))
+                    .font(.caption2)
+                    .foregroundStyle(SteadTheme.secondaryText)
+                    .accessibilityHidden(true)
                 Text(image.repoTags.first.map(shortReference) ?? "<none>")
                     .font(.caption.monospaced())
                     .lineLimit(2)

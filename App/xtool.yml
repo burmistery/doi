@@ -12,6 +12,12 @@ skipLSP: true
 # Гостевые артефакты: ядро и сжатый образ диска.
 # Их готовит scripts/prepare-guest.sh, в git они не попадают.
 resources:
+# Иконка приложения для xtool: файлы кладутся в корень .app, Info.plist
+# ссылается на них через CFBundleIcons (см. Support/Info.template.plist).
+- Resources/AppIcon60x60@2x.png
+- Resources/AppIcon60x60@3x.png
+- Resources/AppIcon76x76@2x.png
+- Resources/AppIcon83.5x83.5@2x.png
 # Сведения о сборке: генерируются перед сборкой (scripts/gen-build-info.sh),
 # в git лежит только шаблон Info.template.plist.
 - Resources/build-info.json

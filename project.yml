@@ -58,10 +58,28 @@ targets:
         # файлов идут через один frontend, и на Views.swift его бюджет
         # тайпчека кончается («unable to type-check in reasonable time»).
         SWIFT_ENABLE_BATCH_MODE: NO
+        # Каталог App/Resources/Assets.xcassets: Xcode берёт AppIcon из него,
+        # xtool ресурсы не компилирует — для него иконки лежат PNG рядом.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Stead
+        CFBundleIconName: AppIcon
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles:
+              - AppIcon60x60
+              - AppIcon76x76
+              - AppIcon83.5x83.5
+            CFBundleIconName: AppIcon
+        CFBundleIcons~ipad:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles:
+              - AppIcon60x60
+              - AppIcon76x76
+              - AppIcon83.5x83.5
+            CFBundleIconName: AppIcon
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
