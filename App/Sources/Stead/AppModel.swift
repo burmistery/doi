@@ -6217,6 +6217,17 @@ final class AppModel {
     /// продолжится сам, как только `docker load` пройдёт.
     func importStoredImage(_ reference: String, thenStart serviceID: String? = nil) {
         guard !reference.isEmpty else { return }
+        // Рабочий путь — `Store/oci.iso` как ro virtio-blk: гость сам
+        // импортирует образы через `ctr images import --no-unpack`. `docker
+        // load` из приложения — только аварийный флаг (по умолчанию выключен).
+        guard DockerLoadFallback.isEnabled() else {
+            guestLog.notice("образы: docker load выключен (флаг \(DockerLoadFallback.defaultsKey, privacy: .public)); образ \(reference, privacy: .public) подаётся через oci.iso")
+            if let serviceID {
+                servicePhases[serviceID] = nil
+                startOperations.clear(serviceID: serviceID)
+            }
+            return
+        }
         if let serviceID { importThenStart[reference] = serviceID }
         if importQueue.contains(reference) { return }
         if let job = importJobs[reference], job.isActive { return }
@@ -6730,7 +6741,12 @@ final class AppModel {
                 incomplete.insert(ImageName.key(image.reference))
             }
         }
-        let shared = ImageStore.layout().map { ImageImport.sharedKeys(in: $0) } ?? []
+        // `oci.iso` гость подключает сам до старта dockerd; `docker load`
+        // остаётся только аварийным флагом и по умолчанию не ставит образы в
+        // очередь вовсе.
+        let shared: Set<String> = DockerLoadFallback.isEnabled()
+            ? []
+            : Set(storedImages.map { ImageName.key($0.reference) })
         let queue = ImageImport.queuedForEngineStart(
             references: storedImages.map(\.reference),
             engine: engineReferences,

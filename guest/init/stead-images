@@ -79,7 +79,7 @@ start() {
     if /usr/local/bin/stead-images-import prepare; then
         say "образы: блобы подготовлены (bind-mount в content store)"
     else
-        say "образы: подготовка блобов не удалась — fallback на docker load"
+        say "образы: подготовка блобов не удалась — образы не подключены (аварийный docker load выключен)"
         umount /mnt/steadimg 2>/dev/null
     fi
     return 0

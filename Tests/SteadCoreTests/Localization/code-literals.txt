@@ -1,10 +1,12 @@
 App/Sources/Stead/AppModel.swift	stead: диагностика
 App/Sources/Stead/AppModel.swift	не скачал
+App/Sources/Stead/AppModel.swift	образы: docker load выключен (флаг \\(DockerLoadFallback.defaultsKey, privacy: .public)); образ \\(reference, privacy: .public) подаётся через oci.iso
 App/Sources/Stead/DockerLog.swift	журнал запросов не очищен: \\(error, privacy: .public)
 App/Sources/Stead/DockerLog.swift	журнал запросов: скрыто значений окружения в строках \\(changed)
 App/Sources/Stead/DockerLog.swift	← %d за %.1f с %@
 App/Sources/Stead/DockerLog.swift	← %d за %.1f с (поток, %d байт)
 App/Sources/Stead/DockerLog.swift	→ \\(request.method) \\(request.path) (поток)
+App/Sources/Stead/ImageStore.swift	образы: сборка oci.iso не удалась: \\(error.localizedDescription, privacy: .public)
 App/Sources/Stead/ImageStore.swift	хранилище: \\(error.localizedDescription, privacy: .public)
 App/Sources/Stead/RegistryCredentialsKeychain.swift	Keychain: чтение не удалось, код \\(status)
 App/Sources/Stead/RegistryCredentialsKeychain.swift	реестр \\(credential.masked, privacy: .public): токен в Keychain
@@ -102,6 +104,32 @@ Sources/SteadCore/Localization/StringsCatalog.swift	нет раздела string
 Sources/SteadCore/Localization/StringsCatalog.swift	нет списка языков
 Sources/SteadCore/Localization/StringsCatalog.swift	строка «\\(key)» / «\\(language)» не текст
 Sources/SteadCore/Localization/StringsCatalog.swift	строка «\\(key)» не объект язык→текст
+Sources/SteadCore/OCI/ISO9660Image.swift	имя не влезает в запись каталога ISO: \\(name)
+Sources/SteadCore/OCI/ISO9660Image.swift	не удалось создать \\(url.lastPathComponent)
+Sources/SteadCore/OCI/ISO9660Image.swift	недопустимый путь для ISO: \\(path)
+Sources/SteadCore/OCI/ISO9660Image.swift	нет размера у \\(url.lastPathComponent)
+Sources/SteadCore/OCI/ISO9660Image.swift	образ не влезает в 32-битный размер ISO 9660
+Sources/SteadCore/OCI/ISO9660Image.swift	ошибка записи ISO: \\(reason)
+Sources/SteadCore/OCI/ISO9660Image.swift	путь в ISO повторяется: \\(path)
+Sources/SteadCore/OCI/ISO9660Image.swift	слишком большой образ
+Sources/SteadCore/OCI/ISO9660Image.swift	файл \\(entry.input.path) изменился во время записи
+Sources/SteadCore/OCI/ISO9660Image.swift	файл больше 4 ГиБ, multi-extent не поддерживается: \\(path)
+Sources/SteadCore/OCI/ISO9660Writer.swift	\\(file.path): размер изменился при записи
+Sources/SteadCore/OCI/ISO9660Writer.swift	\\(path): нет размера файла
+Sources/SteadCore/OCI/ISO9660Writer.swift	имя не влезает в ISO: \\(name)
+Sources/SteadCore/OCI/ISO9660Writer.swift	не удалось создать \\(url.lastPathComponent)
+Sources/SteadCore/OCI/ISO9660Writer.swift	недопустимый путь для ISO: \\(path)
+Sources/SteadCore/OCI/ISO9660Writer.swift	ошибка записи ISO: \\(reason)
+Sources/SteadCore/OCI/ISO9660Writer.swift	путь в ISO повторяется: \\(path)
+Sources/SteadCore/OCI/ISO9660Writer.swift	сбой раскладки файлов
+Sources/SteadCore/OCI/ISO9660Writer.swift	файл больше 4 ГиБ: \\(path)
+Sources/SteadCore/OCI/ImageISO.swift	rename не удался (errno \\(code))
+Sources/SteadCore/OCI/ImageISO.swift	stat не удался для \\(url.path)
+Sources/SteadCore/OCI/ImageISO.swift	не открылся \\(url.path)
+Sources/SteadCore/OCI/ImageISO.swift	не открылся \\(url.path)
+Sources/SteadCore/OCI/ImageISO.swift	нет памяти под путь \\(file.path)
+Sources/SteadCore/OCI/ImageISO.swift	сборка oci.iso упала (ciso_write rc=\\(code))
+Sources/SteadCore/OCI/ImageISO.swift	сборка oci.iso: \\(text)
 Sources/SteadCore/OCI/RegistryAuth.swift	\\(host) — \\(login) (токен \\(maskedToken))
 Sources/SteadCore/Sharing/ConfigImporter.swift	корень не объект
 Sources/SteadCore/TLS/MobileConfig.swift	Stead: локальный сертификат
