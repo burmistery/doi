@@ -252,7 +252,7 @@ do_prepare() {
     return 0
 }
 
-# Прогресс долгого шага: под TCI tar и ctr import идут минутами, и молчание
+# Прогресс долгого шага: под ctr import идут минуты, и молчание
 # сторож приложения принимает за зависание. Команда пишет вывод в файл (он
 # нужен только при ошибке), а мы каждые ~5 с печатаем «идёт N с (шаг …)».
 # Результат шага — в BEAT_RC (не через kill -0: завершившийся дочерний процесс
@@ -344,12 +344,13 @@ do_import() {
         images="${images:+$images, }$ref"
     done
     [ -n "$images" ] || images="образы"
-    # /tmp — tmpfs 64 МБ, а блобы — сотни МБ, поэтому tar пишем на data.img.
+    # /tmp — tmpfs 64 МБ, а блобы — сотни МБ, поэтому stage живёт на data.img.
     # busybox tar понимает только один -C: индекс кладём в stage рядом с
     # bind-mount каталога blobs с ro-источника (ISO).
-    tarfile="$DOCKER_DIR/.stead-import.$$.tar"
+    # Отдельный tar-файл на диске не собираем (это лишние 21 с записи 377 МБ):
+    # tar -cf - отдаёт поток прямо в stdin `ctr images import --no-unpack -`.
     stage="$DOCKER_DIR/.stead-import-stage.$$"
-    rm -rf "$stage" "$tarfile"
+    rm -rf "$stage"
     mkdir -p "$stage/blobs/sha256" || { say "образы: нет места в /var/lib/docker для stage"; return 0; }
     cp "$OCI/oci-layout" "$stage/oci-layout" || { say "образы: не скопировался oci-layout"; rm -rf "$stage"; return 0; }
     printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[' >"$stage/index.json"
@@ -366,23 +367,18 @@ do_import() {
     if ! mount --bind "$OCI/blobs/sha256" "$stage/blobs/sha256" 2>/dev/null \
         && ! mount -o bind "$OCI/blobs/sha256" "$stage/blobs/sha256" 2>/dev/null; then
         say "образы: не удалось подключить blobs в stage"
-        rm -rf "$stage" "$tarfile"
+        rm -rf "$stage"
         return 0
     fi
-    beat_run tar tar -cf "$tarfile" -C "$stage" oci-layout index.json blobs
-    tar_rc=$BEAT_RC
-    tar_out="$(cat "$BEAT_OUT" 2>/dev/null || true)"
-    umount "$stage/blobs/sha256" 2>/dev/null
-    rm -rf "$stage"
-    if [ "$tar_rc" -ne 0 ]; then
-        say "образы: ошибка импорта: не собрался tar расклада (rc=$tar_rc): $(printf '%s' "$tar_out" | tr '\n' ' ' | cut -c1-200)"
-        rm -f "$tarfile"
-        return 1
-    fi
-    beat_run ctr $CTR images import --no-unpack "$tarfile"
+    run_ctr_import() {
+        tar -cf - -C "$stage" oci-layout index.json blobs \
+            | $CTR images import --no-unpack -
+    }
+    beat_run "ctr import" run_ctr_import
     rc=$BEAT_RC
     out="$(cat "$BEAT_OUT" 2>/dev/null || true)"
-    rm -f "$tarfile"
+    umount "$stage/blobs/sha256" 2>/dev/null
+    rm -rf "$stage"
     if [ "$rc" -ne 0 ]; then
         say "образы: ошибка импорта: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
         return 1

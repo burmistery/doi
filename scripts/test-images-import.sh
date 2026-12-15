@@ -59,6 +59,7 @@ cat >"$TMP/bin/ctr" <<EOF
 #!/bin/sh
 echo "ctr \$*" >>"$CTRLOG"
 case " \$* " in
+    *" images import "*) cat >/dev/null ;;
     *" images ls "*)  cat "$STORE_TAGS" 2>/dev/null ;;
     *" content ls "*) cat "$STORE_CONTENT" 2>/dev/null ;;
 esac
@@ -116,6 +117,22 @@ run prepare
 run import
 ctr_has "images import" && ok "чистый старт: ctr import вызван" || bad "чистый старт: ctr import не вызван"
 [ -f "$MARKER" ] && grep -q "$H" "$MARKER" && ok "маркер записан на диск данных" || bad "маркер не записан"
+echo "meta" >"$META"
+store_populated
+
+# 2a. Чистый старт: tar-файл на диске не собирается, расклад идёт потоком
+#     tar → stdin `ctr images import -`; временных файлов не остаётся.
+rm -rf "$STATE" "$MARKER" "$META" "$DOCKER"/.stead-import* "$DOCKER"/.stead-import-stage*
+: >"$STORE_TAGS"
+: >"$STORE_CONTENT"
+: >"$CTRLOG"
+make_image "$H"
+run prepare
+run import
+grep -q "(шаг tar)" "$LOG" && bad "чистый старт: шаг tar остался в логе" || ok "чистый старт: шага tar в логе нет"
+ctr_has "images import --no-unpack -" && ok "чистый старт: tar-поток отдан в stdin ctr import" || bad "чистый старт: ctr import не читает stdin"
+ls "$DOCKER"/*.tar "$DOCKER"/.stead-import* >/dev/null 2>&1 && bad "чистый старт: остался tar-файл/stage" || ok "чистый старт: tar-файла и stage на диске нет"
+[ -f "$MARKER" ] && ok "чистый старт: маркер записан" || bad "чистый старт: маркер не записан"
 echo "meta" >"$META"
 store_populated
 
