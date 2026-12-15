@@ -3513,17 +3513,21 @@ final class AppModel {
             return
         }
 
-        // Образ из хранилища iPhone лежит не в движке: удалять его нужно там же,
-        // и движок для этого не нужен. Строка только в хранилище — это
-        // единственный случай, когда Docker вообще не участвует.
         let inStore = image.inStore || ImageCatalog.isStoredID(image.id)
+        // Строка только в хранилище iPhone: движок её не знает (id `oci:`).
+        // Хранилище — источник правды; если в движке всё же остался тег этого
+        // образа, следующая сверка уберёт его (`t_71caa17a`).
         if ImageCatalog.isStoredID(image.id) {
             if let reference = storedReference(for: image) ?? image.repoTags.first {
                 deleteStoredImage(reference: reference)
             }
+            await reconcileImagesWithStore()
             return
         }
 
+        let storeReference = inStore
+            ? (storedReference(for: image) ?? image.repoTags.first)
+            : nil
         let imagesBefore = images
         let tags = Set(image.repoTags)
         deletingImageIDs.insert(image.id)
@@ -3532,12 +3536,48 @@ final class AppModel {
         saveCachedImages()
 
         var failed: Error?
-        do {
-            try await host.removeImage(id: image.id)
-            markGuestChanged(.images)
-            note(L("journal.image.removed", tags.first ?? image.id))
-        } catch {
-            failed = error
+        var engineRemoved = false
+        if engineState == .ready {
+            do {
+                try await host.removeImage(id: image.id)
+                engineRemoved = true
+                markGuestChanged(.images)
+                note(L("journal.image.removed", tags.first ?? image.id))
+            } catch {
+                failed = error
+            }
+        } else {
+            failed = QEMUEngineHost.HostError.engineNotStarted
+        }
+
+        // Движок не готов или соединение потеряно (-1005): удаление из движка
+        // откладываем в сохраняемую очередь, а не теряем. Хранилище iPhone —
+        // источник правды, поэтому чистим его сразу; журнал «удалён с iPhone»
+        // напишем только после фактического удаления из обоих мест.
+        let unavailable: Bool
+        if let failed {
+            unavailable = ImageDeletionRules.shouldQueue(engineReady: engineState == .ready, error: failed)
+                || Self.isHostNotStarted(failed)
+        } else {
+            unavailable = false
+        }
+        if let failed, unavailable {
+            let reference = storeReference ?? image.repoTags.first ?? image.id
+            enqueuePendingDeletion(
+                reference: reference,
+                engineID: image.id,
+                repoTags: Array(tags)
+            )
+            note(L("journal.image.remove.queued", reference))
+            if let storeReference {
+                _ = deleteStoredImage(reference: storeReference, announce: false)
+            }
+            deletingImageIDs.remove(image.id)
+            tags.forEach { deletingImageIDs.remove("tag:\($0)") }
+            knownImages.subtract(tags.map(ImageName.key))
+            engineImageTags.subtract(tags.map(ImageName.key))
+            await refreshEngineState()
+            return
         }
 
         deletingImageIDs.remove(image.id)
@@ -3552,8 +3592,12 @@ final class AppModel {
         }
         // Образ лежал в двух местах — убираем и копию в хранилище телефона:
         // иначе строка осталась бы в списке после «удалено» (и заняла бы место).
-        if inStore, let reference = storedReference(for: image) ?? image.repoTags.first {
-            deleteStoredImage(reference: reference)
+        var storeRemoved = false
+        if let storeReference {
+            storeRemoved = deleteStoredImage(reference: storeReference, announce: false)
+            if ImageDeletionRules.logsRemovedFromPhone(storeRemoved: storeRemoved, engineRemoved: engineRemoved) {
+                note(L("journal.image.removed.from.phone", storeReference))
+            }
         }
         // Образа в госте больше нет — и «мы точно знаем, что он есть» тоже нет:
         // иначе сервис, которому он нужен, никогда не получит предложения
@@ -3561,6 +3605,16 @@ final class AppModel {
         knownImages.subtract(tags.map(ImageName.key))
         engineImageTags.subtract(tags.map(ImageName.key))
         await refreshEngineState()
+    }
+
+    /// Движок в этом процессе не запущен/не готов: это не отказ удаления, а
+    /// повод отложить его до готовности.
+    private static func isHostNotStarted(_ error: Error) -> Bool {
+        guard let hostError = error as? QEMUEngineHost.HostError else { return false }
+        switch hostError {
+        case .engineNotStarted, .notReady: return true
+        case .guestImageMissing, .startFailed: return false
+        }
     }
 
     /// Строка хранилища, которая соответствует этой строке списка: по digest
@@ -3576,18 +3630,120 @@ final class AppModel {
     }
 
     /// Удаляет образ из хранилища iPhone вместе с его блобами (общие с другими
-    /// образами слои остаются — это считает `ImageLayout`).
-    private func deleteStoredImage(reference: String) {
-        guard !reference.isEmpty, let layout = ImageStore.layout() else { return }
+    /// образами слои остаются — это считает `ImageLayout`). Возвращает `true`,
+    /// если хранилище действительно очищено.
+    @discardableResult
+    private func deleteStoredImage(reference: String, announce: Bool = true) -> Bool {
+        guard !reference.isEmpty, let layout = ImageStore.layout() else { return false }
         do {
             try layout.removeImage(reference: reference)
-            note(L("journal.image.removed.from.phone", reference))
+            if announce {
+                note(L("journal.image.removed.from.phone", reference))
+            }
         } catch {
             fail(L("error.image.remove.ref", reference, error), error: error)
-            return
+            return false
         }
         reloadStoredImages()
         saveCachedImages()
+        return true
+    }
+
+    // MARK: - Очередь отложенных удалений и сверка iPhone↔docker (t_71caa17a)
+
+    private func pendingDeletionQueue() -> PendingImageDeletions? {
+        ImageStore.root().map(PendingImageDeletions.init(storeRoot:))
+    }
+
+    private func enqueuePendingDeletion(reference: String, engineID: String?, repoTags: [String]) {
+        guard let queue = pendingDeletionQueue() else { return }
+        do {
+            try queue.add(PendingImageDeletion(reference: reference, engineID: engineID, repoTags: repoTags))
+        } catch {
+            note(L("journal.image.remove.failed", error))
+        }
+    }
+
+    /// Выполняет отложенные удаления, когда движок снова готов (и при старте).
+    func processPendingImageDeletions() async {
+        guard engineState == .ready, let queue = pendingDeletionQueue() else { return }
+        let items = queue.load()
+        guard !items.isEmpty else { return }
+        for item in items {
+            let id = item.engineID ?? item.reference
+            do {
+                try await host.removeImage(id: id)
+            } catch {
+                if ImageDeletionRules.shouldQueue(engineReady: engineState == .ready, error: error)
+                    || Self.isHostNotStarted(error) {
+                    return
+                }
+                if case DockerClientError.unexpectedStatus(404, _) = error {
+                    // Образа в движке уже нет — считаем удаление выполненным.
+                } else {
+                    note(L("journal.image.remove.failed", error))
+                    continue
+                }
+            }
+            _ = try? queue.remove(reference: item.reference)
+            let keys = item.repoTags.map(ImageName.key)
+            knownImages.subtract(keys)
+            engineImageTags.subtract(keys)
+            markGuestChanged(.images)
+            note(L("journal.image.removed.from.phone", item.reference))
+        }
+    }
+
+    /// Сверка «docker ↔ хранилище iPhone»: iPhone — источник правды.
+    /// Образы, которых нет в хранилище, удаляются из движка; образы из
+    /// хранилища, которых нет в движке, импортируются по одному.
+    func reconcileImagesWithStore() async {
+        guard engineState == .ready else { return }
+        let importsActive = importStates.values.contains { state in
+            switch state {
+            case .buildingArchive, .transferring, .extracting, .importing: return true
+            case .idle, .queued, .loaded, .failed, .cancelled, .interrupted: return false
+            }
+        }
+        guard !importsActive else { return }
+        guard let live = try? await host.images() else { return }
+        let queue = pendingDeletionQueue()
+        let pending = Set((queue?.load() ?? []).map(\.reference))
+        let busy = Set(importStates.compactMap { key, state -> String? in
+            switch state {
+            case .queued, .buildingArchive, .transferring, .extracting, .importing: return key
+            case .idle, .loaded, .failed, .cancelled, .interrupted: return nil
+            }
+        }).union(importQueue)
+        let plan = ImageReconcile.plan(
+            stored: storedImages,
+            engine: live,
+            pendingDeletions: pending,
+            busy: busy
+        )
+        var removedAny = false
+        for row in plan.imagesToRemove {
+            guard !deletingImageIDs.contains(row.id) else { continue }
+            do {
+                try await host.removeImage(id: row.id)
+                removedAny = true
+                note(L("journal.image.reconciled.removed", row.repoTags.first ?? row.id))
+            } catch {
+                continue
+            }
+        }
+        if removedAny {
+            markGuestChanged(.images)
+            engineImageTags = Set(live.filter { row in
+                !plan.imagesToRemove.contains { $0.id == row.id }
+            }.flatMap { $0.repoTags }.map(ImageName.key))
+        }
+        for reference in plan.referencesToImport {
+            importStoredImage(reference)
+        }
+        if removedAny {
+            await refreshEngineState()
+        }
     }
 
     /// Контейнеры, которые живут из этого образа (по тегу или по id).
@@ -6894,6 +7050,9 @@ final class AppModel {
     /// после восстановления снимка кэш `engineImageTags` мог не знать об уже
     /// загруженном образе, и очередь грузила его второй раз (`t_cacac10e`).
     func importQueuedImagesAtEngineStart() async {
+        // Отложенные удаления образов из движка — первыми: движок только что
+        // ответил, а образ, удалённый на iPhone, не должен остаться в docker.
+        await processPendingImageDeletions()
         // Новая среда — новая попытка: прошлый отказ не приговор, но и
         // повторять его бесконечно нельзя — импорт идёт ровно один раз за старт.
         for (reference, job) in importJobs {
@@ -6927,6 +7086,33 @@ final class AppModel {
                 for tag in image.repoTags {
                     liveDigests[ImageName.key(tag), default: []].formUnion(image.manifestDigests)
                 }
+            }
+            // Сверка «docker ↔ хранилище iPhone»: образ, оставшийся только в
+            // docker (удалён на iPhone), убираем из движка (`t_71caa17a`).
+            let pendingKeys = Set((pendingDeletionQueue()?.load() ?? []).map(\.reference))
+            let reconcile = ImageReconcile.plan(
+                stored: storedImages,
+                engine: fromEngine,
+                pendingDeletions: pendingKeys,
+                busy: Set(importStates.keys).union(importQueue)
+            )
+            var removedKeys = Set<String>()
+            for row in reconcile.imagesToRemove where !deletingImageIDs.contains(row.id) {
+                do {
+                    try await host.removeImage(id: row.id)
+                    removedKeys.formUnion(row.repoTags.map(ImageName.key))
+                    markGuestChanged(.images)
+                    note(L("journal.image.reconciled.removed", row.repoTags.first ?? row.id))
+                } catch {
+                    continue
+                }
+            }
+            if !removedKeys.isEmpty {
+                // Убранные строки не должны считаться присутствующими ни в
+                // кэше, ни при постановке импорта в очередь ниже.
+                engineImageTags.subtract(removedKeys)
+                knownImages.subtract(removedKeys)
+                liveEngine = engineImageTags
             }
             // Полнота образа в хранилище: запись без части слоёв — `incomplete`,
             // его нужно доимпортировать, а не считать готовым.

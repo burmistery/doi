@@ -3261,6 +3261,14 @@
       "ru": "образ %@: этап «%@» — %@ с",
       "en": "image %@: stage “%@” — %@ s"
     },
+    "journal.image.remove.queued": {
+      "ru": "образ %@: движок недоступен — удаление отложено до его готовности",
+      "en": "image %@: engine unavailable — removal queued until it is ready"
+    },
+    "journal.image.reconciled.removed": {
+      "ru": "образ %@: убран из Docker — его нет в хранилище iPhone",
+      "en": "image %@: removed from Docker — not in the iPhone store"
+    },
     "journal.images.import.queue": {
       "ru": "образы: в очереди на импорт — %@ (%@)",
       "en": "images: queued for import — %@ (%@)"
