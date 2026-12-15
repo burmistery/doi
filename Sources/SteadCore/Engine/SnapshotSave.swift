@@ -43,8 +43,6 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
     case cancelled
     /// Причина не названа движком.
     case unknown
-    /// Включён общий каталог образов (`-virtfs`): QEMU запрещает снимки.
-    case sharedDirectory = "shared-directory"
     /// QMP-монитор не принимает подключение: движок стоит так, что его главный
     /// поток не отвечает, и управлять гостем нечем.
     ///
@@ -76,7 +74,6 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .cancelled: return .text("journal.snapshot.save.cancelled")
         case .monitorGone: return .text("journal.snapshot.save.monitor.gone")
         case .unknown: return .text("journal.snapshot.save.unknown")
-        case .sharedDirectory: return .text("journal.snapshot.save.shared.directory")
         }
     }
 
@@ -95,7 +92,6 @@ public enum SnapshotSaveFailure: String, Equatable, Sendable, Codable {
         case .cancelled: return .text("snapshot.save.human.cancelled")
         case .monitorGone: return .text("snapshot.save.human.monitor.gone")
         case .unknown: return .text("snapshot.save.human.unknown")
-        case .sharedDirectory: return .text("snapshot.save.human.shared.directory")
         }
     }
 }

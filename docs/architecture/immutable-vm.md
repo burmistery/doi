@@ -15,6 +15,13 @@
 
 ## Что есть сейчас
 
+> **Решение от 2026-12-15 (PR #74):** доставка образов с iPhone — **ISO 9660
+> (level 3) + Joliet на read-only virtio-blk** (`Store/oci.iso`,
+> `-drive ...,if=virtio,format=raw,readonly=on`). **9p/VirtFS не используется**:
+> смонтированная 9p-шара блокирует миграцию (`savevm`/`migrate`), поэтому путь
+> удалён из `shim.c`, Swift и `guest/init`. Подробности и сравнение вариантов —
+> в разделе [«Образы и снимки: совместимость»](#образы-и-снимки-совместимость).
+
 ### 1. Слои данных
 
 | Что | Где | Кто хозяин | Примечание |
@@ -72,12 +79,17 @@ tmpfs, `/var/lib/containerd` — симлинк на диск данных, `/et
   `id=data` (`docker-data.img`, `snapshot=off`) (`:772-777`);
 - сеть: `-netdev user,...,hostfwd=tcp:127.0.0.1:P-:2375,hostfwd=tcp:127.0.0.1:P+2-:2376`
   и `-device virtio-net-pci,netdev=net0` (`:780-782,815-816`);
+- при наличии `Store/oci.iso` — третий диск:
+  `-drive file=<oci.iso>,if=virtio,format=raw,readonly=on,id=images` (ISO 9660 +
+  Joliet, гость монтирует его в `/mnt/steadimg`);
 - `-kernel`, `-initrd`, `-append "console=ttyAMA0 root=/dev/vda rw loglevel=7"`,
   `-display none`, `-serial file:...`, `-L <bios>`, `-qmp tcp:127.0.0.1:...`,
   опционально `-incoming file:...`, `-no-reboot` (`:791-836`).
 
-**Ни `-virtfs`, ни `-fsdev`, ни virtiofs-устройств в `shim.c` нет.** Других пробросов
-ФС в гостя сейчас не существует.
+**Ни `-virtfs`, ни `-fsdev`, ни virtiofs-устройств в `shim.c` нет.** 9p/VirtFS
+не используется: он блокирует миграцию, пока смонтирован; принят ISO 9660+Joliet
+на ro virtio-blk — см. раздел [«Образы и снимки: совместимость»](#образы-и-снимки-совместимость).
+Других пробросов ФС в гостя сейчас не существует.
 
 ### 4. Гость: initramfs, OpenRC и stead-*
 
@@ -237,7 +249,7 @@ Alpine 3.25, `linux-virt` 7.3.8-r0, модули `7.3.8-0-virt`:
 | Слой | Что в нём | Где живёт | Что при выключении ВМ | Что при «сбросить контейнеры» |
 | --- | --- | --- | --- | --- |
 | **Базовый (система)** | Alpine, `dockerd`, `containerd`, `guest/init`, модули ядра | `guest.img` (ext4, virtio-blk) | не меняется никогда; корень монтируется ro (целевое — ro с загрузки или overlay с tmpfs-верх) | не трогается |
-| **Образы** | OCI-манифесты/конфиги/слои, `index.json`, дедуп по digest | iPhone `Store/oci/`; в гость — **read-only** через 9p; в VM — только эфемерный content store и записи containerd | всё эфемерное внутри ВМ (tmpfs) исчезает; образы остаются на iPhone | образы остаются на iPhone; после старта снова видны в Docker |
+| **Образы** | OCI-манифесты/конфиги/слои, `index.json`, дедуп по digest | iPhone `Store/oci/` и `Store/oci.iso`; в гость — **read-only** через virtio-blk (ISO 9660+Joliet); 9p/VirtFS не используется (блокирует миграцию); в VM — только эфемерный content store и записи containerd | всё эфемерное внутри ВМ (tmpfs) исчезает; образы остаются на iPhone | образы остаются на iPhone; после старта снова видны в Docker |
 | **Контейнеры (rw-слой)** | containerd metadata (`meta.db`), снапшоты/upperdir'ы контейнеров, `/var/lib/docker` (containers, volumes, networks, buildkit) | `docker-data.img` (ext4, virtio-blk, `snapshot=off`) | **сохраняется**, пока файл не удалён: это отдельный накладываемый слой, а не состояние ВМ | **удаляется**: контейнеров в Docker нет; определения и тома-каталоги на iPhone — целы |
 | **Определения и тома пользователя** | сервисы, порты, привязки, папки с данными | iPhone: `custom-services.json`, `bindings.json`, `ports.json`, `adopted-volumes.json`, `Store/volumes/` | не меняются | не меняются; контейнеры пересоздаются из определений по запуску |
 

@@ -213,7 +213,7 @@ def main():
 
         check(docker_script is not None and "stead-images" in docker_script
               and "stead-images-import" in docker_script,
-              "stead-docker подключает образы с 9p до запуска dockerd")
+              "stead-docker подключает образы с ro-диска до запуска dockerd")
         root_cs = stat_of(image, "/var/lib/containerd")
         check(root_cs is not None and "Type: symlink" in root_cs
               and "/var/lib/docker/containerd" in root_cs,

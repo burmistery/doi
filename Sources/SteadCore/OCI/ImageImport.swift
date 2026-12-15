@@ -388,8 +388,8 @@ public enum ImageImport {
             // встают дважды (`t_322a4e89`).
             let key = ImageName.key(reference)
             guard seen.insert(key).inserted else { continue }
-            // Образ на 9p-шаре гость подключает сам до старта dockerd —
-            // `docker load` для него не нужен.
+            // Образ на ro-диске (Store/oci.iso → /mnt/steadimg) гость
+            // подключает сам до старта dockerd — `docker load` для него не нужен.
             if shared.contains(key) { continue }
             let storedDigest = storedDigests.first { ImageName.key($0.key) == key }?.value
             guard !isFullyPresent(
@@ -409,11 +409,11 @@ public enum ImageImport {
         return result
     }
 
-    /// Канонические имена образов, которые лежат на 9p-шаре: каталог
-    /// `Store/oci`, который приложение отдаёт в `-virtfs`. Образ считается на
-    /// шаре, только если есть `oci-layout`, запись в `index.json` и все блобы
-    /// (манифест, конфиг, слои) — иначе гость его не подхватит, и очередь
-    /// `docker load` остаётся фолбэком.
+    /// Канонические имена образов, которые лежат в OCI-складе `Store/oci`,
+    /// доступном гостю с ro-диска (`Store/oci.iso`, virtio-blk). Образ
+    /// считается доступным, только если есть `oci-layout`, запись в `index.json`
+    /// и все блобы (манифест, конфиг, слои) — иначе гость его не подхватит, и
+    /// очередь `docker load` остаётся фолбэком.
     public static func sharedKeys(in layout: ImageLayout) -> Set<String> {
         let manager = FileManager.default
         guard manager.fileExists(atPath: layout.layoutURL.path),

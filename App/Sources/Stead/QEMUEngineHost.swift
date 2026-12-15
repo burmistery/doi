@@ -42,8 +42,6 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     private let lock = NSLock()
     private var instance: OpaquePointer?
     private var client: DockerClient?
-    /// Текущий движок запущен с `-virtfs` (только при включённом флаге).
-    private var shareActive = false
     private let queue = DispatchQueue(label: "dev.stead.engine", qos: .userInitiated)
 
     /// Каталог с dylib'ами движка — сам бандл приложения.
@@ -105,7 +103,6 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             // 9p (`-virtfs`) не используется: он запрещает снимки QEMU.
             let isoPath = ImageStore.prepareImageISO()?.path
             stead_qemu_set_image_iso(isoPath)
-            shareActive = false
             defer { stead_qemu_set_image_iso(nil) }
 
             let console = Self.consoleLogURL?.path ?? "/dev/null"
@@ -209,7 +206,6 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             }
             instance = nil
             client = nil
-            shareActive = false
         }
     }
 
@@ -703,16 +699,11 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
                 // приложение по тексту: формулировки QEMU меняются, коды — нет.
                 let token = String(cString: stead_qemu_last_error_code())
                 let detail = String(cString: stead_qemu_last_error())
-                let failure = ImageShare.snapshotFailure(
-                    token: token,
-                    detail: detail,
-                    shareEnabled: shareActive
-                )
-                // При 9p-шаре QEMU отвечает сырым «Migration is disabled…»:
-                // человек получает понятную причину, сырой текст не нужен.
+                // Причину называет движок кодом (`timeout`, `no-space`, …), а не
+                // приложение по тексту: формулировки QEMU меняются, коды — нет.
                 throw SnapshotSaveError(
-                    failure,
-                    detail: failure == .sharedDirectory ? nil : detail
+                    SnapshotSaveFailure(token: token),
+                    detail: detail
                 )
             }
         }

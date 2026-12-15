@@ -210,7 +210,7 @@ final class ImageLayoutTests: XCTestCase {
         XCTAssertTrue(layout.hasBlob(digestB))
     }
 
-    // MARK: - Образы на 9p-шаре (`t_9505747d`)
+    // MARK: - Образы на ro-диске (`t_9505747d`)
 
     /// Образ целиком лежит в OCI-раскладке шары → в очередь `docker load` не встаёт.
     func testSharedImageOnLayoutIsNotQueuedForDockerLoad() throws {

@@ -32,7 +32,7 @@ final class SnapshotSaveFailureTests: XCTestCase {
     private let everyFailure: [SnapshotSaveFailure] = [
         .timeout, .noSpace, .engineRefused, .engineGone,
         .writeFailed, .needsQcow2, .backgroundExpired, .busy, .engineStale,
-        .cancelled, .monitorGone, .unknown, .sharedDirectory,
+        .cancelled, .monitorGone, .unknown,
     ]
 
     func testEveryFailureHasCodeTechnicalAndHumanText() {
@@ -55,14 +55,9 @@ final class SnapshotSaveFailureTests: XCTestCase {
             "Docker", "движк", "гост", "виртуал", "qemu", "restore", "boot",
             "abort", "raw", "qcow2", "vmstate", "qmp",
         ]
-        // Включённая 9p-шара — единственное исключение: карточка требует
-        // дословно «снимки недоступны, пока подключён общий каталог образов»,
-        // поэтому для неё запрет на «снимок»/«snapshot» не действует.
-        let userForbidden = forbidden + ["снимок", "snapshot"]
         for failure in everyFailure {
             let human = ru(failure.human).lowercased()
-            let words = failure == .sharedDirectory ? forbidden : userForbidden
-            for word in words {
+            for word in forbidden + ["снимок", "snapshot"] {
                 XCTAssertFalse(
                     human.contains(word),
                     "«\(human)» содержит внутреннее слово «\(word)»"
