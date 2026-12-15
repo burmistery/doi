@@ -12,14 +12,19 @@ import Foundation
 /// всё поехало; двадцать мегабайт — предел, который телефон не замечает, но
 /// который останавливает бесконечный рост, если в журнал польётся консоль
 /// гостя (она пишет `dockerd`, а тот болтлив).
+///
+/// Обрезки «в середине» нет: файл запуска не подрезается, пока он
+/// открыт (владелец: «полный лог запуска»), а предел `maxBytes` вытесняет
+/// только закрытые запуски, от старых к новым.
 public struct RunLogLimits: Sendable, Equatable {
-    /// Сколько запусков хранить. 10 — прошлый, позапрошлый и ещё восемь: этого
-    /// хватает на разбор «когда началось», и список на экране остаётся читаемым.
+    /// Сколько запусков хранить. 20 — чтобы сравнить «прошлый раз поднималось,
+    /// сейчас нет» через несколько обновлений, и список на экране остаётся
+    /// читаемым.
     public var maxRuns: Int
     /// Суммарный объём журналов всех запусков в байтах.
     public var maxBytes: Int
 
-    public init(maxRuns: Int = 10, maxBytes: Int = 20_000_000) {
+    public init(maxRuns: Int = 20, maxBytes: Int = 20_000_000) {
         self.maxRuns = max(1, maxRuns)
         self.maxBytes = max(1024, maxBytes)
     }
@@ -247,6 +252,10 @@ public final class RunLogStore {
     private var limitPassRunning = false
 
     private static let indexName = "index.json"
+    /// События до первого запуска: пишутся на диск сразу, а не копятся
+    /// в памяти обрезанным хвостом. Файл переживает падение приложения и
+    /// целиком переливается в первый же `begin`.
+    private static let pendingName = "pending.log"
 
     public init(
         directory: URL,
@@ -273,7 +282,7 @@ public final class RunLogStore {
     /// Запуск по номеру.
     public func run(id: Int) -> RunLogEntry? { entries.first { $0.id == id } }
 
-    /// Строки запуска (все, что остались в файле).
+    /// Строки запуска — весь файл, без среза.
     public func lines(of id: Int) -> [String] {
         guard let entry = run(id: id) else { return [] }
         guard let data = try? Data(contentsOf: fileURL(entry.file)),
@@ -284,7 +293,8 @@ public final class RunLogStore {
             .map(String.init)
     }
 
-    /// Последние `limit` строк запуска: экран читает их, а не весь файл.
+    /// Последние `limit` строк запуска. Для служебных нужд (классификация
+    /// отказа); экран и «Поделиться» читают ``lines(of:)`` целиком.
     public func tail(of id: Int, limit: Int = 400) -> [String] {
         let url = run(id: id).map { fileURL($0.file) }
         guard let url, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
@@ -308,6 +318,40 @@ public final class RunLogStore {
     }
 
     // MARK: - Жизненный цикл запуска
+
+    /// Событие до открытого запуска: если запуск идёт — в него, иначе на диск
+    /// в `pending.log`. Так строки не теряются ни по количеству (раньше в
+    /// памяти держался только хвост из 200), ни при падении до `begin`.
+    public func appendPending(_ text: String, at date: Date = Date()) {
+        guard !silenced else { return }
+        if openRun != nil {
+            append(text, at: date)
+            return
+        }
+        createDirectory()
+        let url = fileURL(Self.pendingName)
+        let clean = text.replacingOccurrences(of: "\r", with: "")
+        guard let data = (clean + "\n").data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Забирает накопленные до запуска строки и удаляет файл ожидания.
+    private func takePending() -> [String] {
+        let url = fileURL(Self.pendingName)
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return [] }
+        try? FileManager.default.removeItem(at: url)
+        guard let text = String(data: data, encoding: .utf8) else { return [] }
+        return text
+            .replacingOccurrences(of: "\r", with: "")
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map(String.init)
+    }
 
     /// Начинает новый запуск. Открытый считался заменённым новым.
     ///
@@ -336,6 +380,10 @@ public final class RunLogStore {
         let start = RunRecord.start(note: note ?? .text("run.start.title"))
         append(start.line(render: render), at: date)
         append(start.detailsLine(render: render), at: date)
+        // События, записанные до начала запуска, — первыми в его журнале.
+        for line in takePending() {
+            append(line, at: date)
+        }
         save()
         enforceLimits(at: date)
         return run(id: id) ?? entry
@@ -344,9 +392,10 @@ public final class RunLogStore {
     /// Дописывает строку в текущий запуск. Без открытого запуска или после
     /// очистки строка отбрасывается: писать её некуда и незачем.
     ///
-    /// Файл на диске — и есть кольцевой буфер: строки не держим в памяти
-    /// (иначе подъём копил бы их в массиве вместе с журналом), а превышение
-    /// 20 МБ подрезает хвост (``enforceLimits``).
+    /// Строка сразу уходит в файл на диске: падение приложения не теряет уже
+    /// выданное. Файл открытого запуска не подрезается и не удаляется —
+    /// владелец видит полный лог запуска (``enforceLimits``); предел `maxBytes`
+    /// вытесняет только закрытые запуски, от старых к новым.
     public func append(_ text: String, at date: Date = Date()) {
         guard !silenced, let id = openRun, var entry = run(id: id) else { return }
         writeLine(text, to: &entry, at: date)
@@ -472,6 +521,7 @@ public final class RunLogStore {
         }
         entries = []
         pendingPruneNotes = []
+        try? FileManager.default.removeItem(at: fileURL(Self.pendingName))
         // Счётчик номеров не сбрасываем: номер запуска — это история, а не
         // «сколько журналов сейчас лежит».
         if openRun != nil { silenced = true }
@@ -503,19 +553,10 @@ public final class RunLogStore {
             drop(oldest, into: &removed)
         }
 
-        // 3. Один текущий запуск толще предела: обрезаем его файл до последней
-        //    четверти — журнал нужен свежий, а не начало трёхчасовой консоли.
-        if total > limits.maxBytes, let id = openRun, var entry = run(id: id) {
-            // Оставляем четверть предела, но не больше самого предела: при
-            // малом лимите (проверка предела) «минимум 64 КБ» обнулял обрезку.
-            let keep = min(limits.maxBytes, max(limits.maxBytes / 4, 16 * 1024))
-            if let trimmed = trimFile(entry.file, keepTail: keep) {
-                entry.bytes = trimmed.bytes
-                // Строки считаются по тому же хвосту, без чтения файла целиком.
-                entry.lines = trimmed.lines
-                replace(entry)
-            }
-        }
+        // 3. Текущий запуск не подрезаем: владелец видит полный лог запуска,
+        //    а не его хвост. Ограничение диска — вытеснение закрытых запусков
+        //    выше; один толстый запуск остаётся целиком.
+        _ = total
 
         if !removed.isEmpty {
             let list = removed.sorted().map(String.init).joined(separator: ", ")
@@ -551,25 +592,73 @@ public final class RunLogStore {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: indexURL),
-              let index = try? JSONDecoder().decode(Index.self, from: data) else {
-            createDirectory()
-            return
+        createDirectory()
+        if let data = try? Data(contentsOf: indexURL),
+           let index = try? JSONDecoder().decode(Index.self, from: data) {
+            entries = index.runs
+            nextID = max(index.nextID, (entries.map(\.id).max() ?? 0) + 1)
+        } else {
+            // Индекс потерян (падение между записью файла и индексом):
+            // запуски восстанавливаем по самим файлам, а не оставляем пустоту.
+            entries = []
+            nextID = 1
         }
-        entries = index.runs
-        nextID = max(index.nextID, (entries.map(\.id).max() ?? 0) + 1)
-        // Счётчики восстанавливаем по файлам: приложение могли убить между
-        // записью строки и сохранением индекса.
-        for entry in entries {
-            let size = (try? FileManager.default.attributesOfItem(
-                atPath: fileURL(entry.file).path
-            )[.size] as? NSNumber)?.intValue ?? 0
-            if size != entry.bytes {
-                var fixed = entry
-                fixed.bytes = size
-                replace(fixed)
+        var changed = false
+
+        // Файлы на диске — источник правды: приложение могли убить между
+        // записью строки и сохранением индекса. Пересчитываем размер и число
+        // строк по файлу, а файлы без записи в индексе добавляем.
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        var seen = Set<Int>()
+        for url in urls {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("run-"), name.hasSuffix(".log") else { continue }
+            let digits = name.dropFirst(4).dropLast(4)
+            guard let id = Int(digits) else { continue }
+            seen.insert(id)
+            let stats = Self.fileStats(url)
+            if let i = entries.firstIndex(where: { $0.id == id }) {
+                if entries[i].bytes != stats.bytes || entries[i].lines != stats.lines {
+                    entries[i].bytes = stats.bytes
+                    entries[i].lines = stats.lines
+                    changed = true
+                }
+            } else {
+                let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+                let started = values?.creationDate ?? values?.contentModificationDate ?? Date()
+                entries.append(RunLogEntry(
+                    id: id,
+                    startedAt: started,
+                    lines: stats.lines,
+                    bytes: stats.bytes,
+                    file: name
+                ))
+                changed = true
             }
         }
+        // Запись в индексе без файла: файл потерян или стёрт — убираем.
+        let orphans = entries.filter { !seen.contains($0.id) && $0.id != openRun }
+        if !orphans.isEmpty {
+            // Если файлов ещё не было вовсе (новый каталог), индекс пуст —
+            // сюда не попадаем. Несуществующие файлы чистим только когда
+            // каталог вообще содержит запуски: иначе это гонка первого старта.
+            if !seen.isEmpty {
+                entries.removeAll { orphan in orphans.contains { $0.id == orphan.id } }
+                changed = true
+            }
+        }
+        nextID = max(nextID, (entries.map(\.id).max() ?? 0) + 1)
+        if changed { save() }
+    }
+
+    private static func fileStats(_ url: URL) -> (bytes: Int, lines: Int) {
+        guard let data = try? Data(contentsOf: url) else { return (0, 0) }
+        let lines = data.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
+        return (data.count, lines)
     }
 
     private func save() {
@@ -597,29 +686,4 @@ public final class RunLogStore {
         removed.append(entry.id)
     }
 
-    /// Обрезает файл, оставляя последние `keepTail` байт целыми строками.
-    /// `nil` — файл уже не больше хвоста, трогать не нужно.
-    /// - Returns: новый размер файла и число строк в оставшемся хвосте.
-    private func trimFile(_ name: String, keepTail: Int) -> (bytes: Int, lines: Int)? {
-        let url = fileURL(name)
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
-        guard size > UInt64(keepTail) else { return nil }
-        let cut = UInt64(keepTail)
-        try? handle.seek(toOffset: size - cut)
-        guard var data = try? handle.readToEnd(), let text = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        // Первая строка окна почти наверняка разрезана: выбрасываем её.
-        if let newline = text.firstIndex(of: "\n") {
-            data = Data(text[text.index(after: newline)...].utf8)
-        }
-        guard let rewrite = try? FileHandle(forWritingTo: url) else { return nil }
-        defer { try? rewrite.close() }
-        try? rewrite.truncate(atOffset: 0)
-        try? rewrite.write(contentsOf: data)
-        let lines = data.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
-        return (data.count, max(lines, 1))
-    }
 }
