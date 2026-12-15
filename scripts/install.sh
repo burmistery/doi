@@ -37,9 +37,9 @@ info "сборка .ipa"
 "$ROOT/scripts/ios.sh" ipa
 BUILT_IPA="$(ls -t "$ROOT"/dist/*.ipa 2>/dev/null | head -1 || true)"
 [ -n "$BUILT_IPA" ] && [ -f "$BUILT_IPA" ] || die "сборка не дала .ipa в $ROOT/dist"
-mkdir -p "$ROOT/dist"
-rm -f "$IPA"
-cp "$BUILT_IPA" "$IPA"
+if [ "$(readlink -f "$BUILT_IPA")" != "$(readlink -f "$IPA")" ]; then
+    cp -f "$BUILT_IPA" "$IPA"
+fi
 
 usb_visible() {
     local out
