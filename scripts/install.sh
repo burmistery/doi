@@ -13,14 +13,11 @@ INSTALL_TIMEOUT=1200
 
 XTOOL="$(command -v xtool 2>/dev/null || true)"
 [ -n "$XTOOL" ] || XTOOL="$HOME/.local/bin/xtool"
-PMD3="$(command -v pymobiledevice3 2>/dev/null || true)"
-[ -n "$PMD3" ] || PMD3="$HOME/.local/pymd3/bin/pymobiledevice3"
 
 die()  { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*"; }
 
 [ -x "$XTOOL" ] || die "не найден xtool"
-[ -x "$PMD3" ] || PMD3=""
 
 AUTH="$(timeout 20 "$XTOOL" auth status 2>&1 || true)"
 case "$AUTH" in
@@ -41,41 +38,44 @@ if [ "$(readlink -f "$BUILT_IPA")" != "$(readlink -f "$IPA")" ]; then
     cp -f "$BUILT_IPA" "$IPA"
 fi
 
-usb_visible() {
-    local out
-    out="$(timeout 10 "$XTOOL" devices --usb --no-wait 2>/dev/null || true)"
-    [ -n "$out" ]
+# iPhone на USB виден в sysfs как устройство Apple (vendor 05ac). Это не
+# трогает телефон и не зависит от гейтов: сама установка по USB разрешена.
+usb_connected() {
+    local vendor
+    for vendor in /sys/bus/usb/devices/*/idVendor; do
+        [ -r "$vendor" ] || continue
+        [ "$(cat "$vendor" 2>/dev/null)" = "05ac" ] && return 0
+    done
+    return 1
 }
 
-wifi_visible() {
-    [ -n "$PMD3" ] || return 1
-    timeout 15 "$PMD3" bonjour mobdev2 2>/dev/null | grep -q '"UniqueDeviceID"'
-}
-
-if usb_visible; then
-    TRANSPORT=usb
-elif wifi_visible; then
-    TRANSPORT=wifi
-else
-    die "iPhone не найден: подключите кабелем или включите Wi-Fi-установку. Собранный .ipa: $IPA"
-fi
-
-info "установка ($TRANSPORT)"
-set +e
-if [ "$TRANSPORT" = usb ]; then
+rc=1
+if usb_connected; then
+    info "установка по USB"
+    set +e
     timeout "$INSTALL_TIMEOUT" "$XTOOL" install --usb "$IPA"
     rc=$?
+    set -e
+    if [ "$rc" != 0 ]; then
+        info "по USB не вышло (код $rc) — пробую Wi-Fi"
+    fi
 else
-    timeout "$INSTALL_TIMEOUT" "$PMD3" apps install --mobdev2 "$IPA"
-    rc=$?
+    info "iPhone по USB не подключён — пробую Wi-Fi"
 fi
-set -e
+
+if [ "$rc" != 0 ]; then
+    info "установка по Wi-Fi"
+    set +e
+    timeout "$INSTALL_TIMEOUT" "$XTOOL" install --network "$IPA"
+    rc=$?
+    set -e
+fi
 
 if [ "$rc" = 124 ]; then
-    die "установка не завершилась за $INSTALL_TIMEOUT с — разблокируйте iPhone и повторите"
+    die "установка не завершилась за $INSTALL_TIMEOUT с — разблокируйте iPhone и повторите. Собранный .ipa: $IPA"
 fi
 if [ "$rc" != 0 ]; then
-    die "установка по транспорту $TRANSPORT не удалась (код $rc): проверьте, что iPhone разблокирован и включён режим разработчика"
+    die "не удалось установить ни по USB, ни по Wi-Fi (код $rc): проверьте, что iPhone разблокирован, доверен компьютеру и включён режим разработчика. Собранный .ipa: $IPA"
 fi
 
 BANNER="$("$ROOT/scripts/gen-build-info.sh" --banner "$ROOT/App/Resources/build-info.json" 2>/dev/null || true)"
