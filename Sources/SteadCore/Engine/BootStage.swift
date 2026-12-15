@@ -16,9 +16,12 @@ import Foundation
 /// не завершилась на этапе «демон dockerd»», а не «Docker упал».
 ///
 /// Этапы идут по порядку и только вперёд: ядро → службы OpenRC → containerd →
-/// импорт образов → dockerd → готово. Окно консоли на устройстве читается
-/// хвостом (2 КБ), поэтому прежние строки из него выпадают — вернуться на
-/// прошлый этап нельзя, и ``BootWatch`` держит максимум.
+/// dockerd → готово. Этап `images` остался только у старого гостя, который
+/// импортировал образы до старта dockerd; новый гость импортирует их в фоне
+/// после ответа dockerd, и строки `stead: образы: …` этап не называют.
+/// Окно консоли на устройстве читается хвостом (2 КБ), поэтому прежние строки
+/// из него выпадают — вернуться на прошлый этап нельзя, и ``BootWatch`` держит
+/// максимум.
 public enum BootStage: Int, Comparable, Equatable, Sendable, CaseIterable {
     /// Ядро и initramfs: консоль ещё пуста или печатает загрузку Linux.
     case kernel = 0
@@ -26,8 +29,8 @@ public enum BootStage: Int, Comparable, Equatable, Sendable, CaseIterable {
     case openrc = 1
     /// containerd стартовал (или уже инициализируется).
     case containerd = 2
-    /// Импорт образов с ro-диска (`ctr import`): под TCI длится минутами
-    /// (замер на code-server ISO — 94–141 с), и молчание здесь — не отказ.
+    /// Импорт образов с ro-диска у старого гостя (до dockerd). Новый гость
+    /// печатает только фоновые строки `образы: …`, которые этап не называют.
     case images = 3
     /// dockerd запускается и ждёт ответа API.
     case dockerd = 4
@@ -59,6 +62,11 @@ public enum BootStage: Int, Comparable, Equatable, Sendable, CaseIterable {
     /// Этап по одной строке консоли. `nil` — строка ничего не говорит об этапе.
     public static func stage(in line: String) -> BootStage? {
         if let stage = marked(in: line) { return stage }
+        // Фоновый импорт образов идёт после старта dockerd (или одновременно
+        // с ним) и может закончиться когда угодно. Его строки не называют
+        // этап загрузки: иначе «образы: … containerd …» откатывало бы экран
+        // с dockerd/ready назад или объявляло готовность демона раньше срока.
+        if line.lowercased().contains("образы:") { return nil }
         let text = line.lowercased()
         // «не запущен» — это отчёт диагностики о том, чего нет, а не признак
         // этапа: `stead-status` печатает такие строки даже при живом dockerd.

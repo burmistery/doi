@@ -212,13 +212,12 @@ final class BootWatchTests: XCTestCase {
         XCTAssertTrue(watch.observe(BootWatch.Sample(engineAlive: true, progress: .init(consoleSize: 700)), at: start.addingTimeInterval(30)))
     }
 
-    /// Импорт образов под TCI идёт минутами (94–141 с на code-server ISO):
-    /// пока консоль растёт каждые ~5 с, этап `images` не обрывается по общему
-    /// `stageLimit` 300 с и не сдаётся до своего предела в 15 минут.
-    func testImagesImportSurvivesStageLimitWhileProgressFlows() {
+    /// Лимиты для этапа `images` не растягиваются: этап остался только у
+    /// старого гостя, и живёт по общему сроку, как любой другой.
+    func testImagesStageUsesCommonStageLimit() {
         var watch = self.watch()
         var offset = 0
-        while offset <= 500 {
+        while offset <= 305 {
             watch.observe(
                 BootWatch.Sample(
                     engineAlive: true,
@@ -228,30 +227,14 @@ final class BootWatchTests: XCTestCase {
             )
             offset += 5
         }
-        XCTAssertEqual(
-            watch.verdict(at: start.addingTimeInterval(500), engineAlive: true),
-            .waiting(seconds: 500),
-            "прогресс каждые 5 с на этапе images — не повод сдаваться"
-        )
-        XCTAssertGreaterThanOrEqual(BootWatch.imagesStageLimit, 600)
-        while offset <= 905 {
-            watch.observe(
-                BootWatch.Sample(
-                    engineAlive: true,
-                    progress: .init(consoleSize: UInt64(offset * 10 + 1), stage: .images)
-                ),
-                at: start.addingTimeInterval(Double(offset))
-            )
-            offset += 5
-        }
-        guard case .failed(let failure) = watch.verdict(at: start.addingTimeInterval(905), engineAlive: true) else {
-            return XCTFail("предел этапа images всё же есть")
+        guard case .failed(let failure) = watch.verdict(at: start.addingTimeInterval(305), engineAlive: true) else {
+            return XCTFail("этап images не должен жить дольше общего stageLimit")
         }
         guard case .stageTimeout(let stage, let seconds) = failure.kind else {
-            return XCTFail("ожидался отказ по этапу, получено \\(failure.kind)")
+            return XCTFail("ожидался отказ по этапу, получено \(failure.kind)")
         }
         XCTAssertEqual(stage, .images)
-        XCTAssertEqual(seconds, Int(BootWatch.imagesStageLimit))
+        XCTAssertEqual(seconds, 300)
     }
 
     /// Внутри `images` пропал прогресс (гость не печатает каждые 5 с) —

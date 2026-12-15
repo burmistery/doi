@@ -65,6 +65,36 @@ final class ImagePreparationTests: XCTestCase {
         XCTAssertEqual(state.phase?.key, "status.preparing.image")
     }
 
+    /// Среда уже готова, dockerd отвечает, но образы ещё импортируются фоном:
+    /// запуск контейнера ждёт подключения, а не падает с «нет образа».
+    func testStoredImageWhileBackgroundImportIsAttaching() {
+        let state = ImagePreparationRules.state(
+            reference: reference,
+            engine: [],
+            stored: [reference],
+            downloading: false,
+            importing: false,
+            engineReady: true,
+            backgroundImport: true
+        )
+        XCTAssertEqual(state, .importing)
+        XCTAssertTrue(state.isPreparing)
+        XCTAssertEqual(state.phase?.key, "status.preparing.image")
+    }
+
+    func testStoredImageAfterEngineReadyAndImportDoneIsMissing() {
+        let state = ImagePreparationRules.state(
+            reference: reference,
+            engine: [],
+            stored: [reference],
+            downloading: false,
+            importing: false,
+            engineReady: true,
+            backgroundImport: false
+        )
+        XCTAssertEqual(state, .missing)
+    }
+
     func testMissingImageIsNotPreparing() {
         let state = ImagePreparationRules.state(
             reference: reference,

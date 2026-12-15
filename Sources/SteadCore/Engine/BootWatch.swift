@@ -71,19 +71,6 @@ public struct BootWatch: Equatable, Sendable {
         public static let restoring = Limits(stallLimit: 90, hardLimit: 240)
     }
 
-    /// Сколько этап импорта образов (`images`) может длиться без смены этапа.
-    ///
-    /// `ctr -n moby images import --no-unpack` с code-server ISO в Linux-госте
-    /// под TCI занимает 94–141 с (замер `t_6d5df9d1`), а на медленном
-    /// устройстве дольше. Пять минут этапа (`stageLimit`) объявляли отказ
-    /// посреди живого импорта; пятнадцать минут — запас, а не обрыв. Тишину
-    /// внутри этого времени стережёт `hardLimit`: гость печатает прогресс
-    /// каждые ~5 с, и если прогресс пропал — это отказ, как и раньше.
-    public static let imagesStageLimit: TimeInterval = 900
-    /// Общий предел ожидания, пока идёт импорт образов: 30 минут на всё
-    /// подъём вместе с ядром, OpenRC и containerd.
-    public static let imagesAbsoluteLimit: TimeInterval = 1800
-
     /// Признаки того, что подъём идёт. Любое изменение — прогресс.
     public struct Progress: Equatable, Sendable {
         /// Размер `console.log` гостя. `nil` — файла ещё нет.
@@ -242,24 +229,20 @@ public struct BootWatch: Equatable, Sendable {
         // Этап не меняется — это отказ с названным этапом, а не «Docker упал»:
         // движок в этот момент жив и грузится, а не падает.
         //
-        // Импорт образов — исключение по срокам: он идёт минутами (94–141 с на
-        // code-server ISO под TCI), и обрывать его по общему `stageLimit` или
-        // `absoluteLimit` значит не дать образу появиться. Пока этап
-        // `images`, сроки этапа и всего подъёма подняты; отсутствие прогресса
-        // по-прежнему ловит `hardLimit` выше.
-        let importing = lastProgress.stage == .images
-        let stageLimit = importing ? max(limits.stageLimit, Self.imagesStageLimit) : limits.stageLimit
-        let absoluteLimit = importing ? max(limits.absoluteLimit, Self.imagesAbsoluteLimit) : limits.absoluteLimit
+        // Фоновый импорт образов теперь не этап загрузки: dockerd отвечает и
+        // даёт `ready` независимо от него. Лимиты не растягиваем — этап
+        // `images` остался только для совместимости со старым гостем и живёт
+        // по общим срокам, как любой другой.
         let stageSilent = now.timeIntervalSince(lastStageAt)
-        if stageSilent >= stageLimit {
+        if stageSilent >= limits.stageLimit {
             return .failed(BootFailure(
-                kind: .stageTimeout(stage: lastProgress.stage, seconds: Int(stageLimit)),
+                kind: .stageTimeout(stage: lastProgress.stage, seconds: Int(limits.stageLimit)),
                 detail: "ждали \(Int(waited)) с, этап держится \(Int(stageSilent)) с"
             ))
         }
-        if waited >= absoluteLimit {
+        if waited >= limits.absoluteLimit {
             return .failed(BootFailure(
-                kind: .tookTooLong(seconds: Int(absoluteLimit)),
+                kind: .tookTooLong(seconds: Int(limits.absoluteLimit)),
                 detail: "ждали \(Int(waited)) с, прогресс был \(silence(at: now)) с назад, этап «\(lastProgress.stage)»"
             ))
         }

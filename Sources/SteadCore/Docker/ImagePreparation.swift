@@ -40,21 +40,25 @@ public enum ImagePreparationRules {
     ///
     /// Порядок важен: ответ демона — первый источник правды; затем идущая
     /// загрузка; затем идущий импорт. Образ, скачанный в хранилище, пока среда
-    /// ещё поднимается, тоже «подключается»: гость импортирует его из
-    /// `oci.iso` до старта dockerd.
+    /// ещё поднимается, тоже «подключается»: гость подключает его из
+    /// `oci.iso`. После ответа dockerd образы могут ещё импортироваться фоном
+    /// (`backgroundImport`) — тогда запуск контейнера ждёт, а не падает с
+    /// «нет образа».
     public static func state(
         reference: String,
         engine: Set<String>,
         stored: Set<String>,
         downloading: Bool,
         importing: Bool,
-        engineReady: Bool
+        engineReady: Bool,
+        backgroundImport: Bool = false
     ) -> ImagePreparation {
         let wanted = ImageName.key(reference)
         if engine.contains(where: { ImageName.key($0) == wanted }) { return .ready }
         if downloading { return .downloading }
         if importing { return .importing }
-        if !engineReady, stored.contains(where: { ImageName.key($0) == wanted }) {
+        if stored.contains(where: { ImageName.key($0) == wanted }),
+           !engineReady || backgroundImport {
             return .importing
         }
         return .missing

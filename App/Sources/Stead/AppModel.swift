@@ -1795,6 +1795,11 @@ final class AppModel {
     /// **этапа**, а подпись называет его словами (``BootStage``).
     private var bootStageSeen: BootStage = .kernel
 
+    /// Идёт ли фоновый импорт образов с ro-диска: dockerd уже может отвечать,
+    /// а образ из хранилища ещё подключается — запуск контейнера ждёт его, а не
+    /// падает с «нет образа».
+    private var backgroundImportRunning = false
+
     /// Счётчик стартов гостя по консоли: второй старт останавливает цикл
     /// перезагрузок, а не ждёт трёх минут тишины.
     private var guestBoots = GuestBoots()
@@ -2347,6 +2352,7 @@ final class AppModel {
     /// консоли не относятся к нему (файл дописывается, а не всегда стирается).
     private func resetGuestBootTracking() {
         guestBoots = GuestBoots()
+        backgroundImportRunning = false
         consoleDeltaOffset = consoleLogSize() ?? 0
         consolePartialLine = ""
         kernelTailLoggedStarts = 0
@@ -2662,6 +2668,7 @@ final class AppModel {
     /// если перезапуск всё же случился, он обязан быть назван в журнале, а не
     /// выдан за обычную строку загрузки.
     private func updateBootStage(from lines: [String]) {
+        backgroundImportRunning = BackgroundImageImport.isRunning(in: lines)
         let stage = BootStage.latest(in: lines)
         if stage > bootStageSeen {
             bootStageSeen = stage
@@ -6382,7 +6389,8 @@ final class AppModel {
             stored: storedReferences,
             downloading: downloads.record(reference)?.isRunning == true,
             importing: importJob(for: reference)?.canCancel == true,
-            engineReady: engineState == .ready
+            engineReady: engineState == .ready,
+            backgroundImport: backgroundImportRunning
         )
     }
 

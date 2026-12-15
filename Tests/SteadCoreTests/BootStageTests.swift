@@ -17,6 +17,25 @@ final class BootStageTests: XCTestCase {
         XCTAssertEqual(BootStage.stage(in: "stead: этап=образы"), .images)
     }
 
+    /// Фоновый импорт образов идёт одновременно с dockerd и после его ответа:
+    /// его строки не называют этап загрузки.
+    func testBackgroundImageLinesAreNotStages() {
+        let lines = [
+            "stead: этап=dockerd",
+            "stead: образы: подключаю codercom/code-server:latest, nginx:alpine… идёт 0 с (шаг ctr import)",
+            "stead: образы: content-записей в containerd: 12",
+            "stead: образы: метаданные и блобы импортированы за 90 с",
+            "stead: docker отвечает — этап=ready (29.10.2)",
+            "stead: образы: блобы на ro-диске подключены (bind-mount: 7)",
+            "stead: образы: готово",
+        ]
+        for line in lines.dropFirst().dropLast() where line.contains("образы:") {
+            XCTAssertNil(BootStage.stage(in: line), line)
+        }
+        XCTAssertEqual(BootStage.latest(in: lines), .ready)
+        XCTAssertEqual(BootStage.latest(in: Array(lines.prefix(3))), .dockerd)
+    }
+
     func testServiceLinesWithoutMarkerAreRead() {
         // Строки openrc и старой сборки гостя (без меток) тоже называют этап.
         XCTAssertEqual(BootStage.stage(in: "OpenRC is starting up"), .openrc)

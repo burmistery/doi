@@ -42,6 +42,14 @@ Sources/SteadCore/Docker/StartFailure.swift	образ поврежд
 Sources/SteadCore/Docker/StartFailure.swift	порт занят
 Sources/SteadCore/Docker/StartFailure.swift	порт уже занят
 Sources/SteadCore/Docker/StartFailure.swift	связь с демоном
+Sources/SteadCore/Engine/BackgroundImageImport.swift	готово
+Sources/SteadCore/Engine/BackgroundImageImport.swift	не удалось
+Sources/SteadCore/Engine/BackgroundImageImport.swift	нет ctr
+Sources/SteadCore/Engine/BackgroundImageImport.swift	нет места
+Sources/SteadCore/Engine/BackgroundImageImport.swift	образы:
+Sources/SteadCore/Engine/BackgroundImageImport.swift	ошибка
+Sources/SteadCore/Engine/BackgroundImageImport.swift	подключаю
+Sources/SteadCore/Engine/BackgroundImageImport.swift	пропуск
 Sources/SteadCore/Engine/BootBanner.swift	возврат: Docker не перезагружается — прогресс подъёма скрыт на \\(milliseconds) мс
 Sources/SteadCore/Engine/BootFailure.swift	код \\(value)
 Sources/SteadCore/Engine/BootFailure.swift	образы: ошибка импорта
@@ -56,6 +64,7 @@ Sources/SteadCore/Engine/BootStage.swift	запуск
 Sources/SteadCore/Engine/BootStage.swift	инициализ
 Sources/SteadCore/Engine/BootStage.swift	не запущен
 Sources/SteadCore/Engine/BootStage.swift	образы
+Sources/SteadCore/Engine/BootStage.swift	образы:
 Sources/SteadCore/Engine/BootStage.swift	стартует
 Sources/SteadCore/Engine/BootStage.swift	этап=
 Sources/SteadCore/Engine/BootStage.swift	ядро
