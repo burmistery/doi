@@ -164,7 +164,7 @@ final class ImageImportTests: XCTestCase {
             LocalizedMessage("images.import.failed", .text("archive/tar: invalid tar header"))
         )
         // Причина — ответ Docker как есть; переводится только фраза вокруг неё.
-        XCTAssertEqual(ru(status.title), "ошибка импорта: archive/tar: invalid tar header")
+        XCTAssertEqual(ru(status.title), "ошибка записи образа: archive/tar: invalid tar header")
         XCTAssertTrue(status.canRetryImport)
         XCTAssertFalse(status.canDownload)
     }
@@ -476,24 +476,24 @@ final class ImageImportTests: XCTestCase {
         let t0 = Date(timeIntervalSince1970: 4_000)
         var job = ImageImportJob(reference: reference, at: t0)
         job.beginBuilding(at: t0)
-        XCTAssertEqual(ru(ImageImport.title(for: job, at: t0.addingTimeInterval(3))), "собираю архив… прошло 3 с")
+        XCTAssertEqual(ru(ImageImport.title(for: job, at: t0.addingTimeInterval(3))), "готовлю запись образа… прошло 3 с")
 
         job.archiveBuilt(sizeBytes: 377_000_000, at: t0.addingTimeInterval(4))
         job.transferred(sentBytes: 188_500_000, totalBytes: 377_000_000, at: t0.addingTimeInterval(9))
         XCTAssertEqual(
             ru(ImageImport.title(for: job, at: t0.addingTimeInterval(14))),
-            "передаю в Docker: 188.5 из 377.0 МБ (50 %) · прошло 14 с"
+            "записываю слои: 188.5 из 377.0 МБ (50 %) · прошло 14 с"
         )
 
         job.beginExtracting(at: t0.addingTimeInterval(15))
         XCTAssertEqual(
             ru(ImageImport.title(for: job, at: t0.addingTimeInterval(162))),
-            "демон распаковывает образ · прошло 2 мин 42 с"
+            "движок подхватывает образ · прошло 2 мин 42 с"
         )
         job.daemonProgress(percent: 37, at: t0.addingTimeInterval(162))
         XCTAssertEqual(
             ru(ImageImport.title(for: job, at: t0.addingTimeInterval(163))),
-            "демон распаковывает образ · 37 % · прошло 2 мин 43 с"
+            "движок подхватывает образ · 37 % · прошло 2 мин 43 с"
         )
     }
 

@@ -2698,52 +2698,52 @@
       "en": "Needed by containers"
     },
     "images.import.building": {
-      "ru": "собираю архив… прошло %@",
-      "en": "building the archive… %@ elapsed"
+      "ru": "готовлю запись образа… прошло %@",
+      "en": "preparing the image write… %@ elapsed"
     },
     "images.import.cancel": {
-      "ru": "Отменить импорт",
-      "en": "Cancel Import"
+      "ru": "Отменить запись",
+      "en": "Cancel Write"
     },
     "images.import.cancelled": {
-      "ru": "импорт отменён",
-      "en": "import cancelled"
+      "ru": "запись отменена",
+      "en": "write cancelled"
     },
     "images.import.extracting": {
-      "ru": "демон распаковывает образ · прошло %@",
-      "en": "the daemon is extracting the image · %@ elapsed"
+      "ru": "движок подхватывает образ · прошло %@",
+      "en": "the engine is picking up the image · %@ elapsed"
     },
     "images.import.extracting.percent": {
-      "ru": "демон распаковывает образ · %d %% · прошло %@",
-      "en": "the daemon is extracting the image · %d%% · %@ elapsed"
+      "ru": "движок подхватывает образ · %d %% · прошло %@",
+      "en": "the engine is picking up the image · %d%% · %@ elapsed"
     },
     "images.import.failed": {
-      "ru": "ошибка импорта: %@",
-      "en": "import failed: %@"
+      "ru": "ошибка записи образа: %@",
+      "en": "image write failed: %@"
     },
     "images.import.interrupted": {
-      "ru": "импорт прерван снимком",
-      "en": "import interrupted by the snapshot"
+      "ru": "запись прервана снимком",
+      "en": "write interrupted by the snapshot"
     },
     "images.import.queued": {
-      "ru": "ожидает импорта",
-      "en": "waiting to import"
+      "ru": "ожидает записи",
+      "en": "waiting to be written"
     },
     "images.import.retry": {
-      "ru": "Повторить импорт",
-      "en": "Retry Import"
+      "ru": "Повторить запись",
+      "en": "Retry Write"
     },
     "images.import.timeout": {
-      "ru": "импорт завис: нет хода %d с — отмените или повторите",
-      "en": "import stalled: no progress for %d s — cancel or retry"
+      "ru": "запись образа не отвечает: нет хода %d с — отмените или повторите",
+      "en": "image write stalled: no progress for %d s — cancel or retry"
     },
     "images.import.transferring": {
-      "ru": "передаю в Docker: %@ из %@ МБ (%d %%) · прошло %@",
-      "en": "sending to Docker: %@ of %@ MB (%d%%) · %@ elapsed"
+      "ru": "записываю слои: %@ из %@ МБ (%d %%) · прошло %@",
+      "en": "writing layers: %@ of %@ MB (%d%%) · %@ elapsed"
     },
     "images.import.transferring.unknown": {
-      "ru": "передаю в Docker · прошло %@",
-      "en": "sending to Docker · %@ elapsed"
+      "ru": "записываю слои · прошло %@",
+      "en": "writing layers · %@ elapsed"
     },
     "images.menu": {
       "ru": "Настройки образов",
@@ -2752,6 +2752,10 @@
     "images.missing.section": {
       "ru": "Нужно скачать",
       "en": "Needs Download"
+    },
+    "images.layerfill.failed": {
+      "ru": "не удалось записать слои образа — образ остался в хранилище iPhone, можно повторить",
+      "en": "could not write the image layers — the image remains in the iPhone storage and can be retried"
     },
     "images.presence.both": {
       "ru": "в хранилище · в Docker",
@@ -3182,28 +3186,28 @@
       "en": "image %@: downloaded on the iPhone"
     },
     "journal.image.import.deferred": {
-      "ru": "образ %@: импорт отложен — Docker не запущен",
-      "en": "image %@: import deferred — Docker is not running"
+      "ru": "образ %@: запись слоёв отложена до запуска движка",
+      "en": "image %@: layer write deferred until the engine starts"
     },
     "journal.image.import.cancelled": {
-      "ru": "образ %@: импорт отменён",
-      "en": "image %@: import cancelled"
+      "ru": "образ %@: запись слоёв отменена",
+      "en": "image %@: layer write cancelled"
     },
     "journal.image.import.failed": {
-      "ru": "образ %@: ошибка импорта — %@",
-      "en": "image %@: import error — %@"
+      "ru": "образ %@: ошибка записи слоёв — %@",
+      "en": "image %@: layer write error — %@"
     },
     "journal.image.import.interrupted": {
-      "ru": "образ %@: импорт прерван сворачиванием — повторю при возврате",
-      "en": "image %@: import interrupted by backgrounding — will retry on return"
+      "ru": "образ %@: запись слоёв прервана сворачиванием — повторю при возврате",
+      "en": "image %@: layer write interrupted by backgrounding — will retry on return"
     },
     "journal.image.import.timeout": {
-      "ru": "образ %@: импорт завис — нет хода %@ с",
-      "en": "image %@: import stalled — no progress for %@ s"
+      "ru": "образ %@: запись слоёв зависла — нет хода %@ с",
+      "en": "image %@: layer write stalled — no progress for %@ s"
     },
     "journal.image.import.timings": {
-      "ru": "образ %@: архив %@ с, передача %@ с, load %@ с, проверка %@ с",
-      "en": "image %@: archive %@ s, transfer %@ s, load %@ s, verify %@ s"
+      "ru": "образ %@: подготовка %@ с, запись %@ с, проверка %@ с, всего %@ с",
+      "en": "image %@: prepare %@ s, write %@ s, verify %@ s, total %@ s"
     },
     "journal.create.hang.timeout": {
       "ru": "создание контейнера прервано: демон не ответил за %d с",
@@ -3230,24 +3234,24 @@
       "en": "image %@: archive sent to Docker in %@ s, the daemon is extracting layers"
     },
     "journal.image.import.from.phone": {
-      "ru": "образа %@ нет в Docker — импортирую из хранилища iPhone",
-      "en": "image %@ is not in Docker — importing from iPhone storage"
+      "ru": "образа %@ нет в Docker — записываю слои из хранилища iPhone",
+      "en": "image %@ is not in Docker — writing layers from iPhone storage"
     },
     "journal.image.importing": {
-      "ru": "образ %@: импортирую в Docker",
-      "en": "image %@: importing into Docker"
+      "ru": "образ %@: записываю слои",
+      "en": "image %@: writing layers"
     },
     "journal.image.interrupted": {
       "ru": "образ %@: %@ — прервано, можно продолжить",
       "en": "image %@: %@ — interrupted, can be resumed"
     },
     "journal.image.load.done": {
-      "ru": "образ %@: docker load — загружен за %@ с (всего с архивом %@ с)",
-      "en": "image %@: docker load — loaded in %@ s (%@ s including the archive)"
+      "ru": "образ %@: слои записаны за %@ с (всего %@ с)",
+      "en": "image %@: layers written in %@ s (%@ s total)"
     },
     "journal.image.load.progress": {
-      "ru": "образ %@: docker load идёт, прошло %@ с",
-      "en": "image %@: docker load is running, %@ s elapsed"
+      "ru": "образ %@: запись слоёв идёт, прошло %@ с",
+      "en": "image %@: layer write in progress, %@ s elapsed"
     },
     "journal.image.not.in.guest": {
       "ru": "образа %@ нет в госте — спрашиваю про скачивание",
@@ -3286,8 +3290,8 @@
       "en": "image %@: removed from Docker — not in the iPhone store"
     },
     "journal.images.import.queue": {
-      "ru": "образы: в очереди на импорт — %@ (%@)",
-      "en": "images: queued for import — %@ (%@)"
+      "ru": "образы: ждут записи слоёв — %@ (%@)",
+      "en": "images: waiting for the layer write — %@ (%@)"
     },
     "journal.layers.schedule": {
       "ru": "быстрая запись слоёв: готовлю заморозку для образов — %@",
@@ -3297,13 +3301,13 @@
       "ru": "слои образов записаны в диск данных: %@ (записано %d, уже было %d)",
       "en": "image layers written to the data disk: %@ (written %d, already present %d)"
     },
-    "journal.layers.fallback": {
-      "ru": "быстрая запись слоёв не удалась (%@): %@ — перехожу на прежний путь, гость распакует сам",
-      "en": "fast layer write failed (%@): %@ — falling back to the previous path, the guest will unpack by itself"
+    "journal.layers.failed": {
+      "ru": "быстрая запись слоёв не удалась (%@) — образ остался в хранилище iPhone, можно повторить",
+      "en": "fast layer write failed (%@) — the image remains in the iPhone storage and can be retried"
     },
     "journal.layers.image.not.visible": {
-      "ru": "образ %@ не появился в Docker после записи слоёв — импортирую через docker load",
-      "en": "image %@ did not appear in Docker after the layer write — importing via docker load"
+      "ru": "образ %@ не появился в Docker после записи слоёв — образ остался в хранилище iPhone, можно повторить",
+      "en": "image %@ did not appear in Docker after the layer write — it remains in the iPhone storage and can be retried"
     },
     "journal.images.list.failed": {
       "ru": "список образов iPhone: %@",
@@ -5130,8 +5134,8 @@
       "en": "downloading the image…"
     },
     "status.importing.image": {
-      "ru": "импортирую образ…",
-      "en": "importing the image…"
+      "ru": "записываю слои образа…",
+      "en": "writing the image layers…"
     },
     "status.preparing.image": {
       "ru": "образ подключается…",

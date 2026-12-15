@@ -189,7 +189,7 @@ public enum StartButton: Equatable, Sendable {
 ///
 /// Решение принимает состояние операции, а не экран: кнопка одна, но за ней
 /// стоят разные механизмы — очередь пакетного запуска, задача `startService`,
-/// скачивание образа или `docker load`. Сигнал проверяется тестом для каждого
+/// скачивание образа или запись слоёв офлайн. Сигнал проверяется тестом для каждого
 /// этапа (`StartOperationBoardTests`).
 public enum StartCancelTarget: Equatable, Sendable {
     /// Убрать сервис из очереди пакетного запуска: задача ещё не начиналась.
@@ -198,8 +198,8 @@ public enum StartCancelTarget: Equatable, Sendable {
     case launchTask
     /// Отменить скачивание образа.
     case download
-    /// Отменить импорт образа в Docker.
-    case importImage
+    /// Отменить запись слоёв образа.
+    case imageWrite
     /// Отменять нечего: операции нет или отмена уже запрошена.
     case none
 }
@@ -403,7 +403,7 @@ public struct StartOperationBoard: Equatable, Sendable {
         case .digest, .downloading, .extracting, .verifying, .saving:
             return .download
         case .importing:
-            return .importImage
+            return .imageWrite
         case .engine, .creating, .starting, .waiting:
             return .launchTask
         }

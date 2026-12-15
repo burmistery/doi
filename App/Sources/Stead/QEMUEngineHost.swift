@@ -587,53 +587,6 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
         return try await retrying { try await client.exec(containerID: containerID, command: command) }
     }
 
-    /// Импортирует образ из `docker-archive` в гостя: `docker load` и проверка
-    /// `docker image inspect`.
-    ///
-    /// Проверка обязательна: демон отвечает 200 и на неудачную загрузку, а
-    /// «статус загружен» при отсутствующем образе — это снова «запустить и
-    /// получить предложение скачать».
-    ///
-    /// `quiet: true` — демон не присылает строки прогресса распаковки: не
-    /// тратит время на их сборку и передачу через loopback. Живость `docker
-    /// load` видна по байтам архива (`onUpload`) и пробе демона
-    /// (`importLivenessProbe`), а полноту подтверждает `hasImage`.
-    func importImage(
-        archive: URL,
-        reference: String,
-        onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
-    ) async throws -> ImageImportLoadTimings {
-        let client = try await connectedClient()
-        let transferMark = TransferMark()
-        try await client.loadImage(fileAt: archive, quiet: true, onProgress: { event in
-            if case .uploading(let sent, let total) = event, total > 0, sent >= total {
-                transferMark.markIfNeeded()
-            }
-            onProgress(event)
-        })
-        let loadFinishedAt = Date()
-        guard try await client.hasImage(reference: reference) else {
-            throw DockerClientError.imageNotLoaded(reference: reference)
-        }
-        return ImageImportLoadTimings(
-            transferFinishedAt: transferMark.date,
-            loadFinishedAt: loadFinishedAt,
-            verifyFinishedAt: Date()
-        )
-    }
-
-    /// Короткая проба жизни демона во время `docker load`: `/system/df` со
-    /// сроком `ImageImportLiveness.probeTimeout`. Успешный ответ — признак
-    /// жизни, даже если демон не прислал ни одной строки прогресса (распаковка
-    /// молчит минутами). Любой отказ — «не ответил», таймер импорта не сбрасывается.
-    func importLivenessProbe() async -> Bool {
-        guard let client = try? await connectedClient() else { return false }
-        guard let response = try? await client.systemDF(deadline: ImageImportLiveness.probeTimeout) else {
-            return false
-        }
-        return (200..<300).contains(response.status)
-    }
-
     /// Есть ли образ в демоне (`docker image inspect`).
     func hasImage(reference: String) async throws -> Bool {
         let client = try await connectedClient()

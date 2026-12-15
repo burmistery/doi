@@ -195,7 +195,7 @@ final class StartButtonTests: XCTestCase {
     }
 
     func testCancelTargetForImportIsImport() {
-        XCTAssertEqual(StartOperationBoard.cancelTarget(for: .importing), .importImage)
+        XCTAssertEqual(StartOperationBoard.cancelTarget(for: .importing), .imageWrite)
     }
 
     func testCancelTargetForLaunchStepsIsTask() {
@@ -207,7 +207,7 @@ final class StartButtonTests: XCTestCase {
     func testRequestCancelSendsSignalAndEntersCancelling() {
         var board = StartOperationBoard()
         board.begin(serviceID: "nginx", stage: .importing, at: base)
-        XCTAssertEqual(board.requestCancel(serviceID: "nginx", at: at(30)), .importImage)
+        XCTAssertEqual(board.requestCancel(serviceID: "nginx", at: at(30)), .imageWrite)
         XCTAssertEqual(
             board.button(serviceID: "nginx", at: at(31)),
             .cancelling(since: at(30))

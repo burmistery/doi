@@ -6,7 +6,8 @@ import XCTest
 
 #if os(Linux)
 /// Тесты прикладного слоя быстрой записи слоёв: выбор образов, батч,
-/// статусы, фолбэк, сверка видимости, отмена и офлайн-путь выключенной ВМ.
+/// статусы, ошибки без фолбэка, сверка видимости, отмена и офлайн-путь
+/// выключенной ВМ.
 final class LayerFillAppControllerTests: XCTestCase {
     private var dir: URL!
     private let refA = "docker.io/library/app:latest"
@@ -366,9 +367,9 @@ final class LayerFillAppControllerTests: XCTestCase {
         XCTAssertEqual(LayerFillLedger.load(from: dir.appendingPathComponent("layer-fill.json"))?.references, [refA])
     }
 
-    // MARK: - Фолбэк и сверка видимости
+    // MARK: - Сбой записи и сверка видимости
 
-    func testFlushFailureFallsBackAndReturnsEngineRunning() async throws {
+    func testFlushFailureReportsErrorAndReturnsEngineRunning() async throws {
         let scenario = try makeScenario(references: [refA])
         let host = FakeHost(state: .running)
         host.failFlush("disk io")
@@ -381,19 +382,20 @@ final class LayerFillAppControllerTests: XCTestCase {
             recorder: recorder
         )
         let result = await controller.run(references: [refA])
-        guard case .fallback(let reason, let refs, _) = result else {
-            return XCTFail("ожидался фолбэк, получено \(result)")
+        guard case .failed(let reason, let refs, _) = result else {
+            return XCTFail("ожидалась ошибка без фолбэка, получено \(result)")
         }
-        XCTAssertEqual(reason, "stage=failed")
+        XCTAssertEqual(reason, "stage-failed")
         XCTAssertEqual(refs, [refA])
         let state = try await host.vmState()
         XCTAssertEqual(state, .running, "движок не должен остаться на паузе")
         XCTAssertTrue(host.calls.contains("resume"))
-        XCTAssertTrue(recorder.logs.contains { $0.contains("journal.layers.fallback") })
+        XCTAssertTrue(recorder.logs.contains { $0.contains("journal.layers.failed") })
+        XCTAssertFalse(recorder.logs.contains { $0.contains("fallback") })
         XCTAssertNil(LayerFillLedger.load(from: dir.appendingPathComponent("layer-fill.json")))
     }
 
-    func testImageNotVisibleAfterFillFallsBackToDockerImport() async throws {
+    func testImageNotVisibleAfterFillReportsErrorWithoutDockerImport() async throws {
         let scenario = try makeScenario(references: [refA])
         let host = FakeHost(state: .running)
         let recorder = Recorder()
@@ -406,15 +408,68 @@ final class LayerFillAppControllerTests: XCTestCase {
             poll: .milliseconds(5)
         )
         let result = await controller.run(references: [refA])
-        guard case .fallback(let reason, let refs, let notVisible) = result else {
-            return XCTFail("ожидался фолбэк по невидимости, получено \(result)")
+        guard case .failed(let reason, let refs, let notVisible) = result else {
+            return XCTFail("ожидалась ошибка по невидимости, получено \(result)")
         }
         XCTAssertEqual(reason, "not-visible")
         XCTAssertEqual(refs, [refA])
         XCTAssertEqual(notVisible, [refA])
         XCTAssertTrue(recorder.logs.contains { $0.contains("journal.layers.image.not.visible") })
+        XCTAssertFalse(recorder.logs.contains { $0.contains("fallback") })
         XCTAssertNil(LayerFillLedger.load(from: dir.appendingPathComponent("layer-fill.json")),
                      "журнал не сохраняется, пока видимость не подтверждена")
+    }
+
+    func testMissingHostOrPathsReportsUnavailableWithoutFallback() async throws {
+        let scenario = try makeScenario(references: [refA])
+        let recorder = Recorder()
+        let controller = LayerFillAppController(
+            settings: LayerFillAppSettings(
+                fillHost: nil,
+                dataDiskPath: scenario.image.path,
+                ociLayoutPath: scenario.oci.path,
+                ledgerURL: dir.appendingPathComponent("layer-fill.json"),
+                stamp: "stamp-1"
+            ),
+            probe: { [] },
+            log: { recorder.log($0) }
+        )
+        let result = await controller.run(references: [refA])
+        guard case .failed(let reason, let refs, _) = result else {
+            return XCTFail("ожидалась ошибка доступности, получено \(result)")
+        }
+        XCTAssertEqual(reason, "unavailable")
+        XCTAssertEqual(refs, [refA])
+        XCTAssertFalse(recorder.logs.contains { $0.contains("fallback") })
+    }
+
+    func testSkippedChecksVisibilityAndFailsWhenImageGone() async throws {
+        let scenario = try makeScenario(references: [refA])
+        let host = FakeHost(state: .running)
+        let ledger = dir.appendingPathComponent("layer-fill.json")
+        try LayerFillLedger(stamp: "stamp-1", references: [refA]).save(to: ledger)
+        let recorder = Recorder()
+        let controller = LayerFillAppController(
+            settings: LayerFillAppSettings(
+                fillHost: host,
+                dataDiskPath: scenario.image.path,
+                ociLayoutPath: scenario.oci.path,
+                ledgerURL: ledger,
+                stamp: "stamp-1",
+                coalesceDelay: .milliseconds(10),
+                visibilityTimeout: .milliseconds(20),
+                visibilityPoll: .milliseconds(5)
+            ),
+            probe: { [] },
+            log: { recorder.log($0) }
+        )
+        let result = await controller.run(references: [refA])
+        guard case .failed(let reason, _, let notVisible) = result else {
+            return XCTFail("ожидалась ошибка видимости для skipped, получено \(result)")
+        }
+        XCTAssertEqual(reason, "not-visible")
+        XCTAssertEqual(notVisible, [refA])
+        XCTAssertTrue(host.calls.isEmpty, "журнал покрыт — ВМ не морозим: \(host.calls)")
     }
 
     func testVisibilityWaitsUntilImageAppears() async throws {

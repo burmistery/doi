@@ -130,24 +130,6 @@ protocol EngineHosting: Sendable {
     /// Выполняет команду в контейнере.
     func exec(containerID: String, command: [String]) async throws -> (output: String, exitCode: Int)
 
-    /// Импортирует образ из `docker-archive` в демон (`docker load`) и
-    /// подтверждает его `docker image inspect`.
-    ///
-    /// Нужен там, где образ уже лежит в хранилище iPhone: скачивать его заново
-    /// нельзя, а без этой операции он в Docker не попадал вовсе (`t_969daa28`).
-    /// `onProgress` сообщает, сколько архива ушло и что ответил демон; отмена
-    /// задачи обрывает загрузку и соединение с демоном.
-    func importImage(
-        archive: URL,
-        reference: String,
-        onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
-    ) async throws -> ImageImportLoadTimings
-
-    /// Короткая проба жизни демона во время импорта (`docker load`):
-    /// успешный ответ (`/system/df`, размер `/var/lib/docker`) — признак жизни,
-    /// даже когда загрузка молчит минутами. `false` — демон не ответил.
-    func importLivenessProbe() async -> Bool
-
     /// Есть ли образ в демоне. `true` — можно запускать контейнер сразу.
     func hasImage(reference: String) async throws -> Bool
 
@@ -173,8 +155,8 @@ extension EngineHosting {
     }
 
     /// Хост быстрой записи слоёв (заморозка ВМ + запись в vdb с iPhone).
-    /// Заглушка и движки без такой возможности возвращают `nil` — вызывающий
-    /// честно идёт прежним путём (гость распакует слои сам).
+    /// Заглушка и движки без такой возможности возвращают `nil` — запись
+    /// недоступна, образ остаётся в хранилище iPhone до повтора.
     func offlineLayerFillHost() -> (any OfflineLayerFillHost)? { nil }
 }
 
@@ -252,21 +234,6 @@ struct StubEngineHost: EngineHosting {
     func volumeUsage() async throws -> [String: Int64] { [:] }
     /// Образа в заглушке нет — объявленных путей тоже.
     func imageVolumes(reference: String) async throws -> [String] { [] }
-    /// Заглушка ничего не импортирует: среды нет, а обещать загрузку нельзя.
-    func importImage(
-        archive: URL,
-        reference: String,
-        onProgress: @escaping @Sendable (ImageLoadProgressEvent) -> Void
-    ) async throws -> ImageImportLoadTimings {
-        let now = Date()
-        return ImageImportLoadTimings(
-            transferFinishedAt: nil,
-            loadFinishedAt: now,
-            verifyFinishedAt: now
-        )
-    }
-    /// Демона у заглушки нет: честный ответ — «не ответил».
-    func importLivenessProbe() async -> Bool { false }
     /// Спрашивать не у кого — честное «не знаю» здесь выражается `false`:
     /// на этом ответе приложение только решает, импортировать ли образ.
     func hasImage(reference: String) async throws -> Bool { false }

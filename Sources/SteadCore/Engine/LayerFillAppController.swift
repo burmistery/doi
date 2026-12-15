@@ -7,7 +7,8 @@ import Foundation
 ///
 /// Логика вынесена из `AppModel` в ядро, чтобы её можно было проверить
 /// фейками на Linux: выбор образов, запуск потока, повторная сверка
-/// видимости в Docker и честный фолбэк на `docker load`.
+/// видимости в Docker. Старого пути через `docker load` нет: при отказе образ
+/// остаётся в хранилище iPhone и может быть записан повторно.
 public struct LayerFillAppSettings: Sendable {
     /// Хост заморозки (`QEMUEngineHost` в приложении, фейк в тестах).
     public var fillHost: (any OfflineLayerFillHost)?
@@ -49,15 +50,15 @@ public struct LayerFillAppSettings: Sendable {
 
 /// Итог быстрой записи слоёв для приложения.
 public enum LayerFillAppResult: Equatable, Sendable {
-    /// Запись не нужна: журнал уже покрывает этот набор образов.
+    /// Запись не нужна: журнал уже покрывает этот набор образов, и образы
+    /// подтверждены в Docker.
     case skipped
     /// Слои записаны, образ (образы) подтверждены в Docker.
     case filled(LayerFillBatchOutcome)
-    /// Быстрая запись не удалась или образ не появился в Docker — прежний
-    /// путь: `docker load` для перечисленных образов.
-    case fallback(reason: String, references: [String], notVisible: [String])
-    /// Хоста/путей нет — быстрая запись недоступна, прежний путь для всех.
-    case unavailable(references: [String])
+    /// Быстрая запись не удалась или образ не появился в Docker. Старого пути
+    /// нет: образ остаётся в хранилище iPhone, человек видит ошибку и может
+    /// повторить запись.
+    case failed(reason: String, references: [String], notVisible: [String])
     /// Запись отменена до старта батча.
     case cancelled(references: [String])
 }
@@ -79,8 +80,7 @@ private final class LayerFillOutcomeBox: @unchecked Sendable {
 /// Исполнитель быстрой записи слоёв на стороне приложения.
 ///
 /// Всё, что зависит от UI (`servicePhases`, `importThenStart`), остаётся в
-/// `AppModel`; здесь — выбор образов, поток, журнал, сверка видимости и
-/// решение «идти прежним путём».
+/// `AppModel`; здесь — выбор образов, поток, журнал и сверка видимости.
 public final class LayerFillAppController: @unchecked Sendable {
     public typealias ProgressHandler = @Sendable (_ references: [String], _ status: LayerFillStatus?) -> Void
     public typealias VisibilityProbe = @Sendable () async throws -> Set<String>
@@ -147,10 +147,21 @@ public final class LayerFillAppController: @unchecked Sendable {
               let ociLayout = settings.ociLayoutPath,
               let ledgerURL = settings.ledgerURL,
               let stamp = settings.stamp else {
-            return .unavailable(references: references)
+            log?("journal.layers.failed: reason=unavailable")
+            return .failed(reason: "unavailable", references: references, notVisible: [])
         }
         let ledger = LayerFillLedger.load(from: ledgerURL)
         guard LayerFillLedger.needsFill(ledger: ledger, stamp: stamp, references: references) else {
+            // Журнал уже покрывает набор, но правду о присутствии говорит
+            // Docker: образ мог исчезнуть из движка. Без подтверждения
+            // видимости повторять запись нельзя, а старого пути нет.
+            let missing = await missingVisibility(references)
+            if !missing.isEmpty {
+                for reference in missing {
+                    log?("journal.layers.image.not.visible: \(reference)")
+                }
+                return .failed(reason: "not-visible", references: missing, notVisible: missing)
+            }
             return .skipped
         }
         log?("journal.layers.schedule: \(references.joined(separator: ", "))")
@@ -178,12 +189,12 @@ public final class LayerFillAppController: @unchecked Sendable {
         }
         if cancelled { return .cancelled(references: references) }
         guard let outcome = box.get() else {
-            log?("journal.layers.fallback: reason=no-outcome")
-            return .fallback(reason: "reason=no-outcome", references: references, notVisible: [])
+            log?("journal.layers.failed: reason=no-outcome")
+            return .failed(reason: "no-outcome", references: references, notVisible: [])
         }
         if let failure = outcome.failure {
-            log?("journal.layers.fallback: stage=failed \(failure)")
-            return .fallback(reason: "stage=failed", references: outcome.references, notVisible: [])
+            log?("journal.layers.failed: stage=failed \(failure)")
+            return .failed(reason: "stage-failed", references: outcome.references, notVisible: [])
         }
         let result = outcome.result
         let missing = await missingVisibility(references)
@@ -191,7 +202,7 @@ public final class LayerFillAppController: @unchecked Sendable {
             for reference in missing {
                 log?("journal.layers.image.not.visible: \(reference)")
             }
-            return .fallback(reason: "not-visible", references: missing, notVisible: missing)
+            return .failed(reason: "not-visible", references: missing, notVisible: missing)
         }
         do {
             try LayerFillLedger(stamp: stamp, references: references).save(to: ledgerURL)

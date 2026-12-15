@@ -1,12 +1,19 @@
 App/Sources/Stead/AppModel.swift	stead: диагностика
-App/Sources/Stead/AppModel.swift	образы: docker load выключен (флаг \\(DockerLoadFallback.defaultsKey, privacy: .public)); образ \\(reference, privacy: .public) подаётся через oci.iso
 App/Sources/Stead/DockerLog.swift	журнал запросов не очищен: \\(error, privacy: .public)
 App/Sources/Stead/DockerLog.swift	журнал запросов: скрыто значений окружения в строках \\(changed)
 App/Sources/Stead/DockerLog.swift	← %d за %.1f с %@
 App/Sources/Stead/DockerLog.swift	← %d за %.1f с (поток, %d байт)
 App/Sources/Stead/DockerLog.swift	→ \\(request.method) \\(request.path) (поток)
+App/Sources/Stead/GuestControlClient.swift	control-канал 127.0.0.1:\\(port) недоступен: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	control-канал не ответил за \\(Int(seconds)) с
+App/Sources/Stead/GuestControlClient.swift	control-канал: запись не удалась: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	control-канал: непонятный ответ: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	control-канал: чтение не удалось: \\(reason)
+App/Sources/Stead/GuestControlClient.swift	ответ не в UTF-8
+App/Sources/Stead/GuestControlClient.swift	сокет control-канала: \\(reason)
 App/Sources/Stead/ImageStore.swift	образы: сборка oci.iso не удалась: \\(error.localizedDescription, privacy: .public)
 App/Sources/Stead/ImageStore.swift	хранилище: \\(error.localizedDescription, privacy: .public)
+App/Sources/Stead/QEMUEngineHost.swift	гость в неожиданном состоянии: \\(word)
 App/Sources/Stead/RegistryCredentialsKeychain.swift	Keychain: чтение не удалось, код \\(status)
 App/Sources/Stead/RegistryCredentialsKeychain.swift	реестр \\(credential.masked, privacy: .public): токен в Keychain
 App/Sources/Stead/URLSessionRegistryTransport.swift	GET \\(request.url.path, privacy: .public) → \\(status) за \\(Date().timeIntervalSince(started), format: .fixed(precision: 2)) с
@@ -238,11 +245,3 @@ Sources/SteadCore/OCI/RegistryAuth.swift	\\(host) — \\(login) (токен \\(m
 Sources/SteadCore/Sharing/ConfigImporter.swift	корень не объект
 Sources/SteadCore/TLS/MobileConfig.swift	Stead: локальный сертификат
 Sources/SteadCore/TLS/MobileConfig.swift	Корневой сертификат Stead. Он нужен только для https-адресов контейнеров \\\n    на этом устройстве. После установки включите «Полное доверие» в настройках \\\n    профиля, иначе Safari продолжит ругаться на сертификат.
-App/Sources/Stead/GuestControlClient.swift	control-канал 127.0.0.1:\\(port) недоступен: \\(reason)
-App/Sources/Stead/GuestControlClient.swift	control-канал не ответил за \\(Int(seconds)) с
-App/Sources/Stead/GuestControlClient.swift	control-канал: запись не удалась: \\(reason)
-App/Sources/Stead/GuestControlClient.swift	control-канал: непонятный ответ: \\(reason)
-App/Sources/Stead/GuestControlClient.swift	control-канал: чтение не удалось: \\(reason)
-App/Sources/Stead/GuestControlClient.swift	ответ не в UTF-8
-App/Sources/Stead/GuestControlClient.swift	сокет control-канала: \\(reason)
-App/Sources/Stead/QEMUEngineHost.swift	гость в неожиданном состоянии: \\(word)

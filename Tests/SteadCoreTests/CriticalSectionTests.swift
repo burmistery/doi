@@ -60,7 +60,7 @@ final class CriticalSectionTests: XCTestCase {
             let text = catalog.text("journal.image.import.interrupted", language: language)
             XCTAssertFalse(text.isEmpty, "нет перевода \(language)")
             if language == "ru" {
-                XCTAssertTrue(text.contains("импорт прерван сворачиванием"), text)
+                XCTAssertTrue(text.contains("запись слоёв прервана сворачиванием"), text)
             }
         }
     }
