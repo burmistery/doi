@@ -111,6 +111,9 @@ enum EngineRunner {
         }
 
         if reset {
+            status.phase = .preparing
+            status.detail = "сбрасываю золотой снапшот"
+            await report(status)
             if let instance = handle.current {
                 _ = stead_qemu_stop(instance)
                 handle.set(nil)
@@ -122,6 +125,14 @@ enum EngineRunner {
             } catch {
                 return await failed("сброс диска данных: \(error)")
             }
+            // Библиотека QEMU не выгружается из процесса на iOS, поэтому
+            // второй `qemu_init` здесь привёл бы к отказу/крэшу. По спеке сброс
+            // останавливает ВМ, а чистый снапшот снимается при следующем
+            // запуске приложения — холодный старт в новом процессе.
+            let stopped = EngineStatus.afterReset()
+            log.info("engine", "сброс завершён: ВМ остановлена, новый снапшот будет снят при следующем запуске")
+            await report(stopped)
+            return EngineRunResult(status: stopped, readySeconds: nil)
         }
 
         let identity = assets.guestIdentity(templates: templates)
