@@ -863,7 +863,9 @@ stead_qemu *stead_qemu_start(const char *kernel,
         args[argc++] = "-incoming";
         args[argc++] = incoming_arg;
     }
-    args[argc++] = "-no-reboot";
+    // `-no-reboot` здесь ставить нельзя: с ним QMP `system_reset` (сброс среды в
+    // текущем процессе) не перезагружает гостя, а завершает QEMU. Тогда сброс
+    // оставляет приложение с мёртвым движком до перезапуска.
     args[argc] = NULL;
 
     // argv и сами строки копируются в один блок: поток получает свои данные и

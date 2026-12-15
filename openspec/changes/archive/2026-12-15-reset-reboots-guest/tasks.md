@@ -1,0 +1,2 @@
+- [x] 1.1 Убрать `-no-reboot` из аргументов QEMU, чтобы `system_reset` перезагружал гостя в том же процессе.
+- [x] 1.2 Проверить тестами и сборкой: `./scripts/test.sh --fast`, `./scripts/ios.sh build`.
