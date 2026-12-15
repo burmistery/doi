@@ -2678,31 +2678,20 @@ final class AppModel {
         }
     }
 
-    /// Строки, сказанные до начала запуска («каталог: 8 сервисов», «среда:
-    /// распакована»): они относятся к подъёму, который вот-вот начнётся, и
-    /// попадают в его журнал первыми.
-    private var pendingRunLines: [String] = []
+    /// Пишет строку до начала запуска на диск (`pending.log`): строки не
+    /// теряются по количеству и переживают падение приложения.
+    private func notePending(_ line: String) {
+        runLog.appendPending(line)
+    }
 
     /// Записывает шаг запуска в журнал текущего запуска и в syslog.
     ///
     /// В журнале строка получает номер запуска и время (`#12 10:40:31`): по
     /// скопированному куску видно, к какому подъёму он относится.
     func note(_ line: String) {
-        if runLog.currentRunID == nil {
-            // До начала запуска копим только короткий хвост, а не весь журнал в
-            // памяти: длинный подъём не должен сам по себе съедать память.
-            if pendingRunLines.count >= Self.pendingRunLimit {
-                pendingRunLines.removeFirst(pendingRunLines.count - Self.pendingRunLimit + 1)
-            }
-            pendingRunLines.append(line)
-        } else {
-            runLog.append(line)
-        }
+        notePending(line)
         NSLog("Stead: %@", line)
     }
-
-    /// Сколько строк держать в памяти до открытия запуска (файл журнала — на диске).
-    private static let pendingRunLimit = 200
 
     /// Строка журнала, собранная ядром: ключ и аргументы рендерит `coreText`,
     /// поэтому в журнал и в syslog уходит текст на текущем языке.
@@ -2719,9 +2708,6 @@ final class AppModel {
             note: .untranslated(line),
             banner: buildInfo.isKnown ? buildInfo.banner : nil
         )
-        let early = pendingRunLines
-        pendingRunLines.removeAll()
-        for text in early { runLog.append(text) }
     }
 
     // MARK: - Сервисы
@@ -8249,7 +8235,6 @@ final class AppModel {
     /// системе, а настройки — в своих файлах; их этот вызов не касается.
     func clearAllLogs() {
         runLog.clearAll()
-        pendingRunLines.removeAll()
         dockerAPILog = []
         // Отметки «очищено» по файлам QEMU больше не нужны: журналы запусков
         // удалены целиком, а новые файлы начнутся с нуля.

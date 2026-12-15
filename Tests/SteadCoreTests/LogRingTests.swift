@@ -61,22 +61,49 @@ final class LogRingTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "one\ntwo\n")
     }
 
-    func testRingStaysBoundedAcrossManyAppendsAndKeepsNewest() {
+    func testRingEvictsClosedRunsButKeepsCurrentRunWhole() {
         let log = RunLogStore(
             directory: root.appendingPathComponent("logs", isDirectory: true),
             limits: RunLogLimits(maxRuns: 10, maxBytes: 4_096)
         )
+        // Первый запуск закрыт и уложился в предел.
         log.begin(at: t0)
-        for index in 0..<300 {
-            log.append(String(repeating: "z", count: 80) + " line-\(index)", at: t0)
+        for index in 0..<20 {
+            log.append(String(repeating: "z", count: 80) + " old-\(index)", at: t0)
         }
-        let entry = log.run(id: 1)
-        XCTAssertNotNil(entry)
-        XCTAssertLessThanOrEqual(entry?.bytes ?? .max, 4_096, "файл подрезан по пределу")
-        let lines = log.lines(of: 1)
-        XCTAssertLessThan(lines.count, 100, "в файле хвост, а не все 300 строк")
-        XCTAssertTrue(lines.last?.contains("line-299") ?? false, "последняя строка на месте")
-        XCTAssertEqual(entry?.lines, lines.count, "счётчик строк совпадает с файлом")
+        log.end(.manual, at: t0.addingTimeInterval(1))
+
+        // Второй запуск раздувается больше предела: его не подрезаем и не
+        // удаляем, а вытесняем по объёму старый закрытый запуск.
+        log.begin(at: t0.addingTimeInterval(2))
+        for index in 0..<300 {
+            log.append(String(repeating: "z", count: 80) + " line-\(index)", at: t0.addingTimeInterval(3))
+        }
+        XCTAssertNil(log.run(id: 1), "старый закрытый запуск вытеснен по пределу")
+        XCTAssertNotNil(log.run(id: 2), "текущий запуск на месте")
+        let lines = log.lines(of: 2)
+        // Две строки начала, 300 записей и строка «удалены логи запусков».
+        XCTAssertEqual(lines.count, 303, "текущий запуск сохранён целиком")
+        XCTAssertTrue(lines.contains { $0.contains("line-299") }, "последняя запись на месте")
+        XCTAssertTrue(lines.contains { $0.contains("line-0") }, "начало текущего запуска на месте")
+        XCTAssertEqual(log.run(id: 2)?.lines, lines.count, "счётчик строк совпадает с файлом")
+    }
+
+    func testClosedRunsObeysTotalSizeLimit() {
+        let log = RunLogStore(
+            directory: root.appendingPathComponent("logs", isDirectory: true),
+            limits: RunLogLimits(maxRuns: 10, maxBytes: 4_096)
+        )
+        for run in 0..<5 {
+            log.begin(at: t0.addingTimeInterval(Double(run) * 10))
+            for index in 0..<20 {
+                log.append(String(repeating: "z", count: 80) + " r\(run)-\(index)", at: t0)
+            }
+            log.end(.manual, at: t0.addingTimeInterval(Double(run) * 10 + 1))
+        }
+        let total = log.runs.reduce(0) { $0 + $1.bytes }
+        XCTAssertLessThanOrEqual(total, 4_096, "закрытые запуски уложены в предел")
+        XCTAssertEqual(log.runs.first?.id, 5, "самый свежий запуск на месте")
     }
 
     func testAbortedBootWritesJetSamLineAndCode() throws {

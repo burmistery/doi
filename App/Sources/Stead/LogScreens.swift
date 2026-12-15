@@ -22,6 +22,10 @@ struct LogsScreen: View {
     @State private var showDetails = false
     @State private var showingClearConfirmation = false
     @State private var copied = false
+    /// Что уже прочитано с диска: перечитываем файл, только когда он вырос
+    /// (или по кнопке), а не каждые 1,5 с впустую.
+    @State private var loadedRun: Int?
+    @State private var loadedBytes: Int?
 
     private var shownRunID: Int? {
         if let selectedRun, model.runLog.run(id: selectedRun) != nil { return selectedRun }
@@ -70,7 +74,7 @@ struct LogsScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    refresh()
+                    refresh(force: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -334,7 +338,7 @@ struct LogsScreen: View {
     /// вставка в чат или в отчёт остаётся читаемой.
     private var shareText: String {
         LogShareText.compose(
-            log: visible.joined(separator: "\n"),
+            log: lines.joined(separator: "\n"),
             build: model.buildInfo,
             model: Self.deviceModel,
             system: UIDevice.current.systemVersion
@@ -383,12 +387,20 @@ struct LogsScreen: View {
 
     // MARK: - Данные
 
-    private func refresh() {
+    private func refresh(force: Bool = false) {
         guard let id = shownRunID else {
             lines = []
+            loadedRun = nil
+            loadedBytes = nil
             return
         }
-        lines = model.runLog.tail(of: id, limit: 500)
+        let bytes = model.runLog.run(id: id)?.bytes
+        if !force, loadedRun == id, loadedBytes == bytes { return }
+        // Весь сохранённый лог запуска, без среза: список ленивый (LazyVStack)
+        // и рисует только видимое, поэтому длинный журнал не тормозит экран.
+        lines = model.runLog.lines(of: id)
+        loadedRun = id
+        loadedBytes = bytes
     }
 
     static func time(_ date: Date) -> String {

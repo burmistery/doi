@@ -145,20 +145,79 @@ final class RunLogTests: XCTestCase {
         XCTAssertEqual(log.runs.first?.id, 4, "самый свежий запуск на месте")
     }
 
-    func testOversizedCurrentRunIsTrimmedNotDeleted() {
+    func testOversizedCurrentRunIsKeptWholeNotDeleted() {
         let log = store(RunLogLimits(maxRuns: 10, maxBytes: 8_000))
         log.begin(at: t0)
-        // 120 строк по ~110 байт — вчетверо больше предела: обрезка срабатывает
-        // многократно, но прогон не тратит секунды на перезапись файла.
+        // 120 строк по ~110 байт — вчетверо больше предела. Открытый запуск
+        // не подрезаем и не удаляем: владелец видит его полный лог.
         for line in 0..<120 {
             log.append(String(repeating: "y", count: 100) + " \(line)", at: t0)
         }
         let entry = try? XCTUnwrap(log.run(id: 1))
         XCTAssertEqual(entry?.endedAt, nil, "текущий запуск не закрываем")
-        XCTAssertLessThanOrEqual(entry?.bytes ?? .max, 8_000, "файл подрезан")
+        XCTAssertGreaterThan(entry?.bytes ?? 0, 8_000, "файл не подрезан под предел")
         let lines = log.lines(of: 1)
-        XCTAssertFalse(lines.isEmpty)
-        XCTAssertTrue(lines.last?.contains("119") ?? false, "остался свежий хвост, а не начало")
+        XCTAssertEqual(lines.count, 122, "две строки начала плюс все 120 записей")
+        XCTAssertTrue(lines.contains { $0.contains(" 0") }, "начало журнала на месте")
+        XCTAssertTrue(lines.last?.contains(" 119") ?? false, "хвост журнала на месте")
+        XCTAssertEqual(entry?.lines, lines.count, "счётчик строк совпадает с файлом")
+    }
+
+    // MARK: - Полнота и сохранность
+
+    func testRunLinesAreReadWholeBeyondTailWindow() {
+        let log = store()
+        log.begin(at: t0)
+        // 700 строк и длинные строки: больше старого среза 500 и больше окна
+        // tail(of:), но lines(of:) отдаёт всё.
+        for line in 0..<700 {
+            log.append("шаг " + String(repeating: "a", count: 150) + " \(line)", at: t0)
+        }
+        let lines = log.lines(of: 1)
+        XCTAssertEqual(lines.count, 702, "видны все строки запуска, а не 500")
+        XCTAssertTrue(lines.contains { $0.contains(" 0") }, "самое начало на месте")
+        XCTAssertTrue(lines.last?.contains(" 699") ?? false, "самый конец на месте")
+    }
+
+    func testLinesWrittenBeforeStartGoToDiskAndSurviveRestart() throws {
+        let directory = root.appendingPathComponent("logs", isDirectory: true)
+        let first = RunLogStore(directory: directory)
+        for index in 0..<250 {
+            first.appendPending("до старта \(index)", at: t0)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.fileURL("pending.log").path),
+                      "строки до запуска уже на диске")
+
+        // Процесс упал до begin; новый процесс начинает запуск.
+        let second = RunLogStore(directory: directory)
+        second.begin(at: t0.addingTimeInterval(5))
+        let lines = second.lines(of: 1)
+        let texts = lines.compactMap { RunLogLine.parse($0)?.text }
+        XCTAssertEqual(texts.filter { $0.hasPrefix("до старта ") }.count, 250,
+                       "ни одна строка до запуска не потеряна (раньше держали 200)")
+        XCTAssertTrue(texts.contains("до старта 0"))
+        XCTAssertTrue(texts.contains("до старта 249"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.fileURL("pending.log").path),
+                       "pending.log забран в журнал запуска")
+    }
+
+    func testLostIndexIsRebuiltFromRunFiles() throws {
+        let directory = root.appendingPathComponent("logs", isDirectory: true)
+        let first = RunLogStore(directory: directory)
+        first.begin(at: t0)
+        first.append("важный шаг", at: t0)
+        first.end(.manual, at: t0.addingTimeInterval(10))
+        try FileManager.default.removeItem(at: first.fileURL("index.json"))
+
+        let second = RunLogStore(directory: directory)
+        XCTAssertEqual(second.runs.map(\.id), [1], "запуск восстановлен по файлу")
+        XCTAssertTrue(second.lines(of: 1).contains { $0.contains("важный шаг") })
+        XCTAssertEqual(second.begin(at: t0.addingTimeInterval(100)).id, 2,
+                       "номер продолжается после восстановления")
+    }
+
+    func testDefaultLimitsKeepAtLeastTwentyRuns() {
+        XCTAssertGreaterThanOrEqual(RunLogLimits.default.maxRuns, 20)
     }
 
     // MARK: - Очистка
