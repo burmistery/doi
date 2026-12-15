@@ -1,0 +1,19 @@
+# Артефакты сборки и крупные бинарные ресурсы: в git не входят.
+# Готовятся скриптами: scripts/fetch-engine.sh (движок), scripts/prepare-guest.sh (гость).
+.App/
+dist/
+.build/
+.swiftpm/
+*.xcodeproj/
+
+App/Frameworks/*.dylib
+App/Frameworks/*
+App/Resources/*
+!App/Resources/.gitkeep
+App/Resources/bios/
+
+.DS_Store
+*.swp
+
+# Локальные отчёты и логи прогонов
+*.log
