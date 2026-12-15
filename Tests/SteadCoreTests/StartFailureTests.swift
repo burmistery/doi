@@ -103,14 +103,37 @@ final class StartFailureTests: XCTestCase {
         XCTAssertEqual(failure.advice.key, "start.failure.advice.environment", "совет говорит, что дело не в контейнере")
     }
 
-    /// Сырой текст ошибки не попадает в причину, но остаётся в «Подробностях».
-    func testRawTextGoesToDetailsOnly() {
+    /// Ответ демона попадает в причину одной строкой, а код ответа, сырой
+    /// JSON и журнал попытки остаются в «Подробностях».
+    func testDaemonMessageGoesToReasonAndDetails() {
         let error = dockerError(500, #"{"message":"driver failed programming external connectivity"}"#)
         let failure = StartFailureRules.classify(error, log: ["11:20:01 создаю контейнер", "11:20:07 ошибка"])
-        // Причина — ключ каталога: код ответа и текст демона остаются в «Подробностях».
-        XCTAssertEqual(failure.reason.key, "start.failure.reason.details")
+        XCTAssertEqual(failure.kind, .other)
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.daemon")
+        XCTAssertEqual(failure.reason.placeholders, ["driver failed programming external connectivity"])
+        XCTAssertTrue(failure.details.contains("Docker ответил 500"))
         XCTAssertTrue(failure.details.contains("driver failed"))
         XCTAssertTrue(failure.details.contains("11:20:07"), "журнал попытки обязан попасть в «Подробности»")
+    }
+
+    /// Текст причины — одна человеческая строка: переводы строк и лишние
+    /// пробелы схлопываются, длинный ответ обрезается.
+    func testDaemonMessageIsOneLine() {
+        let error = dockerError(500, "{\"message\":\"layer import failed\\n  disk full  \\n retry later\"}")
+        let failure = StartFailureRules.classify(error)
+        XCTAssertEqual(failure.reason.key, "start.failure.reason.daemon")
+        let line = failure.reason.placeholders.first ?? ""
+        XCTAssertFalse(line.contains("\n"))
+        XCTAssertEqual(line, "layer import failed disk full retry later")
+    }
+
+    /// Текстовый ответ без JSON тоже читается словами.
+    func testPlainDaemonTextIsUsedWithoutPrefix() {
+        let error = DockerClientError.unexpectedStatus(code: 500, message: "Error response from daemon: container create failed")
+        XCTAssertEqual(
+            StartFailureRules.daemonMessage(from: error),
+            "container create failed"
+        )
     }
 
     /// Отказ на общую ошибку всё равно даёт причину, а не пустую строку.
