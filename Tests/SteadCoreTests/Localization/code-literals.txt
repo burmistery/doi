@@ -143,6 +143,41 @@ Sources/SteadCore/OCI/ImageISO.swift	не открылся \\(url.path)
 Sources/SteadCore/OCI/ImageISO.swift	нет памяти под путь \\(file.path)
 Sources/SteadCore/OCI/ImageISO.swift	сборка oci.iso упала (ciso_write rc=\\(code))
 Sources/SteadCore/OCI/ImageISO.swift	сборка oci.iso: \\(text)
+Sources/SteadCore/OCI/LayerApply.swift	gzip метод \\(input[position + 2])
+Sources/SteadCore/OCI/LayerApply.swift	stored-блок обрезан
+Sources/SteadCore/OCI/LayerApply.swift	stored-блок: LEN/NLEN
+Sources/SteadCore/OCI/LayerApply.swift	битые длины кодов
+Sources/SteadCore/OCI/LayerApply.swift	битый tar-архив слоя: \\(reason)
+Sources/SteadCore/OCI/LayerApply.swift	битый код Huffman
+Sources/SteadCore/OCI/LayerApply.swift	длина кода Huffman > 15
+Sources/SteadCore/OCI/LayerApply.swift	длины кодов вылезли за предел
+Sources/SteadCore/OCI/LayerApply.swift	заголовок gzip обрезан
+Sources/SteadCore/OCI/LayerApply.swift	записано \\(written) из \\(payload.count)
+Sources/SteadCore/OCI/LayerApply.swift	код Huffman длиннее 15 бит
+Sources/SteadCore/OCI/LayerApply.swift	конец потока DEFLATE
+Sources/SteadCore/OCI/LayerApply.swift	короткий заголовок gzip
+Sources/SteadCore/OCI/LayerApply.swift	не gzip-поток
+Sources/SteadCore/OCI/LayerApply.swift	не сходится CRC32 gzip
+Sources/SteadCore/OCI/LayerApply.swift	не сходится контрольная сумма заголовка
+Sources/SteadCore/OCI/LayerApply.swift	не сходится размер gzip
+Sources/SteadCore/OCI/LayerApply.swift	не удалось прочитать слой: \\(path)
+Sources/SteadCore/OCI/LayerApply.swift	недопустимый код расстояния
+Sources/SteadCore/OCI/LayerApply.swift	недопустимый символ длины
+Sources/SteadCore/OCI/LayerApply.swift	неизвестный тип блока DEFLATE
+Sources/SteadCore/OCI/LayerApply.swift	нет заголовка gzip
+Sources/SteadCore/OCI/LayerApply.swift	нет заголовка stored-блока
+Sources/SteadCore/OCI/LayerApply.swift	нет кода конца блока
+Sources/SteadCore/OCI/LayerApply.swift	нет контрольной суммы заголовка
+Sources/SteadCore/OCI/LayerApply.swift	нет трейлера gzip
+Sources/SteadCore/OCI/LayerApply.swift	нет цели \\(entry.linkname)
+Sources/SteadCore/OCI/LayerApply.swift	обрезан заголовок или данные \\(headerName)
+Sources/SteadCore/OCI/LayerApply.swift	повтор без предыдущего кода
+Sources/SteadCore/OCI/LayerApply.swift	расстояние за началом вывода
+Sources/SteadCore/OCI/LayerApply.swift	сжатие слоя не поддерживается: \\(name)
+Sources/SteadCore/OCI/LayerApply.swift	слишком много кодов в dynamic-блоке
+Sources/SteadCore/OCI/LayerApply.swift	устройство/fifo/служебная запись пропущены
+Sources/SteadCore/OCI/LayerApply.swift	цель хардлинка: \\(entry.linkname)
+Sources/SteadCore/OCI/LayerApply.swift	цель хардлинка: \\(entry.linkname)
 Sources/SteadCore/OCI/RegistryAuth.swift	\\(host) — \\(login) (токен \\(maskedToken))
 Sources/SteadCore/Sharing/ConfigImporter.swift	корень не объект
 Sources/SteadCore/TLS/MobileConfig.swift	Stead: локальный сертификат
