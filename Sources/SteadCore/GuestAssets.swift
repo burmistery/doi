@@ -109,7 +109,7 @@ public struct GuestAssets: Sendable {
         }
 
         if GuestAssets.fileSize(paths.guestDisk) < (1 << 20) {
-            log("гость: разворачиваю корневой диск (guest.img.zlib → guest.img), это долго")
+            log("гость: распаковываю сжатый корневой диск из сборки (guest.img.zlib → guest.img) — разово при первом запуске, это долго")
             let started = Date()
             let temporary = paths.guestDir.appendingPathComponent("guest.img.tmp")
             try? manager.removeItem(at: temporary)

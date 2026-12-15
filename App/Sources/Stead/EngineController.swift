@@ -158,6 +158,16 @@ enum EngineRunner {
             return await failed("движок QEMU недоступен на этом устройстве")
         }
 
+        // Консоль гостя читаем только для этой сессии запуска.
+        try? FileManager.default.removeItem(at: paths.consoleLog)
+        let console = ConsoleTailer(
+            url: paths.consoleLog,
+            onLine: { line in log.info("linux", line) },
+            onError: { reason in log.warn("linux", reason) }
+        )
+        console.start()
+        defer { console.stop() }
+
         let startedAt = Date()
         guard let instance = stead_qemu_start(
             paths.kernel.path,
@@ -210,10 +220,22 @@ enum EngineRunner {
             status.phase = .savingGolden
             status.detail = "Docker ответил за \(seconds) с, снимаю снапшот"
             await report(status)
-            if let saveError = saveGolden(instance: instance, paths: paths, store: store, identity: identity, log: log) {
-                log.warn("golden", "золотой снапшот не сохранён: \(saveError)")
-            } else {
-                log.info("golden", "золотой снапшот сохранён")
+            log.info("golden", "Docker ответил за \(seconds) с, снимаю снапшот")
+            let base = EngineStatus(
+                phase: .savingGolden,
+                detail: "",
+                dockerPort: status.dockerPort
+            )
+            _ = await saveGolden(
+                instance: instance,
+                paths: paths,
+                store: store,
+                identity: identity,
+                log: log
+            ) { stage in
+                var next = base
+                next.detail = "снимаю снапшот: \(stage)"
+                await report(next)
             }
         }
 
@@ -298,14 +320,18 @@ enum EngineRunner {
         paths: SteadPaths,
         store: GoldenSnapshotStore,
         identity: String,
-        log: EngineLog
-    ) -> String? {
+        log: EngineLog,
+        progress: @escaping @Sendable (String) async -> Void
+    ) async -> String? {
+        let totalStart = Date()
         let manager = FileManager.default
         let staging = paths.snapshotsDir.appendingPathComponent("golden.tmp", isDirectory: true)
         try? manager.removeItem(at: staging)
         do {
             try manager.createDirectory(at: staging, withIntermediateDirectories: true)
         } catch {
+            let stageSeconds = elapsed(since: totalStart)
+            log.error("golden", "этап подготовка каталога: отказ за \(stageSeconds) с: \(error)")
             return "каталог: \(error)"
         }
 
@@ -313,30 +339,63 @@ enum EngineRunner {
         let dataStream = staging.appendingPathComponent("data.img.zlib")
         let dataMap = staging.appendingPathComponent("data.img.map.json")
 
+        await progress("ставлю гостя на паузу")
+        let pauseStart = Date()
         let paused = stead_qemu_pause(instance) == 0
-        if !paused {
-            log.warn("golden", "не удалось поставить гостя на паузу: \(String(cString: stead_qemu_last_error()))")
+        let pauseSeconds = elapsed(since: pauseStart)
+        if paused {
+            log.info("golden", "этап пауза: \(pauseSeconds) с")
+        } else {
+            log.warn("golden", "этап пауза: отказ за \(pauseSeconds) с: \(String(cString: stead_qemu_last_error()))")
         }
 
-        var saveError: String?
-        if stead_qemu_save_state(instance, vmstate.path) != 0 {
-            saveError = "состояние: \(String(cString: stead_qemu_last_error()))"
-        } else {
-            do {
-                _ = try SparseImage.pack(image: paths.dataDisk, stream: dataStream, map: dataMap)
-            } catch {
-                saveError = "диск данных: \(error)"
+        func resumeGuest() async {
+            guard paused else { return }
+            await progress("снимаю паузу")
+            let resumeStart = Date()
+            let resumed = stead_qemu_resume(instance) == 0
+            let resumeSeconds = elapsed(since: resumeStart)
+            if resumed {
+                log.info("golden", "этап возобновление: \(resumeSeconds) с")
+            } else {
+                log.warn("golden", "этап возобновление: отказ за \(resumeSeconds) с: \(String(cString: stead_qemu_last_error()))")
             }
         }
 
-        if paused {
-            _ = stead_qemu_resume(instance)
-        }
-        if let saveError {
+        func fail(stage: String, reason: String, stageSeconds: String) async -> String? {
+            await resumeGuest()
+            log.error("golden", "этап \(stage): отказ за \(stageSeconds) с: \(reason) (всего \(elapsed(since: totalStart)) с)")
             try? manager.removeItem(at: staging)
-            return saveError
+            return reason
         }
 
+        await progress("сохраняю состояние")
+        let stateStart = Date()
+        if stead_qemu_save_state(instance, vmstate.path) != 0 {
+            let reason = String(cString: stead_qemu_last_error())
+            return await fail(
+                stage: "сохранение состояния",
+                reason: "состояние: \(reason)",
+                stageSeconds: elapsed(since: stateStart)
+            )
+        }
+        log.info("golden", "этап сохранение состояния: \(elapsed(since: stateStart)) с, vmstate.bin \(megabytes(vmstate)) МБ")
+
+        await progress("упаковываю диск данных")
+        let packStart = Date()
+        do {
+            _ = try SparseImage.pack(image: paths.dataDisk, stream: dataStream, map: dataMap)
+        } catch {
+            return await fail(
+                stage: "упаковка диска данных",
+                reason: "диск данных: \(error)",
+                stageSeconds: elapsed(since: packStart)
+            )
+        }
+        log.info("golden", "этап упаковка диска данных: \(elapsed(since: packStart)) с, data.img.zlib \(megabytes(dataStream)) МБ")
+
+        await progress("переношу снапшот с меткой")
+        let moveStart = Date()
         do {
             try? manager.removeItem(at: paths.goldenDir)
             try manager.moveItem(at: staging, to: paths.goldenDir)
@@ -348,10 +407,26 @@ enum EngineRunner {
             )
             try store.writeMeta(meta)
         } catch {
-            try? manager.removeItem(at: staging)
-            return "перенос: \(error)"
+            return await fail(
+                stage: "перенос с меткой",
+                reason: "перенос: \(error)",
+                stageSeconds: elapsed(since: moveStart)
+            )
         }
+        log.info("golden", "этап перенос с меткой: \(elapsed(since: moveStart)) с, vmstate.bin \(megabytes(paths.goldenVMState)) МБ, data.img.zlib \(megabytes(paths.goldenDataStream)) МБ")
+
+        await resumeGuest()
+        log.info("golden", "золотой снапшот снят за \(elapsed(since: totalStart)) с")
         return nil
+    }
+
+    private static func elapsed(since start: Date) -> String {
+        String(format: "%.1f", Date().timeIntervalSince(start))
+    }
+
+    private static func megabytes(_ url: URL) -> String {
+        let bytes = Double(GuestAssets.fileSize(url))
+        return String(format: "%.1f", bytes / Double(1 << 20))
     }
 
     static func consoleTail(_ url: URL, maxLines: Int = 10) -> String {
