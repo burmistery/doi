@@ -3184,11 +3184,9 @@ struct BootFailureLogView: View {
         NavigationStack {
             ScrollView {
                 if lines.isEmpty {
-                    Text(L("bootLogs.empty"))
-                        .font(.footnote)
-                        .foregroundStyle(SteadTheme.secondaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
+                    ContentUnavailableView {
+                        Label(L("bootLogs.empty"), systemImage: "doc.text")
+                    }
                 } else {
                     Text(lines.joined(separator: "\n"))
                         .font(.caption2.monospaced())
