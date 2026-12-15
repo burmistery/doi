@@ -372,7 +372,8 @@ public enum ImageImport {
         states: [String: ImageImportState] = [:],
         liveDigests: [String: Set<String>] = [:],
         storedDigests: [String: String] = [:],
-        incomplete: Set<String> = []
+        incomplete: Set<String> = [],
+        shared: Set<String> = []
     ) -> [String] {
         // Сверка с фактическим списком демона: если он ответил, правда — его
         // список, а не кэш. После восстановления снимка кэш мог не знать об
@@ -387,6 +388,9 @@ public enum ImageImport {
             // встают дважды (`t_322a4e89`).
             let key = ImageName.key(reference)
             guard seen.insert(key).inserted else { continue }
+            // Образ на 9p-шаре гость подключает сам до старта dockerd —
+            // `docker load` для него не нужен.
+            if shared.contains(key) { continue }
             let storedDigest = storedDigests.first { ImageName.key($0.key) == key }?.value
             guard !isFullyPresent(
                 reference: reference,
@@ -403,6 +407,27 @@ public enum ImageImport {
             }
         }
         return result
+    }
+
+    /// Канонические имена образов, которые лежат на 9p-шаре: каталог
+    /// `Store/oci`, который приложение отдаёт в `-virtfs`. Образ считается на
+    /// шаре, только если есть `oci-layout`, запись в `index.json` и все блобы
+    /// (манифест, конфиг, слои) — иначе гость его не подхватит, и очередь
+    /// `docker load` остаётся фолбэком.
+    public static func sharedKeys(in layout: ImageLayout) -> Set<String> {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: layout.layoutURL.path),
+              manager.fileExists(atPath: layout.indexURL.path),
+              let descriptors = try? layout.images() else { return [] }
+        var keys = Set<String>()
+        for descriptor in descriptors {
+            guard let reference = descriptor.reference else { continue }
+            let digests = layout.reachableDigests(from: descriptor)
+            guard !digests.isEmpty,
+                  digests.allSatisfy({ layout.hasBlob($0) }) else { continue }
+            keys.insert(ImageName.key(reference))
+        }
+        return keys
     }
 
     /// Образ полностью есть в Docker: каноническое имя совпало, digest (если
