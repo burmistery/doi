@@ -34,6 +34,7 @@ final class ImageNameTests: XCTestCase {
             "nginx:latest",
             "library/nginx",
             "docker.io/nginx",
+            "docker.io/library/nginx",
             "docker.io/library/nginx:latest",
             "index.docker.io/library/nginx:latest",
             "registry-1.docker.io/nginx:latest",
@@ -49,6 +50,20 @@ final class ImageNameTests: XCTestCase {
         let local = ImageName.parse("127.0.0.1:5000/app")
         XCTAssertEqual(local?.registry, "127.0.0.1:5000")
         XCTAssertEqual(local?.canonical, "127.0.0.1:5000/app:latest")
+    }
+
+    func testLocalhostRegistryWithPortIsNotATag() {
+        // `localhost:5000/app` — порт реестра, а не тег: без тега это `:latest`.
+        let local = ImageName.parse("localhost:5000/app")
+        XCTAssertEqual(local?.registry, "localhost:5000")
+        XCTAssertEqual(local?.repository, "app")
+        XCTAssertEqual(local?.tag, "latest")
+        XCTAssertEqual(local?.canonical, "localhost:5000/app:latest")
+        XCTAssertEqual(local?.display, "localhost:5000/app:latest")
+        XCTAssertTrue(ImageName.same("localhost:5000/app", "localhost:5000/app:latest"))
+        XCTAssertFalse(ImageName.same("localhost:5000/app", "localhost:5000/app:1.0"))
+        XCTAssertEqual(ImageName.parse("localhost:5000/app:1.0")?.canonical, "localhost:5000/app:1.0")
+        XCTAssertEqual(ImageName.parse("localhost:5000/app@\(digest)")?.canonical, "localhost:5000/app@\(digest)")
     }
 
     func testDigestReference() {
