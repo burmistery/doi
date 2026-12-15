@@ -4,7 +4,7 @@
  * Минимальный писатель ISO 9660 Level 3 (без Joliet и Rock Ridge) для
  * OCI-расклада: index.json, oci-layout, blobs/sha256/<hex>.
  *
- * Сборка standalone: cc -O2 ciso.c ciso_test.c -o ciso_test
+ * Сборка standalone: cc -O2 Sources/CISO/ciso.c scripts/ciso-test/ciso_test.c -o ciso_test
  * В iOS-таргет линкуется как обычный C-файл: ни FILE*, ни Foundation.
  */
 #ifndef CISO_H
