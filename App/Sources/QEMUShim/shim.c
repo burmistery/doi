@@ -49,11 +49,6 @@ static void *g_handle;
 static char g_restore_path[PATH_MAX];
 static int g_restore_armed;
 
-/// Каталог OCI-склада, который отдаётся гостю через virtio-9p только для
-/// чтения (`-virtfs local,…,mount_tag=steadimg,readonly=on`). Пустая строка —
-/// шары нет (гость поднимется без неё, текущий импорт через API работает).
-static char g_share_dir[PATH_MAX];
-
 /// ISO-образ OCI-склада (`Store/oci.iso`) для ro virtio-blk.
 static char g_image_iso[PATH_MAX];
 
@@ -1297,15 +1292,6 @@ void stead_qemu_clear_restore_source(void)
 {
     g_restore_armed = 0;
     g_restore_path[0] = '\0';
-}
-
-/// Каталог OCI-склада для `-virtfs`: NULL или пустая строка снимает шару.
-/// Нужна не только на старте: перед запуском QEMU приложение сообщает, где
-/// лежит Store/oci (или что его нет), а шим решает, добавлять ли `-virtfs`.
-void stead_qemu_set_share_directory(const char *path)
-{
-    (void)path;
-    g_share_dir[0] = '\0';
 }
 
 /// Путь к `Store/oci.iso`: NULL или пустая строка снимает диск образов.

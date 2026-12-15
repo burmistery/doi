@@ -1,12 +1,12 @@
 #!/bin/sh
-# Подключает OCI-образы с ro-диска iPhone (ISO9660 / резерв 9p) к containerd
+# Подключает OCI-образы с ro-диска iPhone (ISO9660) к containerd
 # БЕЗ копирования слоёв: блобы остаются на ro-источнике, в content store —
-# bind-mount'ы файлов-целей,
-# в meta.db — только записи метаданных (манифест/конфиг/индекс).
+# bind-mount'ы файлов-целей, в meta.db — только записи метаданных
+# (манифест/конфиг/индекс).
 #
 # Режимы:
 #   prepare — до старта containerd: для каждого блоба из index.json/манифестов
-#             создать пустой файл в blobs/sha256 и mount --bind с 9p-шары;
+#             создать пустой файл в blobs/sha256 и mount --bind с ro-диска;
 #             запомнить список образов для импорта в /tmp/stead-images.
 #   import  — после готовности сокета containerd (до dockerd): импортировать
 #             только метаданные (oci-layout, index.json, манифест, конфиг)
@@ -130,7 +130,7 @@ mount_blob() {
 }
 
 do_prepare() {
-    # Без шары шаг тихо пропускается: нет /mnt/steadimg/index.json — ничего.
+    # Без ro-диска шаг тихо пропускается: нет /mnt/steadimg/index.json — ничего.
     if ! mountpoint -q "$OCI" || [ ! -f "$OCI/index.json" ]; then
         return 0
     fi
@@ -160,13 +160,13 @@ do_prepare() {
         fi
         manifest="$OCI/blobs/sha256/$mhex"
         if [ ! -f "$manifest" ]; then
-            say "образы: образ $ref: нет манифеста sha256:$mhex на шаре — пропуск (fallback docker load)"
+            say "образы: образ $ref: нет манифеста sha256:$mhex на ro-диске — пропуск (fallback docker load)"
             continue
         fi
         flat="$(tr -d '[:space:]' <"$manifest" 2>/dev/null || true)"
         config_digest="$(printf '%s' "$flat" | grep -o '"config":{[^}]*}' | grep -o '"digest":"sha256:[0-9a-f]*"' | head -1 | sed 's/.*"sha256://;s/"//')"
         if [ -z "$config_digest" ] || [ "${#config_digest}" -ne 64 ] || [ ! -f "$OCI/blobs/sha256/$config_digest" ]; then
-            say "образы: образ $ref: нет конфига на шаре — пропуск (fallback docker load)"
+            say "образы: образ $ref: нет конфига на ro-диске — пропуск (fallback docker load)"
             continue
         fi
         # Все ссылки манифеста: конфиг и слои.
@@ -175,7 +175,7 @@ do_prepare() {
         for hex in $(printf '%s' "$flat" | grep -o '"digest":"sha256:[0-9a-f]*"' | sed 's/.*"sha256://;s/"//'); do
             [ "${#hex}" -eq 64 ] || continue
             if [ ! -f "$OCI/blobs/sha256/$hex" ]; then
-                say "образы: образ $ref: нет блоба sha256:$hex на шаре — пропуск (fallback docker load)"
+                say "образы: образ $ref: нет блоба sha256:$hex на ro-диске — пропуск (fallback docker load)"
                 missing=1
                 break
             fi
@@ -194,7 +194,7 @@ do_prepare() {
     done <"$STATE/descriptors"
 
     if [ "$n" -eq 0 ]; then
-        say "образы: ни одного полного образа на шаре — пропуск (аварийный docker load выключен)"
+        say "образы: ни одного полного образа на ro-диске — пропуск (аварийный docker load выключен)"
         cleanup_all
         return 1
     fi
@@ -204,15 +204,8 @@ do_prepare() {
     return 0
 }
 
-# Сектора, записанные на блочные диски (для замера копирования).
-disk_written() {
-    dev="$1"
-    [ -r "/sys/block/$dev/stat" ] || { echo 0; return 0; }
-    awk '{print $7}' "/sys/block/$dev/stat" 2>/dev/null || echo 0
-}
-
 do_import() {
-    # Без шары (нет index.json) шаг молча пропускается — работает docker load.
+    # Без ro-диска (нет index.json) шаг молча пропускается.
     if [ ! -f "$STATE/ready" ] || ! mountpoint -q "$OCI" || [ ! -f "$OCI/index.json" ]; then
         return 0
     fi
@@ -234,7 +227,7 @@ do_import() {
     du_before="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
     # /tmp — tmpfs 64 МБ, а блобы — сотни МБ, поэтому tar пишем на data.img.
     # busybox tar понимает только один -C: индекс кладём в stage рядом с
-    # bind-mount каталога blobs с ro-источника (ISO/9p).
+    # bind-mount каталога blobs с ro-источника (ISO).
     tarfile="/var/lib/docker/.stead-import.$$.tar"
     stage="/var/lib/docker/.stead-import-stage.$$"
     rm -rf "$stage" "$tarfile"
@@ -333,71 +326,6 @@ do_import() {
     say "образы: content-записей в containerd: ${content_count:-0}; du -sb /var/lib/docker/containerd ${du_before:-0} -> ${du_after:-0} Б; /var/lib/docker ${du_docker_after:-0} Б"
     say "образы: подключено $mounted блобов за $elapsed с"
     say "образы: готово"
-    return 0
-
-    du_before="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
-    du_docker_before="$(du -sb /var/lib/docker 2>/dev/null | awk '{print $1}')"
-    vda_before="$(disk_written vda)"
-    vdb_before="$(disk_written vdb)"
-
-    total="$(cat "$STATE/count" 2>/dev/null || echo 0)"
-    done_count=0
-    failed=0
-    for i in $(cat "$STATE/list"); do
-        ref="$(cat "$STATE/img.$i.ref" 2>/dev/null)"
-        mhex="$(cat "$STATE/img.$i.mhex" 2>/dev/null)"
-        chex="$(cat "$STATE/img.$i.chex" 2>/dev/null)"
-        desc="$(cat "$STATE/img.$i.desc" 2>/dev/null)"
-        canon="$(canonical_ref "$ref")"
-        if [ -z "$ref" ] || [ -z "$mhex" ] || [ -z "$chex" ]; then
-            continue
-        fi
-
-        # Индекс для импорта — один дескриптор с каноническим именем, чтобы
-        # образ в Docker назывался так же, как его ждёт приложение.
-        newdesc="$(printf '%s' "$desc" | sed "s|\"org.opencontainers.image.ref.name\":\"[^\"]*\"|\"org.opencontainers.image.ref.name\":\"$canon\"|")"
-        stage="/tmp/stead-images-meta.$$"
-        tarball="/tmp/stead-images-meta.$$.tar"
-        rm -rf "$stage" "$tarball"
-        mkdir -p "$stage/blobs/sha256" || { failed=$((failed + 1)); continue; }
-        cp "$OCI/oci-layout" "$stage/oci-layout" 2>/dev/null
-        cp "$OCI/blobs/sha256/$mhex" "$stage/blobs/sha256/$mhex" 2>/dev/null
-        cp "$OCI/blobs/sha256/$chex" "$stage/blobs/sha256/$chex" 2>/dev/null
-        printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[%s]}' "$newdesc" >"$stage/index.json"
-        if ! tar -cf "$tarball" -C "$stage" oci-layout index.json blobs 2>/dev/null; then
-            say "образы: образ $canon: не собрался tar метаданных — пропуск"
-            rm -rf "$stage" "$tarball"
-            failed=$((failed + 1))
-            continue
-        fi
-        out="$($CTR images import --no-unpack "$tarball" 2>&1)"
-        rc=$?
-        rm -rf "$stage" "$tarball"
-        if [ "$rc" -ne 0 ]; then
-            say "образы: образ $canon: ctr import rc=$rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
-            failed=$((failed + 1))
-            continue
-        fi
-        done_count=$((done_count + 1))
-        say "образы: образ $canon: запись создана (манифест ${mhex%,*}, конфиг ${chex%,*})"
-    done
-
-    elapsed=$(( $(date +%s) - started ))
-    content_count="$($CTR content ls -q 2>/dev/null | wc -l | tr -d ' ')"
-    du_after="$(du -sb /var/lib/docker/containerd 2>/dev/null | awk '{print $1}')"
-    du_docker_after="$(du -sb /var/lib/docker 2>/dev/null | awk '{print $1}')"
-    vda_after="$(disk_written vda)"
-    vdb_after="$(disk_written vdb)"
-    vda_delta=$(( (vda_after - vda_before) * 512 ))
-    vdb_delta=$(( (vdb_after - vdb_before) * 512 ))
-    say "образы: content-записей в containerd: ${content_count:-0}; du -sb /var/lib/docker/containerd ${du_before:-0} -> ${du_after:-0} Б; /var/lib/docker ${du_docker_before:-0} -> ${du_docker_after:-0} Б"
-    say "образы: записано на диски vda +${vda_delta} Б, vdb +${vdb_delta} Б"
-    if [ "$done_count" -gt 0 ]; then
-        say "образы: подключено $done_count из $total за $elapsed с"
-        say "образы: готово"
-    else
-        say "образы: ни один образ не подключён (ошибок $failed) — пропуск (аварийный docker load выключен)"
-    fi
     return 0
 }
 

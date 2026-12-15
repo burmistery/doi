@@ -3,9 +3,8 @@
 # (ISO 9660 level 3 + Joliet, virtio-blk `-drive ...,readonly=on`).
 #
 # Блочный диск мигрируем (VIRTIO_BLK_F_RO, без migrate_add_blocker), поэтому
-# снимки `savevm`/`migrate` с ним проходят. 9p-шара, наоборот, запрещает
-# миграцию, пока смонтирована, поэтому её не монтируем, если есть блочный диск.
-# Резервный путь 9p (`-virtfs`, флаг ImageShare) остаётся для старого QEMU.
+# снимки `savevm`/`migrate` с ним проходят. 9p/VirtFS не используется: он
+# блокирует миграцию, пока смонтирован.
 description="OCI image store from iPhone (ro virtio-blk ISO 9660+Joliet)"
 
 depend() {
@@ -41,36 +40,11 @@ mount_iso() {
     return 1
 }
 
-mount_9p() {
-    modprobe 9pnet_virtio >/dev/null 2>&1
-    modprobe 9pnet >/dev/null 2>&1
-    modprobe 9p >/dev/null 2>&1
-    if mount -t 9p -o trans=virtio,version=9p2000.L,ro,access=any,msize=262144 steadimg /mnt/steadimg; then
-        say "9p-шара steadimg смонтирована (ro) в /mnt/steadimg"
-        if touch /mnt/steadimg/.stead-write-test 2>/dev/null; then
-            rm -f /mnt/steadimg/.stead-write-test 2>/dev/null
-            say "ошибка: запись в 9p-шару steadimg прошла, а должна быть запрещена"
-        else
-            say "9p-шара steadimg: запись запрещена (ro)"
-        fi
-        if [ ! -f /mnt/steadimg/index.json ] || [ ! -f /mnt/steadimg/oci-layout ]; then
-            say "9p-шара steadimg: нет OCI-расклада (index.json/oci-layout) — fallback на docker load"
-            umount /mnt/steadimg 2>/dev/null
-            return 1
-        fi
-        return 0
-    fi
-    return 1
-}
-
 start() {
     mkdir -p /mnt/steadimg
-    ebegin "монтирую образы с iPhone (ro virtio-blk / 9p)"
+    ebegin "монтирую образы с iPhone (ro virtio-blk)"
     if mount_iso; then
         eend 0
-    elif mount_9p; then
-        eend 0
-        say "образы: источник 9p (снимки недоступны, пока шара смонтирована)"
     else
         eend 1
         say "образы: ro-диск образов не смонтирован — импорт образов пропущен"

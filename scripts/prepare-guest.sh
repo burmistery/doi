@@ -190,9 +190,9 @@ install -m 0755 "$ROOT/guest/init/stead-docker" "$ROOTFS/etc/init.d/stead-docker
 install -m 0755 "$ROOT/guest/init/stead-status" "$ROOTFS/etc/init.d/stead-status"
 install -m 0755 "$ROOT/guest/init/stead-control" "$ROOTFS/etc/init.d/stead-control"
 install -m 0755 "$ROOT/guest/init/stead-images" "$ROOTFS/etc/init.d/stead-images"
-# Точка монтирования 9p-шары должна быть в образе: иначе `mkdir -p /mnt/steadimg`
+# Точка монтирования ro-диска образов должна быть в образе: иначе `mkdir -p /mnt/steadimg`
 # в госте создаёт каталог на корне (rw до lockdown) и меняет sha256 guest.img —
-# падает проверка immutable root даже без шары.
+# падает проверка immutable root даже без ro-диска образов.
 mkdir -p "$ROOTFS/mnt/steadimg"
 mkdir -p "$ROOTFS/usr/local/bin"
 install -m 0755 "$ROOT/guest/init/stead-control-handler" "$ROOTFS/usr/local/bin/stead-control-handler"

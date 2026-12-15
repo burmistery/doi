@@ -11,12 +11,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RES="${GUEST_RESOURCES_DIR:-$ROOT/App/Resources}"
 QEMU="${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}"
 TIMEOUT="${GUEST_SMOKE_TIMEOUT:-300}"
-# Каталог-шара через virtio-9p (read-only) — OCI-склад iPhone. Если задан,
-# гость подключает образы с шары без docker load; иначе проверяется фолбэк.
-SHARE="${GUEST_SMOKE_SHARE:-}"
 # ISO с OCI-складом (ro virtio-blk ISO 9660+Joliet, как вариант 4 в
-# docs/architecture/immutable-vm.md). Если задан, гость монтирует его вместо
-# 9p, а смоук дополнительно проверяет снимок состояния и восстановление.
+# docs/architecture/immutable-vm.md). Если задан, гость монтирует его, а смоук
+# дополнительно проверяет снимок состояния и восстановление.
 ISO="${GUEST_SMOKE_ISO:-}"
 # Каталог OCI-расклада для сверки ожидаемых имён образов (обязателен с ISO).
 INDEX_DIR="${GUEST_SMOKE_INDEX:-}"
@@ -43,19 +40,16 @@ if [ ! -d "$BIOS" ] && [ -d "$HOME/.cache/stead/engine/bios" ]; then
     BIOS="$HOME/.cache/stead/engine/bios"
 fi
 [ -d "$BIOS" ] || die "нет $BIOS (BIOS для QEMU, см. scripts/fetch-engine.sh)"
-if [ -n "$SHARE" ] && [ ! -d "$SHARE" ]; then
-    die "GUEST_SMOKE_SHARE=$SHARE — нет такого каталога"
-fi
 if [ -n "$ISO" ] && [ ! -f "$ISO" ]; then
     die "GUEST_SMOKE_ISO=$ISO — нет такого файла"
 fi
 if [ -n "$ISO" ] && [ -z "$INDEX_DIR" ]; then
-    INDEX_DIR="$SHARE"
+    die "с GUEST_SMOKE_ISO нужен GUEST_SMOKE_INDEX с index.json"
 fi
 if [ -n "$ISO" ] && { [ -z "$INDEX_DIR" ] || [ ! -f "$INDEX_DIR/index.json" ]; }; then
     die "с GUEST_SMOKE_ISO нужен GUEST_SMOKE_INDEX с index.json"
 fi
-if { [ -n "$SHARE" ] || [ -n "$ISO" ]; } && [ -z "$DOCKER_PORT" ]; then
+if [ -n "$ISO" ] && [ -z "$DOCKER_PORT" ]; then
     DOCKER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 fi
 if [ -n "$ISO" ] && [ -z "$QMP_PORT" ]; then
@@ -101,9 +95,6 @@ QEMU_ARGS=(
     -netdev "$NETDEV"
     -device virtio-net-pci,netdev=net0
 )
-if [ -n "$SHARE" ]; then
-    QEMU_ARGS+=(-virtfs "local,path=$SHARE,mount_tag=steadimg,security_model=none,readonly=on")
-fi
 if [ -n "$ISO" ]; then
     QEMU_ARGS+=(-drive "file=$ISO,if=virtio,format=raw,readonly=on,id=images")
 fi
@@ -147,40 +138,32 @@ T2=$(date +%s)
 echo "OK: docker ${VERSION:-?}"
 echo "    образы $((T1 - T0)) с, docker ответил за $((T2 - T1)) с, всего $((T2 - T0)) с"
 
-# Образы из OCI-расклада (ro virtio-blk ISO или 9p-шара): проверяем, что
-# блобы подключены bind-mount'ом, образ появился в Docker без docker load и
-# контейнер запускается. Без источника — что путь импорта не сломан (фолбэк).
-if [ -n "$SHARE" ] || [ -n "$ISO" ]; then
-    SOURCE="${INDEX_DIR:-$SHARE}"
+# Образы из OCI-расклада (ro virtio-blk ISO): проверяем, что блобы подключены
+# bind-mount'ом, образ появился в Docker без docker load и контейнер запускается.
+# Без источника — что путь импорта не сломан (фолбэк).
+if [ -n "$ISO" ]; then
+    SOURCE="$INDEX_DIR"
     DEADLINE=$(( $(date +%s) + 30 ))
     while now=$(date +%s); [ "$now" -lt "$DEADLINE" ]; do
         grep -q 'образы: готово' "$LOG" && break
         sleep 1
     done
-    if [ -n "$ISO" ]; then
-        grep -q 'образы: ro virtio-blk /dev/vdc смонтирован' "$LOG" \
-            || { tail -n 40 "$LOG"; die "ro virtio-blk с ISO не смонтирован в гостя"; }
-        grep -q 'образы: ro virtio-blk: запись запрещена (ro)' "$LOG" \
-            || { tail -n 40 "$LOG"; die "ro virtio-blk доступен на запись (ожидалось ro)"; }
-        if grep -q '9p-шара steadimg смонтирована' "$LOG"; then
-            tail -n 40 "$LOG"; die "9p-шара смонтирована вместе с ro virtio-blk (не должна)"
-        fi
-    fi
-    if [ -n "$SHARE" ]; then
-        grep -q '9p-шара steadimg смонтирована (ro)' "$LOG" \
-            || { tail -n 40 "$LOG"; die "9p-шара steadimg не смонтирована в гостя"; }
-        grep -q '9p-шара steadimg: запись запрещена (ro)' "$LOG" \
-            || { tail -n 40 "$LOG"; die "9p-шара steadimg доступна на запись (ожидалось ro)"; }
+    grep -q 'образы: ro virtio-blk /dev/vdc смонтирован' "$LOG" \
+        || { tail -n 40 "$LOG"; die "ro virtio-blk с ISO не смонтирован в гостя"; }
+    grep -q 'образы: ro virtio-blk: запись запрещена (ro)' "$LOG" \
+        || { tail -n 40 "$LOG"; die "ro virtio-blk доступен на запись (ожидалось ro)"; }
+    if grep -q '9p-шара steadimg' "$LOG"; then
+        tail -n 40 "$LOG"; die "9p-шара steadimg в консоли (не должна)"
     fi
     grep -q 'образы: готово' "$LOG" \
         || { tail -n 60 "$LOG"; die "образы не подключены (нет «образы: готово»)"; }
-    grep -aE 'образы:|9p-шара steadimg' "$LOG" | tr -d '\r' | sed 's/^/    /'
+    grep -aE 'образы:' "$LOG" | tr -d '\r' | sed 's/^/    /'
     python3 "$ROOT/scripts/guest-smoke-docker.py" "$DOCKER_PORT" "$SOURCE" \
         || die "образы из расклада не видны в Docker / контейнер не запускается"
 else
-    grep -q '9p-шара steadimg не смонтирована' "$LOG" \
-        || { tail -n 40 "$LOG"; die "без шары нет признака фолбэка на docker load"; }
-    echo "OK: фолбэк — шары нет, гость поднялся и работает через docker load"
+    grep -q 'образы: ro-диск образов не смонтирован' "$LOG" \
+        || { tail -n 40 "$LOG"; die "без ro-диска нет признака пропуска импорта"; }
+    echo "OK: фолбэк — ro-диска образов нет, гость поднялся и работает через docker load"
 fi
 
 # Снимок и восстановление с ro virtio-blk (вариант 4): шим снимает состояние

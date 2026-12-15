@@ -96,7 +96,7 @@ start() {
         return 1
     }
 
-    say "этап=images (подключаю образы с 9p)"
+    say "этап=images (подключаю образы с ro-диска)"
     if [ -x /usr/local/bin/stead-images-import ]; then
         /usr/local/bin/stead-images-import import 2>&1 | while IFS= read -r line; do
             say "$line"
