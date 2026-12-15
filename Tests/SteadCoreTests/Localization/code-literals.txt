@@ -1,5 +1,4 @@
 App/Sources/Stead/AppModel.swift	stead: диагностика
-App/Sources/Stead/AppModel.swift	не скачал
 App/Sources/Stead/AppModel.swift	образы: docker load выключен (флаг \\(DockerLoadFallback.defaultsKey, privacy: .public)); образ \\(reference, privacy: .public) подаётся через oci.iso
 App/Sources/Stead/DockerLog.swift	журнал запросов не очищен: \\(error, privacy: .public)
 App/Sources/Stead/DockerLog.swift	журнал запросов: скрыто значений окружения в строках \\(changed)
@@ -22,6 +21,7 @@ Sources/SteadCore/Docker/Client.swift	файл не читается: \\(error.l
 Sources/SteadCore/Docker/ContainerRemoval.swift	контейнер
 Sources/SteadCore/Docker/ContainerRemoval.swift	не найден
 Sources/SteadCore/Docker/ContainerRemoval.swift	уже удаляется
+Sources/SteadCore/Docker/ImageWait.swift	не скачал
 Sources/SteadCore/Docker/Network.swift	Контейнер использует сеть самого Docker; порты не пробрасываются, доступ только внутри Docker. Опубликовать сервис на телефоне в этом режиме нельзя — порт-маппинг не работает.
 Sources/SteadCore/Docker/Network.swift	Обычная сеть docker (по умолчанию)
 Sources/SteadCore/Docker/Network.swift	Своя сеть у каждого контейнера, как раньше. Чтобы контейнеры видели друг друга по имени, включите общую сеть у группы.
