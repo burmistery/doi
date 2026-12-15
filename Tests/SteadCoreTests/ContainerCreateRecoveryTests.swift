@@ -119,6 +119,139 @@ final class ContainerCreateRecoveryTests: XCTestCase {
         )
     }
 
+    func testLostCreateResponseReusesExistingContainerByName() async throws {
+        let daemon = RecoveryDaemon()
+        daemon.createActions = [.lostResponse("recovered-id")]
+        let recovery = ContainerCreateRecovery(pause: { _ in })
+        let client = DockerClient(transport: daemon)
+
+        let id = try await recovery.createAndStart(
+            client: client,
+            request: try request(),
+            name: "code-server-d758",
+            serviceID: "svc-1",
+            replaceContainerID: nil
+        )
+
+        XCTAssertEqual(id, "recovered-id")
+        let calls = daemon.requestLines
+        XCTAssertEqual(
+            calls.filter { $0.hasPrefix("POST /containers/create") }.count,
+            1,
+            "потерянный ответ не должен повторять create: \(calls)"
+        )
+        XCTAssertTrue(
+            calls.contains { $0.hasPrefix("POST /containers/recovered-id/start") },
+            "найденный по имени контейнер нужно запустить: \(calls)"
+        )
+        XCTAssertFalse(
+            calls.contains { $0.hasPrefix("DELETE /containers/") },
+            "свой контейнер после -1005 удалять нельзя: \(calls)"
+        )
+    }
+
+    func testForeignContainerWithSameNameIsNotRemovedAndGivesClearError() async throws {
+        let daemon = RecoveryDaemon()
+        daemon.seedContainer(
+            id: "foreign-id",
+            name: "code-server-d758",
+            serviceID: "other-service",
+            state: "running"
+        )
+        daemon.createActions = [.success("never")]
+        let recovery = ContainerCreateRecovery(pause: { _ in })
+        let client = DockerClient(transport: daemon)
+
+        do {
+            _ = try await recovery.createAndStart(
+                client: client,
+                request: try request(),
+                name: "code-server-d758",
+                serviceID: "svc-1",
+                replaceContainerID: nil
+            )
+            XCTFail("ждали ContainerNameConflict")
+        } catch {
+            XCTAssertTrue(error is ContainerNameConflict, "получили \\(error)")
+            XCTAssertFalse("\\(error)".lowercased().contains("is already in use by container"), "\\(error)")
+        }
+        let calls = daemon.requestLines
+        XCTAssertFalse(
+            calls.contains { $0.hasPrefix("DELETE /containers/") },
+            "чужой контейнер удалять нельзя: \\(calls)"
+        )
+        XCTAssertFalse(
+            calls.contains { $0.hasPrefix("POST /containers/create") },
+            "при чужом имени create не нужен: \\(calls)"
+        )
+    }
+
+    func test409RetryWhenRemovalLosesConnection() async throws {
+        let daemon = RecoveryDaemon()
+        daemon.createActions = [.conflict, .success("new-id")]
+        daemon.deleteConnectionFailures = 1
+        let recovery = ContainerCreateRecovery(pause: { _ in })
+        let client = DockerClient(transport: daemon)
+
+        let id = try await recovery.createAndStart(
+            client: client,
+            request: try request(),
+            name: "code-server-d758",
+            serviceID: "svc-1",
+            replaceContainerID: nil
+        )
+
+        XCTAssertEqual(id, "new-id")
+        let calls = daemon.requestLines
+        XCTAssertEqual(
+            calls.filter { $0.hasPrefix("DELETE /containers/code-server-d758") }.count,
+            2,
+            "удаление после -1005 обязано повториться: \\(calls)"
+        )
+    }
+
+    func testConcurrentCreatesWithSameNameRunOneAtATime() async throws {
+        let daemon = RecoveryDaemon()
+        daemon.createActions = [
+            .slowSuccess("id-1", delay: .milliseconds(120)),
+            .slowSuccess("id-2", delay: .milliseconds(30))
+        ]
+        let recovery = ContainerCreateRecovery(pause: { _ in }, gate: ContainerNameGate())
+        let client = DockerClient(transport: daemon)
+        let firstRequest = try request()
+        let secondRequest = try request()
+
+        async let first = recovery.createAndStart(
+            client: client,
+            request: firstRequest,
+            name: "code-server-d758",
+            serviceID: "svc-1",
+            replaceContainerID: nil
+        )
+        async let second = recovery.createAndStart(
+            client: client,
+            request: secondRequest,
+            name: "code-server-d758",
+            serviceID: "svc-1",
+            replaceContainerID: nil
+        )
+        let ids = try await [first, second]
+
+        XCTAssertEqual(Set(ids), ["id-1", "id-2"])
+        XCTAssertEqual(daemon.maxConcurrentCreates, 1, "create одного имени должны идти по одному")
+    }
+
+    func testNameConflictReasonIsLocalizedNotRawDockerText() throws {
+        let conflict = StartFailureRules.classify(ContainerNameConflict(name: "code-server-d758"))
+        XCTAssertEqual(conflict.kind, .other)
+        XCTAssertEqual(conflict.reason.key, "start.failure.reason.name.taken")
+        let raw = DockerClientError.unexpectedStatus(
+            code: 409,
+            message: #"{"message":"Conflict. The container name \"/code-server-d758\" is already in use by container \"old\"."}"#
+        )
+        XCTAssertEqual(StartFailureRules.classify(raw).reason.key, "start.failure.reason.name.taken")
+    }
+
     func testImageListInitializingIsClearError() async throws {
         XCTAssertEqual(DockerCallLimits.imageList, 20)
         let transport = StaticTransport(
@@ -166,12 +299,35 @@ private final class RecoveryDaemon: DockerTransport, @unchecked Sendable {
         case success(String)
         case conflict
         case timeout
+        case lostResponse(String)
+        case slowSuccess(String, delay: Duration)
     }
 
     private let lock = NSLock()
     private var containers: [[String: Any]] = []
     private var lines: [String] = []
+    private var activeCreates = 0
+    private var peakCreates = 0
     var createActions: [CreateAction] = []
+    var deleteConnectionFailures = 0
+
+    var maxConcurrentCreates: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return peakCreates
+    }
+
+    private func addContainer(id: String, name: String) {
+        lock.withLock {
+            containers.append([
+                "Id": id,
+                "Names": ["/" + name],
+                "Image": "codercom/code-server:latest",
+                "State": "created",
+                "Labels": ["stead.service": "svc-1"]
+            ])
+        }
+    }
 
     func seedContainer(id: String, name: String, serviceID: String, state: String) {
         lock.lock()
@@ -207,21 +363,18 @@ private final class RecoveryDaemon: DockerTransport, @unchecked Sendable {
             return DockerResponse(status: 200, body: Data("[]".utf8))
 
         case ("POST", let path) where path.hasPrefix("/containers/create"):
+            lock.withLock {
+                activeCreates += 1
+                peakCreates = max(peakCreates, activeCreates)
+            }
+            defer { lock.withLock { activeCreates -= 1 } }
             let action = lock.withLock {
                 createActions.isEmpty ? .success("new-id") : createActions.removeFirst()
             }
             switch action {
             case .success(let id):
                 let name = request.query["name"] ?? "unnamed"
-                lock.withLock {
-                    containers.append([
-                        "Id": id,
-                        "Names": ["/" + name],
-                        "Image": "codercom/code-server:latest",
-                        "State": "created",
-                        "Labels": ["stead.service": "svc-1"]
-                    ])
-                }
+                addContainer(id: id, name: name)
                 return DockerResponse(status: 201, body: Data(#"{"Id":"\#(id)"}"#.utf8))
             case .conflict:
                 return DockerResponse(
@@ -231,6 +384,19 @@ private final class RecoveryDaemon: DockerTransport, @unchecked Sendable {
             case .timeout:
                 try await Task.sleep(for: .seconds(3600))
                 return DockerResponse(status: 201, body: Data())
+            case .lostResponse(let id):
+                let name = request.query["name"] ?? "unnamed"
+                addContainer(id: id, name: name)
+                throw NSError(
+                    domain: NSURLErrorDomain,
+                    code: NSURLErrorNetworkConnectionLost,
+                    userInfo: nil
+                )
+            case .slowSuccess(let id, let delay):
+                try? await Task.sleep(for: delay)
+                let name = request.query["name"] ?? "unnamed"
+                addContainer(id: id, name: name)
+                return DockerResponse(status: 201, body: Data(#"{"Id":"\#(id)"}"#.utf8))
             }
 
         case ("POST", let path) where path.hasSuffix("/start"):
@@ -240,6 +406,18 @@ private final class RecoveryDaemon: DockerTransport, @unchecked Sendable {
             return DockerResponse(status: 204, body: Data())
 
         case ("DELETE", let path) where path.hasPrefix("/containers/"):
+            let lost = lock.withLock { () -> Bool in
+                guard deleteConnectionFailures > 0 else { return false }
+                deleteConnectionFailures -= 1
+                return true
+            }
+            if lost {
+                throw NSError(
+                    domain: NSURLErrorDomain,
+                    code: NSURLErrorNetworkConnectionLost,
+                    userInfo: nil
+                )
+            }
             let target = String(path.dropFirst("/containers/".count))
             let removed = lock.withLock { () -> Bool in
                 let before = containers.count

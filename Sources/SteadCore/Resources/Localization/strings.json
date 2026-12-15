@@ -5049,6 +5049,10 @@
       "ru": "образ не скачался",
       "en": "the image was not downloaded"
     },
+    "start.failure.reason.name.taken": {
+      "ru": "имя контейнера уже занято другим контейнером",
+      "en": "the container name is taken by another container"
+    },
     "start.failure.reason.port.busy": {
       "ru": "порт уже занят",
       "en": "the port is already in use"

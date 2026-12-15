@@ -269,6 +269,8 @@ public enum StartFailureRules {
     public static func kind(of error: Error) -> StartFailure.Kind {
         // Наши часы закрыли вызов демона: это среда, а не контейнер.
         if error is CallTimeout { return .environmentUnavailable }
+        // Имя занято чужим контейнером — не среда и не образ.
+        if error is ContainerNameConflict { return .other }
         let text = "\(error)".lowercased()
         if isPortBusyText(text) { return .portBusy }
         if let client = error as? DockerClientError {
@@ -378,6 +380,12 @@ public enum StartFailureRules {
         // «демон не отвечает (N с)» — точный факт ожидания, а не «подробности».
         if let timeout = error as? CallTimeout {
             return LocalizedMessage("error.docker.call.timeout", .number(Int(timeout.seconds.rounded())))
+        }
+        // Имя занято чужим контейнером: понятная строка вместо сырого 409.
+        if error is ContainerNameConflict
+            || "\(error)".lowercased().contains("is already in use by container")
+        {
+            return .text("start.failure.reason.name.taken")
         }
         switch kind {
         case .portBusy:

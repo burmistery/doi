@@ -36,22 +36,28 @@ public struct ContainerCreateRecovery: Sendable {
     public var startTimeout: TimeInterval
     public var stopTimeout: TimeInterval
     private let pause: @Sendable (Duration) async -> Void
+    private let gate: ContainerNameGate
 
     public init(
         maxNameAttempts: Int = ContainerCreateRecovery.maxNameAttempts,
         createTimeout: TimeInterval = DockerCallLimits.create,
         startTimeout: TimeInterval = DockerCallLimits.start,
         stopTimeout: TimeInterval = DockerCallLimits.list,
-        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        gate: ContainerNameGate = .shared
     ) {
         self.maxNameAttempts = max(1, maxNameAttempts)
         self.createTimeout = createTimeout
         self.startTimeout = startTimeout
         self.stopTimeout = stopTimeout
         self.pause = pause
+        self.gate = gate
     }
 
     /// Убирает свой остаток с именем `name`, создаёт контейнер и запускает его.
+    ///
+    /// Операции с одним именем идут по очереди: пока идёт create/remove,
+    /// второй запуск того же имени ждёт, а не создаёт гонку.
     public func createAndStart(
         client: DockerClient,
         request: CreateContainerRequest,
@@ -59,19 +65,72 @@ public struct ContainerCreateRecovery: Sendable {
         serviceID: String,
         replaceContainerID: String?
     ) async throws -> String {
-        await removeOwned(
+        await gate.acquire(name)
+        do {
+            let id = try await createAndStartSerialized(
+                client: client,
+                request: request,
+                name: name,
+                serviceID: serviceID,
+                replaceContainerID: replaceContainerID
+            )
+            await gate.release(name)
+            return id
+        } catch {
+            await gate.release(name)
+            throw error
+        }
+    }
+
+    private func createAndStartSerialized(
+        client: DockerClient,
+        request: CreateContainerRequest,
+        name: String,
+        serviceID: String,
+        replaceContainerID: String?
+    ) async throws -> String {
+        let staleIDs = await removeOwned(
             client: client,
             name: name,
             serviceID: serviceID,
             replaceContainerID: replaceContainerID
         )
 
+        // Идемпотентность до create: контейнер с этим именем уже может быть.
+        // Свой (не из прежнего списка остатков) переиспользуем, чужой — не
+        // трогаем и отдаём понятную ошибку.
+        if let existing = await findByName(client: client, name: name) {
+            guard Self.owns(
+                existing,
+                name: name,
+                serviceID: serviceID,
+                replaceContainerID: replaceContainerID
+            ) else {
+                throw ContainerNameConflict(name: name)
+            }
+            if let staleIDs, !staleIDs.contains(existing.id) {
+                try await startWithConnectionRetry(client: client, id: existing.id)
+                return existing.id
+            }
+            if staleIDs == nil {
+                _ = try? await remove(id: existing.id, client: client)
+            }
+        }
+
         var lastError: Error?
         for attempt in 1...maxNameAttempts {
             let id: String
             do {
-                id = try await createWithConnectionRetry(client: client, request: request, name: name)
+                id = try await createOrRecover(
+                    client: client,
+                    request: request,
+                    name: name,
+                    serviceID: serviceID,
+                    replaceContainerID: replaceContainerID,
+                    staleIDs: staleIDs
+                )
             } catch {
+                guard !(error is ContainerNameConflict) else { throw error }
                 guard Self.isNameConflict(error) || Self.isCreateTimeout(error) else { throw error }
                 lastError = error
                 // Имя занято или `create` отвалился по сроку уже после того,
@@ -85,6 +144,63 @@ public struct ContainerCreateRecovery: Sendable {
             return id
         }
         throw lastError ?? DockerClientError.emptyResponse
+    }
+
+    /// Одна попытка `create` с восстановлением потерянного ответа.
+    ///
+    /// Если ответ потерян (-1005/таймаут), демон мог контейнер уже создать:
+    /// ищем его по имени и переиспользуем вместо повторного `create`.
+    private func createOrRecover(
+        client: DockerClient,
+        request: CreateContainerRequest,
+        name: String,
+        serviceID: String,
+        replaceContainerID: String?,
+        staleIDs: Set<String>?
+    ) async throws -> String {
+        var last: Error?
+        for attempt in 1...Self.maxConnectionAttempts {
+            do {
+                return try await client.createContainer(request, name: name, deadline: createTimeout)
+            } catch {
+                last = error
+                if Self.isNameConflict(error) {
+                    if let existing = await findByName(client: client, name: name) {
+                        guard Self.owns(
+                            existing,
+                            name: name,
+                            serviceID: serviceID,
+                            replaceContainerID: replaceContainerID
+                        ) else {
+                            throw ContainerNameConflict(name: name)
+                        }
+                        if let staleIDs, !staleIDs.contains(existing.id) {
+                            return existing.id
+                        }
+                    }
+                    throw error
+                }
+                guard Self.isConnectionLost(error) || Self.isCreateTimeout(error) else { throw error }
+                if let existing = await findByName(client: client, name: name) {
+                    guard Self.owns(
+                        existing,
+                        name: name,
+                        serviceID: serviceID,
+                        replaceContainerID: replaceContainerID
+                    ) else {
+                        throw ContainerNameConflict(name: name)
+                    }
+                    if let staleIDs, !staleIDs.contains(existing.id) {
+                        return existing.id
+                    }
+                    // Старый остаток ещё жив — внешний цикл уберёт его по имени.
+                    throw error
+                }
+                guard Self.isConnectionLost(error), attempt < Self.maxConnectionAttempts else { throw error }
+                await pause(Self.pauseAfterConnectionLost)
+            }
+        }
+        throw last ?? DockerClientError.emptyResponse
     }
 
     /// Конфликт имени: 409 от демона или тот же текст в ошибке.
@@ -150,12 +266,12 @@ public struct ContainerCreateRecovery: Sendable {
         name: String,
         serviceID: String,
         replaceContainerID: String?
-    ) async {
-        guard let containers = try? await client.listContainers(deadline: stopTimeout) else { return }
+    ) async -> Set<String>? {
+        guard let containers = await listWithConnectionRetry(client: client) else { return nil }
         let owned = containers.filter {
             Self.owns($0, name: name, serviceID: serviceID, replaceContainerID: replaceContainerID)
         }
-        guard !owned.isEmpty else { return }
+        guard !owned.isEmpty else { return [] }
         for container in owned {
             // Сначала мягкая остановка: force-удаление убивает и так, но
             // корректный путь — stop → rm, как в `docker rm -f`.
@@ -167,24 +283,26 @@ public struct ContainerCreateRecovery: Sendable {
             _ = try? await remove(id: container.id, client: client)
         }
         await pause(Self.pauseAfterRemoval)
+        return Set(owned.map(\.id))
     }
 
-    private func createWithConnectionRetry(
-        client: DockerClient,
-        request: CreateContainerRequest,
-        name: String
-    ) async throws -> String {
-        var last: Error?
+    /// Контейнер с именем `name`, если он есть: `inspect by name` через
+    /// список (список уже разбирает имена и метки, устойчив к `-1005`).
+    private func findByName(client: DockerClient, name: String) async -> ContainerSummary? {
+        guard let containers = await listWithConnectionRetry(client: client) else { return nil }
+        return containers.first { Self.matchesName($0, name: name) }
+    }
+
+    private func listWithConnectionRetry(client: DockerClient) async -> [ContainerSummary]? {
         for attempt in 1...Self.maxConnectionAttempts {
             do {
-                return try await client.createContainer(request, name: name, deadline: createTimeout)
+                return try await client.listContainers(deadline: stopTimeout)
             } catch {
-                last = error
-                guard Self.isConnectionLost(error), attempt < Self.maxConnectionAttempts else { throw error }
+                guard Self.isConnectionLost(error), attempt < Self.maxConnectionAttempts else { return nil }
                 await pause(Self.pauseAfterConnectionLost)
             }
         }
-        throw last ?? DockerClientError.emptyResponse
+        return nil
     }
 
     private func startWithConnectionRetry(client: DockerClient, id: String) async throws {
@@ -194,6 +312,10 @@ public struct ContainerCreateRecovery: Sendable {
                 try await client.startContainer(id: id, deadline: startTimeout)
                 return
             } catch {
+                // 304: контейнер уже запущен (ответ на прошлый `start` потерян).
+                if case DockerClientError.unexpectedStatus(let code, _) = error, code == 304 {
+                    return
+                }
                 last = error
                 guard Self.isConnectionLost(error), attempt < Self.maxConnectionAttempts else { throw error }
                 await pause(Self.pauseAfterConnectionLost)
@@ -227,5 +349,51 @@ public struct ContainerCreateRecovery: Sendable {
             }
         }
         throw last ?? DockerClientError.emptyResponse
+    }
+}
+
+/// Имя контейнера занято контейнером, который создал не Stead.
+///
+/// Такой контейнер не удаляется: карточка запуска говорит «имя занято»
+/// понятным текстом, а не сырым ответом демона.
+public struct ContainerNameConflict: Error, Equatable, Sendable, CustomStringConvertible {
+    public let name: String
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    public var description: String {
+        "container name \"\(name)\" is taken by another container"
+    }
+}
+
+/// Очередь операций с одним именем контейнера: create/remove одного имени
+/// идут по одному, разные имена не ждут друг друга.
+public actor ContainerNameGate {
+    public static let shared = ContainerNameGate()
+
+    private var busy: Set<String> = []
+    private var waiters: [(name: String, continuation: CheckedContinuation<Void, Never>)] = []
+
+    public init() {}
+
+    public func acquire(_ name: String) async {
+        if !busy.contains(name) {
+            busy.insert(name)
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append((name: name, continuation: continuation))
+        }
+    }
+
+    public func release(_ name: String) {
+        if let index = waiters.firstIndex(where: { $0.name == name }) {
+            let waiter = waiters.remove(at: index)
+            waiter.continuation.resume()
+        } else {
+            busy.remove(name)
+        }
     }
 }
