@@ -358,24 +358,21 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
             // запрос не уходит.
             throw Self.friendly(error, image: image, options: options)
         }
-        // Контейнер с тем же именем от прошлой попытки заставит docker ответить
-        // 409, поэтому его надо убрать — но только свой. Чей это контейнер,
-        // решает приложение: у хоста нет списка сервисов, и поиск по имени
-        // удалял чужой контейнер, если имя успели занять.
-        if let replaceContainerID,
-           let existing = (try? await client.listContainers())?.first(where: { $0.id == replaceContainerID }),
-           existing.labels["stead.service"] == serviceID {
-            try? await client.stopContainer(id: existing.id)
-            try? await client.removeContainer(id: existing.id, force: true)
-        }
-        let id: String
+        // Перед созданием убираем свой остаток с тем же именем, при 409 —
+        // конфликтующий контейнер по имени, при таймауте — полу-созданный;
+        // `create` повторяется с тем же именем не больше трёх раз
+        // (`ContainerCreateRecovery`, `t_32e7f65c`).
         do {
-            id = try await retrying { try await client.createContainer(config, name: name) }
+            return try await ContainerCreateRecovery().createAndStart(
+                client: client,
+                request: config,
+                name: name,
+                serviceID: serviceID,
+                replaceContainerID: replaceContainerID
+            )
         } catch {
             throw Self.friendly(error, image: image, options: options)
         }
-        try await retrying { try await client.startContainer(id: id) }
-        return id
     }
 
     /// Понятный текст вместо сырого NSURLError: пользователю нужен ответ
@@ -574,7 +571,9 @@ final class QEMUEngineHost: EngineHosting, @unchecked Sendable {
     /// Образы, уже лежащие в госте.
     func images() async throws -> [ImageSummary] {
         let client = try await connectedClient()
-        return try await client.listImages()
+        // Как и у списка контейнеров/томов: один отбитый hostfwd под TCI —
+        // не приговор, повтор через `retrying` спасает список образов.
+        return try await retrying { try await client.listImages() }
     }
 
     /// Выполняет команду в контейнере (без TTY).

@@ -13,6 +13,8 @@ App/Sources/Stead/URLSessionRegistryTransport.swift	GET \\(request.url.path, pri
 App/Sources/Stead/URLSessionRegistryTransport.swift	слой \\(request.url.path, privacy: .public): \\(response.status) за \\(Date().timeIntervalSince(started), format: .fixed(precision: 2)) с
 Sources/SteadCore/Catalog/ContainerOwnership.swift	такое имя уже есть у «\\(owner.resolvedDisplayName)» — это не ошибка: docker-имена разные
 Sources/SteadCore/Docker/Client.swift	Docker вернул пустой ответ
+Sources/SteadCore/Docker/Client.swift	Docker ещё запускается
+Sources/SteadCore/Docker/Client.swift	Docker ещё запускается: \\(message)
 Sources/SteadCore/Docker/Client.swift	Docker не увидел образ «\\(reference)» после загрузки
 Sources/SteadCore/Docker/Client.swift	Docker ответил \\(code): \\(message)
 Sources/SteadCore/Docker/Client.swift	не удалось разобрать ответ Docker: \\(message)

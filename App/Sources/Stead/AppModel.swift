@@ -3940,45 +3940,56 @@ final class AppModel {
         let pollImages = readinessGate.isCollecting
             ? !importsActive
             : ImageImport.shouldPollImages(states: importStates)
-        if pollImages, let fetchedImages = try? await host.images() {
-            imagesFetchNoteThrottle.reset()
-            let fromEngine = fetchedImages.filter { image in
-                !deletingImageIDs.contains(image.id)
-                    && !image.repoTags.contains(where: { tag in
-                        deletingImageIDs.contains("tag:\(tag)")
-                    })
+        var imageError: Error?
+        if pollImages {
+            do {
+                let fetchedImages = try await host.images()
+                imagesFetchNoteThrottle.reset()
+                let fromEngine = fetchedImages.filter { image in
+                    !deletingImageIDs.contains(image.id)
+                        && !image.repoTags.contains(where: { tag in
+                            deletingImageIDs.contains("tag:\(tag)")
+                        })
+                }
+                // Строки движка — его правда; скачанные на iPhone дополняют список:
+                // образ может лежать в хранилище и ещё не быть в движке. Идущие
+                // загрузки движок не знает вовсе, поэтому их строки здесь не
+                // хранятся, а считаются из модели загрузок (`imageRows`): ни
+                // обновление списка, ни смена вкладки не могут стереть строку
+                // качающегося образа.
+                images = ImageCatalog.merge(stored: storedImages, engine: fromEngine)
+                engineImageTags = Set(fromEngine.flatMap { $0.repoTags }.map(ImageName.key))
+                knownImages = engineImageTags.union(storedImages.map(\.canonical))
+                saveCachedImages()
+                if readinessGate.isCollecting { readinessGate.collect(.images) }
+            } catch {
+                imageError = error
+                do {
+                    let retry = try await host.images()
+                    imagesFetchNoteThrottle.reset()
+                    images = ImageCatalog.merge(stored: storedImages, engine: retry)
+                    engineImageTags = Set(retry.flatMap { $0.repoTags }.map(ImageName.key))
+                    knownImages = engineImageTags.union(storedImages.map(\.canonical))
+                    saveCachedImages()
+                    if readinessGate.isCollecting { readinessGate.collect(.images) }
+                    imageError = nil
+                } catch {
+                    imageError = error
+                }
             }
-            // Строки движка — его правда; скачанные на iPhone дополняют список:
-            // образ может лежать в хранилище и ещё не быть в движке. Идущие
-            // загрузки движок не знает вовсе, поэтому их строки здесь не
-            // хранятся, а считаются из модели загрузок (`imageRows`): ни
-            // обновление списка, ни смена вкладки не могут стереть строку
-            // качающегося образа.
-            images = ImageCatalog.merge(stored: storedImages, engine: fromEngine)
-            engineImageTags = Set(fromEngine.flatMap { $0.repoTags }.map(ImageName.key))
-            knownImages = engineImageTags.union(storedImages.map(\.canonical))
-            saveCachedImages()
-            if readinessGate.isCollecting { readinessGate.collect(.images) }
-        } else if !pollImages {
-            // Пока идёт импорт, список образов Docker не опрашиваем: запросы к
-            // демону конкурируют с `docker load`, а ответ «только хранилище»
-            // каждые 15 секунд давал спам «список образов Docker не прочитался»
-            // (`t_b821febb`). Состояние импорта уже показывает `imageStatus`.
-        } else if let retry = try? await host.images() {
-            imagesFetchNoteThrottle.reset()
-            images = ImageCatalog.merge(stored: storedImages, engine: retry)
-            engineImageTags = Set(retry.flatMap { $0.repoTags }.map(ImageName.key))
-            knownImages = engineImageTags.union(storedImages.map(\.canonical))
-            saveCachedImages()
-            if readinessGate.isCollecting { readinessGate.collect(.images) }
-        } else {
-            // Список движка не прочитался — это не «образов нет», а «мы их не
-            // видим». Молчать нельзя: именно из-за молчаливой ошибки ответа
-            // `/images/json` образ `memos` не попадал в раздел «Образы».
-            // Но и спамить каждые 15 с незачем: пока идёт импорт, молчим
-            // (опрос подавлен выше), а вне импорта — не чаще раза в 60 с.
-            if !importsActive,
-               imagesFetchNoteThrottle.shouldNote(at: Date()) {
+        }
+        // Пока идёт импорт, список образов Docker не опрашиваем: запросы к
+        // демону конкурируют с `docker load`, а ответ «только хранилище»
+        // каждые 15 секунд давал спам «список образов Docker не прочитался»
+        // (`t_b821febb`). Состояние импорта уже показывает `imageStatus`.
+        // Список движка не прочитался — это не «образов нет», а «мы их не
+        // видим»: молчать нельзя, но и спамить каждые 15 с незачем — не чаще
+        // раза в 60 с. Если демон ещё запускается — говорим это словами.
+        if let imageError, !importsActive,
+           imagesFetchNoteThrottle.shouldNote(at: Date()) {
+            if imageError is DockerDaemonInitializing {
+                note(L("journal.images.list.initializing"))
+            } else {
                 note(L("journal.images.list.unreadable"))
             }
         }
@@ -7645,7 +7656,14 @@ final class AppModel {
     /// Остаток прошлой попытки по снимку гостя: план лечения зависит от него.
     private func remnant(of service: CatalogService) -> ContainerRemnant {
         let id = containerID(for: service) ?? bindings[service.id]?.containerID
-        guard let id, let container = containers.first(where: { $0.id == id }) else { return .absent }
+        // Остаток ищем не только по id привязки: контейнер мог остаться от
+        // прошлой попытки, когда `create`/`start` не дошли до сохранения
+        // привязки (409/таймаут), и тогда он живёт только под именем сервиса.
+        let container = id.flatMap { id in containers.first { $0.id == id } }
+            ?? containers.first {
+                $0.displayName == service.resolvedName && $0.labels["stead.service"] == service.id
+            }
+        guard let container else { return .absent }
         switch container.state {
         case .running, .restarting, .paused:
             return .running
@@ -7677,7 +7695,12 @@ final class AppModel {
         record(L("journal.container.recreated", plan.steps.map(\.rawValue).joined(separator: " → ")), for: service.id)
         note(L("journal.service.recreating", service.resolvedDisplayName))
 
-        let id = containerID(for: service) ?? bindings[service.id]?.containerID
+        let boundID = containerID(for: service) ?? bindings[service.id]?.containerID
+        let id = boundID.flatMap { id in containers.first { $0.id == id } }?.id
+            ?? containers.first {
+                $0.displayName == service.resolvedName && $0.labels["stead.service"] == service.id
+            }?.id
+            ?? boundID
         for step in plan.steps {
             guard step != .createContainer, let id else { break }
             servicePhases[service.id] = coreText(step.phase)

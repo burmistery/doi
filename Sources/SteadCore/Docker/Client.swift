@@ -41,8 +41,11 @@ public enum DockerCallLimits {
     public static let create: TimeInterval = 20
     /// `GET /images/{name}/json` (inspect образа и контейнера).
     public static let inspect: TimeInterval = 10
-    /// `GET /containers/json`, `GET /images/json` и прочие списки.
+    /// `GET /containers/json` и прочие списки.
     public static let list: TimeInterval = 10
+    /// `GET /images/json`: перечисление слоёв и манифестов под TCI бывает
+    /// дольше обычного списка контейнеров, 20 с — с запасом.
+    public static let imageList: TimeInterval = 20
     /// `POST /containers/{id}/start`.
     public static let start: TimeInterval = 20
     /// Короткая проба во время диагностики (`/info`, `/system/df`) и `/version`.
@@ -145,6 +148,31 @@ public enum DockerClientError: Error, Equatable, CustomStringConvertible {
     }
 }
 
+/// Демон ещё инициализируется: `/images/json` может ответить 500/503
+/// «daemon is initializing». Это не «образов нет» и не поломка — понятный
+/// статус вместо спама «список образов не прочитался».
+public struct DockerDaemonInitializing: Error, Equatable, Sendable, CustomStringConvertible {
+    public var message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+
+    public var description: String {
+        if message.isEmpty { return "Docker ещё запускается" }
+        return "Docker ещё запускается: \(message)"
+    }
+
+    public static func detect(status: Int, body: Data) -> DockerDaemonInitializing? {
+        guard status == 500 || status == 503 else { return nil }
+        let text = String(decoding: body, as: UTF8.self)
+        let lower = text.lowercased()
+        let markers = ["initializ", "starting", "not ready", "loading"]
+        guard markers.contains(where: { lower.contains($0) }) else { return nil }
+        return DockerDaemonInitializing(message: text)
+    }
+}
+
 public struct DockerClient: Sendable {
     private let transport: DockerTransport
     /// Пауза перед повтором прерванной передачи, в зависимости от номера
@@ -186,9 +214,12 @@ public struct DockerClient: Sendable {
         return try decode([ContainerSummary].self, from: response)
     }
 
-    public func listImages(deadline: TimeInterval? = DockerCallLimits.list) async throws -> [ImageSummary] {
+    public func listImages(deadline: TimeInterval? = DockerCallLimits.imageList) async throws -> [ImageSummary] {
         let request = DockerRequest(method: "GET", path: "/images/json", deadline: deadline)
         let response = try await withDeadline(deadline) { try await self.transport.send(request) }
+        if let initializing = DockerDaemonInitializing.detect(status: response.status, body: response.body) {
+            throw initializing
+        }
         return try decode([ImageSummary].self, from: response)
     }
 

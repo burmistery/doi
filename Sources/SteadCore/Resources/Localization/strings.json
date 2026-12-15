@@ -3269,6 +3269,10 @@
       "ru": "список образов iPhone: %@",
       "en": "iPhone image list: %@"
     },
+    "journal.images.list.initializing": {
+      "ru": "Docker ещё запускается — список образов прочитается, как только демон будет готов",
+      "en": "Docker is still starting — the image list will load once the daemon is ready"
+    },
     "journal.images.list.unreadable": {
       "ru": "список образов Docker не прочитался: в списке только хранилище iPhone",
       "en": "the Docker image list could not be read: only the iPhone storage is listed"
