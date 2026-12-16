@@ -134,13 +134,21 @@ enum EngineRunner {
 
         // Все изменения образов — только силами iPhone прямо в images.img,
         // пока ВМ выключена. Гость не запускается ради подготовки.
+        //
+        // Второй `qemu_init` в том же процессе QEMU не переживает (на iOS
+        // образ библиотеки из памяти не выгружается), поэтому здесь не
+        // останавливаем прошлый движок ради нового: живой движок
+        // восстанавливается из golden в EngineRunner.resumeSuspended, а
+        // завершившийся в этом процессе честно требует перезапуска приложения.
         if let previous = handle.current {
-            if QEMU.isAlive(previous) {
-                _ = GuestControl.send(command: "quiesce", timeout: 120)
-            }
-            _ = QEMU.stop(previous)
+            let alive = QEMU.isAlive(previous)
             handle.set(nil)
             handle.stopConsole()
+            if alive {
+                return await failed("движок QEMU ещё работает — выключите и включите ВМ")
+            }
+            _ = QEMU.stop(previous)
+            return await failed("движок QEMU завершился в этом процессе — перезапустите приложение")
         }
 
         status.phase = .preparing
@@ -176,6 +184,18 @@ enum EngineRunner {
             QEMU.clearRestore()
         }
 
+        // Рабочий qcow2-диск состояния: для восстановления в том же процессе
+        // это копия golden (clonefile на APFS), для холодной загрузки — пустой
+        // qcow2, куда QMP snapshot-save положит ранний снимок.
+        do {
+            try StateDisk.prepare(
+                work: paths.stateWork,
+                golden: golden ? paths.goldenState : nil
+            )
+        } catch {
+            return await failed("\(error)")
+        }
+
         QEMU.setLibraryDirectory(Bundle.main.bundlePath)
         guard QEMU.isAvailable else {
             return await failed("движок QEMU недоступен на этом устройстве")
@@ -204,6 +224,7 @@ enum EngineRunner {
                 disk: paths.guestDisk.path,
                 dataDisk: paths.dataDisk.path,
                 imagesDisk: paths.imagesDisk.path,
+                stateDisk: paths.stateWork.path,
                 consolePath: paths.consoleLog.path,
                 memoryMB: memoryMB,
                 cpus: cpuCount,
@@ -297,9 +318,12 @@ enum EngineRunner {
 
         if !golden {
             // Первый запуск: ВМ поднялась, сняла золотой снапшот и
-            // выключается. Дальше ВМ сама не стартует — только по кнопке.
+            // выключается (гость остановлен, движок заморожен на паузе).
+            // Дальше ВМ сама не стартует — только по кнопке.
             log.info("engine", "Docker готов за \(seconds) с; первый запуск завершён — выключаю ВМ")
-            await stopGuest(instance: instance, log: log, handle: handle)
+            if let error = await suspendGuest(instance: instance, log: log) {
+                return await failed(error)
+            }
             status.phase = .idle
             status.source = nil
             status.detail = "золотой снапшот готов; ВМ выключена — нажмите «Включить ВМ»"
@@ -405,6 +429,35 @@ enum EngineRunner {
             try? manager.removeItem(at: staging)
             return "файл состояния QEMU не похож на QEVM"
         }
+
+        // Копия того же раннего состояния во внутреннем снимке qcow2: только
+        // по ней QEMU может восстановиться в текущем процессе (snapshot-load)
+        // без второго qemu_init. Рабочие raw-диски в снимок не входят.
+        await progress("сохраняю снимок QEMU в qcow2")
+        let snapshotStart = Date()
+        if QEMU.snapshotSave(instance, tag: "golden") != 0 {
+            let reason = QEMU.lastError
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "снимок QEMU: \(reason)"
+        }
+        let stateFile = staging.appendingPathComponent("state.qcow2")
+        do {
+            try StateDisk.copy(from: paths.stateWork, to: stateFile)
+        } catch {
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "\(error)"
+        }
+        guard StateDisk.hasValidHeader(stateFile) else {
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "qcow2-снимок QEMU повреждён"
+        }
+        log.info(
+            "golden",
+            "этап снимок состояния в qcow2: \(elapsed(since: snapshotStart)) с, state.qcow2 \(megabytes(stateFile)) МБ"
+        )
         let meta = GoldenMeta(
             createdAt: Date(),
             guestIdentity: identity,
@@ -442,19 +495,124 @@ enum EngineRunner {
     }
 
     /// Штатно выключить гостя: остановить контейнеры, синхронизировать диски,
-    /// сбросить их кэши и реально завершить QEMU (не оставлять на паузе).
-    static func stopGuest(instance: OpaquePointer, log: EngineLog, handle: EngineHandle) async {
+    /// поставить машину на паузу и сбросить кэши. Процесс QEMU не
+    /// завершается: второй `qemu_init` в том же процессе на iOS невозможен,
+    /// поэтому включение поднимает ранний golden в уже работающем движке через
+    /// `snapshot-load` (`resumeSuspended`), а не создаёт новый QEMU.
+    static func suspendGuest(instance: OpaquePointer, log: EngineLog) async -> String? {
         let started = Date()
         let reply = GuestControl.send(command: "quiesce", timeout: 120)
         log.info("engine", "выключение гостя: quiesce ответ \(reply ?? "нет")")
-        _ = QEMU.pause(instance)
+        guard QEMU.pause(instance) == 0 else {
+            return "не удалось поставить ВМ на паузу: \(QEMU.lastError)"
+        }
         _ = QEMU.flushDisk(instance, id: "root")
         _ = QEMU.flushDataDisk(instance)
         _ = QEMU.flushImagesDisk(instance)
-        _ = QEMU.stop(instance)
-        handle.set(nil)
-        handle.stopConsole()
-        log.info("engine", "ВМ выключена за \(elapsed(since: started)) с")
+        log.info("engine", "ВМ выключена за \(elapsed(since: started)) с (гость остановлен, движок на паузе)")
+        return nil
+    }
+
+    /// Включить ВМ в текущем процессе: подготовить образы на iPhone (гость
+    /// стоит на паузе), вернуть состояние ВМ к раннему golden через
+    /// `snapshot-load` в qcow2-диске состояния и снова довести Docker до
+    /// готовности. Рабочие raw-диски при этом не откатываются.
+    static func resumeSuspended(
+        instance: OpaquePointer,
+        paths: SteadPaths,
+        layout: ImageLayout,
+        log: EngineLog,
+        report: @escaping @Sendable (EngineStatus) async -> Void
+    ) async -> EngineRunResult {
+        let startedAt = Date()
+        var status = EngineStatus(phase: .preparing, detail: "готовлю образы на диске iPhone")
+        await report(status)
+
+        func failed(_ reason: String) async -> EngineRunResult {
+            status.fail(reason)
+            log.error("engine", "отказ: \(reason)")
+            await report(status)
+            return EngineRunResult(status: status, readySeconds: nil)
+        }
+
+        guard QEMU.isAlive(instance) else {
+            return await failed("движок QEMU завершился — перезапустите приложение")
+        }
+
+        log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
+        do {
+            let report = try ContainerdStore.sync(
+                imagesDisk: paths.imagesDisk,
+                layout: layout,
+                log: { message in log.info("образы", message) }
+            )
+            log.info(
+                "образы",
+                "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
+            )
+        } catch {
+            return await failed("подготовка образов на images.img: \(error)")
+        }
+
+        log.info("golden", "золотой снапшот на месте — восстанавливаю раннее состояние ВМ в текущем движке")
+        status.phase = .restoring
+        status.detail = "восстанавливаю золотой снапшот"
+        await report(status)
+
+        guard QEMU.pause(instance) == 0 else {
+            return await failed("пауза перед восстановлением: \(QEMU.lastError)")
+        }
+        if QEMU.snapshotLoad(instance, tag: "golden") != 0 {
+            return await failed("восстановление golden в QEMU: \(QEMU.lastError)")
+        }
+
+        if let restoreError = await finishRestore(instance: instance) {
+            return await failed(restoreError)
+        }
+
+        status.detail = "ждю раннюю точку загрузки"
+        await report(status)
+        switch await waitForEarlyHandoff(
+            instance: instance,
+            timeout: restoreTimeout,
+            log: log,
+            console: paths.consoleLog
+        ) {
+        case .failed(let reason):
+            return await failed(reason)
+        case .ready:
+            break
+        }
+
+        log.info("engine", "отправляю гостю go: продолжаю загрузку дисков и Docker")
+        if let goError = await sendGo(instance: instance, log: log) {
+            return await failed(goError)
+        }
+
+        status.phase = .waitingDocker
+        status.detail = "жду ответа Docker API"
+        await report(status)
+
+        switch await waitForDocker(
+            instance: instance,
+            port: EngineStatus.defaultDockerPort,
+            timeout: restoreTimeout,
+            log: log,
+            console: paths.consoleLog
+        ) {
+        case .failed(let reason):
+            return await failed(reason)
+        case .ready:
+            break
+        }
+
+        let elapsed = Date().timeIntervalSince(startedAt)
+        let seconds = String(format: "%.1f", elapsed)
+        status.markReady(.golden)
+        status.detail = "готово за \(seconds) с"
+        log.info("engine", "Docker готов за \(seconds) с (снапшот)")
+        await report(status)
+        return EngineRunResult(status: status, readySeconds: elapsed)
     }
 
     /// Дождаться окончания загрузки состояния и снять паузу, если гость стоял.
@@ -682,37 +840,112 @@ final class EngineController: ObservableObject {
         }
     }
 
-    /// Кнопка «Включить ВМ» / «Выключить ВМ». Выключение — реальная остановка
-    /// QEMU после штатной остановки контейнеров и сброса дисков на диск; ВМ
-    /// больше не остаётся на паузе, а образы и контейнеры готовятся на iPhone
-    /// при выключенной ВМ.
+    /// Кнопка «Включить ВМ» / «Выключить ВМ». Выключение останавливает
+    /// контейнеры, сбрасывает диски и замораживает гостя на паузе (процесс
+    /// QEMU остаётся жив, потому что второй `qemu_init` в том же процессе на
+    /// iOS невозможен); iPhone готовит образы и контейнеры при выключенной ВМ,
+    /// а включение возвращает ранний golden в том же движке через
+    /// `snapshot-load` без перезапуска QEMU.
     func toggleVM() {
         guard !busy, !operationBusy else { return }
-        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else {
-            launch()
+        if status.isReady, let instance = handle.current, QEMU.isAlive(instance) {
+            operationBusy = true
+            operationError = nil
+            operationStage = "выключаю ВМ"
+            let log = self.log
+            let ports = forwardedPorts
+            forwardedPorts = []
+            log.info("engine", "выключение ВМ по кнопке")
+            Task.detached(priority: .userInitiated) { [weak self] in
+                for port in ports.sorted() {
+                    _ = QEMU.removeForward(instance, rule: "tcp:0.0.0.0:\(port)")
+                }
+                let failure = await EngineRunner.suspendGuest(instance: instance, log: log)
+                await MainActor.run {
+                    guard let self else { return }
+                    self.operationBusy = false
+                    self.operationStage = ""
+                    if let failure {
+                        self.operationError = failure
+                        log.error("engine", "выключение ВМ не удалось: \(failure)")
+                        self.refreshLog()
+                        return
+                    }
+                    self.busy = false
+                    self.readySeconds = nil
+                    self.dockerImagesKnown = false
+                    self.dockerContainersKnown = false
+                    var idle = EngineStatus()
+                    idle.detail = "ВМ выключена — образы и контейнеры можно готовить на iPhone"
+                    self.status = idle
+                    log.info("engine", "ВМ выключена: Docker остановлен, диски сохранены")
+                    self.refreshLog()
+                }
+            }
             return
         }
-        operationBusy = true
+        // Включение при живом движке (ВМ выключена на паузе): ранний golden
+        // поднимается в том же QEMU через snapshot-load.
+        if let instance = handle.current, QEMU.isAlive(instance) {
+            guard let templates else {
+                status.fail("в сборке нет гостевых файлов")
+                return
+            }
+            let identity = assets.guestIdentity(templates: templates)
+            guard store.isUsable(guestIdentity: identity) else {
+                status.fail("золотой снапшот не готов — перезапустите приложение")
+                return
+            }
+            resumeSuspendedVM(instance: instance)
+            return
+        }
+        launch()
+    }
+
+    /// Включить ВМ в уже работающем движке: `snapshot-load` раннего golden,
+    /// затем обычный путь `go` → Docker. Рабочие диски остаются на месте.
+    private func resumeSuspendedVM(instance: OpaquePointer) {
+        guard !busy, !operationBusy else { return }
+        monitorTask?.cancel()
+        monitorTask = nil
+        busy = true
+        readySeconds = nil
+        dockerImages = []
+        dockerImagesKnown = false
+        dockerContainers = []
+        dockerContainersKnown = false
         operationError = nil
-        operationStage = "выключаю ВМ"
+        operationStage = ""
+        pullProgress = nil
+        forwardedPorts = []
         let log = self.log
-        let handleRef = handle
-        log.info("engine", "выключение ВМ по кнопке")
+        let paths = self.paths
+        let layout = localStore.layout
+        log.info("app", "запуск ВМ")
+        log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
         Task.detached(priority: .userInitiated) { [weak self] in
-            await EngineRunner.stopGuest(instance: instance, log: log, handle: handleRef)
+            let report: @Sendable (EngineStatus) async -> Void = { status in
+                await MainActor.run { self?.status = status }
+            }
+            let result = await EngineRunner.resumeSuspended(
+                instance: instance,
+                paths: paths,
+                layout: layout,
+                log: log,
+                report: report
+            )
             await MainActor.run {
                 guard let self else { return }
-                self.operationBusy = false
-                self.operationStage = ""
                 self.busy = false
-                self.readySeconds = nil
-                self.dockerImagesKnown = false
-                self.dockerContainersKnown = false
-                var idle = EngineStatus()
-                idle.detail = "ВМ выключена — образы и контейнеры можно готовить на iPhone"
-                self.status = idle
-                log.info("engine", "ВМ выключена: Docker остановлен, диски сохранены")
+                self.status = result.status
+                self.readySeconds = result.readySeconds
                 self.refreshLog()
+                if self.status.phase == .ready {
+                    self.restartAttempts = 0
+                    self.startMonitor()
+                    self.refreshDocker(reason: "после запуска")
+                    self.syncWithDocker(reason: "после запуска")
+                }
             }
         }
     }
@@ -814,8 +1047,11 @@ final class EngineController: ObservableObject {
         operationStage = "скачиваю \(reference)"
         let layout = localStore.layout
         let paths = self.paths
-        let handleRef = handle
         let log = self.log
+        // ВМ выключена не потому, что handle.current == nil: с внутренним
+        // снимком движок остаётся жив на паузе. Готовим images.img без гостя,
+        // когда Docker не готов (ВМ выключена/на паузе).
+        let vmOffline = !(status.isReady && handle.current != nil)
         log.info("образы", "скачивание образа напрямую из реестра (OCI, без Docker): \(reference)")
         Task.detached(priority: .userInitiated) { [weak self] in
             let client = RegistryClient(
@@ -829,7 +1065,7 @@ final class EngineController: ObservableObject {
                         self?.pullProgress = mapped
                     }
                 }
-                if handleRef.current == nil {
+                if vmOffline {
                     await MainActor.run {
                         self?.operationStage = "готовлю образ в containerd на images.img"
                         self?.pullProgress = DockerPullProgress(statusText: "раскладываю образ на диске iPhone (containerd, без запуска ВМ)")
@@ -1078,11 +1314,11 @@ final class EngineController: ObservableObject {
         operationStage = "убираю образ с диска iPhone"
         let layout = localStore.layout
         let paths = self.paths
-        let handleRef = handle
+        let vmOffline = !dockerReady
         let logRef = log
         Task.detached(priority: .userInitiated) { [weak self] in
             var failure: String?
-            if handleRef.current == nil {
+            if vmOffline {
                 do {
                     let syncReport = try ContainerdStore.sync(
                         imagesDisk: paths.imagesDisk,
@@ -1376,7 +1612,7 @@ final class EngineController: ObservableObject {
     /// Уход приложения в фон: ВМ ставится на паузу, без снятия снапшотов —
     /// золотой снапшот неизменяемый, а рабочие диски постоянные.
     func enterBackground() {
-        guard !busy, !operationBusy, handle.current != nil else { return }
+        guard !busy, !operationBusy, status.isReady, handle.current != nil else { return }
         guard let instance = handle.current, QEMU.isAlive(instance) else { return }
         let log = self.log
         Task.detached(priority: .utility) {
@@ -1387,7 +1623,7 @@ final class EngineController: ObservableObject {
     }
 
     func enterForeground() {
-        guard let instance = handle.current, QEMU.isAlive(instance) else { return }
+        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else { return }
         let log = self.log
         Task.detached {
             if QEMU.resume(instance) == 0 {
@@ -1458,20 +1694,6 @@ final class EngineController: ObservableObject {
                     self.startMonitor()
                     self.refreshDocker(reason: "после запуска")
                     self.syncWithDocker(reason: "после запуска")
-                } else if result.readySeconds == nil,
-                          self.status.detail.contains("движок завершился"),
-                          self.restartAttempts < 3 {
-                    self.restartAttempts += 1
-                    self.log.warn(
-                        "engine",
-                        "движок завершился при запуске — перезапускаю (\(self.restartAttempts) из 3)"
-                    )
-                    Task { [weak self] in
-                        try? await Task.sleep(nanoseconds: 1_000_000_000)
-                        await MainActor.run {
-                            self?.launch(automatic: true)
-                        }
-                    }
                 }
             }
         }
@@ -1489,21 +1711,11 @@ final class EngineController: ObservableObject {
                 guard !self.busy, !self.operationBusy, self.status.phase == .ready else { continue }
                 guard let instance = self.handle.current else { continue }
                 if !QEMU.isAlive(instance) {
-                    self.restartAttempts += 1
-                    if self.restartAttempts > 3 {
-                        self.log.error("engine", "движок не поднялся после трёх перезапусков — нужен перезапуск приложения")
-                        self.handle.set(nil)
-                        self.handle.stopConsole()
-                        self.status.fail("движок не поднялся после трёх перезапусков — перезапустите приложение")
-                        return
-                    }
-                    self.log.warn(
-                        "engine",
-                        "движок неожиданно завершился — перезапускаю (\(self.restartAttempts) из 3)"
-                    )
+                    self.restartAttempts = 0
+                    self.log.error("engine", "движок QEMU завершился — для запуска перезапустите приложение")
                     self.handle.set(nil)
                     self.handle.stopConsole()
-                    self.launch(automatic: true)
+                    self.status.fail("движок QEMU завершился — перезапустите приложение")
                     return
                 }
             }

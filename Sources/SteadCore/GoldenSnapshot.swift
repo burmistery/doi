@@ -41,10 +41,12 @@ public struct GoldenSnapshotStore: Sendable {
         self.paths = paths
     }
 
-    /// Все файлы снапшота на месте: состояние QEMU и метаданные.
+    /// Все файлы снапшота на месте: состояние QEMU, qcow2-копия для
+    /// восстановления в том же процессе и метаданные.
     public var filesPresent: Bool {
         let manager = FileManager.default
         return manager.fileExists(atPath: paths.goldenVMState.path)
+            && manager.fileExists(atPath: paths.goldenState.path)
             && manager.fileExists(atPath: paths.goldenMeta.path)
     }
 
@@ -72,6 +74,7 @@ public struct GoldenSnapshotStore: Sendable {
         guard meta.guestIdentity == guestIdentity else { return false }
         guard meta.vmstateBytes > 0 else { return false }
         guard GoldenSnapshotStore.stateFileHasMagic(paths.goldenVMState) else { return false }
+        guard StateDisk.hasValidHeader(paths.goldenState) else { return false }
         return true
     }
 

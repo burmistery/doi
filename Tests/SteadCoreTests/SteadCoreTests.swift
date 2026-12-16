@@ -180,6 +180,7 @@ final class GoldenSnapshotTests: XCTestCase {
 
         try FileManager.default.createDirectory(at: paths.goldenDir, withIntermediateDirectories: true)
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
+        try StateDisk.create(at: paths.goldenState)
         // Снимок старой версии 4 (в него входили рабочие диски) не используем.
         var oldMeta = GoldenMeta(
             createdAt: Date(), guestIdentity: "stamp-1",
@@ -202,6 +203,14 @@ final class GoldenSnapshotTests: XCTestCase {
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
 
+        // Без qcow2-копии для восстановления в текущем процессе снимок тоже
+        // неполный: старый golden без state.qcow2 должен пересняться.
+        try FileManager.default.removeItem(at: paths.goldenState)
+        XCTAssertFalse(store.filesPresent)
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        try StateDisk.create(at: paths.goldenState)
+        XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
+
         // Чужой файл состояния (-incoming с ним уронил бы QEMU через exit()).
         try TestSupport.write(Array("NOPE".utf8), to: paths.goldenVMState)
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
@@ -211,6 +220,34 @@ final class GoldenSnapshotTests: XCTestCase {
         let meta = try XCTUnwrap(store.readMeta())
         XCTAssertEqual(meta.version, GoldenMeta.currentVersion)
         XCTAssertEqual(meta.vmstateBytes, 8)
+    }
+
+    func testStateDiskIsValidQcow2AndGoldenCopyStaysImmutable() throws {
+        let dir = TestSupport.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let paths = SteadPaths(root: dir)
+        try paths.ensureDirectories()
+
+        try StateDisk.create(at: paths.goldenState)
+        XCTAssertTrue(StateDisk.hasValidHeader(paths.goldenState))
+        let attrs = try FileManager.default.attributesOfItem(atPath: paths.goldenState.path)
+        XCTAssertEqual((attrs[.size] as? NSNumber)?.intValue, StateDisk.clusterBytes * 4)
+        let header = try Data(contentsOf: paths.goldenState).prefix(StateDisk.headerBytes)
+        XCTAssertEqual(Data(header.prefix(4)), StateDisk.magic)
+        // size — big-endian 256 МиБ.
+        XCTAssertEqual(header[24..<32].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }, StateDisk.virtualSizeBytes)
+
+        // Рабочая копия создаётся из golden; правка копии не трогает golden.
+        try StateDisk.prepare(work: paths.stateWork, golden: paths.goldenState)
+        let goldenBefore = try Data(contentsOf: paths.goldenState)
+        var work = try Data(contentsOf: paths.stateWork)
+        work[StateDisk.clusterBytes * 3] = 0x7f
+        try work.write(to: paths.stateWork)
+        XCTAssertEqual(try Data(contentsOf: paths.goldenState), goldenBefore)
+
+        // Пустой рабочий диск для холодной загрузки тоже валиден.
+        try StateDisk.prepare(work: paths.stateWork, golden: nil)
+        XCTAssertTrue(StateDisk.hasValidHeader(paths.stateWork))
     }
 }
 

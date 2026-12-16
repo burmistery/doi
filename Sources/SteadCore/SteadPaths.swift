@@ -31,11 +31,16 @@ public struct SteadPaths: Sendable {
     public var dataDisk: URL { guestDir.appendingPathComponent("data.img") }
     /// Диск образов и контейнеров (`/var/lib/containerd`, отдельный ext4).
     public var imagesDisk: URL { guestDir.appendingPathComponent("images.img") }
+    /// Рабочий qcow2-диск состояния QEMU (внутренние снимки `snapshot-save/load`).
+    public var stateWork: URL { guestDir.appendingPathComponent("state-work.qcow2") }
     /// Консоль гостя за текущий запуск (`-serial file:…`).
     public var consoleLog: URL { guestDir.appendingPathComponent("console.log") }
 
     public var goldenDir: URL { snapshotsDir.appendingPathComponent("golden", isDirectory: true) }
     public var goldenVMState: URL { goldenDir.appendingPathComponent("vmstate.bin") }
+    /// Внутренний снимок состояния QEMU в qcow2 (для восстановления в том же
+    /// процессе через `snapshot-load`). Неизменяемый, как и `vmstate.bin`.
+    public var goldenState: URL { goldenDir.appendingPathComponent("state.qcow2") }
     public var goldenMeta: URL { goldenDir.appendingPathComponent("meta.json") }
 
     public func ensureDirectories() throws {
