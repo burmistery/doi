@@ -121,6 +121,36 @@ public enum ContainerEnvironment {
         return result
     }
 
+    /// Службы KasmVNC, которые в гостевом Linux не работают и только жгут CPU
+    /// под TCI: аудио с бесконечными ALSA underrun, принтер, смарткарта,
+    /// геймпад, загрузки и веб-камера. Пользователь может переопределить
+    /// любую переменную своим значением.
+    public static let kasmServiceDefaults: [String] = [
+        "KASM_SVC_AUDIO=0",
+        "KASM_SVC_AUDIO_INPUT=0",
+        "KASM_SVC_PRINTER=0",
+        "KASM_SVC_SMARTCARD=0",
+        "KASM_SVC_GAMEPAD=0",
+        "KASM_SVC_UPLOADS=0",
+        "KASM_SVC_WEBCAM=0",
+        "START_PULSEAUDIO=0",
+    ]
+
+    /// Дополняет окружение Kasm-образа (`kasmweb/*`) недостающими
+    /// ресурсосберегающими переменными, не трогая заданные пользователем.
+    public static func withKasmDefaults(imageReference: String, environment: [String]) -> [String] {
+        guard imageReference.lowercased().hasPrefix("kasmweb/") else { return environment }
+        let present = Set(environment.compactMap { item -> String? in
+            guard let eq = item.firstIndex(of: "=") else { return nil }
+            return String(item[..<eq])
+        })
+        let missing = kasmServiceDefaults.filter { item in
+            guard let eq = item.firstIndex(of: "=") else { return false }
+            return !present.contains(String(item[..<eq]))
+        }
+        return environment + missing
+    }
+
     private static func isValidKey(_ key: String) -> Bool {
         guard let first = key.first, first.isLetter || first == "_" else { return false }
         return key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }

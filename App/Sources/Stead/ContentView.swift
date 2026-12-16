@@ -360,7 +360,7 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .disabled(!controller.canLocalOperate || containerImage.trimmingCharacters(in: .whitespaces).isEmpty)
 
-            Text("Создание работает при выключенной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>. Если приложение внутри слушает TLS (например, kasmweb/doom 1.18+) — открывайте https://<IP-телефона>:<порт>; на http браузер будет ждать ответа до таймаута.")
+            Text("Создание работает при выключенной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>. Если приложение внутри слушает TLS (например, kasmweb/doom 1.18+) — открывайте https://<IP-телефона>:<порт>; на http браузер будет ждать ответа до таймаута. Для kasmweb/* в браузере добавляйте к адресу ?enable_webp=false&resize=scale&framerate=10 (под TCI WebP кодирует кадр секундами), а для Doom укажите VNC_RESOLUTION=640x400 в переменных окружения; службы audio/принтер/smartcard/gamepad для kasmweb/* отключаются автоматически.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 

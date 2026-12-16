@@ -93,7 +93,10 @@ struct EngineRunResult: Sendable {
 }
 
 enum EngineRunner {
-    static let memoryMB = 2048
+    /// 1536 МБ, а не 2048: на iPhone 16 Pro при 2048 МБ + контейнере с /dev/shm 1 ГБ
+    /// приложение убил jetsam (лимит на процесс ≈ 3,3 ГБ, включая TCI-буферы QEMU).
+    /// Производительность Doom упирается в интерпретатор TCI, а не в RAM.
+    static let memoryMB = 1536
     static let cpuCount = 4
     static let coldTimeout: TimeInterval = 480
     static let restoreTimeout: TimeInterval = 480
@@ -756,11 +759,7 @@ final class EngineController: ObservableObject {
     private let clock = ActiveTimeClock()
     /// Приложение уходило в фон при живом движке: таймауты ожидания замирают.
     private var backgroundSuspended = false
-    /// Паузу QEMU поставили мы сами (а не снятие golden или выключение ВМ).
-    private var pausedForBackground = false
-    private var foregroundResumeTask: Task<Void, Never>?
     private var foregroundRefreshTask: Task<Void, Never>?
-    private var resumingAfterBackground = false
     private var containerLogsTask: Task<Void, Never>?
     private var containerLogsTarget: String?
     private var started = false
@@ -1025,6 +1024,7 @@ final class EngineController: ObservableObject {
         clock.reset()
         nonisolated(unsafe) let engine = instance
         log.info("app", "запуск ВМ")
+        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI)")
         log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
         Task.detached(priority: .userInitiated) { [weak self] in
             let report: @Sendable (EngineStatus) async -> Void = { status in
@@ -1056,7 +1056,7 @@ final class EngineController: ObservableObject {
     /// Перечитать образы и контейнеры у живого Docker API.
     func refreshDocker(reason: String = "текущий список") {
         guard status.isReady, handle.current != nil,
-              !backgroundSuspended, !pausedForBackground, !resumingAfterBackground else { return }
+              !backgroundSuspended else { return }
         let client = dockerClient
         Task.detached(priority: .utility) { [weak self] in
             let images = try? await client.listImages()
@@ -1699,10 +1699,14 @@ final class EngineController: ObservableObject {
     }
 
     private nonisolated static func dockerCreateRequest(for container: LocalContainer) -> DockerCreateContainerRequest {
+        let environment = ContainerEnvironment.withKasmDefaults(
+            imageReference: container.imageReference,
+            environment: container.environment
+        )
         var request = DockerCreateContainerRequest(
             image: container.imageReference,
             cmd: container.command.isEmpty ? nil : container.command,
-            env: container.environment.isEmpty ? nil : container.environment,
+            env: environment.isEmpty ? nil : environment,
             hostConfig: .init(
                 restartPolicy: .init(name: "unless-stopped"),
                 shmSize: container.shmSizeBytes
@@ -1737,13 +1741,12 @@ final class EngineController: ObservableObject {
         throw LocalStoreError.io("образ \(stored) не разложен в containerd на images.img — выключите и включите ВМ")
     }
 
-    /// Уход приложения в фон: ВМ ставится на паузу, без снятия снапшотов —
-    /// золотой снапшот неизменяемый, а рабочие диски постоянные.
-    ///
-    /// Пауза ставится и во время запуска (busy): если оставить холодную
-    /// загрузку без паузы, iOS приостановит процесс посреди старта, гостевые
-    /// таймеры успеют выйти за дедлайн, и движок не поднимется. Таймауты
-    /// ожидания на хосте при этом замирают до возврата на экран.
+    /// Уход приложения в фон: QMP не трогаем — iOS сам приостанавливает процесс
+    /// вместе с движком QEMU, а после возврата ВМ продолжает работу с того же
+    /// места. Пауза через QMP в фоне приводила к тому, что монитор после
+    /// заморозки приложения переставал принимать подключения, и «снять паузу»
+    /// было уже нечем. Замирают только таймауты ожидания на хосте
+    /// (`ActiveTimeClock`) и опрос Docker.
     func enterBackground() {
         if operationBusy {
             log.warn("app", "приложение ушло в фон во время операции «\(operationStage)» — iOS приостановит работу")
@@ -1752,17 +1755,7 @@ final class EngineController: ObservableObject {
         guard !backgroundSuspended else { return }
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = nil
-        log.info("app", "приложение в фоне")
-        guard let instance = handle.current, QEMU.isAlive(instance) else { return }
-        if EngineRunner.guestStatus(instance) == "running" {
-            if QEMU.pause(instance) == 0 {
-                pausedForBackground = true
-                log.info("engine", "приложение в фоне — ВМ на паузе")
-            } else {
-                pausedForBackground = false
-                log.warn("engine", "пауза ВМ при уходе в фон не встала: \(QEMU.lastError)")
-            }
-        }
+        log.info("app", "приложение в фоне — iOS приостановит ВМ и таймауты ожидания")
         backgroundSuspended = true
         clock.suspend()
     }
@@ -1774,122 +1767,13 @@ final class EngineController: ObservableObject {
         if backgroundSuspended {
             backgroundSuspended = false
             clock.resume()
-            if pausedForBackground {
-                pausedForBackground = false
-                resumeAfterBackground()
-                return
-            }
+            log.info("engine", "приложение вернулось на экран — ВМ продолжает работу без QMP")
         }
         guard status.isReady else { return }
-        // После возврата на экран перечитываем списки: состояние Docker API
-        // могло измениться, пока приложение было на паузе. Запрос идёт только
-        // после того, как пауза снята, иначе интерфейс покажет ложную ошибку.
-        scheduleDockerRefresh(reason: "после возврата на экран", delay: 0.8)
-    }
-
-    /// Снять паузу ВМ вне главного потока: QMP-подключение может ждать до 5 с,
-    /// и синхронный вызов подвешивал интерфейс после возврата из фона.
-    private func resumeAfterBackground() {
-        guard foregroundResumeTask == nil else { return }
-        guard let instance = handle.current else {
-            if status.isReady {
-                recoverEngineAfterLostMonitor("экземпляр движка уже потерян", instance: nil)
-            }
-            return
-        }
-        nonisolated(unsafe) let engine = instance
-        let log = self.log
-        let previousDetail = status.detail
-        resumingAfterBackground = true
-        busy = true
-        if status.isReady {
-            status.detail = "снимаю паузу ВМ после блокировки"
-        }
-        log.info("engine", "снимаю паузу ВМ после фона")
-        foregroundResumeTask = Task { [weak self] in
-            let outcome: (code: Int32, error: String) = await Task.detached(priority: .userInitiated) {
-                guard QEMU.isAlive(engine) else {
-                    return (-1, "движок QEMU завершился")
-                }
-                let code = QEMU.resume(engine)
-                return (code, code == 0 ? "" : QEMU.lastError)
-            }.value
-            await MainActor.run {
-                guard let self else { return }
-                self.foregroundResumeTask = nil
-                self.resumingAfterBackground = false
-                self.busy = false
-                if self.backgroundSuspended {
-                    self.status.detail = previousDetail
-                    if outcome.code != 0 { self.pausedForBackground = true }
-                    return
-                }
-                if outcome.code == 0 {
-                    if self.status.isReady { self.status.detail = previousDetail }
-                    log.info("engine", "работа продолжена после фона")
-                    if self.status.isReady {
-                        self.scheduleDockerRefresh(reason: "после возврата на экран", delay: 0.8)
-                    }
-                } else {
-                    log.warn("engine", "не удалось снять паузу ВМ после фона: \(outcome.error)")
-                    self.recoverEngineAfterLostMonitor(outcome.error, instance: instance)
-                }
-            }
-        }
-    }
-
-    /// QMP-монитор после фона может уже не принимать подключение. Вместо
-    /// оставления ВМ на паузе с ошибкой перезапускаем движок из раннего golden
-    /// в текущем процессе: прежний поток сбрасываем без QMP, новый QEMU
-    /// поднимается с `-incoming` и заново доводит Docker и контейнеры.
-    private func recoverEngineAfterLostMonitor(_ reason: String, instance old: OpaquePointer?) {
-        guard !busy, !operationBusy else {
-            log.warn("engine", "QMP-монитор недоступен после фона (\(reason)), но идёт операция — восстановление отложено")
-            return
-        }
-        guard let old else {
-            log.info("engine", "прежнего движка нет — поднимаю ВМ заново из golden")
-            launch()
-            return
-        }
-        log.error("engine", "QMP-монитор недоступен после фона (\(reason)) — перезапускаю движок из golden в текущем процессе")
-        monitorTask?.cancel()
-        monitorTask = nil
-        foregroundRefreshTask?.cancel()
-        foregroundRefreshTask = nil
-        pausedForBackground = false
-        busy = true
-        readySeconds = nil
-        dockerImages = []
-        dockerImagesKnown = false
-        dockerContainers = []
-        dockerContainersKnown = false
-        operationError = nil
-        operationStage = ""
-        pullProgress = nil
-        forwardedPorts = []
-        status.phase = .preparing
-        status.detail = "восстанавливаю ВМ после блокировки"
-        handle.set(nil)
-        handle.stopConsole()
-        let log = self.log
-        nonisolated(unsafe) let engine = old
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let code = QEMU.discard(engine)
-            let error = code == 0 ? "" : QEMU.lastError
-            await MainActor.run {
-                guard let self else { return }
-                self.busy = false
-                if code == 0 {
-                    log.info("engine", "прежний движок остановлен — поднимаю golden заново")
-                    self.launch()
-                } else {
-                    self.status.fail("не удалось перезапустить движок после блокировки: \(error)")
-                    log.error("engine", "перезапуск движка после блокировки не удался: \(error)")
-                    self.refreshLog()
-                }
-            }
-        }
+        // После возврата на экран перечитываем списки: за время паузы процесса
+        // состояние Docker API могло измениться. QMP и пауза ВМ не трогаются,
+        // поэтому монитор остаётся способен ответить.
+        scheduleDockerRefresh(reason: "после возврата на экран", delay: 1.0)
     }
 
     private func scheduleDockerRefresh(reason: String, delay: TimeInterval) {
@@ -1925,6 +1809,7 @@ final class EngineController: ObservableObject {
         forwardedPorts = []
         let log = self.log
         log.info("app", "запуск ВМ")
+        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI)")
 
         let paths = self.paths
         let assets = self.assets

@@ -80,6 +80,34 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertThrowsError(try ContainerEnvironment.parse("=value\n"))
     }
 
+    func testKasmDefaultsFillMissingServicesAndKeepUserOverrides() {
+        let user = ["KASM_SVC_AUDIO=1", "CUSTOM=value"]
+        let result = ContainerEnvironment.withKasmDefaults(
+            imageReference: "kasmweb/doom:1.18.0",
+            environment: user
+        )
+        XCTAssertEqual(Array(result.prefix(user.count)), user)
+        XCTAssertTrue(result.contains("KASM_SVC_AUDIO=1"))
+        XCTAssertFalse(result.contains("KASM_SVC_AUDIO=0"))
+        XCTAssertTrue(result.contains("KASM_SVC_AUDIO_INPUT=0"))
+        XCTAssertTrue(result.contains("KASM_SVC_PRINTER=0"))
+        XCTAssertTrue(result.contains("KASM_SVC_SMARTCARD=0"))
+        XCTAssertTrue(result.contains("KASM_SVC_GAMEPAD=0"))
+        XCTAssertTrue(result.contains("KASM_SVC_UPLOADS=0"))
+        XCTAssertTrue(result.contains("KASM_SVC_WEBCAM=0"))
+        XCTAssertTrue(result.contains("START_PULSEAUDIO=0"))
+        // Повторное применение не добавляет дублей.
+        XCTAssertEqual(
+            ContainerEnvironment.withKasmDefaults(imageReference: "kasmweb/doom:1.18.0", environment: result),
+            result
+        )
+        // Обычные образы не меняются.
+        XCTAssertEqual(
+            ContainerEnvironment.withKasmDefaults(imageReference: "nginx:latest", environment: ["A=1"]),
+            ["A=1"]
+        )
+    }
+
     func testContainersPersistAndBlockImageRemoval() throws {
         let store = LocalStore(root: root)
         try store.prepare()
