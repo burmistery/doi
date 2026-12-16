@@ -281,11 +281,15 @@ final class ContainerdStoreTests: XCTestCase {
         let meta = try ContainerdMetaDB(data: nil)
         let snapshot = meta.snapshots.ensureBucket("container-key")
         snapshot.setValue("name", "moby/1/container-key")
+        snapshot.setValue("parent", "top-layer")
         let container = meta.containers.ensureBucket("abc123")
         container.setValue("snapshotter", "overlayfs")
-        container.setValue("snapshotkey", "container-key")
+        container.setValue("snapshotKey", "container-key")
+        let top = meta.snapshots.ensureBucket("top-layer")
+        top.setValue("name", "moby/2/top-layer")
         let mark = meta.markReachable()
         XCTAssertTrue(mark.snapshots.contains("container-key"))
+        XCTAssertTrue(mark.snapshots.contains("top-layer"))
     }
 
     /// Распаковка большого несжатого слоя не должна копить его байты в памяти:

@@ -744,6 +744,7 @@ final class EngineController: ObservableObject {
     @Published var containerLogsTitle = ""
     @Published var containerLogsText = ""
     @Published var containerLogsLoading = false
+    @Published var containerLogsError: String?
 
     let paths: SteadPaths
     private let templates: GuestTemplates?
@@ -757,6 +758,11 @@ final class EngineController: ObservableObject {
     private var backgroundSuspended = false
     /// Паузу QEMU поставили мы сами (а не снятие golden или выключение ВМ).
     private var pausedForBackground = false
+    private var foregroundResumeTask: Task<Void, Never>?
+    private var foregroundRefreshTask: Task<Void, Never>?
+    private var resumingAfterBackground = false
+    private var containerLogsTask: Task<Void, Never>?
+    private var containerLogsTarget: String?
     private var started = false
     private var monitorTask: Task<Void, Never>?
     /// Порты, которые приложение уже пробросило с телефона в гостя через QEMU.
@@ -820,12 +826,17 @@ final class EngineController: ObservableObject {
         DockerClient(transport: LoopbackDockerTransport(port: EngineStatus.defaultDockerPort))
     }
 
-    /// Показать лог контейнера из Docker (stdout+stderr). Это главный способ
-    /// понять, запустилось ли приложение внутри контейнера, если порт молчит.
+    /// Показать лог контейнера из Docker (stdout+stderr) и обновлять его,
+    /// пока лист открыт. Это главный способ понять, запустилось ли приложение
+    /// внутри контейнера, если порт молчит.
     func showContainerLogs(_ row: ContainerRow) {
+        containerLogsTask?.cancel()
+        containerLogsTask = nil
         containerLogsTitle = row.displayName
         containerLogsText = ""
+        containerLogsError = nil
         containerLogsVisible = true
+        containerLogsTarget = row.dockerID ?? row.displayName
         guard status.isReady, let id = row.dockerID else {
             containerLogsLoading = false
             containerLogsText = "Контейнер ещё не запущен в Docker: лог появится после включения ВМ."
@@ -833,20 +844,49 @@ final class EngineController: ObservableObject {
         }
         containerLogsLoading = true
         let client = dockerClient
-        Task {
-            let text: String
-            do {
-                let raw = try await client.containerLogs(id: id, tail: 400)
-                text = raw.isEmpty ? "(лог пуст — контейнер ещё ничего не вывел)" : raw
-            } catch {
-                text = "Не удалось получить лог: \(error.localizedDescription)"
-            }
-            await MainActor.run {
-                guard self.containerLogsVisible, self.containerLogsTitle == row.displayName else { return }
-                self.containerLogsText = text
-                self.containerLogsLoading = false
+        let target = row.dockerID ?? row.displayName
+        containerLogsTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let outcome: Result<String, Error>
+                do {
+                    outcome = .success(try await client.containerLogs(id: id, tail: 400))
+                } catch {
+                    outcome = .failure(error)
+                }
+                let keepGoing: Bool = await MainActor.run {
+                    guard let self,
+                          self.containerLogsVisible,
+                          self.containerLogsTarget == target,
+                          self.containerLogsTitle == row.displayName
+                    else { return false }
+                    switch outcome {
+                    case .success(let raw):
+                        self.containerLogsError = nil
+                        self.containerLogsText = raw.isEmpty
+                            ? "(лог пуст — контейнер ещё ничего не вывел)"
+                            : raw
+                    case .failure(let error):
+                        let message = "Не удалось получить лог: \(error.localizedDescription)"
+                        self.containerLogsError = message
+                        if self.containerLogsText.isEmpty {
+                            self.containerLogsText = message
+                        }
+                    }
+                    self.containerLogsLoading = false
+                    return true
+                }
+                if !keepGoing { return }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+    }
+
+    /// Закрыть лист лога и прекратить опрос Docker.
+    func stopContainerLogs() {
+        containerLogsTask?.cancel()
+        containerLogsTask = nil
+        containerLogsTarget = nil
+        containerLogsLoading = false
     }
 
     var canOperate: Bool {
@@ -1015,7 +1055,8 @@ final class EngineController: ObservableObject {
 
     /// Перечитать образы и контейнеры у живого Docker API.
     func refreshDocker(reason: String = "текущий список") {
-        guard status.isReady, handle.current != nil else { return }
+        guard status.isReady, handle.current != nil,
+              !backgroundSuspended, !pausedForBackground, !resumingAfterBackground else { return }
         let client = dockerClient
         Task.detached(priority: .utility) { [weak self] in
             let images = try? await client.listImages()
@@ -1709,6 +1750,8 @@ final class EngineController: ObservableObject {
             return
         }
         guard !backgroundSuspended else { return }
+        foregroundRefreshTask?.cancel()
+        foregroundRefreshTask = nil
         log.info("app", "приложение в фоне")
         guard let instance = handle.current, QEMU.isAlive(instance) else { return }
         if EngineRunner.guestStatus(instance) == "running" {
@@ -1733,20 +1776,131 @@ final class EngineController: ObservableObject {
             clock.resume()
             if pausedForBackground {
                 pausedForBackground = false
-                if let instance = handle.current, QEMU.isAlive(instance), QEMU.resume(instance) == 0 {
-                    log.info("engine", "работа продолжена после фона")
-                } else {
-                    log.warn("engine", "не удалось снять паузу ВМ после фона: \(QEMU.lastError)")
-                }
+                resumeAfterBackground()
+                return
             }
         }
         guard status.isReady else { return }
         // После возврата на экран перечитываем списки: состояние Docker API
-        // могло измениться, пока приложение было на паузе.
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 800_000_000)
+        // могло измениться, пока приложение было на паузе. Запрос идёт только
+        // после того, как пауза снята, иначе интерфейс покажет ложную ошибку.
+        scheduleDockerRefresh(reason: "после возврата на экран", delay: 0.8)
+    }
+
+    /// Снять паузу ВМ вне главного потока: QMP-подключение может ждать до 5 с,
+    /// и синхронный вызов подвешивал интерфейс после возврата из фона.
+    private func resumeAfterBackground() {
+        guard foregroundResumeTask == nil else { return }
+        guard let instance = handle.current else {
+            if status.isReady {
+                recoverEngineAfterLostMonitor("экземпляр движка уже потерян", instance: nil)
+            }
+            return
+        }
+        nonisolated(unsafe) let engine = instance
+        let log = self.log
+        let previousDetail = status.detail
+        resumingAfterBackground = true
+        busy = true
+        if status.isReady {
+            status.detail = "снимаю паузу ВМ после блокировки"
+        }
+        log.info("engine", "снимаю паузу ВМ после фона")
+        foregroundResumeTask = Task { [weak self] in
+            let outcome: (code: Int32, error: String) = await Task.detached(priority: .userInitiated) {
+                guard QEMU.isAlive(engine) else {
+                    return (-1, "движок QEMU завершился")
+                }
+                let code = QEMU.resume(engine)
+                return (code, code == 0 ? "" : QEMU.lastError)
+            }.value
             await MainActor.run {
-                self?.refreshDocker(reason: "после возврата на экран")
+                guard let self else { return }
+                self.foregroundResumeTask = nil
+                self.resumingAfterBackground = false
+                self.busy = false
+                if self.backgroundSuspended {
+                    self.status.detail = previousDetail
+                    if outcome.code != 0 { self.pausedForBackground = true }
+                    return
+                }
+                if outcome.code == 0 {
+                    if self.status.isReady { self.status.detail = previousDetail }
+                    log.info("engine", "работа продолжена после фона")
+                    if self.status.isReady {
+                        self.scheduleDockerRefresh(reason: "после возврата на экран", delay: 0.8)
+                    }
+                } else {
+                    log.warn("engine", "не удалось снять паузу ВМ после фона: \(outcome.error)")
+                    self.recoverEngineAfterLostMonitor(outcome.error, instance: instance)
+                }
+            }
+        }
+    }
+
+    /// QMP-монитор после фона может уже не принимать подключение. Вместо
+    /// оставления ВМ на паузе с ошибкой перезапускаем движок из раннего golden
+    /// в текущем процессе: прежний поток сбрасываем без QMP, новый QEMU
+    /// поднимается с `-incoming` и заново доводит Docker и контейнеры.
+    private func recoverEngineAfterLostMonitor(_ reason: String, instance old: OpaquePointer?) {
+        guard !busy, !operationBusy else {
+            log.warn("engine", "QMP-монитор недоступен после фона (\(reason)), но идёт операция — восстановление отложено")
+            return
+        }
+        guard let old else {
+            log.info("engine", "прежнего движка нет — поднимаю ВМ заново из golden")
+            launch()
+            return
+        }
+        log.error("engine", "QMP-монитор недоступен после фона (\(reason)) — перезапускаю движок из golden в текущем процессе")
+        monitorTask?.cancel()
+        monitorTask = nil
+        foregroundRefreshTask?.cancel()
+        foregroundRefreshTask = nil
+        pausedForBackground = false
+        busy = true
+        readySeconds = nil
+        dockerImages = []
+        dockerImagesKnown = false
+        dockerContainers = []
+        dockerContainersKnown = false
+        operationError = nil
+        operationStage = ""
+        pullProgress = nil
+        forwardedPorts = []
+        status.phase = .preparing
+        status.detail = "восстанавливаю ВМ после блокировки"
+        handle.set(nil)
+        handle.stopConsole()
+        let log = self.log
+        nonisolated(unsafe) let engine = old
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let code = QEMU.discard(engine)
+            let error = code == 0 ? "" : QEMU.lastError
+            await MainActor.run {
+                guard let self else { return }
+                self.busy = false
+                if code == 0 {
+                    log.info("engine", "прежний движок остановлен — поднимаю golden заново")
+                    self.launch()
+                } else {
+                    self.status.fail("не удалось перезапустить движок после блокировки: \(error)")
+                    log.error("engine", "перезапуск движка после блокировки не удался: \(error)")
+                    self.refreshLog()
+                }
+            }
+        }
+    }
+
+    private func scheduleDockerRefresh(reason: String, delay: TimeInterval) {
+        foregroundRefreshTask?.cancel()
+        foregroundRefreshTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.refreshDocker(reason: reason)
             }
         }
     }

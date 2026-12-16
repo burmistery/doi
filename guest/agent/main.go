@@ -554,7 +554,7 @@ func (a *Agent) handleContainerAction(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case action == "logs" && r.Method == http.MethodGet:
-		a.handleContainerLogs(w, id)
+		a.handleContainerLogs(w, r, id)
 	case action == "json" && r.Method == http.MethodGet:
 		a.handleInspectContainer(w, id)
 	default:
@@ -578,13 +578,22 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 	})
 }
 
-func (a *Agent) handleContainerLogs(w http.ResponseWriter, id string) {
+func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id string) {
 	mc, err := a.resolveContainer(id)
 	if err != nil {
 		dockerError(w, dockerStatusForError(err), err.Error())
 		return
 	}
-	data, _ := os.ReadFile(filepath.Join(stateDir, "containers", mc.ID, "log"))
+	tail := defaultLogTailLines
+	if raw := strings.TrimSpace(r.URL.Query().Get("tail")); raw != "" {
+		if parsed, perr := strconv.Atoi(raw); perr == nil && parsed >= 0 {
+			tail = parsed
+		}
+	}
+	if tail > maxLogTailLines {
+		tail = maxLogTailLines
+	}
+	data, _ := readLogTail(filepath.Join(stateDir, "containers", mc.ID, "log"), tail)
 	w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)

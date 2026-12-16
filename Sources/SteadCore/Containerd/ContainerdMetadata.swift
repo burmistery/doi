@@ -386,9 +386,10 @@ public final class ContainerdMetaDB {
             }
         }
 
-        // Контейнеры: их snapshotkey защищает снапшот и всю цепочку родителей.
+        // Контейнеры: их snapshotKey (именно с большой K — так ключ пишет
+        // containerd в meta.db) защищает снапшот и всю цепочку родителей.
         for (_, container) in containers.buckets {
-            if let keyData = container.value("snapshotkey"),
+            if let keyData = container.value("snapshotKey"),
                let snapshotterData = container.value("snapshotter"),
                String(decoding: snapshotterData, as: UTF8.self) == ContainerdLayout.snapshotterName {
                 let key = String(decoding: keyData, as: UTF8.self)

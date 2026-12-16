@@ -57,7 +57,9 @@ struct ContentView: View {
                 LogsView()
                     .environmentObject(controller)
             }
-            .sheet(isPresented: $controller.containerLogsVisible) {
+            .sheet(isPresented: $controller.containerLogsVisible, onDismiss: {
+                controller.stopContainerLogs()
+            }) {
                 ContainerLogsView()
                     .environmentObject(controller)
             }
@@ -469,21 +471,44 @@ private extension View {
 }
 
 /// Лог контейнера из Docker: stdout+stderr приложения внутри контейнера.
+/// Пока лист открыт, контроллер раз в секунду перечитывает хвост лога.
 struct ContainerLogsView: View {
     @EnvironmentObject private var controller: EngineController
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                if controller.containerLogsLoading {
-                    ProgressView("Читаю лог контейнера…")
-                        .padding(20)
-                } else {
-                    Text(controller.containerLogsText)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("обновляется автоматически каждую секунду")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        if controller.containerLogsLoading {
+                            ProgressView("Читаю лог контейнера…")
+                                .padding(.vertical, 20)
+                        }
+                        if let error = controller.containerLogsError {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if !controller.containerLogsLoading || !controller.containerLogsText.isEmpty {
+                            Text(controller.containerLogsText)
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Color.clear
+                                .frame(height: 1)
+                                .id("container-log-bottom")
+                        }
+                    }
+                    .padding(14)
+                }
+                .onChange(of: controller.containerLogsText) { _, _ in
+                    guard controller.containerLogsVisible else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo("container-log-bottom", anchor: .bottom)
+                    }
                 }
             }
             .navigationTitle(controller.containerLogsTitle)
