@@ -41,8 +41,10 @@ canonical_ref() {
 }
 
 # Ссылки образов из manifests[].annotations.org.opencontainers.image.ref.name.
+# JSON может быть отформатирован с пробелами и переводами строк (pretty-print
+# Swift JSONEncoder), поэтому пробелы убираем до разбора.
 oci_refs() {
-    tr -d '\n' <"$OCI/index.json" | grep -o '"org.opencontainers.image.ref.name":"[^"]*"' \
+    tr -d '[:space:]' <"$OCI/index.json" | grep -o '"org.opencontainers.image.ref.name":"[^"]*"' \
         | sed 's/.*:"//;s/"$//' | while IFS= read -r ref; do
             [ -n "$ref" ] && canonical_ref "$ref"
         done

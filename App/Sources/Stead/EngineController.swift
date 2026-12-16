@@ -420,7 +420,7 @@ enum EngineRunner {
         case failed(String)
     }
 
-    private static func waitForDocker(
+    static func waitForDocker(
         instance: OpaquePointer,
         port: UInt16,
         timeout: TimeInterval,
@@ -1295,8 +1295,9 @@ final class EngineController: ObservableObject {
     }
 
     /// Выполнить отложенные удаления и создать в Docker контейнеры, созданные
-    /// на iPhone при выключенном Docker. Образ, которого ещё нет в Docker,
-    /// импортируется из OCI-хранилища iPhone через `POST /images/load`.
+    /// на iPhone при выключенном Docker. Образы, которых ещё нет в Docker,
+    /// готовятся на диске образов iPhone и монтируются через снапшоты
+    /// containerd (без `POST /images/load`).
     func syncWithDocker(reason: String) {
         guard !operationBusy, !preparingReset, !dockerSyncing, !vmFrozen,
               status.isReady, handle.current != nil else { return }
@@ -1308,6 +1309,8 @@ final class EngineController: ObservableObject {
         let store = localStore
         let log = self.log
         let handleRef = handle
+        let paths = self.paths
+        let goldenStore = self.store
         log.info("docker", "синхронизация с Docker (\(reason))")
         Task.detached(priority: .userInitiated) { [weak self] in
             var pending = (try? store.pendingDeletes()) ?? PendingDeletes()
@@ -1357,6 +1360,19 @@ final class EngineController: ObservableObject {
                     pending.imageReferences = remainingImages
                 }
                 try? store.savePendingDeletes(pending)
+            }
+
+            do {
+                try await Self.prepareImagesForDocker(
+                    client: client,
+                    store: store,
+                    goldenStore: goldenStore,
+                    paths: paths,
+                    handleRef: handleRef,
+                    log: log
+                )
+            } catch {
+                log.error("образы", "подготовка образов на диске iPhone не удалась: \(error)")
             }
 
             let containers = (try? store.containers()) ?? []
@@ -1441,8 +1457,11 @@ final class EngineController: ObservableObject {
         return request
     }
 
-    /// Убедиться, что образ есть в Docker: если нет — собрать docker-архив из
-    /// OCI-расклада на iPhone (без пересборки слоёв) и загрузить через API.
+    /// Убедиться, что образ есть в Docker. Все образы из хранилища iPhone
+    /// заранее раскладываются на диск образов и регистрируются в containerd
+    /// (`prepareImagesForDocker`), поэтому здесь только проверка: если образа
+    /// в Docker всё ещё нет — это ошибка подготовки, а не повод гонять
+    /// медленный `POST /images/load`.
     private nonisolated static func ensureImageInDocker(
         reference: String,
         client: DockerClient,
@@ -1453,19 +1472,115 @@ final class EngineController: ObservableObject {
         guard let stored = try store.storedReference(matching: reference) else {
             throw LocalStoreError.io("образа «\(reference)» нет ни в хранилище iPhone, ни в Docker — скачайте его")
         }
-        let temporary = FileManager.default.temporaryDirectory
-            .appendingPathComponent("stead-import-\(UUID().uuidString).tar")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        log.info("образы", "импортирую образ \(stored) в Docker из хранилища iPhone")
-        _ = try store.makeDockerArchive(reference: stored, to: temporary)
-        try await client.loadImage(fileAt: temporary)
-        guard try await client.findImage(reference: stored) != nil else {
-            throw DockerClientError.unexpectedStatus(
-                code: 200,
-                message: "Docker не подтвердил импорт образа \(stored)"
-            )
+        throw LocalStoreError.io("образ \(stored) не подготовлен на диске iPhone для Docker")
+    }
+
+    /// Подготовить все образы из OCI-хранилища iPhone к работе в Docker без
+    /// импорта через Docker API. Протокол: гость останавливает dockerd и
+    /// размонтирует vdc → хост кладёт расклад в /steady-oci → гость
+    /// регистрирует манифесты без распаковки и создаёт пустые снапшоты →
+    /// хост пишет слои через lwext4 → гость поднимает Docker. Docker сразу
+    /// видит готовые образы, слои не распаковываются dockerd'ом.
+    private nonisolated static func prepareImagesForDocker(
+        client: DockerClient,
+        store: LocalStore,
+        goldenStore: GoldenSnapshotStore,
+        paths: SteadPaths,
+        handleRef: EngineHandle,
+        log: EngineLog
+    ) async throws {
+        let stored = try store.images()
+        guard !stored.isEmpty else { return }
+        let dockerImages = try await client.listImages()
+        let missing = stored.filter { image in
+            !dockerImages.contains { dockerImage in
+                dockerImage.references.contains { ImageName.same($0, image.reference) }
+            }
         }
-        log.info("образы", "образ импортирован в Docker: \(stored)")
+        guard !missing.isEmpty else { return }
+        guard let instance = handleRef.current, stead_qemu_is_alive(instance) != 0 else {
+            throw LocalStoreError.io("движок не запущен — образы не подготовить")
+        }
+        let started = Date()
+        let names = missing.map { ImageName.display(of: $0.reference) }.joined(separator: ", ")
+        log.info("образы", "готовлю образы на диске iPhone: нет в Docker \(missing.count) (\(names))")
+        guard GuestControl.send(command: "freeze", timeout: 180) == "ok" else {
+            throw LocalStoreError.io("гость не остановил Docker и не отмонтировал диск образов")
+        }
+        var guestFrozen = true
+        var paused = false
+        do {
+            guard stead_qemu_pause(instance) == 0 else {
+                throw LocalStoreError.io("не удалось поставить ВМ на паузу: \(String(cString: stead_qemu_last_error()))")
+            }
+            paused = true
+            let layoutChanged = try TestImageInstaller.ensureLayout(
+                imagesDisk: paths.imagesDisk,
+                layout: store.layout,
+                log: { message in log.info("образы", message) }
+            )
+            log.info("образы", layoutChanged ? "расклад OCI на диске образов обновлён" : "расклад OCI на диске образов уже актуален")
+            // Диск образов изменился после снятия золотого снапшота — старый
+            // снапшот больше не соответствует состоянию диска.
+            goldenStore.markStale()
+            guard stead_qemu_resume(instance) == 0 else {
+                throw LocalStoreError.io("не удалось снять паузу ВМ: \(String(cString: stead_qemu_last_error()))")
+            }
+            paused = false
+            log.info("образы", "регистрирую образы в containerd без распаковки")
+            guard GuestControl.send(command: "stage", timeout: 1800) == "ok" else {
+                throw LocalStoreError.io("гость не зарегистрировал образы в containerd")
+            }
+            guard stead_qemu_pause(instance) == 0 else {
+                throw LocalStoreError.io("не удалось поставить ВМ на паузу перед записью слоёв: \(String(cString: stead_qemu_last_error()))")
+            }
+            paused = true
+            let installed = try TestImageInstaller.installPending(
+                imagesDisk: paths.imagesDisk,
+                layout: store.layout,
+                log: { message in log.info("образы", message) }
+            )
+            log.info("образы", "слои записаны на диск iPhone: новых образов \(installed.count)")
+            goldenStore.markStale()
+            guard stead_qemu_resume(instance) == 0 else {
+                throw LocalStoreError.io("не удалось снять паузу ВМ: \(String(cString: stead_qemu_last_error()))")
+            }
+            paused = false
+            log.info("образы", "включаю Docker в госте")
+            guard GuestControl.send(command: "thaw", timeout: 1800) == "ok" else {
+                throw LocalStoreError.io("гость не поднял Docker после записи образов")
+            }
+            guestFrozen = false
+            switch await EngineRunner.waitForDocker(
+                instance: instance,
+                port: EngineStatus.defaultDockerPort,
+                timeout: 180,
+                log: log,
+                console: paths.consoleLog
+            ) {
+            case .failed(let reason):
+                throw LocalStoreError.io("Docker не ответил после подготовки образов: \(reason)")
+            case .ready:
+                break
+            }
+            let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
+            log.info("образы", "образы готовы в Docker через диск iPhone за \(elapsed) с")
+        } catch {
+            if paused {
+                _ = stead_qemu_resume(instance)
+            }
+            if guestFrozen {
+                _ = GuestControl.send(command: "thaw", timeout: 1800)
+                _ = await EngineRunner.waitForDocker(
+                    instance: instance,
+                    port: EngineStatus.defaultDockerPort,
+                    timeout: 180,
+                    log: log,
+                    console: paths.consoleLog
+                )
+            }
+            throw error
+        }
     }
 
     /// После сброса вернуть к жизни контейнеры, работавшие до перезагрузки.

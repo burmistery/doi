@@ -85,13 +85,10 @@ start() {
         return 1
     }
 
-    # Скачанные через Docker API образы живут в containerd на отдельном диске
-    # (/var/lib/containerd — vdc). Старый OCI-расклад тестового образа из
-    # прошлых сборок больше не импортируется: убираем его файлы, чтобы Docker
-    # не воскрешал тестовый образ после обновления приложения.
-    rm -rf /var/lib/containerd/steady-oci \
-           /var/lib/containerd/stead-test-image.ready \
-           /var/lib/containerd/stead-snapshots.map 2>/dev/null || true
+    # OCI-расклад в /var/lib/containerd/steady-oci и карту снапшотов не
+    # удаляем: это часть нативной установки образов с iPhone. Docker при
+    # старте читает уже зарегистрированные containerd образы и готовые
+    # снапшоты, не распаковывая слои заново.
 
     say "этап=dockerd"
     attempt=1

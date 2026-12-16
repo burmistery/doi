@@ -388,6 +388,17 @@ final class GuestAssetsTests: XCTestCase {
         try assets.prepare(templates: templates)
         XCTAssertEqual(try Data(contentsOf: paths.dataDisk), Data(dataMarker))
         XCTAssertEqual(try Data(contentsOf: paths.imagesDisk), Data(imagesMarker))
+
+        // Старый диск образов меньше шаблона новой сборки: дополняем файл
+        // до размера шаблона, не стирая данные (гость расширит ext4 сам).
+        let smallImages = [UInt8](repeating: 0x55, count: 1536 * 1024)
+        try TestSupport.write(smallImages, to: paths.imagesDisk)
+        try assets.prepare(templates: templates)
+        let grown = try Data(contentsOf: paths.imagesDisk)
+        XCTAssertEqual(grown.count, 2 * 1024 * 1024)
+        XCTAssertEqual(grown.prefix(smallImages.count), Data(smallImages))
+        XCTAssertEqual(grown[smallImages.count], 0)
+        XCTAssertTrue(warnings.lines.contains { $0.contains("диск образов увеличен") })
     }
 }
 

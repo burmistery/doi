@@ -340,6 +340,324 @@ final class TestImageInstallerTests: XCTestCase {
         XCTAssertFalse(index.contains("docker.io/library/one:latest"))
     }
 
+    // MARK: - Потоковая установка сжатых слоёв
+
+    func testStreamedGzipLayerInstallsFromStore() throws {
+        let (_, base) = try makeDockerArchive(
+            name: "gz.tar",
+            tag: "example/gz:1",
+            layers: [[(name: "g.txt", type: "0", mode: 0o644, data: Data("gzip layer\n".utf8), link: "")]]
+        )
+        let tar = base.layers[0].data
+        let diffID = "sha256:" + SHA256.hex(tar)
+        let reference = "example/gz:1"
+        let layout = try makeGzipStore(name: "gzstore", reference: reference, tar: tar)
+
+        let image = try makeImage()
+        let volume = try Ext4Volume(path: image.path)
+        try volume.writeFile(
+            TestImageInstaller.mapPath,
+            data: Data(singleLayerMap(reference: reference, diffID: diffID).utf8)
+        )
+        try volume.unmount()
+
+        let installed = try TestImageInstaller.installPending(imagesDisk: image, layout: layout)
+        XCTAssertEqual(installed, ["docker.io/" + reference])
+
+        let check = try Ext4Volume(path: image.path, readOnly: true)
+        defer { try? check.unmount() }
+        XCTAssertEqual(
+            try check.readFile("/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs/g.txt"),
+            Data("gzip layer\n".utf8)
+        )
+        XCTAssertTrue(check.exists(TestImageInstaller.markerPath(reference: ImageName.key(reference))))
+    }
+
+    func testStreamedGzipLayerRejectsWrongDiffID() throws {
+        let (_, base) = try makeDockerArchive(
+            name: "baddiff.tar",
+            tag: "example/bad:1",
+            layers: [[(name: "b.txt", type: "0", mode: 0o644, data: Data("bad diff\n".utf8), link: "")]]
+        )
+        let tar = base.layers[0].data
+        let realDiffID = "sha256:" + SHA256.hex(tar)
+        let wrongDiffID = "sha256:" + SHA256.hex(Data("совсем другой слой".utf8))
+        let reference = "example/bad:1"
+        // Конфиг и карта снапшотов согласованы между собой, но diff_id не
+        // совпадает с распакованным содержимым — потоковая распаковка обязана
+        // это поймать до записи маркера.
+        let layout = try makeGzipStore(
+            name: "badstore",
+            reference: reference,
+            tar: tar,
+            diffID: wrongDiffID
+        )
+        let image = try makeImage()
+        let volume = try Ext4Volume(path: image.path)
+        try volume.writeFile(
+            TestImageInstaller.mapPath,
+            data: Data(singleLayerMap(reference: reference, diffID: wrongDiffID).utf8)
+        )
+        try volume.unmount()
+
+        XCTAssertThrowsError(try TestImageInstaller.installPending(imagesDisk: image, layout: layout)) { error in
+            guard case .diffIDMismatch(_, let index, _, let actual)? = error as? TestImageInstaller.Error else {
+                return XCTFail("ожидалось diffIDMismatch, получено \(error)")
+            }
+            XCTAssertEqual(index, 0)
+            XCTAssertEqual(actual, realDiffID)
+        }
+        let check = try Ext4Volume(path: image.path, readOnly: true)
+        defer { try? check.unmount() }
+        XCTAssertFalse(check.exists(TestImageInstaller.markerPath(reference: ImageName.key(reference))))
+    }
+
+    func testStreamedGzipLayerRejectsTamperedBlob() throws {
+        let (_, base) = try makeDockerArchive(
+            name: "tamper.tar",
+            tag: "example/tamper:1",
+            layers: [[(name: "t.txt", type: "0", mode: 0o644, data: Data("tamper\n".utf8), link: "")]]
+        )
+        let tar = base.layers[0].data
+        let diffID = "sha256:" + SHA256.hex(tar)
+        let reference = "example/tamper:1"
+        // Побитый блоб: манифест и конфиг исправны, а сжатый слой — нет.
+        // Потоковый sha256 блоба обязан отвергнуть образ до распаковки.
+        let layout = try makeGzipStore(
+            name: "tamperstore",
+            reference: reference,
+            tar: tar,
+            tamperBlobByte: true
+        )
+        let image = try makeImage()
+        let volume = try Ext4Volume(path: image.path)
+        try volume.writeFile(
+            TestImageInstaller.mapPath,
+            data: Data(singleLayerMap(reference: reference, diffID: diffID).utf8)
+        )
+        try volume.unmount()
+
+        XCTAssertThrowsError(try TestImageInstaller.installPending(imagesDisk: image, layout: layout)) { error in
+            guard case .digestMismatch? = error as? OCIArchive.Error else {
+                return XCTFail("ожидалось digestMismatch, получено \(error)")
+            }
+        }
+    }
+
+    private func makeGzipStore(
+        name: String,
+        reference: String,
+        tar: Data,
+        diffID: String? = nil,
+        tamperBlobByte: Bool = false
+    ) throws -> ImageLayout {
+        let gz = Data(LayerGzip.stored([UInt8](tar)))
+        let realDiffID = "sha256:" + SHA256.hex(tar)
+        let layerDigest = "sha256:" + SHA256.hex(gz)
+        let config = try JSONSerialization.data(withJSONObject: [
+            "architecture": "amd64",
+            "os": "linux",
+            "rootfs": ["type": "layers", "diff_ids": [diffID ?? realDiffID]]
+        ], options: [.sortedKeys])
+        let configDigest = "sha256:" + SHA256.hex(config)
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 2,
+            "config": [
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": configDigest,
+                "size": config.count
+            ],
+            "layers": [[
+                "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                "digest": layerDigest,
+                "size": gz.count
+            ]]
+        ], options: [.sortedKeys])
+        let manifestDigest = "sha256:" + SHA256.hex(manifest)
+        let layout = ImageLayout(root: dir.appendingPathComponent(name))
+        try layout.prepare()
+        func put(_ digest: String, _ data: Data) throws {
+            let hex = String(digest.dropFirst("sha256:".count))
+            let url = layout.root.appendingPathComponent("blobs/sha256/\(hex)")
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            var bytes = data
+            if tamperBlobByte, digest == layerDigest {
+                bytes[bytes.startIndex + 12] ^= 0x01
+            }
+            try bytes.write(to: url)
+        }
+        try put(layerDigest, gz)
+        try put(configDigest, config)
+        try put(manifestDigest, manifest)
+        let index: [String: Any] = [
+            "schemaVersion": 2,
+            "manifests": [[
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": manifestDigest,
+                "size": manifest.count,
+                "annotations": ["org.opencontainers.image.ref.name": reference]
+            ]]
+        ]
+        try JSONSerialization.data(withJSONObject: index, options: [.sortedKeys])
+            .write(to: layout.indexURL)
+        return layout
+    }
+
+    private func singleLayerMap(reference: String, diffID: String) -> String {
+        let row = [
+            diffID,
+            "1",
+            "io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs",
+            diffID,
+            "0",
+            "-",
+            reference
+        ].joined(separator: "\t")
+        return ["# stead-snapshots map v1", row].joined(separator: "\n") + "\n"
+    }
+
+    private func makeLayoutStore(name: String, archives: [OCIArchive]) throws -> ImageLayout {
+        let root = dir.appendingPathComponent(name)
+        let layout = ImageLayout(root: root)
+        try layout.prepare()
+        var manifests: [[String: Any]] = []
+        for oci in archives {
+            for (path, data) in oci.files where path != "index.json" && path != "oci-layout" {
+                let url = root.appendingPathComponent(path)
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try data.write(to: url)
+            }
+            let indexData = oci.files["index.json"] ?? Data()
+            guard let object = try JSONSerialization.jsonObject(with: indexData) as? [String: Any],
+                  let list = object["manifests"] as? [[String: Any]] else {
+                XCTFail("в index.json архива нет manifests")
+                continue
+            }
+            manifests.append(contentsOf: list)
+        }
+        let merged: [String: Any] = [
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": manifests
+        ]
+        let data = try JSONSerialization.data(
+            withJSONObject: merged,
+            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        )
+        try data.write(to: layout.indexURL)
+        return layout
+    }
+
+    private func snapshotMapText(_ entries: [(oci: OCIArchive, snapshot: Int)]) -> String {
+        var lines = ["# stead-snapshots map v1"]
+        for entry in entries {
+            for (index, layer) in entry.oci.layers.enumerated() {
+                let chains = entry.oci.chainIDs
+                let parent = index == 0 ? "-" : chains[index - 1]
+                let sid = entry.snapshot + index
+                lines.append("\(chains[index])\t\(sid)\tio.containerd.snapshotter.v1.overlayfs/snapshots/\(sid)/fs\t\(layer.diffID)\t\(index)\t\(parent)\t\(entry.oci.reference)")
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    func testLayoutStoreMultiImageInstallAndMarkerPerImage() throws {
+        let (_, ociA) = try makeDockerArchive(
+            name: "alpha.tar",
+            tag: "alpha:1",
+            layers: [[(name: "a.txt", type: "0", mode: 0o644, data: Data("alpha\n".utf8), link: "")]]
+        )
+        let (_, ociB) = try makeDockerArchive(
+            name: "beta.tar",
+            tag: "example/beta:2",
+            layers: [[(name: "b.txt", type: "0", mode: 0o644, data: Data("beta\n".utf8), link: "")]]
+        )
+        let layout = try makeLayoutStore(name: "store", archives: [ociA, ociB])
+        XCTAssertEqual(try layout.images().count, 2)
+
+        let image = try makeImage()
+        XCTAssertTrue(try TestImageInstaller.ensureLayout(imagesDisk: image, layout: layout))
+        XCTAssertFalse(try TestImageInstaller.ensureLayout(imagesDisk: image, layout: layout))
+
+        let volume = try Ext4Volume(path: image.path)
+        try volume.writeFile(TestImageInstaller.mapPath, data: Data(snapshotMapText([
+            (ociA, 1),
+            (ociB, 11)
+        ]).utf8))
+        try volume.unmount()
+
+        let first = try TestImageInstaller.installPending(imagesDisk: image, layout: layout)
+        XCTAssertEqual(Set(first), Set([ociA.reference, ociB.reference]))
+
+        let check = try Ext4Volume(path: image.path, readOnly: true)
+        XCTAssertEqual(
+            try check.readFile("/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs/a.txt"),
+            Data("alpha\n".utf8)
+        )
+        XCTAssertEqual(
+            try check.readFile("/io.containerd.snapshotter.v1.overlayfs/snapshots/11/fs/b.txt"),
+            Data("beta\n".utf8)
+        )
+        XCTAssertTrue(check.exists(TestImageInstaller.markerPath(reference: ociA.reference)))
+        XCTAssertTrue(check.exists(TestImageInstaller.markerPath(reference: ociB.reference)))
+        try check.unmount()
+
+        // Повторный запуск ничего не распаковывает: маркеры обоих образов актуальны.
+        XCTAssertTrue(try TestImageInstaller.installPending(imagesDisk: image, layout: layout).isEmpty)
+
+        // Гость пересоздал снапшот образа A с новым каталогом — маркер A
+        // устарел и должен перераспаковаться, а B остаться нетронутым.
+        let writer = try Ext4Volume(path: image.path)
+        try writer.writeFile(TestImageInstaller.mapPath, data: Data(snapshotMapText([
+            (ociA, 3),
+            (ociB, 11)
+        ]).utf8))
+        try writer.unmount()
+        let reinstalled = try TestImageInstaller.installPending(imagesDisk: image, layout: layout)
+        XCTAssertEqual(reinstalled, [ociA.reference])
+        let recheck = try Ext4Volume(path: image.path, readOnly: true)
+        defer { try? recheck.unmount() }
+        XCTAssertEqual(
+            try recheck.readFile("/io.containerd.snapshotter.v1.overlayfs/snapshots/3/fs/a.txt"),
+            Data("alpha\n".utf8)
+        )
+    }
+
+    func testLayoutStoreTamperedBlobIsRejectedBeforeWritingSnapshots() throws {
+        let (_, oci) = try makeDockerArchive(
+            name: "tamper-src.tar",
+            tag: "tamper:1",
+            layers: [[(name: "x.txt", type: "0", mode: 0o644, data: Data("payload\n".utf8), link: "")]]
+        )
+        let layout = try makeLayoutStore(name: "tamper-store", archives: [oci])
+        let blobURL = try layout.blobURL(for: oci.layers[0].digest)
+        var blob = try Data(contentsOf: blobURL)
+        blob[blob.count - 1] ^= 0xff
+        try blob.write(to: blobURL)
+
+        let image = try makeImage()
+        XCTAssertThrowsError(try TestImageInstaller.ensureLayout(imagesDisk: image, layout: layout)) { error in
+            guard case OCIArchive.Error.digestMismatch = error else {
+                return XCTFail("ожидалась ошибка sha256 блоба, получено \(error)")
+            }
+        }
+        XCTAssertThrowsError(try OCIArchive.load(layout: layout, reference: oci.reference)) { error in
+            guard case OCIArchive.Error.digestMismatch = error else {
+                return XCTFail("ожидалась ошибка sha256 блоба, получено \(error)")
+            }
+        }
+        let volume = try Ext4Volume(path: image.path, readOnly: true)
+        defer { try? volume.unmount() }
+        XCTAssertFalse(volume.exists(TestImageInstaller.sourcePath),
+                       "маркер расклада не должен появиться после ошибки проверки")
+    }
+
     func testCanonicalReferenceMatchesDockerHubLibraryRules() {
         XCTAssertEqual(OCIArchive.canonicalReference("alpine:3.20"), "docker.io/library/alpine:3.20")
         XCTAssertEqual(OCIArchive.canonicalReference("library/alpine:3.20"), "docker.io/library/alpine:3.20")
@@ -412,6 +730,53 @@ final class TestImageInstallerTests: XCTestCase {
                 return XCTFail("ожидалась ошибка diff_id, получено \(error)")
             }
         }
+    }
+}
+
+/// Минимальный gzip (stored-блоки): нужен, чтобы собрать настоящий сжатый слой
+/// без внешних зависимостей.
+enum LayerGzip {
+    static func stored(_ data: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = [0x1F, 0x8B, 0x08, 0, 0, 0, 0, 0, 0, 0xFF]
+        if data.isEmpty {
+            out += [0x01, 0x00, 0x00, 0xFF, 0xFF]
+        } else {
+            var index = 0
+            while index < data.count {
+                let chunk = min(65535, data.count - index)
+                let final = index + chunk == data.count ? 1 : 0
+                out.append(UInt8(final))
+                out.append(UInt8(chunk & 0xFF))
+                out.append(UInt8((chunk >> 8) & 0xFF))
+                let complement = ~UInt16(chunk)
+                out.append(UInt8(complement & 0xFF))
+                out.append(UInt8((complement >> 8) & 0xFF))
+                out.append(contentsOf: data[index..<(index + chunk)])
+                index += chunk
+            }
+        }
+        let crc = crc32(data)
+        out += [
+            UInt8(crc & 0xFF), UInt8((crc >> 8) & 0xFF),
+            UInt8((crc >> 16) & 0xFF), UInt8((crc >> 24) & 0xFF)
+        ]
+        let size = UInt32(data.count)
+        out += [
+            UInt8(size & 0xFF), UInt8((size >> 8) & 0xFF),
+            UInt8((size >> 16) & 0xFF), UInt8((size >> 24) & 0xFF)
+        ]
+        return out
+    }
+
+    static func crc32(_ bytes: [UInt8]) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in bytes {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320 : crc >> 1
+            }
+        }
+        return crc ^ 0xFFFF_FFFF
     }
 }
 #endif

@@ -268,6 +268,80 @@ public final class Ext4Volume {
         }
     }
 
+    /// Потоковая запись файла из участка другого файла: tar-запись слоя
+    /// копируется в ext4 кусками, без загрузки всего слоя в память.
+    public func writeFile(
+        _ path: String,
+        streamFrom source: URL,
+        offset: UInt64,
+        length: Int,
+        chunkSize: Int = 256 * 1024
+    ) throws {
+        guard length >= 0 else { throw Ext4Error.invalidArgument }
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        try input.seek(toOffset: offset)
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        let step = max(4096, chunkSize)
+        try withWriteHandle(path) { file in
+            var left = length
+            while left > 0 {
+                let want = min(step, left)
+                let chunk = try input.read(upToCount: want) ?? Data()
+                guard !chunk.isEmpty else {
+                    throw Ext4Error.io
+                }
+                left -= chunk.count
+                try chunk.withUnsafeBytes { raw in
+                    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                    var done = 0
+                    while done < raw.count {
+                        var written = 0
+                        let rc = ext4_fwrite(&file, base + done, raw.count - done, &written)
+                        guard rc == EOK else { throw Ext4Error(code: rc) }
+                        guard written > 0 else { throw Ext4Error.io }
+                        done += written
+                    }
+                }
+            }
+        }
+    }
+
+    /// Потоковая запись файла с хоста в ext4 образа: читает кусками и считает
+    /// sha256 содержимого, чтобы вызывающий сравнил его с digest блоба до того,
+    /// как признать расклад готовым. Возвращает число байт и hex sha256.
+    public func writeFile(_ path: String, streamFrom source: URL) throws -> (bytes: Int, sha256: String) {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try Self.ensureMounted(self)
+        var hasher = SHA256.Hasher()
+        var total = 0
+        try withWriteHandle(path) { file in
+            while true {
+                let chunk = try input.read(upToCount: 256 * 1024) ?? Data()
+                if chunk.isEmpty { break }
+                hasher.update(chunk)
+                total += chunk.count
+                try chunk.withUnsafeBytes { raw in
+                    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                    var done = 0
+                    while done < raw.count {
+                        var written = 0
+                        let rc = ext4_fwrite(&file, base + done, raw.count - done, &written)
+                        guard rc == EOK else { throw Ext4Error(code: rc) }
+                        guard written > 0 else { throw Ext4Error.io }
+                        done += written
+                    }
+                }
+            }
+        }
+        return (total, hasher.finalizeHex())
+    }
+
     private func withWriteHandle(_ path: String, _ body: (inout ext4_file) throws -> Void) throws {
         var file = ext4_file()
         let flags = O_CREAT | O_TRUNC | O_RDWR

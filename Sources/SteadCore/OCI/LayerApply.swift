@@ -306,6 +306,182 @@ enum TarParser {
         return entries
     }
 
+    /// Разбор tar-заголовков из файла без чтения всего слоя в память:
+    /// содержимое файлов не загружается, запоминаются только диапазоны
+    /// `payload`, которые потом копируются в ext4 потоково.
+    static func parse(fileAt url: URL, size: Int) throws -> [TarEntry] {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw LayerApplyError.unreadableFile(url.path)
+        }
+        defer { try? handle.close() }
+        // `size` ниже: и размер файла-слоя, и размер данных записи tar —
+        // поэтому полный размер держим отдельным именем.
+        let totalSize = size
+
+        func read(_ offset: Int, _ count: Int) throws -> [UInt8] {
+            guard offset >= 0, count >= 0, offset <= totalSize, offset + count <= totalSize else {
+                throw LayerApplyError.malformedArchive("чтение за пределами слоя")
+            }
+            do {
+                try handle.seek(toOffset: UInt64(offset))
+                let data = try handle.read(upToCount: count) ?? Data()
+                guard data.count == count else {
+                    throw LayerApplyError.malformedArchive("слой оборван")
+                }
+                return [UInt8](data)
+            } catch let error as LayerApplyError {
+                throw error
+            } catch {
+                throw LayerApplyError.unreadableFile(url.path)
+            }
+        }
+
+        var entries: [TarEntry] = []
+        var offset = 0
+        var globalPax: [String: Data] = [:]
+        var nextPax: [String: Data] = [:]
+        var nextLongName: String?
+        var nextLongLink: String?
+
+        while offset + 512 <= totalSize {
+            let headerStart = offset
+            let header = try read(headerStart, 512)
+            if header.allSatisfy({ $0 == 0 }) { break }
+            guard let storedChecksum = number(header, 148, 8) else {
+                throw LayerApplyError.malformedArchive("нет контрольной суммы заголовка")
+            }
+            var sum = 0
+            for i in 0..<512 {
+                sum += (148..<156).contains(i) ? 32 : Int(header[i])
+            }
+            guard storedChecksum == sum else {
+                throw LayerApplyError.malformedArchive("не сходится контрольная сумма заголовка")
+            }
+
+            let typeflag = header[156]
+            let headerSize = number(header, 124, 12) ?? 0
+            var headerName = string(header, 0, 100)
+            if let prefix = optionalString(header, 345, 155), !prefix.isEmpty {
+                headerName = prefix + "/" + headerName
+            }
+            let headerLink = string(header, 157, 100)
+            let mode = number(header, 100, 8) ?? 0
+            var uid = number(header, 108, 8) ?? 0
+            var gid = number(header, 116, 8) ?? 0
+            let headerMtime = number(header, 136, 12) ?? 0
+            var mtime = Double(headerMtime)
+            var linkname = headerLink
+            var size = headerSize
+
+            let pax = globalPax.merging(nextPax) { _, new in new }
+            var xattrs: [String: Data] = [:]
+            for (key, value) in pax {
+                if key == "path" {
+                    headerName = String(decoding: value, as: UTF8.self)
+                } else if key == "linkpath" {
+                    linkname = String(decoding: value, as: UTF8.self)
+                } else if key == "size", let text = String(data: value, encoding: .utf8), let parsed = Int(text) {
+                    size = parsed
+                } else if key == "uid", let text = String(data: value, encoding: .utf8), let parsed = Int(text) {
+                    uid = parsed
+                } else if key == "gid", let text = String(data: value, encoding: .utf8), let parsed = Int(text) {
+                    gid = parsed
+                } else if key == "mtime", let text = String(data: value, encoding: .utf8), let parsed = Double(text) {
+                    mtime = parsed
+                } else if key.hasPrefix("SCHILY.xattr.") {
+                    xattrs[String(key.dropFirst("SCHILY.xattr.".count))] = value
+                } else if key.hasPrefix("LIBARCHIVE.xattr.") {
+                    let name = String(key.dropFirst("LIBARCHIVE.xattr.".count))
+                    let text = String(decoding: value, as: UTF8.self)
+                    if let decoded = Data(base64Encoded: text) {
+                        xattrs[name] = decoded
+                    } else {
+                        xattrs[name] = value
+                    }
+                }
+            }
+            if let long = nextLongName {
+                headerName = long
+                nextLongName = nil
+            }
+            if let long = nextLongLink {
+                linkname = long
+                nextLongLink = nil
+            }
+            nextPax = [:]
+
+            let dataStart = headerStart + 512
+            let dataEnd = dataStart + size
+            guard dataEnd <= totalSize else {
+                throw LayerApplyError.malformedArchive("обрезан заголовок или данные \(headerName)")
+            }
+            let payloadRange = dataStart..<dataEnd
+            let padded = ((headerSize + 511) / 512) * 512
+            offset = headerStart + 512 + padded
+
+            switch typeflag {
+            case 120: // 'x' per-file pax
+                guard size <= 16 << 20 else {
+                    throw LayerApplyError.malformedArchive("слишком большой pax-заголовок")
+                }
+                nextPax = parsePax(try read(dataStart, size)[...])
+                continue
+            case 103: // 'g' global pax
+                guard size <= 16 << 20 else {
+                    throw LayerApplyError.malformedArchive("слишком большой global pax-заголовок")
+                }
+                globalPax = parsePax(try read(dataStart, size)[...])
+                continue
+            case 76: // 'L' GNU long name
+                guard size <= 16 << 20 else {
+                    throw LayerApplyError.malformedArchive("слишком длинное имя в tar")
+                }
+                nextLongName = decodeLong(try read(dataStart, size)[...])
+                continue
+            case 75: // 'K' GNU long link
+                guard size <= 16 << 20 else {
+                    throw LayerApplyError.malformedArchive("слишком длинная ссылка в tar")
+                }
+                nextLongLink = decodeLong(try read(dataStart, size)[...])
+                continue
+            default:
+                break
+            }
+
+            let kind: TarEntryKind
+            switch typeflag {
+            case 0, 48, 55:
+                kind = headerName.hasSuffix("/") ? .directory : .file
+            case 49:
+                kind = .hardlink
+            case 50:
+                kind = .symlink
+            case 53:
+                kind = .directory
+            case 51, 52, 54, 86, 68:
+                kind = .other
+            default:
+                kind = .other
+            }
+
+            entries.append(TarEntry(
+                path: headerName,
+                kind: kind,
+                mode: mode,
+                uid: uid,
+                gid: gid,
+                mtime: mtime,
+                linkname: linkname,
+                xattrs: xattrs,
+                payload: payloadRange
+            ))
+        }
+        return entries
+    }
+
     private static func decodeLong(_ slice: ArraySlice<UInt8>) -> String {
         var bytes = Array(slice)
         while let last = bytes.last, last == 0 {

@@ -60,6 +60,232 @@ public struct OCIArchive {
         throw Error.badArchive("нет ни index.json (OCI), ни manifest.json (docker save)")
     }
 
+    /// Слой из OCI-хранилища, который потоковая установка берёт с диска по
+    /// кускам и не читает в память целиком.
+    public struct LayerBlob: Sendable, Equatable {
+        public let digest: String
+        public let diffID: String
+        public let url: URL
+        public let size: Int
+        /// Сжатый слой (gzip/zstd): его diff_id = sha256 распакованного, а не
+        /// содержимого блоба, поэтому сверяется при распаковке.
+        public let compressed: Bool
+
+        public init(digest: String, diffID: String, url: URL, size: Int, compressed: Bool) {
+            self.digest = digest
+            self.diffID = diffID
+            self.url = url
+            self.size = size
+            self.compressed = compressed
+        }
+    }
+
+    /// Манифест образа без данных слоёв: по нему потоковая установка
+    /// проверяет блобы и diff_id, а содержимое слоёв читает с диска.
+    public struct Manifest: Sendable, Equatable {
+        public let reference: String
+        public let configDigest: String
+        public let manifestDigest: String
+        public let layers: [LayerBlob]
+
+        public var chainIDs: [String] { OCIArchive.chainIDs(diffIDs: layers.map(\.diffID)) }
+    }
+
+    /// sha256 файла, посчитанный потоком (без загрузки в память).
+    static func fileDigest(_ url: URL) throws -> String {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw Error.badArchive("не читается файл \(url.lastPathComponent)")
+        }
+        defer { try? handle.close() }
+        var hasher = SHA256.Hasher()
+        while true {
+            let chunk = (try? handle.read(upToCount: 256 * 1024)) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(chunk)
+        }
+        return hasher.finalizeHex()
+    }
+
+    /// Загрузить один образ напрямую из OCI-хранилища приложения, без
+    /// промежуточного tar-архива. Все блобы проверяются по sha256, а diff_id
+    /// слоёв — по распакованному содержимому: подмену байта в хранилище
+    /// установщик обязан заметить до записи в снапшоты.
+    public static func load(layout: ImageLayout, reference: String) throws -> OCIArchive {
+        let header = try layoutHeader(layout: layout, reference: reference)
+        var layers: [Layer] = []
+        var files: [String: Data] = [
+            "oci-layout": Data("{\"imageLayoutVersion\":\"1.0.0\"}\n".utf8),
+            "index.json": header.indexData,
+            "blobs/sha256/\(try hex(of: header.manifestDigest))": header.manifestData,
+            "blobs/sha256/\(try hex(of: header.configDigest))": header.configData
+        ]
+        for (index, digest) in header.layerDigests.enumerated() {
+            let url: URL
+            do {
+                url = try layout.blobURL(for: digest)
+            } catch {
+                throw Error.badDigest(digest)
+            }
+            guard let data = try? Data(contentsOf: url) else {
+                throw Error.badArchive("нет блоба слоя \(index): \(digest)")
+            }
+            try verify(data, against: digest, label: "блоб слоя \(index)")
+            let unpacked: [UInt8]
+            do {
+                unpacked = try LayerApplier.decompress([UInt8](data), compression: .auto)
+            } catch {
+                throw Error.badArchive("слой \(index) не распаковывается: \(error)")
+            }
+            try verify(unpacked, against: header.diffIDs[index], label: "diff_id слоя \(index)")
+            layers.append(Layer(digest: digest, diffID: header.diffIDs[index], data: data))
+            files["blobs/sha256/\(try hex(of: digest))"] = data
+        }
+        return OCIArchive(
+            reference: header.referenceName,
+            configDigest: header.configDigest,
+            manifestDigest: header.manifestDigest,
+            layers: layers,
+            files: files
+        )
+    }
+
+    /// Прочитать манифест образа, не загружая слои в память: каждый блоб
+    /// сверяется с digest потоковым sha256, а у несжатого tar diff_id обязан
+    /// совпадать с digest (иначе конфиг и манифест противоречат друг другу).
+    /// diff_id сжатых слоёв проверяет потоковая распаковка при установке.
+    public static func loadManifest(layout: ImageLayout, reference: String) throws -> Manifest {
+        let header = try layoutHeader(layout: layout, reference: reference)
+        var layers: [LayerBlob] = []
+        for (index, digest) in header.layerDigests.enumerated() {
+            let url: URL
+            do {
+                url = try layout.blobURL(for: digest)
+            } catch {
+                throw Error.badDigest(digest)
+            }
+            guard let size = layout.blobSize(digest),
+                  FileManager.default.fileExists(atPath: url.path) else {
+                throw Error.badArchive("нет блоба слоя \(index): \(digest)")
+            }
+            let expected = try hex(of: digest)
+            let actual = try fileDigest(url)
+            guard actual == expected else {
+                throw Error.digestMismatch("блоб слоя \(index)", expected: expected, actual: actual)
+            }
+            let prefix = (try? LayerFileStream.prefix(of: url)) ?? []
+            let isGzip = prefix.count >= 2 && prefix[0] == 0x1F && prefix[1] == 0x8B
+            let isZstd = prefix.count >= 4
+                && prefix[0] == 0x28 && prefix[1] == 0xB5 && prefix[2] == 0x2F && prefix[3] == 0xFD
+            if !isGzip && !isZstd, header.diffIDs[index] != digest {
+                throw Error.digestMismatch(
+                    "diff_id слоя \(index)",
+                    expected: expected,
+                    actual: try hex(of: header.diffIDs[index])
+                )
+            }
+            layers.append(LayerBlob(
+                digest: digest,
+                diffID: header.diffIDs[index],
+                url: url,
+                size: Int(size),
+                compressed: isGzip || isZstd
+            ))
+        }
+        return Manifest(
+            reference: header.referenceName,
+            configDigest: header.configDigest,
+            manifestDigest: header.manifestDigest,
+            layers: layers
+        )
+    }
+
+    private struct LayoutHeader {
+        let indexData: Data
+        let referenceName: String
+        let manifestDigest: String
+        let configDigest: String
+        let manifestData: Data
+        let configData: Data
+        let layerDigests: [String]
+        let diffIDs: [String]
+    }
+
+    private static func layoutHeader(layout: ImageLayout, reference: String) throws -> LayoutHeader {
+        let indexData: Data
+        do {
+            indexData = try Data(contentsOf: layout.indexURL)
+        } catch {
+            throw Error.badArchive("не читается index.json: \(error.localizedDescription)")
+        }
+        guard let index = try? JSONSerialization.jsonObject(with: indexData) as? [String: Any],
+              let manifests = index["manifests"] as? [[String: Any]] else {
+            throw Error.badArchive("index.json не JSON-объект с manifests")
+        }
+        guard let descriptor = manifests.first(where: { entry in
+            guard let annotations = entry["annotations"] as? [String: Any],
+                  let name = annotations["org.opencontainers.image.ref.name"] as? String else {
+                return false
+            }
+            return ImageName.same(name, reference)
+        }) else {
+            throw Error.badArchive("в index.json нет образа \(reference)")
+        }
+        guard let manifestDigest = descriptor["digest"] as? String,
+              let referenceName = (descriptor["annotations"] as? [String: Any])?["org.opencontainers.image.ref.name"] as? String else {
+            throw Error.badArchive("у дескриптора образа нет digest или имени")
+        }
+        func blob(_ digest: String, label: String) throws -> Data {
+            let url: URL
+            do {
+                url = try layout.blobURL(for: digest)
+            } catch {
+                throw Error.badDigest(digest)
+            }
+            guard let data = try? Data(contentsOf: url) else {
+                throw Error.badArchive("нет блоба \(label): \(digest)")
+            }
+            try verify(data, against: digest, label: label)
+            return data
+        }
+
+        let manifestData = try blob(manifestDigest, label: "манифест")
+        guard let manifest = try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
+              let configDescriptor = manifest["config"] as? [String: Any],
+              let configDigest = configDescriptor["digest"] as? String,
+              let layerDescriptors = manifest["layers"] as? [[String: Any]] else {
+            throw Error.badArchive("манифест без config/layers")
+        }
+        let configData = try blob(configDigest, label: "конфиг")
+        guard let config = try? JSONSerialization.jsonObject(with: configData) as? [String: Any],
+              let rootfs = config["rootfs"] as? [String: Any],
+              let diffIDs = rootfs["diff_ids"] as? [String] else {
+            throw Error.badArchive("в конфиге нет rootfs.diff_ids")
+        }
+        guard diffIDs.count == layerDescriptors.count else {
+            throw Error.badArchive("число слоёв (\(layerDescriptors.count)) не равно diff_ids (\(diffIDs.count))")
+        }
+        var layerDigests: [String] = []
+        for (index, layerDescriptor) in layerDescriptors.enumerated() {
+            guard let digest = layerDescriptor["digest"] as? String else {
+                throw Error.badArchive("у слоя \(index) нет digest")
+            }
+            layerDigests.append(digest)
+        }
+        return LayoutHeader(
+            indexData: indexData,
+            referenceName: referenceName,
+            manifestDigest: manifestDigest,
+            configDigest: configDigest,
+            manifestData: manifestData,
+            configData: configData,
+            layerDigests: layerDigests,
+            diffIDs: diffIDs
+        )
+    }
+
     // MARK: - OCI layout
 
     private static func loadOCI(_ tree: ArchiveTree) throws -> OCIArchive {

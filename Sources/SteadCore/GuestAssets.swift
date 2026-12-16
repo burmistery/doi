@@ -182,6 +182,19 @@ public struct GuestAssets: Sendable {
             )
             let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
             log("гость: диск образов готов, \(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ за \(seconds) с")
+        } else if let mapData = try? Data(contentsOf: templates.imagesDiskMap),
+                  let map = try? JSONDecoder().decode(SparseMap.self, from: mapData),
+                  map.size > 0 {
+            // Новые сборки увеличивают диск образов: старый файл дополняем
+            // разреженными нулями, а ext4 внутри расширит гость при
+            // монтировании (`resize2fs /dev/vdc`). Данные не теряются.
+            let have = GuestAssets.fileSize(paths.imagesDisk)
+            if have < map.size {
+                let handle = try FileHandle(forUpdating: paths.imagesDisk)
+                try handle.truncate(atOffset: UInt64(map.size))
+                try handle.close()
+                log("гость: диск образов увеличен с \(have / (1 << 20)) до \(map.size / (1 << 20)) МБ")
+            }
         }
 
     }

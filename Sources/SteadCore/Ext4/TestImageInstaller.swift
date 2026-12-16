@@ -19,6 +19,10 @@ public enum TestImageInstaller {
     /// Отпечаток архива, из которого разложен `/steady-oci`: по нему видно,
     /// что на диске лежит расклад от этого же файла, а не от прошлого образа.
     public static let sourcePath = layoutPath + "/.stead-source"
+    /// Каталог маркеров готовности по образу: для каждого образа свой файл,
+    /// чтобы установка нового образа не сбрасывала готовность остальных.
+    public static let markerDirectory = "/stead-image-ready"
+    public static let nativeSourcePrefix = "layout-v2"
 
     public enum Error: Swift.Error, Equatable, CustomStringConvertible {
         case mapMissing
@@ -163,15 +167,220 @@ public enum TestImageInstaller {
         let allRows = try SnapshotMap.parse(mapData)
         let rows = SnapshotMap.rows(forImage: targetRef, in: allRows)
         guard !rows.isEmpty else { throw Error.noSnapshotForImage(targetRef) }
-        guard rows.count == oci.layers.count,
-              Set(rows.map(\.layerIndex)) == Set(0..<oci.layers.count) else {
-            throw Error.layerMapMismatch(targetRef, expected: oci.layers.count, actual: rows.count)
+        let prepared = oci.layers.map {
+            PreparedLayer(digest: $0.digest, diffID: $0.diffID, content: .data($0.data))
         }
-        let expectedChains = oci.chainIDs
+        let applied = try applyPrepared(layers: prepared, targetRef: targetRef, rows: rows, volume: volume, log: log)
+
+        let markerData = marker(reference: targetRef, layers: applied, source: fingerprint)
+        try volume.writeFile(readyPath, data: markerData)
+        log("образ установлен: \(targetRef), слоёв \(applied)")
+        return applied
+    }
+
+    // MARK: - Многообразовый расклад из OCI-хранилища приложения
+
+    /// Файл маркера готовности образа: имя от канонической ссылки, чтобы
+    /// `codercom/code-server:latest` и `docker.io/codercom/code-server:latest`
+    /// считались одним образом.
+    public static func markerPath(reference: String) -> String {
+        let key = ImageName.key(reference)
+        return markerDirectory + "/" + SHA256.hex(Data(key.utf8)) + ".ready"
+    }
+
+    /// Отпечаток всего OCI-хранилища: содержимое индекса и список достижимых
+    /// блобов с размерами. Имена блобов — их sha256, поэтому достаточно
+    /// размера и наличия файла, чтобы понять, что расклад тот же.
+    public static func layoutFingerprint(_ layout: ImageLayout) throws -> String {
+        let descriptors = try layout.images()
+        let indexData = (try? Data(contentsOf: layout.indexURL)) ?? Data()
+        var hasher = SHA256.Hasher()
+        hasher.update(indexData)
+        var reachable: Set<String> = []
+        for descriptor in descriptors {
+            reachable.formUnion(layout.reachableDigests(from: descriptor))
+        }
+        for digest in reachable.sorted() {
+            guard let size = layout.blobSize(digest), layout.hasBlob(digest) else {
+                throw OCIArchive.Error.badArchive("в хранилище нет блоба \(digest)")
+            }
+            hasher.update(Data("\(digest) \(size)\n".utf8))
+        }
+        return hasher.finalizeHex()
+    }
+
+    /// Положить в `/steady-oci` на диске образов расклад всех образов из
+    /// OCI-хранилища приложения. Каждый блоб копируется потоково с проверкой
+    /// sha256 по имени файла; маркер источника пишется последним. Если расклад
+    /// уже от этого хранилища, ничего не переписывает.
+    @discardableResult
+    public static func ensureLayout(
+        imagesDisk: URL,
+        layout: ImageLayout,
+        log: @Sendable (String) -> Void = { _ in }
+    ) throws -> Bool {
+        let descriptors = try layout.images()
+        let fingerprint = try layoutFingerprint(layout)
+        let stamp = "\(nativeSourcePrefix) \(fingerprint)"
+        let volume = try Ext4Volume(path: imagesDisk.path)
+        do {
+            let saved = (try? volume.readFile(sourcePath))
+                .flatMap { String(data: $0, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if volume.exists(layoutPath + "/index.json"), saved == stamp {
+                try volume.unmount()
+                return false
+            }
+            let trusted = saved?.hasPrefix(nativeSourcePrefix + " ") == true
+                && volume.exists(layoutPath + "/index.json")
+            if descriptors.isEmpty {
+                if volume.exists(layoutPath) {
+                    try clearDirectory(volume, path: layoutPath)
+                }
+                try volume.writeFile(sourcePath, data: Data((stamp + "\n").utf8))
+                try volume.unmount()
+                log("OCI-хранилище пустое — расклад на диске очищен")
+                return true
+            }
+            if !trusted {
+                if volume.exists(layoutPath) {
+                    log("на диске неполный или старый расклад образов — перезаписываю")
+                    try clearDirectory(volume, path: layoutPath)
+                }
+            } else {
+                log("дополняю расклад на диске новыми блобами без перезаписи прежних")
+            }
+            // Снимаем маркер на время записи: если приложение убьют посреди
+            // копирования, следующий запуск не поверит недописанным файлам.
+            try? volume.removeFile(sourcePath)
+            try volume.ensureDirectory(layoutPath + "/blobs/sha256")
+            try volume.writeFile(layoutPath + "/oci-layout", data: try Data(contentsOf: layout.layoutURL))
+            try volume.writeFile(layoutPath + "/index.json", data: try Data(contentsOf: layout.indexURL))
+            var reachable: Set<String> = []
+            for descriptor in descriptors {
+                reachable.formUnion(layout.reachableDigests(from: descriptor))
+            }
+            var copiedBytes = 0
+            var copiedCount = 0
+            for digest in reachable.sorted() {
+                guard let hex = ImageLayout.hex(from: digest) else {
+                    throw OCIArchive.Error.badDigest(digest)
+                }
+                let destination = layoutPath + "/blobs/sha256/" + hex
+                if trusted, volume.exists(destination) {
+                    continue
+                }
+                let source = try layout.blobURL(for: digest)
+                let (_, actual) = try volume.writeFile(destination, streamFrom: source)
+                guard actual == hex else {
+                    try? volume.removeFile(destination)
+                    throw OCIArchive.Error.digestMismatch(
+                        "блоб \(digest)", expected: hex, actual: actual
+                    )
+                }
+                copiedCount += 1
+                copiedBytes += layout.blobSize(digest).map { Int($0) } ?? 0
+            }
+            // Лишние блобы от удалённых или обновлённых образов убираем после
+            // записи нового индекса: они больше никому не нужны.
+            let keep = Set(reachable.compactMap { ImageLayout.hex(from: $0) })
+            let directory = layoutPath + "/blobs/sha256"
+            for entry in (try? volume.listDirectory(directory)) ?? [] where !entry.isDirectory {
+                if !keep.contains(entry.name) {
+                    try? volume.removeFile(directory + "/" + entry.name)
+                }
+            }
+            try volume.writeFile(sourcePath, data: Data((stamp + "\n").utf8))
+            try volume.unmount()
+            log("OCI-расклад на диске образов: образов \(descriptors.count), блобов \(reachable.count), скопировано \(copiedCount) файлов (\(copiedBytes / (1 << 20)) МБ)")
+            return true
+        } catch {
+            try? volume.unmount()
+            throw error
+        }
+    }
+
+    /// Распаковать слои всех образов из OCI-хранилища приложения, для которых
+    /// на диске нет актуального маркера. Маркер привязан к манифесту и к
+    /// идентификаторам снапшотов из карты: если гость пересоздал снапшоты с
+    /// новыми каталогами, слой распакуется заново.
+    @discardableResult
+    public static func installPending(
+        imagesDisk: URL,
+        layout: ImageLayout,
+        log: @Sendable (String) -> Void = { _ in }
+    ) throws -> [String] {
+        let descriptors = try layout.images()
+        guard !descriptors.isEmpty else { return [] }
+        let volume = try Ext4Volume(path: imagesDisk.path)
+        defer { try? volume.unmount() }
+        guard volume.exists(mapPath) else { throw Error.mapMissing }
+        let allRows = try SnapshotMap.parse(volume.readFile(mapPath))
+        try volume.ensureDirectory(markerDirectory)
+        var installed: [String] = []
+        for descriptor in descriptors {
+            guard let reference = descriptor.reference else { continue }
+            let key = ImageName.key(reference)
+            let rows = SnapshotMap.rows(forImage: key, in: allRows)
+            guard !rows.isEmpty else { throw Error.noSnapshotForImage(key) }
+            let signature = rows.map { "\($0.chainID)#\($0.snapshotID)#\($0.fsPath)" }.joined(separator: ";")
+            let source = "\(descriptor.digest) \(signature)"
+            let markerFile = markerPath(reference: key)
+            if let marker = try? volume.readFile(markerFile) {
+                let fields = markerFields(marker)
+                if fields["image"] == key, fields["source"] == source {
+                    log("образ \(key) уже установлен — пропускаю")
+                    continue
+                }
+            }
+            // Потоковый путь: слои в память не грузятся, каждый блоб читается
+            // с диска по кускам (на iPhone образ в 377 МБ иначе не помещался
+            // в память и импорт тянулся минутами).
+            let manifest = try OCIArchive.loadManifest(layout: layout, reference: reference)
+            guard manifest.manifestDigest == descriptor.digest else {
+                throw OCIArchive.Error.digestMismatch(
+                    "манифест \(key)",
+                    expected: descriptor.digest,
+                    actual: manifest.manifestDigest
+                )
+            }
+            let prepared = manifest.layers.map {
+                PreparedLayer(digest: $0.digest, diffID: $0.diffID, content: .file($0.url))
+            }
+            let applied = try applyPrepared(layers: prepared, targetRef: key, rows: rows, volume: volume, log: log)
+            try volume.writeFile(markerFile, data: marker(reference: key, layers: applied, source: source))
+            log("образ установлен: \(key), слоёв \(applied)")
+            installed.append(key)
+        }
+        return installed
+    }
+
+    private struct PreparedLayer {
+        enum Content {
+            case data(Data)
+            case file(URL)
+        }
+        let digest: String
+        let diffID: String
+        let content: Content
+    }
+
+    private static func applyPrepared(
+        layers: [PreparedLayer],
+        targetRef: String,
+        rows: [SnapshotMapRow],
+        volume: Ext4Volume,
+        log: @Sendable (String) -> Void
+    ) throws -> Int {
+        guard rows.count == layers.count,
+              Set(rows.map(\.layerIndex)) == Set(0..<layers.count) else {
+            throw Error.layerMapMismatch(targetRef, expected: layers.count, actual: rows.count)
+        }
+        let expectedChains = OCIArchive.chainIDs(diffIDs: layers.map(\.diffID))
 
         var applied = 0
         for row in rows {
-            guard row.layerIndex < oci.layers.count else {
+            guard row.layerIndex < layers.count else {
                 throw Error.layerMissing(targetRef, row.layerIndex)
             }
             guard row.fsPath != "-", !row.fsPath.isEmpty else {
@@ -179,7 +388,7 @@ public enum TestImageInstaller {
             }
             let fsRoot = "/" + row.fsPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard fsRoot != "/" else { throw Error.badFsPath(row.fsPath) }
-            let layer = oci.layers[row.layerIndex]
+            let layer = layers[row.layerIndex]
             guard row.diffID == layer.diffID else {
                 throw Error.diffIDMismatch(targetRef, row.layerIndex, expected: layer.diffID, actual: row.diffID)
             }
@@ -198,19 +407,62 @@ public enum TestImageInstaller {
             }
             try clearDirectory(volume, path: fsRoot)
             let writer = Ext4LayerWriter(volume: volume, root: fsRoot)
-            let report = try writer.apply(
-                data: layer.data,
-                compression: .auto,
-                whiteoutMode: .native
-            )
+            let report: LayerApplyReport
+            switch layer.content {
+            case .data(let data):
+                report = try writer.apply(
+                    data: data,
+                    compression: .auto,
+                    whiteoutMode: .native
+                )
+            case .file(let url):
+                report = try applyFileLayer(
+                    url: url,
+                    expectedDiffID: layer.diffID,
+                    writer: writer,
+                    targetRef: targetRef,
+                    index: row.layerIndex
+                )
+            }
             log("слой \(row.layerIndex) (\(layer.diffID.prefix(19))…): записей \(report.appliedEntries), предупреждений \(report.warnings.count), слой \(fsRoot)")
             applied += 1
         }
 
-        let markerData = marker(reference: targetRef, layers: applied, source: fingerprint)
-        try volume.writeFile(readyPath, data: markerData)
-        log("образ установлен: \(targetRef), слоёв \(applied)")
         return applied
+    }
+
+    /// Применить слой, лежащий на диске: gzip распаковывается потоком во
+    /// временный tar, sha256 распакованного сверяется с diff_id; несжатый tar
+    /// пишется напрямую (его diff_id уже сверен с digest блоба в манифесте).
+    private static func applyFileLayer(
+        url: URL,
+        expectedDiffID: String,
+        writer: Ext4LayerWriter,
+        targetRef: String,
+        index: Int
+    ) throws -> LayerApplyReport {
+        let prefix = try LayerFileStream.prefix(of: url)
+        let isGzip = prefix.count >= 2 && prefix[0] == 0x1F && prefix[1] == 0x8B
+        let isZstd = prefix.count >= 4
+            && prefix[0] == 0x28 && prefix[1] == 0xB5 && prefix[2] == 0x2F && prefix[3] == 0xFD
+        if isZstd {
+            throw OCIArchive.Error.badArchive(
+                "слой \(index) (\(targetRef)) сжат zstd — потоковая установка его не читает"
+            )
+        }
+        guard isGzip else {
+            return try writer.apply(unpackedFileAt: url)
+        }
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stead-layer-\(UUID().uuidString).tar")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let actual = try LayerFileStream.gunzip(from: url, to: scratch)
+        guard actual == expectedDiffID else {
+            throw Error.diffIDMismatch(
+                targetRef, index, expected: expectedDiffID, actual: actual
+            )
+        }
+        return try writer.apply(unpackedFileAt: scratch)
     }
 
     private static func clearDirectory(_ volume: Ext4Volume, path: String) throws {

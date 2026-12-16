@@ -49,6 +49,30 @@ public struct Ext4LayerWriter {
         return try apply(data: data, compression: compression, whiteoutMode: whiteoutMode)
     }
 
+    /// Применить слой из распакованного tar-файла, читая его с диска кусками:
+    /// гигабайтный слой не попадает в память целиком.
+    @discardableResult
+    public func apply(
+        unpackedFileAt url: URL,
+        whiteoutMode: LayerWhiteoutMode = .native
+    ) throws -> LayerApplyReport {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let number = attributes[.size] as? NSNumber else {
+            throw LayerApplyError.unreadableFile(url.path)
+        }
+        let size = number.intValue
+        let entries = try TarParser.parse(fileAt: url, size: size)
+        try volume.ensureDirectory(root)
+        let extraction = Ext4Extraction(
+            volume: volume,
+            root: root,
+            bytes: [],
+            sourceFile: (url, size),
+            whiteoutMode: whiteoutMode
+        )
+        return try extraction.apply(entries)
+    }
+
     /// Применить слой из памяти.
     @discardableResult
     public func apply(data: Data, compression: LayerCompression = .auto, whiteoutMode: LayerWhiteoutMode = .native) throws -> LayerApplyReport {
@@ -56,7 +80,13 @@ public struct Ext4LayerWriter {
         bytes = try LayerApplier.decompress(bytes, compression: compression)
         let entries = try TarParser.parse(bytes)
         try volume.ensureDirectory(root)
-        let extraction = Ext4Extraction(volume: volume, root: root, bytes: bytes, whiteoutMode: whiteoutMode)
+        let extraction = Ext4Extraction(
+            volume: volume,
+            root: root,
+            bytes: bytes,
+            sourceFile: nil,
+            whiteoutMode: whiteoutMode
+        )
         return try extraction.apply(entries)
     }
 }
@@ -74,15 +104,23 @@ private final class Ext4Extraction {
     let volume: Ext4Volume
     let root: String
     let bytes: [UInt8]
+    let sourceFile: (url: URL, size: Int)?
     let whiteoutMode: LayerWhiteoutMode
     var report = LayerApplyReport()
     var pendingDirectories: [String: PendingDirectory] = [:]
     var directoryOrder: [String] = []
 
-    init(volume: Ext4Volume, root: String, bytes: [UInt8], whiteoutMode: LayerWhiteoutMode) {
+    init(
+        volume: Ext4Volume,
+        root: String,
+        bytes: [UInt8],
+        sourceFile: (url: URL, size: Int)?,
+        whiteoutMode: LayerWhiteoutMode
+    ) {
         self.volume = volume
         self.root = root
         self.bytes = bytes
+        self.sourceFile = sourceFile
         self.whiteoutMode = whiteoutMode
     }
 
@@ -220,8 +258,20 @@ private final class Ext4Extraction {
         if volume.exists(path) {
             try removeRecursive(path)
         }
-        let slice = bytes[entry.payload]
-        try volume.writeFile(path, bytes: slice)
+        if let sourceFile {
+            guard entry.payload.lowerBound >= 0, entry.payload.upperBound <= sourceFile.size else {
+                throw LayerApplyError.malformedArchive("содержимое файла \(entry.path) за пределами слоя")
+            }
+            try volume.writeFile(
+                path,
+                streamFrom: sourceFile.url,
+                offset: UInt64(entry.payload.lowerBound),
+                length: entry.payload.count
+            )
+        } else {
+            let slice = bytes[entry.payload]
+            try volume.writeFile(path, bytes: slice)
+        }
         report.appliedEntries += 1
         applyMetadata(path: path, entry: entry, allowTimes: true)
     }

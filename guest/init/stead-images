@@ -40,6 +40,16 @@ start() {
         return 1
     fi
     eend 0
+    # Файл диска могли увеличить на iPhone при обновлении сборки: ext4
+    # расширяется до размера устройства, данные и снапшоты сохраняются.
+    ebegin "расширяю ФС диска образов под размер устройства"
+    if resize2fs /dev/vdc >/tmp/stead-resize.log 2>&1; then
+        eend 0
+        say "resize2fs /dev/vdc: $(tail -n 1 /tmp/stead-resize.log)"
+    else
+        eend 0
+        say "resize2fs /dev/vdc не удался: $(tail -n 1 /tmp/stead-resize.log)"
+    fi
     ebegin "монтирую диск образов в /var/lib/containerd"
     if mount -t ext4 /dev/vdc /var/lib/containerd; then
         eend 0

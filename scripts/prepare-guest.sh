@@ -15,7 +15,7 @@ SRC="$ROOT/dist/guest"
 DISK_SIZE="${DISK_SIZE:-2G}"
 DATA_SIZE="${DATA_SIZE:-16G}"
 DATA_SPEC="size=${DATA_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off"
-IMAGES_SIZE="${IMAGES_SIZE:-1G}"
+IMAGES_SIZE="${IMAGES_SIZE:-16G}"
 IMAGES_SPEC="size=${IMAGES_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off dirs=steady-oci,content,metadata,snapshots"
 BUILD_HASH="$(sha256sum "$ROOT/guest/build.sh" | cut -d' ' -f1)"
 

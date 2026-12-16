@@ -80,6 +80,7 @@ public enum SnapshotMap {
     }
 
     public static func rows(forImage ref: String, in rows: [SnapshotMapRow]) -> [SnapshotMapRow] {
-        rows.filter { $0.imageRef == ref }.sorted { $0.layerIndex < $1.layerIndex }
+        rows.filter { ImageName.same($0.imageRef, ref) }
+            .sorted { $0.layerIndex < $1.layerIndex }
     }
 }
