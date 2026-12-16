@@ -62,6 +62,15 @@ struct SteadImageTool {
                     image: URL(fileURLWithPath: args[4])
                 )
                 print("unpack: ок")
+            case "containerd-sync":
+                guard args.count >= 4 else { exit(2) }
+                let layout = ImageLayout(root: URL(fileURLWithPath: args[3]))
+                let report = try ContainerdStore.sync(
+                    imagesDisk: image,
+                    layout: layout,
+                    log: { print("containerd: \($0)") }
+                )
+                print("containerd-sync: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count), изменено \(report.changed)")
             case "info":
                 let volume = try Ext4Volume(path: image.path, readOnly: true)
                 defer { try? volume.unmount() }

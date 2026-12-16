@@ -30,6 +30,7 @@ let package = Package(
             name: "SteadCore",
             dependencies: [
                 .product(name: "CodecKit", package: "CodecKit"),
+                .product(name: "CZlib", package: "CodecKit"),
                 .product(name: "Ext4Kit", package: "Ext4Kit"),
                 .product(name: "OCIKit", package: "OCIKit"),
                 .product(name: "DockerAPIKit", package: "DockerAPIKit"),

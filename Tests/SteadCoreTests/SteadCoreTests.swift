@@ -180,46 +180,37 @@ final class GoldenSnapshotTests: XCTestCase {
 
         try FileManager.default.createDirectory(at: paths.goldenDir, withIntermediateDirectories: true)
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
-        try TestSupport.write([7, 7, 7], to: paths.goldenDataStream)
-        try TestSupport.write(Array("{}".utf8), to: paths.goldenDataMap)
-        try TestSupport.write([8, 8, 8], to: paths.goldenImagesStream)
-        try TestSupport.write(Array("{}".utf8), to: paths.goldenImagesMap)
-        // Снимок версии 3 (до правил восстановления версии 4) не используем.
+        // Снимок старой версии 4 (в него входили рабочие диски) не используем.
         var oldMeta = GoldenMeta(
             createdAt: Date(), guestIdentity: "stamp-1",
-            vmstateBytes: 8, dataBytes: 3, imagesBytes: 3
+            vmstateBytes: 8
         )
-        oldMeta.version = 3
+        oldMeta.version = 4
         try store.writeMeta(oldMeta)
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
         try store.writeMeta(GoldenMeta(
             createdAt: Date(), guestIdentity: "stamp-1",
-            vmstateBytes: 8, dataBytes: 3, imagesBytes: 3
+            vmstateBytes: 8
         ))
+        XCTAssertTrue(store.filesPresent)
         XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-2"))
 
-        // Рабочие диски новее снимка (гость запущен после съёмки) — снимок
-        // остаётся последней целостной точкой и пригоден для восстановления:
-        // память и оба диска откатятся к одному моменту, а изменения из
-        // хранилища iPhone досинхронизируются после старта.
-        store.markStale()
-        XCTAssertTrue(store.isStale)
-        XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
-
-        // Без копии диска образов снимок неполный.
-        try FileManager.default.removeItem(at: paths.goldenImagesStream)
+        // Без файла состояния снимок неполный.
+        try FileManager.default.removeItem(at: paths.goldenVMState)
         XCTAssertFalse(store.filesPresent)
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
-        try TestSupport.write([8, 8, 8], to: paths.goldenImagesStream)
+        try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
 
         // Чужой файл состояния (-incoming с ним уронил бы QEMU через exit()).
         try TestSupport.write(Array("NOPE".utf8), to: paths.goldenVMState)
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
 
-        try store.delete()
-        XCTAssertFalse(store.filesPresent)
-        XCTAssertNil(store.readMeta())
+        // Метаданные читаются и содержат только состояние ВМ (без дисков).
+        try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
+        let meta = try XCTUnwrap(store.readMeta())
+        XCTAssertEqual(meta.version, GoldenMeta.currentVersion)
+        XCTAssertEqual(meta.vmstateBytes, 8)
     }
 }
 
@@ -374,7 +365,7 @@ final class GuestAssetsTests: XCTestCase {
 
         // Отпечаток другой сборки (или его нет вовсе, как у старых установок) —
         // корневой диск перераспаковывается из шаблона, иначе на устройстве
-        // остаётся старый гость без новых служб и команд stead-sync.
+        // остаётся старый гость без новых служб (stead-control).
         let markerB = [UInt8](repeating: 0xBB, count: 2 * 1024 * 1024)
         try TestSupport.write(markerB, to: paths.guestDisk)
         try TestSupport.write([0xCC], to: paths.guestStamp)

@@ -70,7 +70,7 @@ public struct EngineStatus: Equatable, Sendable {
 
     public var title: String {
         switch phase {
-        case .idle: return "Остановлено"
+        case .idle: return "ВМ выключена"
         case .preparing: return "Подготовка образа"
         case .restoring: return "Поднимаю золотой снапшот"
         case .booting: return "Холодная загрузка виртуалки"

@@ -87,21 +87,16 @@ struct ContentView: View {
     private var header: some View {
         VStack(spacing: 10) {
             indicator
-            Text(controller.vmFrozen ? "ВМ заморожена" : controller.status.title)
+            Text(controller.status.title)
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
-            if controller.vmFrozen {
-                Text("Docker выключен — образы можно скачивать, а контейнеры создавать прямо на iPhone. После включения ВМ они появятся в Docker.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            } else if !controller.status.detail.isEmpty {
+            if !controller.status.detail.isEmpty {
                 Text(controller.status.detail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            if let seconds = controller.readySeconds, controller.status.isReady, !controller.vmFrozen {
+            if let seconds = controller.readySeconds, controller.status.isReady {
                 Text(String(format: "%.1f с до готовности Docker", seconds))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -115,12 +110,12 @@ struct ContentView: View {
         } label: {
             Label(
                 controller.vmToggleTitle,
-                systemImage: controller.vmFrozen ? "play.fill" : "pause.fill"
+                systemImage: controller.vmToggleTitle == "Выключить ВМ" ? "stop.fill" : "play.fill"
             )
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
-        .tint(controller.vmFrozen ? .green : .orange)
+        .tint(controller.vmToggleTitle == "Выключить ВМ" ? .orange : .green)
         .disabled(!controller.canToggleVM)
     }
 
@@ -142,7 +137,6 @@ struct ContentView: View {
     }
 
     private var indicatorColor: Color {
-        if controller.vmFrozen { return .blue }
         switch controller.status.indicator {
         case .idle: return .gray
         case .busy: return .orange
@@ -153,7 +147,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var operationStatus: some View {
-        if controller.operationBusy || controller.preparingReset || controller.dockerSyncing {
+        if controller.operationBusy || controller.dockerSyncing {
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -229,7 +223,7 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!controller.canLocalOperate || imageReference.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Text("Скачивание идёт напрямую из реестра на iPhone (OCI, несколькими соединениями параллельно) и не требует Docker. В Docker образ попадёт при создании контейнера.")
+            Text("Скачивание идёт напрямую из реестра на iPhone (OCI, несколькими соединениями параллельно) и не требует Docker. При выключенной ВМ образ сразу раскладывается в containerd на images.img — после включения ВМ Docker увидит его сразу.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -342,7 +336,7 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .disabled(!controller.canLocalOperate || containerImage.trimmingCharacters(in: .whitespaces).isEmpty)
 
-            Text("Создание работает и при замороженной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>.")
+            Text("Создание работает при выключенной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -416,18 +410,6 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-
-            Button(role: .destructive) {
-                controller.resetGolden()
-            } label: {
-                Label(
-                    controller.preparingReset ? "Готовлю сброс…" : "Сбросить золотой снапшот",
-                    systemImage: "arrow.counterclockwise"
-                )
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(controller.busy || controller.preparingReset || controller.operationBusy || controller.vmFrozen)
         }
     }
 

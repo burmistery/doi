@@ -36,11 +36,7 @@ public struct SteadPaths: Sendable {
 
     public var goldenDir: URL { snapshotsDir.appendingPathComponent("golden", isDirectory: true) }
     public var goldenVMState: URL { goldenDir.appendingPathComponent("vmstate.bin") }
-    public var goldenDataStream: URL { goldenDir.appendingPathComponent("data.img.zlib") }
-    public var goldenDataMap: URL { goldenDir.appendingPathComponent("data.img.map.json") }
     public var goldenMeta: URL { goldenDir.appendingPathComponent("meta.json") }
-    public var goldenImagesStream: URL { goldenDir.appendingPathComponent("images.img.zlib") }
-    public var goldenImagesMap: URL { goldenDir.appendingPathComponent("images.img.map.json") }
 
     public func ensureDirectories() throws {
         let manager = FileManager.default

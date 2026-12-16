@@ -1,0 +1,43 @@
+#!/bin/sh
+# Обработчик одной команды на соединение TCP 2376:
+#   ping    — ответ "ready" (шлагбаум слушает);
+#   go      — пропустить загрузку дальше (создать /run/stead-go);
+#   quiesce — штатно остановить контейнеры и синхронизировать диски;
+#   status  — "ready" если шлагбаум уже пройден, иначе "waiting".
+say() {
+    echo "stead: $*" >>/dev/console 2>&1
+}
+
+IFS= read -r line
+case "$line" in
+    ping)
+        echo ready
+        ;;
+    go)
+        touch /run/stead-go
+        say "команда go получена"
+        echo ok
+        ;;
+    quiesce)
+        say "команда quiesce: останавливаю контейнеры и синхронизирую диски"
+        if command -v docker >/dev/null 2>&1; then
+            ids=$(docker ps -q 2>/dev/null || true)
+            if [ -n "$ids" ]; then
+                docker stop -t 5 $ids >/dev/null 2>&1 || true
+            fi
+        fi
+        sync
+        say "quiesce выполнен"
+        echo ok
+        ;;
+    status)
+        if [ -f /run/stead-go ]; then
+            echo ready
+        else
+            echo waiting
+        fi
+        ;;
+    *)
+        echo err
+        ;;
+esac

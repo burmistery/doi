@@ -6,8 +6,11 @@ import Darwin
 import Glibc
 #endif
 
-/// Управление гостем через `stead-sync` (TCP 2376 внутри гостя, порт
-/// `dockerPort + 2` на loopback телефона): `sync`, `freeze`, `thaw`, `status`.
+/// Управление гостем через `stead-control`/`stead-ctl` (TCP 2376 внутри
+/// гостя, порт `dockerPort + 2` на loopback телефона):
+/// `ping` — готов ли ранний шлагбаум; `go` — продолжить загрузку дисков и
+/// Docker; `quiesce` — штатно остановить контейнеры и синхронизировать диски
+/// перед реальным выключением ВМ; `status` — пройден ли шлагбаум.
 public enum GuestControl {
     public static var defaultPort: UInt16 { EngineStatus.defaultDockerPort + 2 }
 

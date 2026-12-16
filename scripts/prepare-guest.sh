@@ -16,7 +16,7 @@ DISK_SIZE="${DISK_SIZE:-2G}"
 DATA_SIZE="${DATA_SIZE:-16G}"
 DATA_SPEC="size=${DATA_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off"
 IMAGES_SIZE="${IMAGES_SIZE:-16G}"
-IMAGES_SPEC="size=${IMAGES_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off dirs=steady-oci,content,metadata,snapshots"
+IMAGES_SPEC="size=${IMAGES_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off dirs=content,metadata,snapshots"
 BUILD_HASH="$(sha256sum "$ROOT/guest/build.sh" | cut -d' ' -f1)"
 
 die() { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
@@ -116,16 +116,20 @@ install -m 0644 "$ROOT/guest/init/hostname" "$ROOTFS/etc/hostname"
 # Штатный docker в runlevel не ставим: dockerd поднимает stead-docker.
 rm -f "$ROOTFS/etc/runlevels/default/docker" "$ROOTFS/etc/runlevels/boot/docker"
 install -m 0755 "$ROOT/guest/init/dev" "$ROOTFS/etc/init.d/dev"
-for service in stead-images stead-data stead-docker stead-api stead-sync; do
+for service in stead-control stead-images stead-data stead-docker stead-api; do
     install -m 0755 "$ROOT/guest/init/$service" "$ROOTFS/etc/init.d/$service"
 done
-install -m 0755 "$ROOT/guest/init/stead-sync-handler" "$ROOTFS/usr/local/bin/stead-sync-handler"
-install -m 0755 "$ROOT/guest/init/stead-freeze" "$ROOTFS/usr/local/bin/stead-freeze"
-install -m 0755 "$ROOT/guest/init/stead-snapshots" "$ROOTFS/usr/local/bin/stead-snapshots"
-install -m 0755 "$ROOT/guest/init/stead-images-import" "$ROOTFS/usr/local/bin/stead-images-import"
+install -m 0755 "$ROOT/guest/init/stead-ctl" "$ROOTFS/usr/local/bin/stead-ctl"
 mkdir -p "$ROOTFS/etc/runlevels/default"
-for service in stead-images stead-data stead-docker stead-api stead-sync; do
+for service in stead-control stead-images stead-data stead-docker stead-api; do
     ln -sfn "/etc/init.d/$service" "$ROOTFS/etc/runlevels/default/$service"
+done
+# Старые службы подготовки образов в госте удалены: всё делает iPhone в img.
+for legacy in stead-sync stead-freeze stead-snapshots stead-images-import; do
+    rm -f "$ROOTFS/etc/init.d/$legacy" \
+          "$ROOTFS/etc/runlevels/default/$legacy" \
+          "$ROOTFS/usr/local/bin/$legacy" \
+          "$ROOTFS/usr/local/bin/$legacy-handler"
 done
 # Корень containerd — отдельный диск образов (/dev/vdc), не симлинк.
 rm -rf "$ROOTFS/var/lib/containerd"
@@ -140,22 +144,26 @@ has_file() {
 }
 
 has_file "$SYSTEM_IMG" /usr/bin/dockerd "Type: regular" || die "в образе нет /usr/bin/dockerd"
-has_file "$SYSTEM_IMG" /usr/local/bin/stead-sync-handler "Type: regular" \
-    || die "в образе нет stead-sync-handler"
-for service in dev stead-images stead-data stead-docker stead-api stead-sync; do
+has_file "$SYSTEM_IMG" /usr/local/bin/stead-ctl "Type: regular" \
+    || die "в образе нет stead-ctl"
+for service in dev stead-control stead-images stead-data stead-docker stead-api; do
     has_file "$SYSTEM_IMG" "/etc/init.d/$service" "Type: regular" \
         || die "в образе нет /etc/init.d/$service"
 done
-for tool in stead-sync-handler stead-freeze stead-snapshots stead-images-import; do
-    has_file "$SYSTEM_IMG" "/usr/local/bin/$tool" "Type: regular" \
-        || die "в образе нет /usr/local/bin/$tool"
-done
 has_file "$SYSTEM_IMG" /usr/bin/ctr "Type: regular" || die "в образе нет /usr/bin/ctr"
-for service in stead-images stead-data stead-docker stead-api stead-sync; do
+for service in stead-control stead-images stead-data stead-docker stead-api; do
     has_file "$SYSTEM_IMG" "/etc/runlevels/default/$service" "Type: symlink" \
         || die "$service не в runlevel default"
 done
-for legacy in stead-lockdown stead-status stead-control stead-agent; do
+for legacy in stead-sync stead-freeze stead-snapshots stead-images-import; do
+    if debugfs -R "stat /etc/init.d/$legacy" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
+        die "в образе осталась старая служба $legacy"
+    fi
+    if debugfs -R "stat /usr/local/bin/$legacy" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
+        die "в образе остался старый инструмент $legacy"
+    fi
+done
+for legacy in stead-lockdown stead-status stead-agent; do
     if debugfs -R "stat /etc/init.d/$legacy" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
         die "в образе осталась служба $legacy"
     fi
@@ -185,7 +193,6 @@ printf '==> собираю диск образов %s\n' "$IMAGES_SIZE"
 truncate -s "$IMAGES_SIZE" "$IMAGES_IMG"
 mke2fs -q -t ext4 -O ^metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 -F "$IMAGES_IMG"
 for dir in \
-    /steady-oci \
     /io.containerd.content.v1.content \
     /io.containerd.content.v1.content/blobs \
     /io.containerd.content.v1.content/blobs/sha256 \

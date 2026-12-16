@@ -58,6 +58,7 @@ final class EngineLog: @unchecked Sendable {
 final class EngineHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var pointer: OpaquePointer?
+    private var console: ConsoleTailer?
 
     var current: OpaquePointer? {
         lock.lock()
@@ -70,6 +71,20 @@ final class EngineHandle: @unchecked Sendable {
         pointer = newPointer
         lock.unlock()
     }
+
+    /// Читатель консоли гостя живёт, пока живёт ВМ: логи изнутри гостя
+    /// продолжают идти в сессию и после готовности Docker.
+    func setConsole(_ newConsole: ConsoleTailer?) {
+        lock.lock()
+        let old = console
+        console = newConsole
+        lock.unlock()
+        old?.stop()
+    }
+
+    func stopConsole() {
+        setConsole(nil)
+    }
 }
 
 struct EngineRunResult: Sendable {
@@ -81,16 +96,16 @@ enum EngineRunner {
     static let memoryMB = 1024
     static let cpuCount = 2
     static let coldTimeout: TimeInterval = 480
-    static let restoreTimeout: TimeInterval = 180
+    static let restoreTimeout: TimeInterval = 480
 
     static func run(
         paths: SteadPaths,
         assets: GuestAssets,
         store: GoldenSnapshotStore,
         templates: GuestTemplates,
+        layout: ImageLayout,
         handle: EngineHandle,
         log: EngineLog,
-        reset: Bool,
         report: @escaping @Sendable (EngineStatus) async -> Void
     ) async -> EngineRunResult {
         var status = EngineStatus(phase: .preparing, detail: "проверяю файлы гостя")
@@ -115,136 +130,50 @@ enum EngineRunner {
             return await failed("гость: \(error)")
         }
 
-        if reset {
-            status.phase = .preparing
-            status.detail = "сбрасываю золотой снапшот"
-            await report(status)
-            let identity = assets.guestIdentity(templates: templates)
+        let identity = assets.guestIdentity(templates: templates)
 
-            // Если ВМ уже работает, не поднимаем QEMU заново (второй qemu_init
-            // на iOS невозможен): останавливаем гостя, удаляем золотой снапшот,
-            // делаем system_reset и ждём холодную загрузку в том же процессе.
-            // Диски (data.img и images.img) не стираются: контейнеры, тома и
-            // установленные образы сохраняются. Новый снапшот снимаем после
-            // загрузки.
-            if let instance = handle.current {
-                if QEMU.isAlive(instance) {
-                log.info("engine", "сброс: перезагружаю гостя без очистки дисков")
-                guard QEMU.pause(instance) == 0 else {
-                    return await failed("пауза перед сбросом: \(QEMU.lastError)")
-                }
-                func resumeAfterFailure() async {
-                    if QEMU.resume(instance) == 0 {
-                        log.info("engine", "сброс прерван, гость продолжает работу")
-                    } else {
-                        log.error("engine", "не удалось вернуть гостя к работе: \(QEMU.lastError)")
-                    }
-                }
-                guard QEMU.flushDataDisk(instance) == 0 else {
-                    let reason = QEMU.lastError
-                    await resumeAfterFailure()
-                    return await failed("сброс диска данных: \(reason)")
-                }
-                guard QEMU.flushImagesDisk(instance) == 0 else {
-                    let reason = QEMU.lastError
-                    await resumeAfterFailure()
-                    return await failed("сброс диска образов: \(reason)")
-                }
-                try? store.delete()
-                log.info("golden", "золотой снапшот удалён (диски data.img и images.img сохранены)")
-                guard QEMU.reset(instance) == 0 else {
-                    let reason = QEMU.lastError
-                    await resumeAfterFailure()
-                    return await failed("перезагрузка гостя: \(reason)")
-                }
-                let startedAt = Date()
-                guard QEMU.resume(instance) == 0 else {
-                    return await failed("гость не продолжил работу после сброса: \(QEMU.lastError)")
-                }
-                log.info("engine", "гость перезагружен после сброса в текущем процессе")
-
-                status.phase = .booting
-                status.detail = "загружаю Alpine после сброса"
-                await report(status)
-                status.phase = .waitingDocker
-                status.detail = "жду ответа Docker API"
-                await report(status)
-                switch await waitForDocker(
-                    instance: instance,
-                    port: EngineStatus.defaultDockerPort,
-                    timeout: coldTimeout,
-                    log: log,
-                    console: paths.consoleLog
-                ) {
-                case .failed(let reason):
-                    return await failed(reason)
-                case .ready:
-                    break
-                }
-
-                let elapsed = Date().timeIntervalSince(startedAt)
-                let seconds = String(format: "%.1f", elapsed)
-                status.phase = .savingGolden
-                status.detail = "Docker ответил за \(seconds) с, снимаю снапшот"
-                await report(status)
-                let base = EngineStatus(
-                    phase: .savingGolden,
-                    detail: "",
-                    dockerPort: status.dockerPort
-                )
-                _ = await saveGolden(
-                    instance: instance,
-                    paths: paths,
-                    store: store,
-                    identity: identity,
-                    log: log
-                ) { stage in
-                    var next = base
-                    next.detail = "снимаю снапшот: \(stage)"
-                    await report(next)
-                }
-                status.markReady(.cold)
-                status.detail = "сброс: готово за \(seconds) с"
-                log.info("engine", "Docker готов за \(seconds) с (после сброса)")
-                await report(status)
-                return EngineRunResult(status: status, readySeconds: elapsed)
-                } else {
-                    log.warn("engine", "движок остановлен — поднимаю заново в текущем сеансе")
-                    handle.set(nil)
-                }
+        // Все изменения образов — только силами iPhone прямо в images.img,
+        // пока ВМ выключена. Гость не запускается ради подготовки.
+        if let previous = handle.current {
+            if QEMU.isAlive(previous) {
+                _ = GuestControl.send(command: "quiesce", timeout: 120)
             }
-
-            try? store.delete()
-            log.info("golden", "золотой снапшот удалён (диски data.img и images.img сохранены)")
+            _ = QEMU.stop(previous)
+            handle.set(nil)
+            handle.stopConsole()
         }
 
-        let identity = assets.guestIdentity(templates: templates)
-        var golden = store.isUsable(guestIdentity: identity)
+        status.phase = .preparing
+        status.detail = "готовлю образы на диске iPhone"
+        await report(status)
+        log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
+        do {
+            let report = try ContainerdStore.sync(
+                imagesDisk: paths.imagesDisk,
+                layout: layout,
+                log: { message in log.info("образы", message) }
+            )
+            log.info(
+                "образы",
+                "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
+            )
+        } catch {
+            return await failed("подготовка образов на images.img: \(error)")
+        }
+
+        let golden = store.isUsable(guestIdentity: identity)
         if golden {
             status.phase = .restoring
-            status.detail = "разворачиваю диски из снапшота"
+            status.detail = "восстанавливаю золотой снапшот"
             await report(status)
-            if store.isStale {
-                log.info("golden", "золотой снапшот на месте (рабочие диски новее) — откатываю память и диски к последней целостной точке")
-            } else {
-                log.info("golden", "золотой снапшот на месте — восстанавливаю диск данных и образов")
-            }
-            do {
-                try restoreGoldenDisks(paths: paths)
-            } catch {
-                log.warn("golden", "диски снапшота не развернулись: \(error) — холодный старт")
-                golden = false
-            }
+            log.info("golden", "золотой снапшот на месте — восстанавливаю раннее состояние ВМ (диски остаются рабочими)")
+        } else {
+            log.info("golden", "золотого снапшота нет — холодная загрузка; сниму ранний снапшот до монтирования дисков")
         }
         if golden {
             QEMU.restore(fromStateFile: paths.goldenVMState.path)
         } else {
             QEMU.clearRestore()
-        }
-
-        if let previous = handle.current {
-            _ = QEMU.stop(previous)
-            handle.set(nil)
         }
 
         QEMU.setLibraryDirectory(Bundle.main.bundlePath)
@@ -253,10 +182,11 @@ enum EngineRunner {
         }
 
         if !golden && store.filesPresent {
-            log.info("golden", "золотой снапшот не подходит (образ или версия) — холодный старт, новый снимок будет снят после готовности Docker")
+            log.info("golden", "золотой снапшот не подходит (другой образ или старая версия) — холодная загрузка, ранний снапшот будет снят заново")
         }
 
-        // Консоль гостя читаем только для этой сессии запуска.
+        // Консоль гостя читаем всё время, пока живёт ВМ: логи изнутри гостя
+        // не обрываются после готовности Docker.
         try? FileManager.default.removeItem(at: paths.consoleLog)
         let console = ConsoleTailer(
             url: paths.consoleLog,
@@ -264,7 +194,7 @@ enum EngineRunner {
             onError: { reason in log.warn("linux", reason) }
         )
         console.start()
-        defer { console.stop() }
+        handle.setConsole(console)
 
         let startedAt = Date()
         guard let instance = QEMU.start(
@@ -281,6 +211,7 @@ enum EngineRunner {
             )
         ) else {
             let reason = QEMU.lastError
+            handle.setConsole(nil)
             return await failed("QEMU не стартовал: \(reason)")
         }
         handle.set(instance)
@@ -291,9 +222,56 @@ enum EngineRunner {
         await report(status)
 
         if golden {
-            if let restoreError = await finishRestore(instance: instance, store: store) {
+            if let restoreError = await finishRestore(instance: instance) {
                 return await failed(restoreError)
             }
+        }
+
+        // Ранний шлагбаум гостя: сервис `stead-control` до монтирования
+        // рабочих дисков и запуска Docker. На холодной загрузке здесь снимаем
+        // золотой снапшот (только память QEMU, диски в него не входят).
+        status.detail = golden ? "ждю раннюю точку загрузки" : "загружаю Alpine до раннего шлагбаума"
+        await report(status)
+        switch await waitForEarlyHandoff(
+            instance: instance,
+            timeout: coldTimeout,
+            log: log,
+            console: paths.consoleLog
+        ) {
+        case .failed(let reason):
+            return await failed(reason)
+        case .ready:
+            break
+        }
+
+        if !golden {
+            status.phase = .savingGolden
+            status.detail = "снимаю ранний золотой снапшот"
+            await report(status)
+            let base = EngineStatus(
+                phase: .savingGolden,
+                detail: "",
+                dockerPort: status.dockerPort
+            )
+            if let error = await captureEarlyGolden(
+                instance: instance,
+                paths: paths,
+                store: store,
+                identity: identity,
+                log: log,
+                progress: { stage in
+                    var next = base
+                    next.detail = "снимаю золотой снапшот: \(stage)"
+                    await report(next)
+                }
+            ) {
+                return await failed(error)
+            }
+        }
+
+        log.info("engine", "отправляю гостю go: продолжаю загрузку дисков и Docker")
+        if let goError = await sendGo(instance: instance, log: log) {
+            return await failed(goError)
         }
 
         status.phase = .waitingDocker
@@ -318,82 +296,169 @@ enum EngineRunner {
         let seconds = String(format: "%.1f", elapsed)
 
         if !golden {
-            status.phase = .savingGolden
-            status.detail = "Docker ответил за \(seconds) с, снимаю снапшот"
+            // Первый запуск: ВМ поднялась, сняла золотой снапшот и
+            // выключается. Дальше ВМ сама не стартует — только по кнопке.
+            log.info("engine", "Docker готов за \(seconds) с; первый запуск завершён — выключаю ВМ")
+            await stopGuest(instance: instance, log: log, handle: handle)
+            status.phase = .idle
+            status.source = nil
+            status.detail = "золотой снапшот готов; ВМ выключена — нажмите «Включить ВМ»"
             await report(status)
-            log.info("golden", "Docker ответил за \(seconds) с, снимаю снапшот")
-            let base = EngineStatus(
-                phase: .savingGolden,
-                detail: "",
-                dockerPort: status.dockerPort
-            )
-            _ = await saveGolden(
-                instance: instance,
-                paths: paths,
-                store: store,
-                identity: identity,
-                log: log
-            ) { stage in
-                var next = base
-                next.detail = "снимаю снапшот: \(stage)"
-                await report(next)
-            }
+            log.info("engine", "золотой снапшот снят, ВМ выключена; образы уже в containerd на images.img")
+            return EngineRunResult(status: status, readySeconds: elapsed)
         }
 
-        status.markReady(golden ? .golden : .cold)
+        status.markReady(.golden)
         status.detail = "готово за \(seconds) с"
-        log.info("engine", "Docker готов за \(seconds) с (\(golden ? "снапшот" : "холодный старт"))")
+        log.info("engine", "Docker готов за \(seconds) с (снапшот)")
         await report(status)
         return EngineRunResult(status: status, readySeconds: elapsed)
     }
 
-    /// Развернуть оба диска из снапшота во временные файлы и подменить ими
-    /// рабочие диски только после успешной распаковки обоих. Иначе сбой на
-    /// втором диске оставлял машину с полузаписанными дисками.
-    private static func restoreGoldenDisks(paths: SteadPaths) throws {
-        let manager = FileManager.default
-        let dataTmp = paths.dataDisk.appendingPathExtension("restore")
-        let imagesTmp = paths.imagesDisk.appendingPathExtension("restore")
-        try? manager.removeItem(at: dataTmp)
-        try? manager.removeItem(at: imagesTmp)
-        do {
-            try SparseImage.unpack(
-                stream: paths.goldenDataStream,
-                map: paths.goldenDataMap,
-                image: dataTmp
-            )
-            try SparseImage.unpack(
-                stream: paths.goldenImagesStream,
-                map: paths.goldenImagesMap,
-                image: imagesTmp
-            )
-            try replaceDisk(with: dataTmp, target: paths.dataDisk)
-            try replaceDisk(with: imagesTmp, target: paths.imagesDisk)
-        } catch {
-            try? manager.removeItem(at: dataTmp)
-            try? manager.removeItem(at: imagesTmp)
-            throw error
+    /// Дождаться раннего шлагбаума гостя (`stead-control` на TCP 2376).
+    private static func waitForEarlyHandoff(
+        instance: OpaquePointer,
+        timeout: TimeInterval,
+        log: EngineLog,
+        console: URL
+    ) async -> WaitOutcome {
+        let started = Date()
+        var nextReport: TimeInterval = 5
+        while Date().timeIntervalSince(started) < timeout {
+            if !QEMU.isAlive(instance) {
+                let tail = consoleTail(console)
+                if !tail.isEmpty { log.error("console", "хвост консоли: \(tail)") }
+                return .failed("движок завершился, не дождавшись раннего шлагбаума гостя")
+            }
+            if GuestControl.send(command: "ping", timeout: 2) == "ready" {
+                return .ready
+            }
+            let elapsed = Date().timeIntervalSince(started)
+            if elapsed >= nextReport {
+                log.info("engine", "жду ранний шлагбаум гостя: \(Int(elapsed)) с, гость: \(guestStatus(instance))")
+                nextReport += 5
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
         }
+        let tail = consoleTail(console)
+        if !tail.isEmpty { log.error("console", "хвост консоли: \(tail)") }
+        return .failed("гость не дошёл до раннего шлагбаума за \(Int(timeout)) с")
     }
 
-    private static func replaceDisk(with temporary: URL, target: URL) throws {
+    /// Отправить `go` раннему шлагбауму с повторами.
+    private static func sendGo(instance: OpaquePointer, log: EngineLog) async -> String? {
+        let deadline = Date().addingTimeInterval(45)
+        while Date() < deadline {
+            if !QEMU.isAlive(instance) { return "движок завершился до send go" }
+            if GuestControl.send(command: "go", timeout: 5) == "ok" {
+                log.info("engine", "гость получил go")
+                return nil
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        return "гость не подтвердил команду go"
+    }
+
+    /// Снять ранний золотой снапшот: только состояние QEMU (память/CPU), без
+    /// рабочих дисков. До монтирования data.img и images.img гость ещё не
+    /// трогал их, поэтому снапшот не зависит от их содержимого.
+    static func captureEarlyGolden(
+        instance: OpaquePointer,
+        paths: SteadPaths,
+        store: GoldenSnapshotStore,
+        identity: String,
+        log: EngineLog,
+        progress: @escaping @Sendable (String) async -> Void
+    ) async -> String? {
+        let totalStart = Date()
         let manager = FileManager.default
-        let old = target.appendingPathExtension("old")
-        try? manager.removeItem(at: old)
-        if manager.fileExists(atPath: target.path) {
-            try manager.moveItem(at: target, to: old)
-        }
+        let staging = paths.snapshotsDir.appendingPathComponent("golden.tmp", isDirectory: true)
+        try? manager.removeItem(at: staging)
         do {
-            try manager.moveItem(at: temporary, to: target)
-            try? manager.removeItem(at: old)
+            try manager.createDirectory(at: staging, withIntermediateDirectories: true)
         } catch {
-            try? manager.moveItem(at: old, to: target)
-            throw error
+            return "каталог снапшота: \(error)"
         }
+        let vmstate = staging.appendingPathComponent("vmstate.bin")
+
+        await progress("ставлю гостя на паузу")
+        let pauseStart = Date()
+        guard QEMU.pause(instance) == 0 else {
+            try? manager.removeItem(at: staging)
+            return "пауза: \(QEMU.lastError)"
+        }
+        log.info("golden", "этап пауза: \(elapsed(since: pauseStart)) с")
+
+        await progress("сохраняю состояние QEMU")
+        let stateStart = Date()
+        if QEMU.saveState(instance, to: vmstate.path) != 0 {
+            let reason = QEMU.lastError
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "состояние: \(reason)"
+        }
+        log.info("golden", "этап сохранение состояния: \(elapsed(since: stateStart)) с, vmstate.bin \(megabytes(vmstate)) МБ")
+
+        let vmstateBytes = GuestAssets.fileSize(vmstate)
+        guard vmstateBytes > 0, GoldenSnapshotStore.stateFileHasMagic(vmstate) else {
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "файл состояния QEMU не похож на QEVM"
+        }
+        let meta = GoldenMeta(
+            createdAt: Date(),
+            guestIdentity: identity,
+            vmstateBytes: vmstateBytes
+        )
+        do {
+            try store.writeMeta(meta, to: staging)
+            let previous = paths.snapshotsDir.appendingPathComponent("golden.prev", isDirectory: true)
+            try? manager.removeItem(at: previous)
+            if manager.fileExists(atPath: paths.goldenDir.path) {
+                try manager.moveItem(at: paths.goldenDir, to: previous)
+            }
+            do {
+                try manager.moveItem(at: staging, to: paths.goldenDir)
+                try? manager.removeItem(at: previous)
+            } catch {
+                try? manager.removeItem(at: paths.goldenDir)
+                if manager.fileExists(atPath: previous.path) {
+                    try? manager.moveItem(at: previous, to: paths.goldenDir)
+                }
+                throw error
+            }
+        } catch {
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "запись снапшота: \(error)"
+        }
+
+        await progress("снимаю паузу")
+        guard QEMU.resume(instance) == 0 else {
+            return "возобновление: \(QEMU.lastError)"
+        }
+        log.info("golden", "золотой снапшот снят за \(elapsed(since: totalStart)) с (только состояние ВМ)")
+        return nil
+    }
+
+    /// Штатно выключить гостя: остановить контейнеры, синхронизировать диски,
+    /// сбросить их кэши и реально завершить QEMU (не оставлять на паузе).
+    static func stopGuest(instance: OpaquePointer, log: EngineLog, handle: EngineHandle) async {
+        let started = Date()
+        let reply = GuestControl.send(command: "quiesce", timeout: 120)
+        log.info("engine", "выключение гостя: quiesce ответ \(reply ?? "нет")")
+        _ = QEMU.pause(instance)
+        _ = QEMU.flushDisk(instance, id: "root")
+        _ = QEMU.flushDataDisk(instance)
+        _ = QEMU.flushImagesDisk(instance)
+        _ = QEMU.stop(instance)
+        handle.set(nil)
+        handle.stopConsole()
+        log.info("engine", "ВМ выключена за \(elapsed(since: started)) с")
     }
 
     /// Дождаться окончания загрузки состояния и снять паузу, если гость стоял.
-    private static func finishRestore(instance: OpaquePointer, store: GoldenSnapshotStore) async -> String? {
+    private static func finishRestore(instance: OpaquePointer) async -> String? {
         let deadline = Date().addingTimeInterval(60)
         var resumeAttempted = false
         while Date() < deadline {
@@ -405,7 +470,6 @@ enum EngineRunner {
             case .pending:
                 break
             case .resume:
-                store.markStale()
                 if QEMU.resume(instance) != 0 {
                     return "не снялась пауза: \(QEMU.lastError)"
                 }
@@ -461,150 +525,6 @@ enum EngineRunner {
         return .failed("Docker не ответил за \(Int(timeout)) с")
     }
 
-    /// Снять золотой снапшот: пауза → состояние → диск данных → диск образов →
-    /// мета → снять паузу. При `leavePaused` (уход в фон) пауза остаётся.
-    static func saveGolden(
-        instance: OpaquePointer,
-        paths: SteadPaths,
-        store: GoldenSnapshotStore,
-        identity: String,
-        log: EngineLog,
-        leavePaused: Bool = false,
-        progress: @escaping @Sendable (String) async -> Void
-    ) async -> String? {
-        let totalStart = Date()
-        let manager = FileManager.default
-        let staging = paths.snapshotsDir.appendingPathComponent("golden.tmp", isDirectory: true)
-        try? manager.removeItem(at: staging)
-        do {
-            try manager.createDirectory(at: staging, withIntermediateDirectories: true)
-        } catch {
-            let stageSeconds = elapsed(since: totalStart)
-            log.error("golden", "этап подготовка каталога: отказ за \(stageSeconds) с: \(error)")
-            return "каталог: \(error)"
-        }
-
-        let vmstate = staging.appendingPathComponent("vmstate.bin")
-        let dataStream = staging.appendingPathComponent("data.img.zlib")
-        let dataMap = staging.appendingPathComponent("data.img.map.json")
-        let imagesStream = staging.appendingPathComponent("images.img.zlib")
-        let imagesMap = staging.appendingPathComponent("images.img.map.json")
-
-        await progress("ставлю гостя на паузу")
-        let pauseStart = Date()
-        let paused = QEMU.pause(instance) == 0
-        let pauseSeconds = elapsed(since: pauseStart)
-        if paused {
-            log.info("golden", "этап пауза: \(pauseSeconds) с")
-        } else {
-            log.warn("golden", "этап пауза: отказ за \(pauseSeconds) с: \(QEMU.lastError)")
-        }
-
-        func resumeGuest() async {
-            guard paused, !leavePaused else { return }
-            await progress("снимаю паузу")
-            // Пометку ставим до `cont`: гость сразу начнёт писать на диски,
-            // и старый снапшот не должен оказаться «свежее» этих записей.
-            store.markStale()
-            let resumeStart = Date()
-            let resumed = QEMU.resume(instance) == 0
-            let resumeSeconds = elapsed(since: resumeStart)
-            if resumed {
-                log.info("golden", "этап возобновление: \(resumeSeconds) с")
-            } else {
-                log.warn("golden", "этап возобновление: отказ за \(resumeSeconds) с: \(QEMU.lastError)")
-            }
-        }
-
-        func fail(stage: String, reason: String, stageSeconds: String) async -> String? {
-            await resumeGuest()
-            log.error("golden", "этап \(stage): отказ за \(stageSeconds) с: \(reason) (всего \(elapsed(since: totalStart)) с)")
-            try? manager.removeItem(at: staging)
-            return reason
-        }
-
-        await progress("сохраняю состояние")
-        let stateStart = Date()
-        log.info("golden", "этап сохранение состояния: начали")
-        if QEMU.saveState(instance, to: vmstate.path) != 0 {
-            let reason = QEMU.lastError
-            return await fail(
-                stage: "сохранение состояния",
-                reason: "состояние: \(reason)",
-                stageSeconds: elapsed(since: stateStart)
-            )
-        }
-        log.info("golden", "этап сохранение состояния: \(elapsed(since: stateStart)) с, vmstate.bin \(megabytes(vmstate)) МБ")
-
-        await progress("упаковываю диск данных")
-        let packStart = Date()
-        log.info("golden", "этап упаковка диска данных: начали")
-        do {
-            _ = try SparseImage.pack(image: paths.dataDisk, stream: dataStream, map: dataMap)
-        } catch {
-            return await fail(
-                stage: "упаковка диска данных",
-                reason: "диск данных: \(error)",
-                stageSeconds: elapsed(since: packStart)
-            )
-        }
-        log.info("golden", "этап упаковка диска данных: \(elapsed(since: packStart)) с, data.img.zlib \(megabytes(dataStream)) МБ")
-
-        await progress("упаковываю диск образов")
-        let imagesStart = Date()
-        log.info("golden", "этап упаковка диска образов: начали")
-        do {
-            _ = try SparseImage.pack(image: paths.imagesDisk, stream: imagesStream, map: imagesMap)
-        } catch {
-            return await fail(
-                stage: "упаковка диска образов",
-                reason: "диск образов: \(error)",
-                stageSeconds: elapsed(since: imagesStart)
-            )
-        }
-        log.info("golden", "этап упаковка диска образов: \(elapsed(since: imagesStart)) с, images.img.zlib \(megabytes(imagesStream)) МБ")
-
-        await progress("переношу снапшот с меткой")
-        let moveStart = Date()
-        do {
-            let previous = paths.snapshotsDir.appendingPathComponent("golden.prev", isDirectory: true)
-            try? manager.removeItem(at: previous)
-            if manager.fileExists(atPath: paths.goldenDir.path) {
-                try manager.moveItem(at: paths.goldenDir, to: previous)
-            }
-            do {
-                try manager.moveItem(at: staging, to: paths.goldenDir)
-                let meta = GoldenMeta(
-                    createdAt: Date(),
-                    guestIdentity: identity,
-                    vmstateBytes: GuestAssets.fileSize(paths.goldenVMState),
-                    dataBytes: GuestAssets.fileSize(paths.goldenDataStream),
-                    imagesBytes: GuestAssets.fileSize(paths.goldenImagesStream)
-                )
-                try store.writeMeta(meta)
-                try? manager.removeItem(at: previous)
-            } catch {
-                // Не оставляем машину без прошлого снапшота, если новый не дописан.
-                try? manager.removeItem(at: paths.goldenDir)
-                if manager.fileExists(atPath: previous.path) {
-                    try? manager.moveItem(at: previous, to: paths.goldenDir)
-                }
-                throw error
-            }
-        } catch {
-            return await fail(
-                stage: "перенос с меткой",
-                reason: "перенос: \(error)",
-                stageSeconds: elapsed(since: moveStart)
-            )
-        }
-        log.info("golden", "этап перенос с меткой: \(elapsed(since: moveStart)) с, vmstate.bin \(megabytes(paths.goldenVMState)) МБ, data.img.zlib \(megabytes(paths.goldenDataStream)) МБ, images.img.zlib \(megabytes(paths.goldenImagesStream)) МБ")
-
-        await resumeGuest()
-        log.info("golden", "золотой снапшот снят за \(elapsed(since: totalStart)) с")
-        return nil
-    }
-
     private static func elapsed(since start: Date) -> String {
         String(format: "%.1f", Date().timeIntervalSince(start))
     }
@@ -642,9 +562,6 @@ final class EngineController: ObservableObject {
     @Published var localImages: [StoredImage] = []
     /// Контейнеры, созданные в приложении (доступны без Docker).
     @Published var localContainers: [LocalContainer] = []
-    /// ВМ заморожена кнопкой: Docker на паузе, образы и контейнеры можно
-    /// готовить на iPhone.
-    @Published var vmFrozen = false
     /// Идёт импорт/создание отложенных контейнеров в Docker.
     @Published var dockerSyncing = false
     /// Операция с Docker API: скачивание образа, создание/удаление контейнера.
@@ -652,8 +569,6 @@ final class EngineController: ObservableObject {
     @Published var operationStage = ""
     @Published var operationError: String?
     @Published var pullProgress: DockerPullProgress?
-    /// Идёт подготовка сброса: остановка контейнеров и Docker в госте.
-    @Published var preparingReset = false
 
     let paths: SteadPaths
     private let templates: GuestTemplates?
@@ -665,12 +580,8 @@ final class EngineController: ObservableObject {
     private var started = false
     private var monitorTask: Task<Void, Never>?
     private var restartAttempts = 0
-    private var snapshotTask: Task<Void, Never>?
     /// Порты, которые приложение уже пробросило с телефона в гостя через QEMU.
     private var forwardedPorts: Set<Int> = []
-    /// Контейнеры, работавшие до сброса среды: их нужно запустить после загрузки.
-    private var pendingRestartContainers: [String] = []
-    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     init() {
         let manager = FileManager.default
@@ -716,10 +627,14 @@ final class EngineController: ObservableObject {
         refreshLog()
     }
 
+    /// Приложение открылось: ВМ сама не стартует — только по кнопке.
+    /// Локальные образы и контейнеры уже на iPhone; состояние ВМ — выключена.
     func startOnAppear() {
         guard !started else { return }
         started = true
-        launch(reset: false)
+        log.info("app", "ВМ сама не запускается: подготовка образов и контейнеров идёт на iPhone, запуск — по кнопке")
+        loadLocalState()
+        refreshLog()
     }
 
     private var dockerClient: DockerClient {
@@ -727,13 +642,13 @@ final class EngineController: ObservableObject {
     }
 
     var canOperate: Bool {
-        !busy && !operationBusy && !preparingReset && !vmFrozen && status.isReady && handle.current != nil
+        !busy && !operationBusy && status.isReady && handle.current != nil
     }
 
-    /// Скачивание образов и создание контейнеров не требуют Docker: работают и
-    /// при замороженной ВМ, и во время загрузки движка.
+    /// Скачивание образов и создание контейнеров не требуют Docker: работают
+    /// при выключенной ВМ и во время загрузки движка.
     var canLocalOperate: Bool {
-        !operationBusy && !preparingReset
+        !operationBusy
     }
 
     var imageRows: [ImageRow] {
@@ -745,12 +660,11 @@ final class EngineController: ObservableObject {
     }
 
     var vmToggleTitle: String {
-        vmFrozen || !status.isReady ? "Включить ВМ" : "Выключить ВМ (заморозить)"
+        status.isReady && handle.current != nil ? "Выключить ВМ" : "Включить ВМ"
     }
 
     var canToggleVM: Bool {
-        guard !busy, !operationBusy, !preparingReset else { return false }
-        if vmFrozen { return handle.current != nil }
+        guard !busy, !operationBusy else { return false }
         if status.isReady { return handle.current != nil }
         return true
     }
@@ -768,117 +682,44 @@ final class EngineController: ObservableObject {
         }
     }
 
-    /// Кнопка «Выключить ВМ (заморозить)» / «Включить ВМ». Заморозка — пауза
-    /// VCPU после `sync` гостя: Docker и контейнеры замирают, диски не рвутся,
-    /// а приложение продолжает качать образы и создавать контейнеры на iPhone.
+    /// Кнопка «Включить ВМ» / «Выключить ВМ». Выключение — реальная остановка
+    /// QEMU после штатной остановки контейнеров и сброса дисков на диск; ВМ
+    /// больше не остаётся на паузе, а образы и контейнеры готовятся на iPhone
+    /// при выключенной ВМ.
     func toggleVM() {
-        if vmFrozen {
-            unfreezeVM()
-            return
-        }
-        guard !busy, !operationBusy, !preparingReset else { return }
+        guard !busy, !operationBusy else { return }
         guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else {
-            launch(reset: false)
+            launch()
             return
         }
         operationBusy = true
         operationError = nil
-        operationStage = "замораживаю ВМ"
+        operationStage = "выключаю ВМ"
         let log = self.log
+        let handleRef = handle
+        log.info("engine", "выключение ВМ по кнопке")
         Task.detached(priority: .userInitiated) { [weak self] in
-            let code = QEMU.pause(instance)
-            let reason = code == 0 ? "" : QEMU.lastError
+            await EngineRunner.stopGuest(instance: instance, log: log, handle: handleRef)
             await MainActor.run {
                 guard let self else { return }
                 self.operationBusy = false
                 self.operationStage = ""
-                if code == 0 {
-                    self.vmFrozen = true
-                    log.info("engine", "ВМ заморожена: Docker выключен, образы и контейнеры можно готовить на iPhone")
-                } else {
-                    self.operationError = "не удалось заморозить ВМ: \(reason)"
-                    log.error("engine", "заморозка ВМ не удалась: \(reason)")
-                }
+                self.busy = false
+                self.readySeconds = nil
+                self.dockerImagesKnown = false
+                self.dockerContainersKnown = false
+                var idle = EngineStatus()
+                idle.detail = "ВМ выключена — образы и контейнеры можно готовить на iPhone"
+                self.status = idle
+                log.info("engine", "ВМ выключена: Docker остановлен, диски сохранены")
                 self.refreshLog()
-            }
-        }
-    }
-
-    private func unfreezeVM() {
-        guard vmFrozen, let instance = handle.current else { return }
-        operationBusy = true
-        operationError = nil
-        operationStage = "включаю ВМ"
-        let log = self.log
-        let store = self.store
-        Task.detached(priority: .userInitiated) { [weak self] in
-            // Пока ВМ стояла, гость не писал на диски, но после запуска сразу
-            // начнёт: старый золотой снапшот не должен перетереть работу.
-            store.markStale()
-            let code = QEMU.resume(instance)
-            let reason = code == 0 ? "" : QEMU.lastError
-            await MainActor.run {
-                guard let self else { return }
-                self.operationBusy = false
-                self.operationStage = ""
-                if code == 0 {
-                    self.vmFrozen = false
-                    log.info("engine", "ВМ включена после заморозки")
-                    self.refreshLog()
-                    Task { [weak self] in
-                        try? await Task.sleep(nanoseconds: 700_000_000)
-                        await MainActor.run {
-                            guard let self, !self.vmFrozen, !self.operationBusy else { return }
-                            self.refreshDocker(reason: "после включения ВМ")
-                            self.syncWithDocker(reason: "после включения ВМ")
-                        }
-                    }
-                } else {
-                    self.operationError = "не удалось включить ВМ: \(reason)"
-                    log.error("engine", "включение ВМ не удалось: \(reason)")
-                    self.refreshLog()
-                }
-            }
-        }
-    }
-
-    /// Сброс состояния движка. Перед перезагрузкой гостя контейнеры и Docker
-    /// останавливаются штатно (`quiesce`), чтобы system_reset не рвал их
-    /// запись на диск; после загрузки работавшие контейнеры запускаются снова.
-    func resetGolden() {
-        guard !busy, !operationBusy, !preparingReset else { return }
-        guard !vmFrozen else {
-            operationError = "ВМ заморожена — сначала нажмите «Включить ВМ»"
-            return
-        }
-        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else {
-            launch(reset: true)
-            return
-        }
-        preparingReset = true
-        operationStage = "останавливаю контейнеры и Docker"
-        let log = self.log
-        let client = dockerClient
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let running = (try? await client.listContainers(all: false))?.map(\.id) ?? []
-            log.info("engine", "сброс: останавливаю контейнеры и Docker в госте (quiesce), работают: \(running.count)")
-            let reply = GuestControl.send(command: "quiesce", timeout: 300)
-            await MainActor.run {
-                guard let self else { return }
-                self.preparingReset = false
-                self.operationStage = ""
-                if reply != "ok" {
-                    self.log.warn("engine", "сброс: гость не подтвердил quiesce (ответ: \(reply ?? "нет ответа")) — продолжаю перезагрузку")
-                }
-                self.pendingRestartContainers = running
-                self.launch(reset: true)
             }
         }
     }
 
     /// Перечитать образы и контейнеры у живого Docker API.
     func refreshDocker(reason: String = "текущий список") {
-        guard status.isReady, !vmFrozen, handle.current != nil else { return }
+        guard status.isReady, handle.current != nil else { return }
         let client = dockerClient
         Task.detached(priority: .utility) { [weak self] in
             let images = try? await client.listImages()
@@ -958,8 +799,8 @@ final class EngineController: ObservableObject {
     }
 
     /// Скачать образ напрямую из реестра в OCI-хранилище на iPhone: это не
-    /// требует Docker и работает при замороженной ВМ, а слои качаются
-    /// параллельно (несколько соединений) с проверкой sha256 каждого блоба.
+    /// требует Docker. При выключенной ВМ образ сразу раскладывается в
+    /// containerd на images.img силами iPhone; гость для этого не запускается.
     func downloadImage(reference rawReference: String) {
         guard canLocalOperate else { return }
         let reference = rawReference.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -972,6 +813,8 @@ final class EngineController: ObservableObject {
         pullProgress = DockerPullProgress(statusText: "получаю манифест (OCI, без Docker)")
         operationStage = "скачиваю \(reference)"
         let layout = localStore.layout
+        let paths = self.paths
+        let handleRef = handle
         let log = self.log
         log.info("образы", "скачивание образа напрямую из реестра (OCI, без Docker): \(reference)")
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -985,6 +828,23 @@ final class EngineController: ObservableObject {
                     Task { @MainActor in
                         self?.pullProgress = mapped
                     }
+                }
+                if handleRef.current == nil {
+                    await MainActor.run {
+                        self?.operationStage = "готовлю образ в containerd на images.img"
+                        self?.pullProgress = DockerPullProgress(statusText: "раскладываю образ на диске iPhone (containerd, без запуска ВМ)")
+                    }
+                    let syncReport = try ContainerdStore.sync(
+                        imagesDisk: paths.imagesDisk,
+                        layout: layout,
+                        log: { message in log.info("образы", message) }
+                    )
+                    log.info(
+                        "образы",
+                        "образ разложен в containerd на images.img: новых слоёв \(syncReport.addedLayers), изменено \(syncReport.changed)"
+                    )
+                } else {
+                    log.info("образы", "образ сохранён на iPhone; в containerd на images.img попадёт после выключения ВМ")
                 }
                 await MainActor.run {
                     guard let self else { return }
@@ -1000,7 +860,7 @@ final class EngineController: ObservableObject {
                         statusText: "скачано на iPhone (OCI)"
                     )
                     self.refreshLog()
-                    if self.status.isReady, !self.vmFrozen, self.handle.current != nil {
+                    if self.status.isReady, self.handle.current != nil {
                         self.syncWithDocker(reason: "после скачивания образа")
                     }
                 }
@@ -1133,10 +993,10 @@ final class EngineController: ObservableObject {
             "контейнер создан на iPhone: \(displayName), образ \(image), командa \(command.joined(separator: " ").isEmpty ? "по умолчанию" : command.joined(separator: " ")), порт \(containerPort.map(String.init) ?? "—")→\(hostPort.map(String.init) ?? "—")"
         )
         refreshLog()
-        if status.isReady, !vmFrozen, handle.current != nil {
+        if status.isReady, handle.current != nil {
             syncWithDocker(reason: "после создания контейнера")
         } else {
-            log.info("контейнеры", "Docker выключен — контейнер \(displayName) ждёт включения ВМ")
+            log.info("контейнеры", "ВМ выключена — контейнер \(displayName) создастся и запустится при включении ВМ")
         }
     }
 
@@ -1144,10 +1004,10 @@ final class EngineController: ObservableObject {
     /// выключен, удаление из Docker ставится в очередь и выполняется при
     /// включении ВМ.
     func deleteImageRow(_ row: ImageRow) {
-        guard !operationBusy, !preparingReset else { return }
+        guard !operationBusy else { return }
         operationError = nil
         let name = row.reference
-        let dockerReady = status.isReady && !vmFrozen && handle.current != nil
+        let dockerReady = status.isReady && handle.current != nil
         if row.inStore,
            let containers = try? localStore.containers(),
            containers.contains(where: { ImageName.same($0.imageReference, row.reference) }) {
@@ -1186,7 +1046,7 @@ final class EngineController: ObservableObject {
                         self.log.info("образы", "образ удалён: \(name)")
                         self.refreshLog()
                         self.refreshDocker(reason: "после удаления образа")
-                        self.syncWithDocker(reason: "после удаления образа", forceSnapshot: true)
+                        self.syncWithDocker(reason: "после удаления образа")
                     }
                 } catch {
                     await MainActor.run {
@@ -1212,25 +1072,53 @@ final class EngineController: ObservableObject {
                 return
             }
         }
-        // Docker выключен: даже если в последнем списке образа не было,
-        // ставим ссылку в очередь — при включении Docker проверим и уберём,
-        // если он там есть. Лишняя запись безвредна: sync её просто снимет.
-        enqueuePendingDelete(imageReference: row.reference)
-        if let dockerID = row.dockerID {
-            dockerImages.removeAll { $0.id == dockerID }
+        // ВМ выключена: убираем образ и его блобы/снапшоты из containerd на
+        // images.img силами iPhone, не запуская гостя.
+        operationBusy = true
+        operationStage = "убираю образ с диска iPhone"
+        let layout = localStore.layout
+        let paths = self.paths
+        let handleRef = handle
+        let logRef = log
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var failure: String?
+            if handleRef.current == nil {
+                do {
+                    let syncReport = try ContainerdStore.sync(
+                        imagesDisk: paths.imagesDisk,
+                        layout: layout,
+                        log: { message in logRef.info("образы", message) }
+                    )
+                    logRef.info("образы", "образ убран и из containerd на images.img: удалено образов \(syncReport.removedImages.count), блобов \(syncReport.removedContent.count), снапшотов \(syncReport.removedSnapshots.count)")
+                } catch {
+                    failure = String(describing: error)
+                }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.operationBusy = false
+                self.operationStage = ""
+                if let failure {
+                    self.operationError = failure
+                    self.log.error("образы", "удаление \(name) с диска iPhone не удалось: \(failure)")
+                }
+                self.enqueuePendingDelete(imageReference: name)
+                if let dockerID = row.dockerID {
+                    self.dockerImages.removeAll { $0.id == dockerID }
+                }
+                self.dockerImages.removeAll { image in
+                    image.references.contains { ImageName.same($0, row.reference) }
+                }
+                self.loadLocalState()
+                self.refreshLog()
+            }
         }
-        dockerImages.removeAll { image in
-            image.references.contains { ImageName.same($0, row.reference) }
-        }
-        log.info("образы", "Docker выключен — удаление образа \(name) из Docker отложено")
-        loadLocalState()
-        refreshLog()
     }
 
     /// Удалить контейнер: локальную запись и/или контейнер Docker. Без Docker
     /// запись убирается сразу, а удаление в Docker ждёт включения ВМ.
     func deleteContainerRow(_ row: ContainerRow) {
-        guard !operationBusy, !preparingReset else { return }
+        guard !operationBusy else { return }
         operationError = nil
         let displayName = row.displayName
         if let localID = row.localID {
@@ -1251,7 +1139,7 @@ final class EngineController: ObservableObject {
             refreshLog()
             return
         }
-        let dockerReady = status.isReady && !vmFrozen && handle.current != nil
+        let dockerReady = status.isReady && handle.current != nil
         if !dockerReady {
             enqueuePendingDelete(containerID: dockerID)
             localContainers.removeAll { $0.dockerID == dockerID }
@@ -1276,7 +1164,7 @@ final class EngineController: ObservableObject {
                     self.log.info("контейнеры", "контейнер удалён: \(displayName)")
                     self.refreshLog()
                     self.refreshDocker(reason: "после удаления контейнера")
-                    self.syncWithDocker(reason: "после удаления контейнера", forceSnapshot: true)
+                    self.syncWithDocker(reason: "после удаления контейнера")
                 }
             } catch {
                 await MainActor.run {
@@ -1308,11 +1196,11 @@ final class EngineController: ObservableObject {
     }
 
     /// Выполнить отложенные удаления и создать в Docker контейнеры, созданные
-    /// на iPhone при выключенном Docker. Образы, которых ещё нет в Docker,
-    /// готовятся на диске образов iPhone и монтируются через снапшоты
-    /// containerd (без `POST /images/load`).
-    func syncWithDocker(reason: String, forceSnapshot: Bool = false) {
-        guard !operationBusy, !preparingReset, !dockerSyncing, !vmFrozen,
+    /// на iPhone при выключенной ВМ. Образы к этому моменту уже разложены в
+    /// containerd на `images.img` при выключенной ВМ; гостю остаётся только
+    /// запустить контейнеры.
+    func syncWithDocker(reason: String) {
+        guard !operationBusy, !dockerSyncing,
               status.isReady, handle.current != nil else { return }
         operationBusy = true
         dockerSyncing = true
@@ -1322,20 +1210,14 @@ final class EngineController: ObservableObject {
         let store = localStore
         let log = self.log
         let handleRef = handle
-        let paths = self.paths
-        let goldenStore = self.store
-        let assets = self.assets
-        let templates = self.templates
         log.info("docker", "синхронизация с Docker (\(reason))")
         Task.detached(priority: .userInitiated) { [weak self] in
-            var changed = false
             var pending = (try? store.pendingDeletes()) ?? PendingDeletes()
             if !pending.isEmpty {
                 var remainingContainers: [String] = []
                 for id in pending.containerIDs {
                     do {
                         try await client.removeContainer(id: id, force: true)
-                        changed = true
                         log.info("контейнеры", "отложенное удаление выполнено: \(id.prefix(12))")
                     } catch let error as DockerClientError {
                         if case .unexpectedStatus(let code, _) = error, code == 404 {
@@ -1365,7 +1247,6 @@ final class EngineController: ObservableObject {
                         for image in matches {
                             do {
                                 try await client.removeImage(id: image.id)
-                                changed = true
                             } catch {
                                 failed = true
                                 log.warn("образы", "отложенное удаление \(reference) не удалось: \(error)")
@@ -1389,22 +1270,7 @@ final class EngineController: ObservableObject {
                 if let reconciled = try? store.reconcileContainers(withDockerIDs: ids),
                    reconciled.changed {
                     log.info("контейнеры", "записи iPhone разошлись с Docker — недостающие контейнеры создаю заново")
-                    changed = true
                 }
-            }
-
-            do {
-                let installed = try await Self.prepareImagesForDocker(
-                    client: client,
-                    store: store,
-                    goldenStore: goldenStore,
-                    paths: paths,
-                    handleRef: handleRef,
-                    log: log
-                )
-                if installed { changed = true }
-            } catch {
-                log.error("образы", "подготовка образов на диске iPhone не удалась: \(error)")
             }
 
             let containers = (try? store.containers()) ?? []
@@ -1440,7 +1306,6 @@ final class EngineController: ObservableObject {
                     container.state = .running
                     container.error = nil
                     try Self.updateContainer(container, in: store)
-                    changed = true
                     log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker: \(id.prefix(12))")
                 } catch {
                     container.state = .failed
@@ -1449,30 +1314,6 @@ final class EngineController: ObservableObject {
                     log.error("контейнеры", "контейнер \(container.displayName) не создан в Docker: \(container.error ?? "")")
                 }
                 await MainActor.run { [weak self] in self?.loadLocalState() }
-            }
-
-            // Изменилось состояние Docker (образы, контейнеры, удаления) —
-            // сразу фиксируем новую целостную точку: принудительное закрытие
-            // приложения не даст снять снимок в фоне, а следующий запуск
-            // должен подняться из снапшота, а не с нуля.
-            if (changed || forceSnapshot), let instance = handleRef.current, QEMU.isAlive(instance) {
-                let identity = templates.map { assets.guestIdentity(templates: $0) } ?? ""
-                let savedAt = Date()
-                log.info("golden", "снимаю снимок после синхронизации с Docker (\(reason))")
-                let error = await EngineRunner.saveGolden(
-                    instance: instance,
-                    paths: paths,
-                    store: goldenStore,
-                    identity: identity,
-                    log: log,
-                    progress: { _ in }
-                )
-                if let error {
-                    log.warn("golden", "снимок после синхронизации не снят: \(error)")
-                } else {
-                    let seconds = String(format: "%.1f", Date().timeIntervalSince(savedAt))
-                    log.info("golden", "снимок после синхронизации готов за \(seconds) с")
-                }
             }
 
             await MainActor.run {
@@ -1516,10 +1357,9 @@ final class EngineController: ObservableObject {
     }
 
     /// Убедиться, что образ есть в Docker. Все образы из хранилища iPhone
-    /// заранее раскладываются на диск образов и регистрируются в containerd
-    /// (`prepareImagesForDocker`), поэтому здесь только проверка: если образа
-    /// в Docker всё ещё нет — это ошибка подготовки, а не повод гонять
-    /// медленный `POST /images/load`.
+    /// заранее разложены в containerd на `images.img` при выключенной ВМ,
+    /// поэтому здесь только проверка: если образа в Docker нет — образ не
+    /// подготовлен к этому запуску ВМ.
     private nonisolated static func ensureImageInDocker(
         reference: String,
         client: DockerClient,
@@ -1530,223 +1370,26 @@ final class EngineController: ObservableObject {
         guard let stored = try store.storedReference(matching: reference) else {
             throw LocalStoreError.io("образа «\(reference)» нет ни в хранилище iPhone, ни в Docker — скачайте его")
         }
-        throw LocalStoreError.io("образ \(stored) не подготовлен на диске iPhone для Docker")
+        throw LocalStoreError.io("образ \(stored) не разложен в containerd на images.img — выключите и включите ВМ")
     }
 
-    /// Подготовить все образы из OCI-хранилища iPhone к работе в Docker без
-    /// импорта через Docker API. Протокол: гость останавливает dockerd и
-    /// размонтирует vdc → хост кладёт расклад в /steady-oci → гость
-    /// регистрирует манифесты без распаковки и создаёт пустые снапшоты →
-    /// хост пишет слои через lwext4 → гость поднимает Docker. Docker сразу
-    /// видит готовые образы, слои не распаковываются dockerd'ом.
-    private nonisolated static func prepareImagesForDocker(
-        client: DockerClient,
-        store: LocalStore,
-        goldenStore: GoldenSnapshotStore,
-        paths: SteadPaths,
-        handleRef: EngineHandle,
-        log: EngineLog
-    ) async throws -> Bool {
-        let stored = try store.images()
-        guard !stored.isEmpty else { return false }
-        let dockerImages = try await client.listImages()
-        let missing = stored.filter { image in
-            !dockerImages.contains { dockerImage in
-                dockerImage.references.contains { ImageName.same($0, image.reference) }
-            }
-        }
-        guard !missing.isEmpty else { return false }
-        guard let instance = handleRef.current, QEMU.isAlive(instance) else {
-            throw LocalStoreError.io("движок не запущен — образы не подготовить")
-        }
-        let started = Date()
-        let names = missing.map { ImageName.display(of: $0.reference) }.joined(separator: ", ")
-        log.info("образы", "готовлю образы на диске iPhone: нет в Docker \(missing.count) (\(names))")
-        guard GuestControl.send(command: "freeze", timeout: 180) == "ok" else {
-            throw LocalStoreError.io("гость не остановил Docker и не отмонтировал диск образов")
-        }
-        var guestFrozen = true
-        var paused = false
-        do {
-            guard QEMU.pause(instance) == 0 else {
-                throw LocalStoreError.io("не удалось поставить ВМ на паузу: \(QEMU.lastError)")
-            }
-            paused = true
-            let layoutChanged = try TestImageInstaller.ensureLayout(
-                imagesDisk: paths.imagesDisk,
-                layout: store.layout,
-                log: { message in log.info("образы", message) }
-            )
-            log.info("образы", layoutChanged ? "расклад OCI на диске образов обновлён" : "расклад OCI на диске образов уже актуален")
-            // Диск образов изменился после снятия золотого снапшота — старый
-            // снапшот больше не соответствует состоянию диска.
-            goldenStore.markStale()
-            guard QEMU.resume(instance) == 0 else {
-                throw LocalStoreError.io("не удалось снять паузу ВМ: \(QEMU.lastError)")
-            }
-            paused = false
-            log.info("образы", "регистрирую образы в containerd без распаковки")
-            guard GuestControl.send(command: "stage", timeout: 1800) == "ok" else {
-                throw LocalStoreError.io("гость не зарегистрировал образы в containerd")
-            }
-            guard QEMU.pause(instance) == 0 else {
-                throw LocalStoreError.io("не удалось поставить ВМ на паузу перед записью слоёв: \(QEMU.lastError)")
-            }
-            paused = true
-            let installed = try TestImageInstaller.installPending(
-                imagesDisk: paths.imagesDisk,
-                layout: store.layout,
-                log: { message in log.info("образы", message) }
-            )
-            log.info("образы", "слои записаны на диск iPhone: новых образов \(installed.count)")
-            goldenStore.markStale()
-            guard QEMU.resume(instance) == 0 else {
-                throw LocalStoreError.io("не удалось снять паузу ВМ: \(QEMU.lastError)")
-            }
-            paused = false
-            log.info("образы", "включаю Docker в госте")
-            guard GuestControl.send(command: "thaw", timeout: 1800) == "ok" else {
-                throw LocalStoreError.io("гость не поднял Docker после записи образов")
-            }
-            guestFrozen = false
-            switch await EngineRunner.waitForDocker(
-                instance: instance,
-                port: EngineStatus.defaultDockerPort,
-                timeout: 180,
-                log: log,
-                console: paths.consoleLog
-            ) {
-            case .failed(let reason):
-                throw LocalStoreError.io("Docker не ответил после подготовки образов: \(reason)")
-            case .ready:
-                break
-            }
-            let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
-            log.info("образы", "образы готовы в Docker через диск iPhone за \(elapsed) с")
-            return true
-        } catch {
-            if paused {
-                _ = QEMU.resume(instance)
-            }
-            if guestFrozen {
-                _ = GuestControl.send(command: "thaw", timeout: 1800)
-                _ = await EngineRunner.waitForDocker(
-                    instance: instance,
-                    port: EngineStatus.defaultDockerPort,
-                    timeout: 180,
-                    log: log,
-                    console: paths.consoleLog
-                )
-            }
-            throw error
-        }
-    }
-
-    /// После сброса вернуть к жизни контейнеры, работавшие до перезагрузки.
-    private func restartPendingContainers() {
-        guard !pendingRestartContainers.isEmpty else { return }
-        let ids = pendingRestartContainers
-        pendingRestartContainers = []
-        let client = dockerClient
-        let log = self.log
-        Task.detached(priority: .utility) { [weak self] in
-            for id in ids {
-                do {
-                    try await client.startContainer(id: id)
-                    log.info("контейнеры", "после сброса запущен контейнер \(id.prefix(12))")
-                } catch {
-                    log.warn("контейнеры", "после сброса контейнер \(id.prefix(12)) не запустился: \(error)")
-                }
-            }
-            await MainActor.run {
-                self?.refreshDocker(reason: "после сброса")
-            }
-        }
-    }
-
-    /// Уход приложения в фон: снять согласованный снимок всей машины (память
-    /// QEMU + data.img + images.img) и оставить гостя на паузе. Контейнеры при
-    /// этом не останавливаются: пауза VCPU и sync перед сохранением дают
-    /// целостный снимок, а при возврате приложение продолжит с того же места.
+    /// Уход приложения в фон: ВМ ставится на паузу, без снятия снапшотов —
+    /// золотой снапшот неизменяемый, а рабочие диски постоянные.
     func enterBackground() {
-        guard !vmFrozen, !busy, !preparingReset, handle.current != nil else { return }
-        guard !operationBusy else {
-            // Долгая операция (скачивание образа) не должна пересечься со
-            // снятием состояния; просто ставим гостя на паузу.
-            if let instance = handle.current {
-                Task.detached { _ = QEMU.pause(instance) }
-            }
-            return
-        }
-        if let existing = snapshotTask {
-            _ = existing
-            return
-        }
-        let instance = handle.current
-        let paths = self.paths
-        let store = self.store
-        let assets = self.assets
-        let templates = self.templates
+        guard !busy, !operationBusy, handle.current != nil else { return }
+        guard let instance = handle.current, QEMU.isAlive(instance) else { return }
         let log = self.log
-        let support = paths.root
-        _ = support
-        let background = UIApplication.shared
-        backgroundTaskID = background.beginBackgroundTask(withName: "stead-snapshot") { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.log.warn("golden", "фоновое время закончилось до конца снапшота")
-                if self.backgroundTaskID != .invalid {
-                    UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
-                    self.backgroundTaskID = .invalid
-                }
+        Task.detached(priority: .utility) {
+            if QEMU.pause(instance) == 0 {
+                log.info("engine", "приложение в фоне — ВМ на паузе")
             }
         }
-        let task = Task.detached(priority: .utility) { [weak self] in
-            let start = Date()
-            log.info("golden", "приложение уходит в фон — сохраняю состояние Docker")
-            guard let instance else { return }
-            let identity = templates.map { assets.guestIdentity(templates: $0) } ?? ""
-            let error = await EngineRunner.saveGolden(
-                instance: instance,
-                paths: paths,
-                store: store,
-                identity: identity,
-                log: log,
-                leavePaused: true,
-                progress: { _ in }
-            )
-            if let error {
-                log.warn("golden", "снапшот при уходе в фон не снят: \(error)")
-                _ = QEMU.pause(instance)
-            } else {
-                let seconds = String(format: "%.1f", Date().timeIntervalSince(start))
-                log.info("golden", "состояние сохранено при уходе в фон за \(seconds) с; контейнеры продолжат работу после возврата")
-            }
-            await MainActor.run {
-                guard let self else { return }
-                self.snapshotTask = nil
-                if self.backgroundTaskID != .invalid {
-                    UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
-                    self.backgroundTaskID = .invalid
-                }
-            }
-        }
-        snapshotTask = task
     }
 
     func enterForeground() {
-        guard !vmFrozen else { return }
-        guard handle.current != nil else { return }
-        let pending = snapshotTask
-        snapshotTask = nil
-        guard let instance = handle.current else { return }
+        guard let instance = handle.current, QEMU.isAlive(instance) else { return }
         let log = self.log
-        let store = GoldenSnapshotStore(paths: self.paths)
         Task.detached {
-            if let pending {
-                _ = await pending.value
-            }
-            store.markStale()
             if QEMU.resume(instance) == 0 {
                 log.info("engine", "работа продолжена после фона")
             }
@@ -1761,8 +1404,8 @@ final class EngineController: ObservableObject {
         }
     }
 
-    private func launch(reset: Bool, automatic: Bool = false) {
-        guard !busy, !operationBusy, !preparingReset else { return }
+    private func launch(automatic: Bool = false) {
+        guard !busy, !operationBusy else { return }
         guard let templates else {
             status.fail("в сборке нет гостевых файлов")
             return
@@ -1782,13 +1425,13 @@ final class EngineController: ObservableObject {
         operationStage = ""
         pullProgress = nil
         forwardedPorts = []
-        vmFrozen = false
         let log = self.log
-        log.info("app", reset ? "сброс золотого снапшота" : "запуск движка")
+        log.info("app", "запуск ВМ")
 
         let paths = self.paths
         let assets = self.assets
         let store = self.store
+        let layout = localStore.layout
         let handle = self.handle
         Task.detached(priority: .userInitiated) { [weak self] in
             let report: @Sendable (EngineStatus) async -> Void = { status in
@@ -1799,9 +1442,9 @@ final class EngineController: ObservableObject {
                 assets: assets,
                 store: store,
                 templates: templates,
+                layout: layout,
                 handle: handle,
                 log: log,
-                reset: reset,
                 report: report
             )
             await MainActor.run {
@@ -1814,7 +1457,6 @@ final class EngineController: ObservableObject {
                     self.restartAttempts = 0
                     self.startMonitor()
                     self.refreshDocker(reason: "после запуска")
-                    self.restartPendingContainers()
                     self.syncWithDocker(reason: "после запуска")
                 } else if result.readySeconds == nil,
                           self.status.detail.contains("движок завершился"),
@@ -1827,7 +1469,7 @@ final class EngineController: ObservableObject {
                     Task { [weak self] in
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
                         await MainActor.run {
-                            self?.launch(reset: false, automatic: true)
+                            self?.launch(automatic: true)
                         }
                     }
                 }
@@ -1844,14 +1486,15 @@ final class EngineController: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, !Task.isCancelled else { return }
-                guard !self.busy, !self.operationBusy, !self.preparingReset, !self.vmFrozen, self.status.phase == .ready else { continue }
+                guard !self.busy, !self.operationBusy, self.status.phase == .ready else { continue }
                 guard let instance = self.handle.current else { continue }
                 if !QEMU.isAlive(instance) {
                     self.restartAttempts += 1
                     if self.restartAttempts > 3 {
-                        self.log.error("engine", "движок не поднялся после трёх перезапусков — нужен сброс")
-                        self.status.fail("движок не поднялся после трёх перезапусков — нажмите «Сбросить»")
+                        self.log.error("engine", "движок не поднялся после трёх перезапусков — нужен перезапуск приложения")
                         self.handle.set(nil)
+                        self.handle.stopConsole()
+                        self.status.fail("движок не поднялся после трёх перезапусков — перезапустите приложение")
                         return
                     }
                     self.log.warn(
@@ -1859,7 +1502,8 @@ final class EngineController: ObservableObject {
                         "движок неожиданно завершился — перезапускаю (\(self.restartAttempts) из 3)"
                     )
                     self.handle.set(nil)
-                    self.launch(reset: false, automatic: true)
+                    self.handle.stopConsole()
+                    self.launch(automatic: true)
                     return
                 }
             }
