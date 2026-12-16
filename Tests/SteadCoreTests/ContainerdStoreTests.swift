@@ -191,6 +191,11 @@ final class ContainerdStoreTests: XCTestCase {
             XCTAssertFalse(snapshotDir.name.isEmpty)
             // Файлы слоёв лежат в fs снапшотов (overlayfs lowerdir).
             let snapshotter = try ContainerdSnapshotterDB(data: try volume.readFile(ContainerdLayout.snapshotterDB))
+            XCTAssertEqual(
+                snapshotter.snapshots.sequence,
+                snapshotter.maxSnapshotID(),
+                "bbolt NextSequence() в containerd начнёт с sequence+1; sequence обязан быть не ниже максимального id"
+            )
             let ids = snapshotter.snapshotIDs()
             let id2 = try XCTUnwrap(ids[current])
             let fs = ContainerdLayout.snapshotterSnapshots + "/\(id2)/fs"

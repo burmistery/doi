@@ -478,6 +478,19 @@ public final class ContainerdSnapshotterDB {
         }
         snapshots = v1.ensureBucket("snapshots")
         parents = v1.ensureBucket("parents")
+        // containerd выдаёт новый id через bbolt NextSequence() на bucket'е
+        // `v1/snapshots`. При пересборке metadata.db из iPhone sequence
+        // терялся (становился 0), и первый же контейнер в госте получал id=1,
+        // уже занятый снапшотом слоя: rename new-… → snapshots/1 падал с
+        // «file exists». Поднимаем sequence до максимального существующего id.
+        let maxID = snapshots.buckets.values.compactMap { bucket -> UInt64? in
+            guard let data = bucket.value("id") else { return nil }
+            return BoltDB.decodeUvarint(data)
+        }.max() ?? 0
+        if snapshots.sequence < maxID {
+            snapshots.sequence = maxID
+            mutated = true
+        }
     }
 
     public func serialized() throws -> Data {
@@ -522,6 +535,10 @@ public final class ContainerdSnapshotterDB {
         var touched = false
         let idData = BoltDB.uvarint(id)
         if bucket.value("id") != idData { bucket.setValue("id", idData); touched = true }
+        if snapshots.sequence < id {
+            snapshots.sequence = id
+            changed = true
+        }
         let kind = Data([0x03])
         if bucket.value("kind") != kind { bucket.setValue("kind", kind); touched = true }
         let inodeData = BoltDB.varint(inodes)

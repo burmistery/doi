@@ -17,22 +17,30 @@ DATA_SIZE="${DATA_SIZE:-16G}"
 DATA_SPEC="size=${DATA_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off"
 IMAGES_SIZE="${IMAGES_SIZE:-16G}"
 IMAGES_SPEC="size=${IMAGES_SIZE} lazy_itable_init=0 lazy_journal_init=0 metadata_csum=off dirs=content,metadata,snapshots"
-BUILD_HASH="$(sha256sum "$ROOT/guest/build.sh" | cut -d' ' -f1)"
+BUILD_HASH="$(
+    {
+        sha256sum "$ROOT/guest/build.sh"
+        find "$ROOT/guest/init" "$ROOT/guest/agent" -type f 2>/dev/null |
+            LC_ALL=C sort | xargs -r sha256sum
+    } | sha256sum | cut -d' ' -f1
+)"
+GUEST_SOURCES=("$ROOT"/guest/init/* "$ROOT"/guest/agent/*)
 
 die() { printf 'ОШИБКА: %s\n' "$*" >&2; exit 1; }
 
 stead_cp() { cp -a --reflink=auto "$@" 2>/dev/null || cp -a "$@"; }
 
-# Отметка совпадает с текущими guest/build.sh, guest/init/* и DATA_SPEC.
+# Отметка совпадает с текущими guest/build.sh, guest/init/*, guest/agent/* и
+# спецификациями дисков.
 stamp_matches() {
     local stamp="$1" path name now hash
     [ -f "$stamp" ] || return 1
     [ "$(awk -F': ' '$1 == "build" {print $2; exit}' "$stamp")" = "$BUILD_HASH" ] || return 1
     [ "$(awk -F': ' '$1 == "data" {print $2; exit}' "$stamp")" = "$DATA_SPEC" ] || return 1
     [ "$(awk -F': ' '$1 == "images" {print $2; exit}' "$stamp")" = "$IMAGES_SPEC" ] || return 1
-    for path in "$ROOT"/guest/init/*; do
+    for path in "${GUEST_SOURCES[@]}"; do
         [ -f "$path" ] || continue
-        name="$(basename "$path")"
+        name="${path#"$ROOT"/guest/}"
         now="$(sha256sum "$path" | cut -d' ' -f1)"
         hash="$(awk -v n="$name" '$2 == n {print $1}' "$stamp" | head -1)"
         [ "$hash" = "$now" ] || return 1
@@ -50,7 +58,7 @@ cache_guest_ready() {
 
 cache_sources_ready() {
     local f
-    for f in rootfs.tar.zst vmlinuz initramfs-virt; do
+    for f in rootfs.tar.zst vmlinuz initramfs-virt stead-agent; do
         [ -s "$CACHE/$f" ] || return 1
     done
     [ "$(cat "$CACHE/rootfs.stamp" 2>/dev/null || true)" = "$BUILD_HASH" ]
@@ -88,9 +96,9 @@ if [ "${FORCE:-0}" != "1" ] && cache_guest_ready; then
 fi
 
 if [ "${FORCE:-0}" = "1" ] || ! cache_sources_ready; then
-    echo "==> собираю исходники гостя (Alpine, aarch64)"
+    echo "==> собираю исходники минимального гостя (без Alpine/dockerd, aarch64)"
     FORCE=1 "$ROOT/guest/build.sh"
-    for f in rootfs.tar.zst vmlinuz initramfs-virt; do
+    for f in rootfs.tar.zst vmlinuz initramfs-virt stead-agent; do
         [ -s "$SRC/$f" ] || die "guest/build.sh не дал $SRC/$f"
         cache_put "$SRC/$f" "$f"
     done
@@ -108,29 +116,12 @@ mkdir -p "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys"
 machine="$(od -An -tu2 -j18 -N2 "$ROOTFS/bin/busybox" | tr -d ' ')"
 [ "$machine" = "183" ] || die "rootfs не aarch64 (e_machine=$machine)"
 
-ALPINE_RELEASE="$(tr -d '[:space:]' < "$ROOTFS/etc/alpine-release" 2>/dev/null || true)"
-[ -n "$ALPINE_RELEASE" ] || die "в rootfs нет /etc/alpine-release"
-
-install -m 0644 "$ROOT/guest/init/interfaces" "$ROOTFS/etc/network/interfaces"
-install -m 0644 "$ROOT/guest/init/hostname" "$ROOTFS/etc/hostname"
-# Штатный docker в runlevel не ставим: dockerd поднимает stead-docker.
-rm -f "$ROOTFS/etc/runlevels/default/docker" "$ROOTFS/etc/runlevels/boot/docker"
-install -m 0755 "$ROOT/guest/init/dev" "$ROOTFS/etc/init.d/dev"
-for service in stead-control stead-images stead-data stead-docker stead-api; do
-    install -m 0755 "$ROOT/guest/init/$service" "$ROOTFS/etc/init.d/$service"
-done
-install -m 0755 "$ROOT/guest/init/stead-ctl" "$ROOTFS/usr/local/bin/stead-ctl"
-mkdir -p "$ROOTFS/etc/runlevels/default"
-for service in stead-control stead-images stead-data stead-docker stead-api; do
-    ln -sfn "/etc/init.d/$service" "$ROOTFS/etc/runlevels/default/$service"
-done
-# Старые службы подготовки образов в госте удалены: всё делает iPhone в img.
-for legacy in stead-sync stead-freeze stead-snapshots stead-images-import; do
-    rm -f "$ROOTFS/etc/init.d/$legacy" \
-          "$ROOTFS/etc/runlevels/default/$legacy" \
-          "$ROOTFS/usr/local/bin/$legacy" \
-          "$ROOTFS/usr/local/bin/$legacy-handler"
-done
+GUEST_RELEASE="$(tr -d '[:space:]' < "$ROOTFS/etc/stead-release" 2>/dev/null || true)"
+[ "$GUEST_RELEASE" = "minimal-linux" ] || die "в rootfs нет /etc/stead-release=minimal-linux"
+if [ -e "$ROOTFS/etc/alpine-release" ] || [ -e "$ROOTFS/usr/bin/dockerd" ] ||
+   [ -e "$ROOTFS/sbin/openrc" ] || [ -e "$ROOTFS/etc/init.d" ]; then
+    die "в rootfs остались Alpine/OpenRC/dockerd"
+fi
 # Корень containerd — отдельный диск образов (/dev/vdc), не симлинк.
 rm -rf "$ROOTFS/var/lib/containerd"
 mkdir -p "$ROOTFS/var/lib/containerd"
@@ -143,29 +134,19 @@ has_file() {
     debugfs -R "stat $2" "$1" 2>/dev/null | grep -q "$3"
 }
 
-has_file "$SYSTEM_IMG" /usr/bin/dockerd "Type: regular" || die "в образе нет /usr/bin/dockerd"
-has_file "$SYSTEM_IMG" /usr/local/bin/stead-ctl "Type: regular" \
-    || die "в образе нет stead-ctl"
-for service in dev stead-control stead-images stead-data stead-docker stead-api; do
-    has_file "$SYSTEM_IMG" "/etc/init.d/$service" "Type: regular" \
-        || die "в образе нет /etc/init.d/$service"
-done
-has_file "$SYSTEM_IMG" /usr/bin/ctr "Type: regular" || die "в образе нет /usr/bin/ctr"
-for service in stead-control stead-images stead-data stead-docker stead-api; do
-    has_file "$SYSTEM_IMG" "/etc/runlevels/default/$service" "Type: symlink" \
-        || die "$service не в runlevel default"
-done
-for legacy in stead-sync stead-freeze stead-snapshots stead-images-import; do
-    if debugfs -R "stat /etc/init.d/$legacy" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
-        die "в образе осталась старая служба $legacy"
-    fi
-    if debugfs -R "stat /usr/local/bin/$legacy" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
-        die "в образе остался старый инструмент $legacy"
-    fi
-done
-for legacy in stead-lockdown stead-status stead-agent; do
-    if debugfs -R "stat /etc/init.d/$legacy" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
-        die "в образе осталась служба $legacy"
+has_file "$SYSTEM_IMG" /sbin/init "Type: regular" || die "в образе нет /sbin/init"
+has_file "$SYSTEM_IMG" /usr/local/bin/stead-agent "Type: regular" \
+    || die "в образе нет stead-agent"
+has_file "$SYSTEM_IMG" /usr/bin/containerd "Type: regular" \
+    || die "в образе нет containerd"
+has_file "$SYSTEM_IMG" /usr/bin/containerd-shim-runc-v2 "Type: regular" \
+    || die "в образе нет containerd-shim-runc-v2"
+has_file "$SYSTEM_IMG" /usr/bin/runc "Type: regular" || die "в образе нет runc"
+has_file "$SYSTEM_IMG" /etc/containerd/config.toml "Type: regular" \
+    || die "в образе нет /etc/containerd/config.toml"
+for forbidden in /usr/bin/dockerd /sbin/openrc /etc/alpine-release /usr/bin/apk /etc/init.d; do
+    if debugfs -R "stat $forbidden" "$SYSTEM_IMG" 2>/dev/null | grep -q "Type:"; then
+        die "в минимальном образе остался $forbidden"
     fi
 done
 
@@ -215,13 +196,13 @@ zcat "$TMP_OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
 
 {
     echo "собрано: $(date -Iseconds)"
-    echo "alpine: $ALPINE_RELEASE"
+    echo "guest: $GUEST_RELEASE"
     echo "data: $DATA_SPEC"
     echo "images: $IMAGES_SPEC"
     echo "build: $BUILD_HASH"
-    for script in "$ROOT"/guest/init/*; do
+    for script in "${GUEST_SOURCES[@]}"; do
         [ -f "$script" ] || continue
-        printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
+        printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "${script#"$ROOT"/guest/}"
     done
 } > "$TMP_OUT/guest.img.stamp"
 
@@ -235,4 +216,4 @@ done
 # новее образа.
 touch "$OUT/guest.img.zlib" "$OUT/guest.img.stamp"
 
-printf '==> гостевой образ готов (Alpine %s)\n' "$ALPINE_RELEASE"
+printf '==> гостевой образ готов (минимальный Linux, без Alpine/dockerd)\n'

@@ -9,9 +9,22 @@
 
 ## 2. Ранний неизменяемый golden и ВМ
 - [x] 2.1 `GoldenMeta` версия 5: только `vmstate.bin` + `meta.json`; удалены диски golden, `stale`, `delete`, `markStale`, сброс и фоновая пересъёмка
-- [x] 2.2 Ранний шлагбаум гостя `stead-control` + `stead-ctl` (`ping`/`go`/`quiesce`/`status`); QEMU-pause → снятие только vmstate → resume → `go`
-- [x] 2.3 Первый запуск: холодная загрузка → golden → Docker готов → реальное выключение ВМ; далее ВМ сама не стартует; кнопка «Включить ВМ»/«Выключить ВМ» с `quiesce` + flush + `QEMU.stop`
+- [x] 2.2 Ранний шлагбаум `stead-agent --control` (`ping`/`go`/`quiesce`/`status`); QEMU-pause → снятие только vmstate → resume → `go`
+- [x] 2.3 Первый запуск: холодная загрузка → golden → Docker API готов → реальное выключение ВМ; далее ВМ сама не стартует; кнопка «Включить ВМ»/«Выключить ВМ» с `quiesce` + flush + `QEMU.stop`
 - [x] 2.4 Подготовка образов перенесена до старта QEMU (`EngineRunner.run`); скачивание/удаление при выключенной ВМ синхронизирует `images.img` сразу; при работающей ВМ образ дождётся выключения/включения
-- [x] 2.5 Консоль гостя читается всё время жизни ВМ (логи изнутри гостя продолжают идти после готовности Docker)
+- [x] 2.5 Консоль гостя читается всё время жизни ВМ (логи изнутри гостя продолжают идти после готовности Docker API)
 - [x] 2.6 Тесты: `GoldenSnapshotTests` обновлены; `./scripts/test.sh --fast` — 40 тестов без падений; `./scripts/ios.sh build` — сборка зелёная
 - [ ] 2.7 Проверка на iPhone: первый запуск снимает golden и выключает ВМ, повторный запуск поднимает из снапшота, выключение реально гасит QEMU, образы в Docker без подготовки в госте (код и сборка готовы, на устройстве не проверено)
+
+## 3. Минимальный гость без Alpine и dockerd
+- [x] 3.1 `guest/build.sh` собирает rootfs без Alpine/OpenRC/dockerd: static busybox, `/sbin/init`, containerd, shim, runc, iproute2, iptables-nft с xtables, e2fsprogs, нужные модули ядра, `stead-agent`; Go подтягивается из PATH или скачивается в кэш
+- [x] 3.2 `stead-agent`: Docker API на 2375 поверх containerd (образы, контейнеры, start/stop/delete/logs), OCI-спека из образа, bridge-сеть 172.18.0.0/16 с NAT и veth-netns, прокси портов, автостарт контейнеров `unless-stopped`, контроль раннего шлагбаума на 2376
+- [x] 3.3 `/sbin/init`: remount rw, псевдо-ФС/cgroup2/tmpfs, модули, сеть 10.0.2.15, ранний шлагбаум, e2fsck/монтирование data.img и images.img, resize2fs только при росте диска, запуск containerd и агента
+- [x] 3.4 `ContainerdSnapshotterDB` сохраняет sequence bucket'а `v1/snapshots` не ниже максимального id; тест `ContainerdStoreTests` проверяет sequence
+- [x] 3.5 lwext4 принимает ro_compat `orphan_present` (0x10000); тест `Ext4VolumeTests.testWritableAfterLinuxOrphanPresentFeature`; удаление образа после работы гостя проверено на QEMU-стенде
+- [x] 3.6 QEMU-шим пересчитывает файловые смещения `LC_SYMTAB` через `__LINKEDIT`; проверено сопоставлением адресов символов `libqemu-aarch64-softmmu.dylib`
+- [x] 3.7 Удалены OpenRC-службы `guest/init/*`, старые проверки Alpine в `prepare-guest.sh`; штамп `guest: minimal-linux`, сборка падает при остатках Alpine/OpenRC/dockerd
+- [x] 3.8 Обновлены `scripts/test-docker-e2e.py` (образ готовится в `images.img` до старта ВМ), `EngineController` (тексты загрузки), `gen-build-info.sh`
+- [x] 3.9 Проверка QEMU-стендом: холодная загрузка, два контейнера nginx на одном приватном порту, доступ по проброшенным портам, выход в интернет из контейнера, автостарт после выключения/включения, удаление контейнера и образа, удаление образа при выключенной ВМ, resize2fs при росте images.img; Go-тесты агента и `./scripts/test.sh --fast`
+- [x] 3.10 Полный `./scripts/test.sh`, `./scripts/ios.sh build` — без предупреждений
+- [ ] 3.11 Проверка на iPhone: запуск контейнера без Alpine/dockerd, проброс порта, повторный запуск после выключения ВМ (код, сборка и QEMU-стенд готовы, на устройстве не проверено)

@@ -218,7 +218,7 @@ enum EngineRunner {
         log.info("engine", golden ? "движок запущен из снапшота" : "движок запущен холодно")
 
         status.phase = golden ? .restoring : .booting
-        status.detail = golden ? "продолжаю с сохранённого состояния" : "загружаю Alpine"
+        status.detail = golden ? "продолжаю с сохранённого состояния" : "загружаю гостя"
         await report(status)
 
         if golden {
@@ -230,7 +230,7 @@ enum EngineRunner {
         // Ранний шлагбаум гостя: сервис `stead-control` до монтирования
         // рабочих дисков и запуска Docker. На холодной загрузке здесь снимаем
         // золотой снапшот (только память QEMU, диски в него не входят).
-        status.detail = golden ? "ждю раннюю точку загрузки" : "загружаю Alpine до раннего шлагбаума"
+        status.detail = golden ? "ждю раннюю точку загрузки" : "загружаю гостя до раннего шлагбаума"
         await report(status)
         switch await waitForEarlyHandoff(
             instance: instance,

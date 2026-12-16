@@ -2,7 +2,8 @@
 """E2E целевого сценария Docker-управления Stead на Linux/QEMU.
 
 Повторяет то, что делает приложение (без SwiftUI):
-  1. Тянет образ из Docker Hub через Docker API (как кнопка «Скачать»).
+  1. Готовит образ на images.img силами iPhone: oci-pull + containerd-sync
+     (как кнопка «Скачать», без запуска ВМ и без Alpine/dockerd в госте).
   2. Создаёт и запускает контейнер с пробросом порта (как кнопка
      «Создать и запустить» + hostfwd QEMU) и проверяет HTTP по порту.
   3. Снимает согласованный снимок всей машины (память QEMU + data.img +
@@ -35,8 +36,6 @@ TOOL = ROOT / ".build" / "debug" / "steadimagetool"
 if not TOOL.exists():
     TOOL = ROOT / ".build" / "out" / "Products" / "Debug-linux-x86_64" / "steadimagetool"
 REF_IMAGE = os.environ.get("E2E_IMAGE_REF", "nginx:alpine")
-PULL_FROM = os.environ.get("E2E_PULL_FROM", "nginx")
-PULL_TAG = os.environ.get("E2E_PULL_TAG", "alpine")
 WEB_MARKER = b"Welcome to nginx!"
 
 
@@ -318,87 +317,6 @@ def stop_vm() -> None:
     PID = None
 
 
-def pull_image(dport: int, repository: str, tag: str) -> None:
-    log(f"скачиваю образ через Docker API: {repository}:{tag} (platform=linux/arm64)")
-    conn = http.client.HTTPConnection("127.0.0.1", dport, timeout=300)
-    try:
-        path = (
-            "/images/create?fromImage=" + quote(repository, safe="")
-            + "&tag=" + quote(tag, safe="")
-            + "&platform=" + quote("linux/arm64", safe="")
-        )
-        conn.request("POST", path, headers={"Host": "docker"})
-        resp = conn.getresponse()
-        if resp.status != 200:
-            die(f"pull: HTTP {resp.status}: {resp.read()[:300]!r}")
-        status = None
-        last_print = 0.0
-        buffer = b""
-        while True:
-            chunk = resp.read(8192)
-            if not chunk:
-                break
-            buffer += chunk
-            while b"\n" in buffer:
-                line, buffer = buffer.split(b"\n", 1)
-                if not line.strip():
-                    continue
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if "error" in obj or "errorDetail" in obj:
-                    die(f"pull вернул ошибку: {line[:500]!r}")
-                if obj.get("status"):
-                    status = obj["status"]
-                if time.time() - last_print > 10:
-                    detail = obj.get("progressDetail") or {}
-                    if detail:
-                        log(f"  pull: {status} {detail.get('current')}/{detail.get('total')}")
-                    elif status:
-                        log(f"  pull: {status}")
-                    last_print = time.time()
-        if buffer.strip():
-            try:
-                obj = json.loads(buffer)
-                if "error" in obj:
-                    die(f"pull вернул ошибку: {buffer[:500]!r}")
-            except json.JSONDecodeError:
-                pass
-        log(f"pull завершён (последний статус: {status})")
-    finally:
-        conn.close()
-
-
-def load_image_archive(dport: int, archive: Path) -> None:
-    log(f"загружаю образ из docker-archive (наш OCI → DockerArchive): {archive.name} ({archive.stat().st_size // (1 << 20)} МБ)")
-    conn = http.client.HTTPConnection("127.0.0.1", dport, timeout=900)
-    try:
-        conn.request(
-            "POST",
-            "/images/load?quiet=1",
-            body=archive.read_bytes(),
-            headers={"Host": "docker", "Content-Type": "application/x-tar"},
-        )
-        resp = conn.getresponse()
-        body = resp.read()
-        status = resp.status
-    finally:
-        conn.close()
-    if status != 200:
-        die(f"images/load: HTTP {status}: {body[:500]!r}")
-    for line in body.splitlines():
-        if not line.strip():
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if "error" in obj or "errorDetail" in obj:
-            die(f"images/load вернул ошибку: {line[:500]!r}")
-    log("образ загружен в Docker из архива")
-
-
 def create_and_start(
     dport: int, name: str, command: list[str], container_port: int, host_port: int
 ) -> str:
@@ -543,24 +461,26 @@ def main() -> int:
     run(["python3", str(ROOT / "scripts/guest-unpack.py"), str(RES), str(TMP / "guest")])
     guest = TMP / "guest"
 
+    # 1. Образ готовится на iPhone прямо в images.img (OCI + containerd metadata),
+    #    как приложение при выключенной ВМ. Docker API внутри гостя только
+    #    запускает уже разложенный образ.
+    layout = Path(os.environ.get("E2E_OCI_LAYOUT", str(TMP / "oci-layout")))
+    if not (layout / "index.json").is_file():
+        log(f"скачиваю образ в OCI-расклад iPhone: {REF_IMAGE}")
+        run([str(TOOL), "oci-pull", REF_IMAGE, str(layout)], timeout=900)
+    log("раскладываю образ в containerd на images.img (containerd-sync)")
+    run([str(TOOL), "containerd-sync", str(guest / "images.img"), str(layout)], timeout=900)
+
     dport, cport, qport = fast_port(), fast_port(), fast_port()
-    log("запускаю ВМ; ждём Docker")
+    log("запускаю ВМ; ждём ранний шлагбаум и шлём go")
     start_vm(guest, bios, dport, cport, qport)
+    reply = control(cport, "go", timeout=int(os.environ.get("E2E_BOOT_TIMEOUT", "900")))
+    if reply != "ok":
+        die(f"ранний шлагбаум не принял go: {reply!r}")
     wait_log("docker отвечает", int(os.environ.get("E2E_BOOT_TIMEOUT", "900")))
     wait_docker(dport)
     log(f"Docker ответил (API {dport}, control {cport}, QMP {qport})")
-
-    if list_images(dport):
-        log("на диске образов уже есть образы — начинаю с ними")
-
-    # 1. Скачивание образа через Docker API (или загрузка архива, который
-    #    приложение собрало из своего OCI-хранилища).
-    archive = os.environ.get("E2E_IMAGE_ARCHIVE")
-    if archive:
-        load_image_archive(dport, Path(archive))
-    else:
-        pull_image(dport, PULL_FROM, PULL_TAG)
-    assert_image_present(dport, "после скачивания")
+    assert_image_present(dport, "после подготовки на iPhone")
 
     # 2. Создание/запуск контейнера + проброс порта (как в приложении).
     host_port = fast_port()
@@ -640,6 +560,9 @@ def main() -> int:
         q.command("cont")
     finally:
         q.close()
+    reply = control(cport2, "go", timeout=int(os.environ.get("E2E_BOOT_TIMEOUT", "900")))
+    if reply != "ok":
+        die(f"после сброса ранний шлагбаум не принял go: {reply!r}")
     wait_log("docker отвечает", int(os.environ.get("E2E_BOOT_TIMEOUT", "900")), offset=mark)
     wait_docker(dport2)
     log("Docker ответил после сброса среды")
@@ -681,7 +604,7 @@ def main() -> int:
         die("образ остался в списке после удаления")
     log("образ удалён")
 
-    log("E2E OK: скачивание, контейнер с портом, снимок с работающим контейнером, "
+    log("E2E OK: подготовка образа на iPhone, контейнер с портом, снимок с работающим контейнером, "
         "сброс, удаление образов и контейнеров проверены")
     return 0
 

@@ -1,0 +1,594 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	containerd "github.com/containerd/containerd/v2/client"
+	"github.com/containerd/containerd/v2/pkg/cio"
+	"github.com/containerd/errdefs"
+)
+
+const (
+	steadContainerDir = "/var/lib/stead/containers"
+	netnsDir          = "/run/netns"
+)
+
+func runCmd(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		return text, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, text)
+	}
+	return text, nil
+}
+
+func iptablesBin() string {
+	if path, err := exec.LookPath("iptables"); err == nil {
+		return path
+	}
+	return "/usr/sbin/iptables"
+}
+
+// ---------- сеть контейнеров ----------
+
+func (a *Agent) initNetwork() {
+	a.netMu.Lock()
+	defer a.netMu.Unlock()
+	a.netMode = "host"
+	if err := a.setupBridgeLocked(); err != nil {
+		log.Printf("bridge-сеть недоступна (%v) — контейнеры будут в сети гостя", err)
+		say("сеть контейнеров: bridge недоступен (%v), режим host", err)
+		return
+	}
+	a.netMode = "bridge"
+	a.bridgeUp = true
+	say("сеть контейнеров: bridge %s %s, NAT через eth0", bridgeName, bridgeSubnet)
+}
+
+func (a *Agent) setupBridgeLocked() error {
+	if err := os.MkdirAll(netnsDir, 0o755); err != nil {
+		return fmt.Errorf("netns каталог: %w", err)
+	}
+	if _, err := runCmd("/sbin/ip", "link", "show", bridgeName); err != nil {
+		if _, err := runCmd("/sbin/ip", "link", "add", bridgeName, "type", "bridge"); err != nil {
+			return err
+		}
+	}
+	if _, err := runCmd("/sbin/ip", "addr", "replace", bridgeGateway+"/16", "dev", bridgeName); err != nil {
+		return err
+	}
+	if _, err := runCmd("/sbin/ip", "link", "set", bridgeName, "up"); err != nil {
+		return err
+	}
+	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0o644); err != nil {
+		return fmt.Errorf("ip_forward: %w", err)
+	}
+	bin := iptablesBin()
+	ensureRule := func(table string, args ...string) error {
+		base := []string{}
+		if table != "" {
+			base = append(base, "-t", table)
+		}
+		checkArgs := append(append([]string{}, base...), "-C")
+		checkArgs = append(checkArgs, args...)
+		if _, err := runCmd(bin, checkArgs...); err == nil {
+			return nil
+		}
+		addArgs := append(append([]string{}, base...), "-A")
+		addArgs = append(addArgs, args...)
+		_, err := runCmd(bin, addArgs...)
+		return err
+	}
+	if err := ensureRule("nat", "POSTROUTING", "-s", bridgeSubnet, "!", "-o", bridgeName, "-j", "MASQUERADE"); err != nil {
+		return fmt.Errorf("NAT: %w", err)
+	}
+	if err := ensureRule("", "FORWARD", "-i", bridgeName, "-j", "ACCEPT"); err != nil {
+		return fmt.Errorf("FORWARD in: %w", err)
+	}
+	if err := ensureRule("", "FORWARD", "-o", bridgeName, "-j", "ACCEPT"); err != nil {
+		return fmt.Errorf("FORWARD out: %w", err)
+	}
+	return nil
+}
+
+func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
+	if mc.NetMode != "bridge" {
+		mc.IP = "127.0.0.1"
+		a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, mc.IP)
+		return nil
+	}
+	if !a.bridgeUp {
+		if err := a.setupBridgeLocked(); err != nil {
+			return fmt.Errorf("bridge %s недоступен: %w", bridgeName, err)
+		}
+		a.bridgeUp = true
+	}
+	ip, ok := a.usedIPs[mc.ID]
+	if !ok {
+		ip = a.allocateIPLocked(mc.ID)
+		a.usedIPs[mc.ID] = ip
+	}
+	mc.IP = ip
+	a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, ip)
+
+	if mc.NetNS == "" {
+		mc.NetNS = "st-" + mc.ID[:8]
+	}
+	if mc.Veth == "" {
+		mc.Veth = "tv" + mc.ID[:8]
+	}
+	vethPeer := "tc" + mc.ID[:8]
+
+	// Остатки прошлого запуска контейнера в этом же госте.
+	_, _ = runCmd("/sbin/ip", "netns", "del", mc.NetNS)
+	_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
+
+	steps := [][]string{
+		{"/sbin/ip", "netns", "add", mc.NetNS},
+		{"/sbin/ip", "-n", mc.NetNS, "link", "set", "lo", "up"},
+		{"/sbin/ip", "link", "add", mc.Veth, "type", "veth", "peer", "name", vethPeer},
+		{"/sbin/ip", "link", "set", vethPeer, "netns", mc.NetNS},
+		{"/sbin/ip", "link", "set", mc.Veth, "master", bridgeName},
+		{"/sbin/ip", "link", "set", mc.Veth, "up"},
+		{"/sbin/ip", "-n", mc.NetNS, "addr", "add", ip + "/16", "dev", vethPeer},
+		{"/sbin/ip", "-n", mc.NetNS, "link", "set", vethPeer, "up"},
+		{"/sbin/ip", "-n", mc.NetNS, "route", "add", "default", "via", bridgeGateway},
+	}
+	for _, step := range steps {
+		if _, err := runCmd(step[0], step[1:]...); err != nil {
+			_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
+			_, _ = runCmd("/sbin/ip", "netns", "del", mc.NetNS)
+			return fmt.Errorf("сеть контейнера %s: %w", mc.Name, err)
+		}
+	}
+	return nil
+}
+
+func (a *Agent) allocateIPLocked(id string) string {
+	used := map[string]bool{}
+	for _, ip := range a.usedIPs {
+		used[ip] = true
+	}
+	for host := 2; host < 65000; host++ {
+		ip := fmt.Sprintf("172.18.%d.%d", host/254, host%254)
+		if !used[ip] {
+			return ip
+		}
+	}
+	return "172.18.0.2"
+}
+
+func (a *Agent) cleanupNetwork(mc *managedContainer) {
+	a.netMu.Lock()
+	defer a.netMu.Unlock()
+	delete(a.usedIPs, mc.ID)
+	if mc.NetMode != "bridge" {
+		return
+	}
+	if mc.Veth != "" {
+		_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
+	}
+	if mc.NetNS != "" {
+		_, _ = runCmd("/sbin/ip", "netns", "del", mc.NetNS)
+	}
+	mc.IP = ""
+}
+
+// ---------- проброс портов ----------
+
+func (a *Agent) startProxies(mc *managedContainer) error {
+	a.closeProxies(mc.ID)
+	var opened []net.Listener
+	fail := func(err error) error {
+		for _, l := range opened {
+			l.Close()
+		}
+		return err
+	}
+	for _, port := range mc.Ports {
+		if port.PublicPort == nil {
+			continue
+		}
+		hostPort := *port.PublicPort
+		privatePort := port.PrivatePort
+		if hostPort < 1 || hostPort > 65535 || privatePort < 1 || privatePort > 65535 {
+			continue
+		}
+		if mc.NetMode == "host" && hostPort == privatePort {
+			// В сети гостя контейнер сам слушает этот порт; отдельный прокси не нужен.
+			continue
+		}
+		targetHost := "127.0.0.1"
+		if mc.NetMode == "bridge" && mc.IP != "" && mc.IP != "127.0.0.1" {
+			targetHost = mc.IP
+		}
+		target := net.JoinHostPort(targetHost, strconv.Itoa(privatePort))
+		listener, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", hostPort))
+		if err != nil {
+			return fail(fmt.Errorf("порт %d: %w", hostPort, err))
+		}
+		opened = append(opened, listener)
+		go proxyServe(listener, target)
+	}
+	a.proxyLocks.Lock()
+	a.proxies[mc.ID] = opened
+	a.proxyLocks.Unlock()
+	return nil
+}
+
+func (a *Agent) closeProxies(id string) {
+	a.proxyLocks.Lock()
+	listeners := a.proxies[id]
+	delete(a.proxies, id)
+	a.proxyLocks.Unlock()
+	for _, listener := range listeners {
+		_ = listener.Close()
+	}
+}
+
+func proxyServe(listener net.Listener, target string) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go func(client net.Conn) {
+			defer client.Close()
+			upstream, err := net.DialTimeout("tcp", target, 5*time.Second)
+			if err != nil {
+				return
+			}
+			defer upstream.Close()
+			done := make(chan struct{}, 2)
+			go func() {
+				_, _ = io.Copy(upstream, client)
+				if tcp, ok := upstream.(*net.TCPConn); ok {
+					_ = tcp.CloseWrite()
+				}
+				done <- struct{}{}
+			}()
+			go func() {
+				_, _ = io.Copy(client, upstream)
+				if tcp, ok := client.(*net.TCPConn); ok {
+					_ = tcp.CloseWrite()
+				}
+				done <- struct{}{}
+			}()
+			<-done
+			<-done
+		}(conn)
+	}
+}
+
+// ---------- контейнеры ----------
+
+func (a *Agent) restoreContainers() {
+	list, err := a.client.Containers(a.ctx)
+	if err != nil {
+		say("ошибка: список контейнеров containerd: %v", err)
+		return
+	}
+	type pending struct {
+		mc      *managedContainer
+		desired string
+		restart string
+		created int64
+	}
+	var items []pending
+	for _, c := range list {
+		info, ierr := c.Info(a.ctx)
+		if ierr != nil {
+			log.Printf("контейнер %s: %v", c.ID(), ierr)
+			continue
+		}
+		if info.Labels["stead.managed"] != "1" {
+			continue
+		}
+		created, _ := strconv.ParseInt(info.Labels["stead.created"], 10, 64)
+		mc := &managedContainer{
+			ID:            c.ID(),
+			Name:          info.Labels["stead.name"],
+			ImageRef:      info.Labels["stead.image"],
+			Ports:         trimPortsJSON(info.Labels["stead.ports"]),
+			RestartPolicy: info.Labels["stead.restart"],
+			Desired:       info.Labels["stead.desired"],
+			NetMode:       info.Labels["stead.netmode"],
+			NetNS:         info.Labels["stead.netns"],
+			State:         "created",
+			Created:       created,
+		}
+		if mc.Name == "" {
+			mc.Name = c.ID()[:12]
+		}
+		if mc.NetMode == "" {
+			mc.NetMode = "bridge"
+		}
+		if mc.NetNS == "" {
+			mc.NetNS = "st-" + mc.ID[:8]
+		}
+		if mc.RestartPolicy == "" {
+			mc.RestartPolicy = "unless-stopped"
+		}
+		if mc.Desired == "" {
+			mc.Desired = "running"
+		}
+		a.mu.Lock()
+		a.containers[mc.ID] = mc
+		a.mu.Unlock()
+		if mc.Desired == "created" {
+			continue
+		}
+		if mc.Desired == "stopped" || mc.RestartPolicy == "no" {
+			mc.State = "exited"
+			continue
+		}
+		items = append(items, pending{mc: mc, desired: mc.Desired, restart: mc.RestartPolicy, created: created})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].created < items[j].created })
+	for _, item := range items {
+		already, err := a.startContainer(item.mc)
+		if err != nil {
+			log.Printf("автозапуск %s: %v", item.mc.Name, err)
+			a.mu.Lock()
+			item.mc.State = "exited"
+			a.mu.Unlock()
+			say("контейнер %s не запустился: %v", item.mc.Name, err)
+			continue
+		}
+		if !already {
+			say("контейнер %s запущен автоматически", item.mc.Name)
+		}
+	}
+}
+
+func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
+	a.mu.Lock()
+	if mc.State == "running" && mc.Task != nil {
+		a.mu.Unlock()
+		return true, nil
+	}
+	a.mu.Unlock()
+
+	container, err := a.client.LoadContainer(a.ctx, mc.ID)
+	if err != nil {
+		return false, fmt.Errorf("containerd: %w", err)
+	}
+	if oldTask, terr := container.Task(a.ctx, nil); terr == nil {
+		_, _ = oldTask.Delete(a.ctx, containerd.WithProcessKill)
+	}
+
+	a.netMu.Lock()
+	err = a.ensureContainerNetworkLocked(mc)
+	netMode := mc.NetMode
+	ip := mc.IP
+	a.netMu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	a.writeContainerFiles(mc.ID, mc.Name, netMode, ip)
+
+	dir := filepath.Join(steadContainerDir, mc.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	logFile, err := os.OpenFile(filepath.Join(dir, "log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return false, fmt.Errorf("лог контейнера: %w", err)
+	}
+	var taskIO cio.IO
+	creator := func(cid string) (cio.IO, error) {
+		ioCreate := cio.NewCreator(cio.WithStreams(nil, logFile, logFile), cio.WithFIFODir("/run/containerd/fifo"))
+		var ioErr error
+		taskIO, ioErr = ioCreate(cid)
+		return taskIO, ioErr
+	}
+	task, err := container.NewTask(a.ctx, creator)
+	if err != nil {
+		logFile.Close()
+		return false, fmt.Errorf("создание задачи: %w", err)
+	}
+	statusC, err := task.Wait(a.ctx)
+	if err != nil {
+		_, _ = task.Delete(a.ctx, containerd.WithProcessKill)
+		logFile.Close()
+		return false, fmt.Errorf("ожидание задачи: %w", err)
+	}
+	a.mu.Lock()
+	mc.Task = task
+	mc.IO = taskIO
+	mc.Log = logFile
+	mc.State = "created"
+	mc.ExitCode = 0
+	a.mu.Unlock()
+	if err := task.Start(a.ctx); err != nil {
+		a.mu.Lock()
+		mc.Task = nil
+		mc.IO = nil
+		mc.Log = nil
+		mc.State = "exited"
+		a.mu.Unlock()
+		_, _ = task.Delete(a.ctx, containerd.WithProcessKill)
+		logFile.Close()
+		return false, fmt.Errorf("запуск задачи: %w", err)
+	}
+	a.mu.Lock()
+	mc.State = "running"
+	mc.Desired = "running"
+	a.mu.Unlock()
+	if err := a.startProxies(mc); err != nil {
+		_ = task.Kill(a.ctx, syscall.SIGKILL)
+		logFile.Close()
+		return false, err
+	}
+	_, _ = container.SetLabels(a.ctx, map[string]string{"stead.desired": "running"})
+	mc.Desired = "running"
+
+	go a.waitTask(mc, task, statusC)
+	return false, nil
+}
+
+func (a *Agent) waitTask(mc *managedContainer, task containerd.Task, statusC <-chan containerd.ExitStatus) {
+	status := <-statusC
+	code := 0
+	if exitCode, _, err := status.Result(); err == nil {
+		code = int(exitCode)
+	}
+	a.deleteTask(task)
+	a.finishTask(mc, task, &code)
+}
+
+// deleteTask убирает задачу containerd. Вызывается и из waitTask, и из
+// stopContainer/removeContainer (идемпотентно): иначе container.Delete видит
+// ещё живую задачу и падает «cannot delete running task».
+func (a *Agent) deleteTask(task containerd.Task) {
+	if task == nil {
+		return
+	}
+	for attempt := 0; attempt < 20; attempt++ {
+		_, err := task.Delete(context.Background(), containerd.WithProcessKill)
+		if err == nil || errdefs.IsNotFound(err) {
+			return
+		}
+		_ = task.Kill(context.Background(), syscall.SIGKILL)
+		time.Sleep(200 * time.Millisecond)
+	}
+	log.Printf("не удалось удалить задачу: %v", task.ID())
+}
+
+// ---------- безопасная остановка и удаление ----------
+
+func (a *Agent) finishTask(mc *managedContainer, task containerd.Task, code *int) {
+	a.mu.Lock()
+	if mc.Task != task {
+		a.mu.Unlock()
+		return
+	}
+	mc.Task = nil
+	mc.State = "exited"
+	if code != nil {
+		mc.ExitCode = *code
+	}
+	logFile := mc.Log
+	mc.Log = nil
+	taskIO := mc.IO
+	mc.IO = nil
+	a.mu.Unlock()
+
+	if taskIO != nil {
+		taskIO.Cancel()
+		_ = taskIO.Close()
+	}
+	if logFile != nil {
+		_ = logFile.Close()
+	}
+	a.closeProxies(mc.ID)
+}
+
+func (a *Agent) stopContainer(mc *managedContainer, timeout time.Duration, setDesiredStopped bool) error {
+	a.mu.Lock()
+	task := mc.Task
+	state := mc.State
+	a.mu.Unlock()
+	if task == nil || state != "running" {
+		if setDesiredStopped {
+			a.setDesiredLabel(mc, "stopped")
+		}
+		return nil
+	}
+	if err := task.Kill(a.ctx, syscall.SIGTERM); err != nil && !errdefs.IsNotFound(err) {
+		log.Printf("SIGTERM %s: %v", mc.Name, err)
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		st, err := task.Status(a.ctx)
+		if err != nil {
+			if errdefs.IsNotFound(err) {
+				a.finishTask(mc, task, nil)
+				if setDesiredStopped {
+					a.setDesiredLabel(mc, "stopped")
+				}
+				return nil
+			}
+			break
+		}
+		if st.Status != containerd.Running && st.Status != containerd.Created && st.Status != containerd.Paused {
+			code := int(st.ExitStatus)
+			a.deleteTask(task)
+			a.finishTask(mc, task, &code)
+			if setDesiredStopped {
+				a.setDesiredLabel(mc, "stopped")
+			}
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err := task.Kill(a.ctx, syscall.SIGKILL); err != nil && !errdefs.IsNotFound(err) {
+		log.Printf("SIGKILL %s: %v", mc.Name, err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := task.Status(a.ctx)
+		if err != nil {
+			if errdefs.IsNotFound(err) {
+				a.finishTask(mc, task, nil)
+				if setDesiredStopped {
+					a.setDesiredLabel(mc, "stopped")
+				}
+				return nil
+			}
+			break
+		}
+		if st.Status != containerd.Running && st.Status != containerd.Created && st.Status != containerd.Paused {
+			code := int(st.ExitStatus)
+			a.deleteTask(task)
+			a.finishTask(mc, task, &code)
+			if setDesiredStopped {
+				a.setDesiredLabel(mc, "stopped")
+			}
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return errors.New("задача не остановилась")
+}
+
+func (a *Agent) setDesiredLabel(mc *managedContainer, desired string) {
+	mc.Desired = desired
+	container, err := a.client.LoadContainer(a.ctx, mc.ID)
+	if err != nil {
+		return
+	}
+	if _, err := container.SetLabels(a.ctx, map[string]string{"stead.desired": desired}); err != nil {
+		log.Printf("метка desired %s: %v", mc.Name, err)
+	}
+}
+
+func (a *Agent) quiesceAll() {
+	a.mu.Lock()
+	list := make([]*managedContainer, 0, len(a.containers))
+	for _, mc := range a.containers {
+		list = append(list, mc)
+	}
+	a.mu.Unlock()
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	for _, mc := range list {
+		if err := a.stopContainer(mc, 5*time.Second, false); err != nil {
+			log.Printf("quiesce %s: %v", mc.Name, err)
+		}
+	}
+	syscall.Sync()
+}

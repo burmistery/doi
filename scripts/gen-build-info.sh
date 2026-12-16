@@ -5,13 +5,13 @@
 #   ./scripts/gen-build-info.sh --banner FILE   строка «Stead 0.5 (214) @ abc1234»
 #
 # Пишет (всё — артефакты сборки, в git не попадают):
-#   App/Resources/build-info.json   версия, номер сборки, sha, дата, ветка, Alpine
+#   App/Resources/build-info.json   версия, номер сборки, sha, дата, ветка, гость
 #   App/Support/Info.plist          из Info.template.plist с версией и сборкой
 #   dist/build-number               счётчик: +1 на каждую пересборку
 #
 # Версия продукта — VERSION в корне. Номер сборки растёт сам: каждый запуск
 # получает следующее число, начальное значение — число коммитов HEAD.
-# Версия Alpine берётся из отметки гостевого образа (guest.img.stamp).
+# Версия гостя берётся из отметки гостевого образа (guest.img.stamp).
 #
 # Переменные для тестов: STEAD_ROOT, STEAD_BUILD_NUMBER_FILE,
 # STEAD_BUILD_INFO_OUT, STEAD_INFO_TEMPLATE, STEAD_INFO_OUT, STEAD_GUEST_STAMP.
@@ -67,9 +67,11 @@ printf '%s\n' "$build" > "$COUNTER"
 
 date_str="$(date -u +%Y-%m-%d)"
 
-alpine=""
+alpine="" # прежнее имя поля в stamp; минимальный гость пишет guest:
+guest=""
 if [ -f "$GUEST_STAMP" ]; then
     alpine="$(sed -n 's/^alpine:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$GUEST_STAMP" | head -1)"
+    guest="$(sed -n 's/^guest:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$GUEST_STAMP" | head -1)"
 fi
 
 mkdir -p "$(dirname "$BUILD_INFO_OUT")"
@@ -80,6 +82,7 @@ cat > "$BUILD_INFO_OUT.tmp.$$" <<JSON
   "sha": "$sha",
   "date": "$date_str",
   "branch": "$branch",
+  "guest": "$guest",
   "alpine": "$alpine"
 }
 JSON

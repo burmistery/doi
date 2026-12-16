@@ -1,0 +1,186 @@
+#!/bin/sh
+# PID 1 минимального гостя Stead: без Alpine, OpenRC и dockerd.
+#
+# Сам поднимает псевдо-ФС, сеть гостя (QEMU slirp), ранний шлагбаум на TCP
+# 2376, монтирует data.img (/var/lib/stead) и images.img (/var/lib/containerd)
+# и запускает containerd + stead-agent (Docker Engine API на TCP 2375,
+# контейнеры силами containerd/runc).
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+# initramfs оставляет корень read-only; remount нужен до создания каталогов
+# и записи /etc/hostname, /etc/hosts, /etc/resolv.conf.
+mount -o remount,rw / 2>/dev/null || true
+
+say() {
+    echo "stead: $*" >>/dev/console 2>&1
+}
+
+wait_block() {
+    waited=0
+    while [ ! -b "$1" ] && [ "$waited" -lt 30 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    [ -b "$1" ]
+}
+
+check_fs() {
+    dev="$1"
+    e2fsck -p "$dev" >>/tmp/fsck.log 2>&1
+    rc=$?
+    say "e2fsck -p $dev: код $rc"
+    if [ "$rc" -ge 4 ]; then
+        say "e2fsck -p $dev не справился (код $rc) — пробую e2fsck -fy"
+        e2fsck -fy "$dev" >>/tmp/fsck.log 2>&1
+        rc=$?
+        say "e2fsck -fy $dev: код $rc"
+    fi
+    [ "$rc" -lt 4 ]
+}
+
+# Для containerd/rootfs нужен полный e2fsck перед resize2fs; если ФС уже под
+# размер устройства (обычный случай), не тратим время на проверку и resize.
+resize_images_fs() {
+    fs_blocks="$(dumpe2fs -h /dev/vdc 2>/dev/null | awk -F: '$1 == "Block count" {gsub(/ /, "", $2); print $2; exit}')"
+    fs_block_size="$(dumpe2fs -h /dev/vdc 2>/dev/null | awk -F: '$1 == "Block size" {gsub(/ /, "", $2); print $2; exit}')"
+    sectors="$(cat /sys/class/block/vdc/size 2>/dev/null || echo 0)"
+    if [ -z "$fs_blocks" ] || [ -z "$fs_block_size" ] || [ "$sectors" -eq 0 ]; then
+        say "resize2fs /dev/vdc: не удалось прочитать размеры, пропускаю"
+        return 0
+    fi
+    need="$(awk -v fb="$fs_blocks" -v bs="$fs_block_size" -v sec="$sectors" \
+        'BEGIN { print (fb * bs < sec * 512) ? 1 : 0 }')"
+    if [ "$need" -eq 0 ]; then
+        say "resize2fs /dev/vdc: ФС уже под размер устройства ($fs_blocks блоков по $fs_block_size)"
+        return 0
+    fi
+    say "resize2fs /dev/vdc: ФС меньше устройства — проверяю e2fsck -fy и расширяю"
+    e2fsck -f -y /dev/vdc >>/tmp/fsck.log 2>&1
+    say "e2fsck -fy /dev/vdc (перед resize): код $?"
+    resize2fs /dev/vdc >/tmp/resize.log 2>&1
+    rc=$?
+    msg="$(tr '\n' ' ' </tmp/resize.log | tr -s ' ')"
+    if [ "$rc" -eq 0 ]; then
+        say "resize2fs /dev/vdc: $msg"
+    else
+        say "resize2fs /dev/vdc: код $rc: $msg"
+    fi
+}
+
+mkdir -p /proc /sys /dev /run /tmp /var/log /var/empty \
+         /var/lib/stead/containers /var/lib/containerd \
+         /etc/containerd /run/netns /dev/pts /dev/shm /sys/fs/cgroup
+
+mountpoint -q /proc 2>/dev/null || mount -t proc proc /proc
+mountpoint -q /sys 2>/dev/null || mount -t sysfs sysfs /sys
+mountpoint -q /dev 2>/dev/null || mount -t devtmpfs -o mode=0755,nosuid devtmpfs /dev
+mountpoint -q /dev/pts 2>/dev/null || mount -t devpts devpts /dev/pts
+# initramfs монтирует корень только для чтения: без remount rw нельзя ни
+# писать /etc/hostname, ни создавать netns на tmpfs в /run.
+mount -o remount,rw / 2>/dev/null || true
+mount -t tmpfs -o mode=1777 tmpfs /run
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+mount -t tmpfs -o mode=0755 tmpfs /var/log
+mkdir -p /run/netns /run/containerd
+mountpoint -q /sys/fs/cgroup 2>/dev/null || mount -t cgroup2 none /sys/fs/cgroup
+
+hostname stead 2>/dev/null || true
+printf 'stead\n' >/etc/hostname
+printf '127.0.0.1\tlocalhost stead\n' >/etc/hosts
+printf 'nameserver 10.0.2.3\n' >/etc/resolv.conf
+
+# Модули ядра из /lib/modules (gzip заранее распакован сборкой, порядок
+# зависимостей — /etc/stead-modules).
+if [ -f /etc/stead-modules ]; then
+    while IFS= read -r module; do
+        [ -n "$module" ] || continue
+        insmod "$module" >/dev/null 2>&1 || true
+    done </etc/stead-modules
+fi
+
+waited=0
+while [ ! -e /sys/class/net/eth0 ] && [ "$waited" -lt 20 ]; do
+    sleep 1
+    waited=$((waited + 1))
+done
+/sbin/ip link set lo up >/dev/null 2>&1 || true
+if [ -e /sys/class/net/eth0 ]; then
+    /sbin/ip link set eth0 up >/dev/null 2>&1 || true
+    /sbin/ip addr add 10.0.2.15/24 dev eth0 >/dev/null 2>&1 || true
+    /sbin/ip route add default via 10.0.2.2 >/dev/null 2>&1 || true
+    say "сеть: eth0 10.0.2.15/24, шлюз 10.0.2.2"
+else
+    say "ошибка: нет eth0 — virtio_net не загрузился"
+fi
+
+rm -f /run/stead-go
+/usr/local/bin/stead-agent --control >>/var/log/stead-control.log 2>&1 &
+echo $! >/run/stead-control.pid
+say "этап=early-handoff (жду go от хоста)"
+
+waited=0
+limit="${STEAD_EARLY_TIMEOUT:-300}"
+while [ ! -f /run/stead-go ] && [ "$waited" -lt "$limit" ]; do
+    sleep 1
+    waited=$((waited + 1))
+done
+if [ -f /run/stead-go ]; then
+    say "этап=early-handoff: go получен через ${waited} с — монтирую диски и запускаю containerd"
+else
+    say "этап=early-handoff: таймаут ${waited} с — продолжаю загрузку"
+fi
+
+if wait_block /dev/vdb; then
+    if ! blkid /dev/vdb >/dev/null 2>&1; then
+        say "диск данных без ФС — форматирую /dev/vdb"
+        mke2fs -q -F -O ^metadata_csum,^orphan_file \
+            -E lazy_itable_init=0,lazy_journal_init=0 /dev/vdb >>/tmp/fsck.log 2>&1 || true
+    fi
+    check_fs /dev/vdb
+    if mount -t ext4 /dev/vdb /var/lib/stead; then
+        say "диск данных смонтирован в /var/lib/stead"
+    else
+        say "mount /dev/vdb не удался — повторяю e2fsck -fy"
+        e2fsck -fy /dev/vdb >>/tmp/fsck.log 2>&1
+        say "e2fsck -fy /dev/vdb (повтор): код $?"
+        if mount -t ext4 /dev/vdb /var/lib/stead; then
+            say "диск данных смонтирован в /var/lib/stead (повтор)"
+        else
+            say "ошибка: /dev/vdb не смонтировался"
+        fi
+    fi
+else
+    say "ошибка: нет диска данных /dev/vdb"
+fi
+
+if wait_block /dev/vdc; then
+    check_fs /dev/vdc
+    resize_images_fs
+    if mount -t ext4 /dev/vdc /var/lib/containerd; then
+        say "диск образов смонтирован в /var/lib/containerd"
+    else
+        say "mount /dev/vdc не удался — повторяю e2fsck -fy"
+        e2fsck -fy /dev/vdc >>/tmp/fsck.log 2>&1
+        say "e2fsck -fy /dev/vdc (повтор): код $?"
+        if mount -t ext4 /dev/vdc /var/lib/containerd; then
+            say "диск образов смонтирован в /var/lib/containerd (повтор)"
+        else
+            say "ошибка: /dev/vdc не смонтировался"
+        fi
+    fi
+else
+    say "ошибка: нет диска образов /dev/vdc"
+fi
+
+mkdir -p /var/lib/stead/containers /var/lib/containerd /run/containerd /run/netns
+say "этап=containerd (запуск)"
+/usr/bin/containerd --config /etc/containerd/config.toml >>/var/log/containerd.log 2>&1 &
+echo $! >/run/containerd.pid
+say "этап=agent"
+/usr/local/bin/stead-agent >>/var/log/stead-agent.log 2>&1 &
+echo $! >/run/stead-agent.pid
+
+while true; do
+    sleep 3600
+done
