@@ -106,6 +106,7 @@ enum EngineRunner {
         layout: ImageLayout,
         handle: EngineHandle,
         log: EngineLog,
+        clock: ActiveTimeClock,
         report: @escaping @Sendable (EngineStatus) async -> Void
     ) async -> EngineRunResult {
         var status = EngineStatus(phase: .preparing, detail: "проверяю файлы гостя")
@@ -243,7 +244,7 @@ enum EngineRunner {
         await report(status)
 
         if golden {
-            if let restoreError = await finishRestore(instance: instance) {
+            if let restoreError = await finishRestore(instance: instance, clock: clock) {
                 return await failed(restoreError)
             }
         }
@@ -257,7 +258,8 @@ enum EngineRunner {
             instance: instance,
             timeout: coldTimeout,
             log: log,
-            console: paths.consoleLog
+            console: paths.consoleLog,
+            clock: clock
         ) {
         case .failed(let reason):
             return await failed(reason)
@@ -291,7 +293,7 @@ enum EngineRunner {
         }
 
         log.info("engine", "отправляю гостю go: продолжаю загрузку дисков и Docker")
-        if let goError = await sendGo(instance: instance, log: log) {
+        if let goError = await sendGo(instance: instance, log: log, clock: clock) {
             return await failed(goError)
         }
 
@@ -305,7 +307,8 @@ enum EngineRunner {
             port: EngineStatus.defaultDockerPort,
             timeout: timeout,
             log: log,
-            console: paths.consoleLog
+            console: paths.consoleLog,
+            clock: clock
         ) {
         case .failed(let reason):
             return await failed(reason)
@@ -313,7 +316,7 @@ enum EngineRunner {
             break
         }
 
-        let elapsed = Date().timeIntervalSince(startedAt)
+        let elapsed = clock.activeElapsed(since: startedAt)
         let seconds = String(format: "%.1f", elapsed)
 
         if !golden {
@@ -344,11 +347,12 @@ enum EngineRunner {
         instance: OpaquePointer,
         timeout: TimeInterval,
         log: EngineLog,
-        console: URL
+        console: URL,
+        clock: ActiveTimeClock
     ) async -> WaitOutcome {
         let started = Date()
         var nextReport: TimeInterval = 5
-        while Date().timeIntervalSince(started) < timeout {
+        while clock.activeElapsed(since: started) < timeout {
             if !QEMU.isAlive(instance) {
                 let tail = consoleTail(console)
                 if !tail.isEmpty { log.error("console", "хвост консоли: \(tail)") }
@@ -357,7 +361,7 @@ enum EngineRunner {
             if GuestControl.send(command: "ping", timeout: 2) == "ready" {
                 return .ready
             }
-            let elapsed = Date().timeIntervalSince(started)
+            let elapsed = clock.activeElapsed(since: started)
             if elapsed >= nextReport {
                 log.info("engine", "жду ранний шлагбаум гостя: \(Int(elapsed)) с, гость: \(guestStatus(instance))")
                 nextReport += 5
@@ -370,9 +374,9 @@ enum EngineRunner {
     }
 
     /// Отправить `go` раннему шлагбауму с повторами.
-    private static func sendGo(instance: OpaquePointer, log: EngineLog) async -> String? {
-        let deadline = Date().addingTimeInterval(45)
-        while Date() < deadline {
+    private static func sendGo(instance: OpaquePointer, log: EngineLog, clock: ActiveTimeClock) async -> String? {
+        let started = Date()
+        while clock.activeElapsed(since: started) < 45 {
             if !QEMU.isAlive(instance) { return "движок завершился до send go" }
             if GuestControl.send(command: "go", timeout: 5) == "ok" {
                 log.info("engine", "гость получил go")
@@ -522,6 +526,7 @@ enum EngineRunner {
         paths: SteadPaths,
         layout: ImageLayout,
         log: EngineLog,
+        clock: ActiveTimeClock,
         report: @escaping @Sendable (EngineStatus) async -> Void
     ) async -> EngineRunResult {
         let startedAt = Date()
@@ -569,7 +574,7 @@ enum EngineRunner {
             return await failed("восстановление golden в QEMU: \(QEMU.lastError)")
         }
 
-        if let restoreError = await finishRestore(instance: instance) {
+        if let restoreError = await finishRestore(instance: instance, clock: clock) {
             return await failed(restoreError)
         }
 
@@ -579,7 +584,8 @@ enum EngineRunner {
             instance: instance,
             timeout: restoreTimeout,
             log: log,
-            console: paths.consoleLog
+            console: paths.consoleLog,
+            clock: clock
         ) {
         case .failed(let reason):
             return await failed(reason)
@@ -588,7 +594,7 @@ enum EngineRunner {
         }
 
         log.info("engine", "отправляю гостю go: продолжаю загрузку дисков и Docker")
-        if let goError = await sendGo(instance: instance, log: log) {
+        if let goError = await sendGo(instance: instance, log: log, clock: clock) {
             return await failed(goError)
         }
 
@@ -601,7 +607,8 @@ enum EngineRunner {
             port: EngineStatus.defaultDockerPort,
             timeout: restoreTimeout,
             log: log,
-            console: paths.consoleLog
+            console: paths.consoleLog,
+            clock: clock
         ) {
         case .failed(let reason):
             return await failed(reason)
@@ -609,7 +616,7 @@ enum EngineRunner {
             break
         }
 
-        let elapsed = Date().timeIntervalSince(startedAt)
+        let elapsed = clock.activeElapsed(since: startedAt)
         let seconds = String(format: "%.1f", elapsed)
         status.markReady(.golden)
         status.detail = "готово за \(seconds) с"
@@ -619,10 +626,10 @@ enum EngineRunner {
     }
 
     /// Дождаться окончания загрузки состояния и снять паузу, если гость стоял.
-    private static func finishRestore(instance: OpaquePointer) async -> String? {
-        let deadline = Date().addingTimeInterval(60)
+    private static func finishRestore(instance: OpaquePointer, clock: ActiveTimeClock) async -> String? {
+        let started = Date()
         var resumeAttempted = false
-        while Date() < deadline {
+        while clock.activeElapsed(since: started) < 60 {
             if !QEMU.isAlive(instance) {
                 return "движок завершился при восстановлении"
             }
@@ -661,11 +668,12 @@ enum EngineRunner {
         port: UInt16,
         timeout: TimeInterval,
         log: EngineLog,
-        console: URL
+        console: URL,
+        clock: ActiveTimeClock
     ) async -> WaitOutcome {
         let started = Date()
         var nextReport: TimeInterval = 5
-        while Date().timeIntervalSince(started) < timeout {
+        while clock.activeElapsed(since: started) < timeout {
             if !QEMU.isAlive(instance) {
                 let tail = consoleTail(console)
                 if !tail.isEmpty { log.error("console", "хвост консоли: \(tail)") }
@@ -674,7 +682,7 @@ enum EngineRunner {
             if DockerProbe.ping(port: port, timeout: 1.0) {
                 return .ready
             }
-            let elapsed = Date().timeIntervalSince(started)
+            let elapsed = clock.activeElapsed(since: started)
             if elapsed >= nextReport {
                 log.info("engine", "жду Docker: \(Int(elapsed)) с, гость: \(guestStatus(instance))")
                 nextReport += 5
@@ -738,6 +746,11 @@ final class EngineController: ObservableObject {
     private let localStore: LocalStore
     private let log: EngineLog
     private let handle = EngineHandle()
+    private let clock = ActiveTimeClock()
+    /// Приложение уходило в фон при живом движке: таймауты ожидания замирают.
+    private var backgroundSuspended = false
+    /// Паузу QEMU поставили мы сами (а не снятие golden или выключение ВМ).
+    private var pausedForBackground = false
     private var started = false
     private var monitorTask: Task<Void, Never>?
     /// Порты, которые приложение уже пробросило с телефона в гостя через QEMU.
@@ -926,6 +939,8 @@ final class EngineController: ObservableObject {
         let log = self.log
         let paths = self.paths
         let layout = localStore.layout
+        let clock = self.clock
+        clock.reset()
         nonisolated(unsafe) let engine = instance
         log.info("app", "запуск ВМ")
         log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
@@ -938,6 +953,7 @@ final class EngineController: ObservableObject {
                 paths: paths,
                 layout: layout,
                 log: log,
+                clock: clock,
                 report: report
             )
             await MainActor.run {
@@ -1626,25 +1642,42 @@ final class EngineController: ObservableObject {
 
     /// Уход приложения в фон: ВМ ставится на паузу, без снятия снапшотов —
     /// золотой снапшот неизменяемый, а рабочие диски постоянные.
+    ///
+    /// Пауза ставится и во время запуска (busy): если оставить холодную
+    /// загрузку без паузы, iOS приостановит процесс посреди старта, гостевые
+    /// таймеры успеют выйти за дедлайн, и движок не поднимется. Таймауты
+    /// ожидания на хосте при этом замирают до возврата на экран.
     func enterBackground() {
-        guard !busy, !operationBusy, status.isReady, handle.current != nil else { return }
+        guard !operationBusy else { return }
+        guard !backgroundSuspended else { return }
         guard let instance = handle.current, QEMU.isAlive(instance) else { return }
-        let log = self.log
-        Task.detached(priority: .utility) {
+        if EngineRunner.guestStatus(instance) == "running" {
             if QEMU.pause(instance) == 0 {
+                pausedForBackground = true
                 log.info("engine", "приложение в фоне — ВМ на паузе")
+            } else {
+                pausedForBackground = false
+                log.warn("engine", "пауза ВМ при уходе в фон не встала: \(QEMU.lastError)")
             }
         }
+        backgroundSuspended = true
+        clock.suspend()
     }
 
     func enterForeground() {
-        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else { return }
-        let log = self.log
-        Task.detached {
-            if QEMU.resume(instance) == 0 {
-                log.info("engine", "работа продолжена после фона")
+        if backgroundSuspended {
+            backgroundSuspended = false
+            clock.resume()
+            if pausedForBackground {
+                pausedForBackground = false
+                if let instance = handle.current, QEMU.isAlive(instance), QEMU.resume(instance) == 0 {
+                    log.info("engine", "работа продолжена после фона")
+                } else {
+                    log.warn("engine", "не удалось снять паузу ВМ после фона: \(QEMU.lastError)")
+                }
             }
         }
+        guard status.isReady else { return }
         // После возврата на экран перечитываем списки: состояние Docker API
         // могло измениться, пока приложение было на паузе.
         Task { [weak self] in
@@ -1681,6 +1714,8 @@ final class EngineController: ObservableObject {
         let store = self.store
         let layout = localStore.layout
         let handle = self.handle
+        let clock = self.clock
+        clock.reset()
         Task.detached(priority: .userInitiated) { [weak self] in
             let report: @Sendable (EngineStatus) async -> Void = { status in
                 await MainActor.run { self?.status = status }
@@ -1693,6 +1728,7 @@ final class EngineController: ObservableObject {
                 layout: layout,
                 handle: handle,
                 log: log,
+                clock: clock,
                 report: report
             )
             await MainActor.run {

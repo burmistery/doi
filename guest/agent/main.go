@@ -120,11 +120,7 @@ func main() {
 		log.Printf("не удалось создать каталог состояния: %v", err)
 	}
 	ctx := namespaces.WithNamespace(context.Background(), namespace)
-	client, err := waitContainerd(ctx, 90*time.Second)
-	if err != nil {
-		say("ошибка: containerd не готов: %v", err)
-		log.Fatalf("containerd: %v", err)
-	}
+	client := waitContainerd(ctx)
 	a := &Agent{
 		ctx:        ctx,
 		client:     client,
@@ -160,28 +156,31 @@ func say(format string, args ...any) {
 	log.Printf("%s", text)
 }
 
-func waitContainerd(ctx context.Context, timeout time.Duration) (*containerd.Client, error) {
-	deadline := time.Now().Add(timeout)
-	var last error
-	for time.Now().Before(deadline) {
+// waitContainerd ждёт готовности containerd без жёсткого таймаута: ВМ может
+// уйти на паузу в фоне, и гостевые часы после возврата прыгнут вперёд, поэтому
+// дедлайн по времени здесь не годится. Пока containerd не отвечает, агент
+// повторяет попытки и раз в 30 с пишет в консоль, а предел ожидания держит
+// приложение (оно следит за Docker API).
+func waitContainerd(ctx context.Context) *containerd.Client {
+	lastNotice := time.Now()
+	for {
 		client, err := containerd.New(containerdSocket, containerd.WithDefaultNamespace(namespace))
 		if err == nil {
 			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			_, lerr := client.Containers(checkCtx)
 			cancel()
 			if lerr == nil {
-				return client, nil
+				return client
 			}
 			err = lerr
 			client.Close()
 		}
-		last = err
+		if time.Since(lastNotice) >= 30*time.Second {
+			say("жду containerd: %v", err)
+			lastNotice = time.Now()
+		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	if last == nil {
-		last = errors.New("таймаут")
-	}
-	return nil, last
 }
 
 // ---------- control channel (TCP 2376) ----------
