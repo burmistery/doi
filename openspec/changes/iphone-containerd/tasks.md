@@ -17,7 +17,7 @@
 - [ ] 2.7 Проверка на iPhone: первый запуск снимает golden и выключает ВМ, повторный запуск поднимает из снапшота, выключение реально гасит QEMU, образы в Docker без подготовки в госте (код и сборка готовы, на устройстве не проверено)
 
 ## 3. Минимальный гость без Alpine и dockerd
-- [x] 3.1 `guest/build.sh` собирает rootfs без Alpine/OpenRC/dockerd: static busybox, `/sbin/init`, containerd, shim, runc, iproute2, iptables-nft с xtables, e2fsprogs, нужные модули ядра, `stead-agent`; Go подтягивается из PATH или скачивается в кэш
+- [x] 3.1 `guest/build.sh` собирает свой initramfs (без Alpine Init) и rootfs без Alpine/OpenRC/dockerd: static busybox, `/sbin/init`, containerd, shim, runc, iproute2, iptables-nft с xtables, e2fsprogs, нужные модули ядра, `stead-agent`; Go подтягивается из PATH или скачивается в кэш
 - [x] 3.2 `stead-agent`: Docker API на 2375 поверх containerd (образы, контейнеры, start/stop/delete/logs), OCI-спека из образа, bridge-сеть 172.18.0.0/16 с NAT и veth-netns, прокси портов, автостарт контейнеров `unless-stopped`, контроль раннего шлагбаума на 2376
 - [x] 3.3 `/sbin/init`: remount rw, псевдо-ФС/cgroup2/tmpfs, модули, сеть 10.0.2.15, ранний шлагбаум, e2fsck/монтирование data.img и images.img, resize2fs только при росте диска, запуск containerd и агента
 - [x] 3.4 `ContainerdSnapshotterDB` сохраняет sequence bucket'а `v1/snapshots` не ниже максимального id; тест `ContainerdStoreTests` проверяет sequence

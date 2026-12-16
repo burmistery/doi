@@ -31,8 +31,10 @@ iPhone:
 
 ## Минимальный гость и stead-agent
 
-`guest/build.sh` собирает из Alpine-контейнера только ядро/initramfs и
-переносит в чистую rootfs нужные бинарники и библиотеки: static busybox,
+`guest/build.sh` собирает из Alpine-контейнера только ядро Linux (linux-virt),
+свой минимальный initramfs (static busybox, модули virtio_blk/ext4 и короткий
+`/init` без Alpine Init) и переносит в чистую rootfs нужные бинарники и
+библиотеки: static busybox,
 containerd, containerd-shim-runc-v2, runc, iproute2, iptables-nft с
 `/usr/lib/xtables`, e2fsprogs (включая `dumpe2fs`), модули ядра в порядке
 зависимостей и `stead-agent` (статическая Go-сборка). Alpine, OpenRC, apk,

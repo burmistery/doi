@@ -93,16 +93,77 @@ fi
         if ls /apks/*.apk >/dev/null 2>&1; then
             apk add --no-network --allow-untrusted /apks/*.apk
         else
-            apk add --no-cache linux-virt mkinitfs containerd runc \
+            apk add --no-cache linux-virt containerd runc \
                 iproute2 iptables e2fsprogs e2fsprogs-extra busybox-static \
-                kmod zstd
+                kmod zstd cpio
         fi
 
         KERNEL_RELEASE="$(ls /lib/modules | head -1)"
-        mkinitfs -k "$KERNEL_RELEASE"
         cp /boot/vmlinuz-virt /out/vmlinuz
-        cp /boot/initramfs-virt /out/initramfs-virt
-        chmod 0644 /out/vmlinuz /out/initramfs-virt
+        chmod 0644 /out/vmlinuz
+
+        # Свой минимальный initramfs без Alpine Init: static busybox, только
+        # модули virtio_blk/ext4 и короткий /init, который монтирует корень и
+        # делает switch_root. mkinitfs не нужен.
+        IR=/initramfs
+        rm -rf "$IR"
+        mkdir -p "$IR/bin" "$IR/dev" "$IR/proc" "$IR/sys" "$IR/newroot" "$IR/modules"
+        cp /bin/busybox.static "$IR/bin/busybox"
+        for applet in $(/bin/busybox --list); do
+            [ -n "$applet" ] && ln -sf busybox "$IR/bin/$applet"
+        done
+        : > /tmp/initramfs-modlist
+        for m in virtio_blk ext4 jbd2 mbcache crc16; do
+            modprobe -S "$KERNEL_RELEASE" --show-depends "$m" 2>/dev/null |
+                awk "/^insmod /{print \$2}" >> /tmp/initramfs-modlist || true
+        done
+        awk "!seen[\$0]++" /tmp/initramfs-modlist > /tmp/initramfs-modlist.uniq
+        mod_index=0
+        while read -r src; do
+            [ -n "$src" ] || continue
+            mod_index=$((mod_index + 1))
+            case "$src" in
+                *.gz)  base="$(basename "$src" .gz)" ; gzip -dc "$src" > "$IR/modules/$(printf "%02d" "$mod_index")-$base" ;;
+                *.zst) base="$(basename "$src" .zst)" ; zstd -dc "$src" > "$IR/modules/$(printf "%02d" "$mod_index")-$base" ;;
+                *)     base="$(basename "$src")" ; cp "$src" "$IR/modules/$(printf "%02d" "$mod_index")-$base" ;;
+            esac
+        done < /tmp/initramfs-modlist.uniq
+        cat > "$IR/init" <<"STEAD_INIT"
+#!/bin/sh
+PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /newroot /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+for module in /modules/*.ko; do
+    [ -f "$module" ] || continue
+    insmod "$module" 2>/dev/null || true
+done
+waited=0
+while [ ! -b /dev/vda ] && [ "$waited" -lt 30 ]; do
+    mdev -s 2>/dev/null || true
+    sleep 1
+    waited=$((waited + 1))
+done
+if [ ! -b /dev/vda ]; then
+    echo "stead-initramfs: нет /dev/vda" >/dev/console
+    exec /bin/sh
+fi
+mount -t ext4 -o ro /dev/vda /newroot
+if [ $? -ne 0 ]; then
+    sleep 1
+    mount -t ext4 -o ro /dev/vda /newroot
+fi
+if [ ! -x /newroot/sbin/init ]; then
+    echo "stead-initramfs: нет /newroot/sbin/init" >/dev/console
+    exec /bin/sh
+fi
+exec switch_root /newroot /sbin/init
+STEAD_INIT
+        chmod 0755 "$IR/init"
+        (cd "$IR" && find . -print | cpio -o -H newc 2>/dev/null | gzip -9) > /out/initramfs-virt
+        chmod 0644 /out/initramfs-virt
 
         R=/rootfs
         rm -rf "$R"
@@ -112,7 +173,7 @@ fi
                  "$R"/var/lib/stead/containers "$R"/var/lib/containerd \
                  "$R"/lib "$R"/usr/lib
 
-        cp /bin/busybox "$R/bin/busybox"
+        cp /bin/busybox.static "$R/bin/busybox"
         for applet in $(/bin/busybox --list); do
             [ -n "$applet" ] && ln -sf busybox "$R/bin/$applet"
         done
