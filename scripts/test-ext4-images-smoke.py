@@ -195,7 +195,7 @@ def wait_docker(port: int, timeout: int = 900) -> None:
 
 
 def main() -> int:
-    global PID
+    global PID, LOG
 
     qemu = find_qemu()
     if not TOOL.exists():
@@ -323,6 +323,63 @@ def main() -> int:
         die(f"контейнер не прошёл проверку: HTTP {status}: {logs[:500]!r}")
     docker_request(dport, "DELETE", f"/containers/{cid}?force=1", timeout=60)
     log("E2E OK: образ на отдельном ext4 виден Docker, слои записаны iPhone-кодом, контейнер работает")
+
+    if os.environ.get("E2E_REBOOT") == "1":
+        log("перезапускаю ВМ на том же images.img: образ должен пережить холодную загрузку")
+        if PID.poll() is None:
+            PID.terminate()
+            try:
+                PID.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                PID.kill()
+                PID.wait(timeout=10)
+        LOG = TMP / "console-reboot.log"
+        dport, cport, qport = fast_port(), fast_port(), fast_port()
+        netdev = (
+            f"user,id=net0,hostfwd=tcp:127.0.0.1:{dport}-:2375,"
+            f"hostfwd=tcp:127.0.0.1:{cport}-:2376"
+        )
+        args = [
+            qemu, "-M", "virt", "-cpu", "max", "-accel", f"tcg,thread={tcg_thread}", "-smp", "2", "-m", "1024",
+            "-nographic", "-monitor", "none",
+            "-kernel", str(RES / "vmlinuz"),
+            "-initrd", str(RES / "initramfs-virt"),
+            "-append", "console=ttyAMA0 root=/dev/vda rw loglevel=7",
+            "-drive", f"file={guest / 'guest.img'},if=virtio,format=raw,cache=writeback,id=root",
+            "-drive", f"file={data_img},if=virtio,format=raw,cache=writeback,id=data",
+            "-drive", f"file={images_img},if=virtio,format=raw,cache=writeback,id=images",
+            "-netdev", netdev,
+            "-device", "virtio-net-pci,netdev=net0",
+            "-qmp", f"tcp:127.0.0.1:{qport},server=on,wait=off",
+            "-L", bios,
+        ]
+        with LOG.open("wb") as out:
+            PID = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT)
+        wait_log("docker отвечает", int(os.environ.get("E2E_BOOT_TIMEOUT", "900")))
+        wait_docker(dport)
+        status, body = docker_request(dport, "GET", "/images/json", timeout=60)
+        if status != 200 or CANON_REF.encode() not in body:
+            die(f"после перезапуска Docker не видит образ: HTTP {status}: {body[:200]!r}")
+        log(f"после перезапуска docker image list: {body.decode(errors='replace')}")
+        status, body = docker_request(
+            dport, "POST", "/containers/create?name=stead-e2e-reboot",
+            {"Image": CANON_REF, "Entrypoint": ["/bin/sh"], "Cmd": ["-c", CHECK_CMD]},
+            timeout=60,
+        )
+        if status not in (200, 201):
+            die(f"перезапуск create: HTTP {status}: {body[:300]!r}")
+        cid = json.loads(body)["Id"]
+        status, body = docker_request(dport, "POST", f"/containers/{cid}/start", timeout=300)
+        if status not in (204, 304):
+            die(f"перезапуск start: HTTP {status}: {body[:300]!r}")
+        status, body = docker_request(dport, "POST", f"/containers/{cid}/wait", timeout=600)
+        if status != 200:
+            die(f"перезапуск wait: HTTP {status}: {body[:300]!r}")
+        status, logs = docker_request(dport, "GET", f"/containers/{cid}/logs?stdout=1&stderr=1", timeout=60)
+        if b"ext4-images-ok" not in logs:
+            die(f"контейнер после перезапуска не прошёл проверку: HTTP {status}: {logs[:500]!r}")
+        docker_request(dport, "DELETE", f"/containers/{cid}?force=1", timeout=60)
+        log("E2E REBOOT OK: образ на images.img пережил перезапуск ВМ")
 
     log("останавливаю ВМ")
     if PID.poll() is None:

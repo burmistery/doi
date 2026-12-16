@@ -146,8 +146,9 @@ enum EngineRunner {
                 try? store.delete()
                 log.info("golden", "золотой снапшот удалён")
                 do {
+                    // Диск образов отдельный и переживает сброс золотого
+                    // снапшота: установленные образы не теряются.
                     try assets.resetDataDisk(templates: templates)
-                    try assets.resetImagesDisk(templates: templates)
                 } catch {
                     await resumeAfterFailure()
                     return await failed("сброс дисков: \(error)")
@@ -217,8 +218,8 @@ enum EngineRunner {
             try? store.delete()
             log.info("golden", "золотой снапшот удалён")
             do {
+                // Диск образов отдельный и переживает сброс золотого снапшота.
                 try assets.resetDataDisk(templates: templates)
-                try assets.resetImagesDisk(templates: templates)
             } catch {
                 return await failed("сброс дисков: \(error)")
             }
@@ -405,6 +406,8 @@ enum EngineRunner {
         instance: OpaquePointer,
         paths: SteadPaths,
         templates: GuestTemplates,
+        store: GoldenSnapshotStore,
+        identity: String,
         log: EngineLog,
         progress: @escaping @Sendable (String) async -> Void = { _ in }
     ) async -> String? {
@@ -446,6 +449,11 @@ enum EngineRunner {
             return "гость не подтвердил freeze"
         }
         log.info("образы", "тест: Docker остановлен, диск образов размонтирован")
+        // Старый золотой снапшот помнит containerd до правки диска образов:
+        // после записи слоёв он уже не согласован с vdc. Удаляем до первой
+        // записи и снимаем заново в конце успешной установки.
+        try? store.delete()
+        log.info("golden", "золотой снапшот удалён — установка изменит диск образов")
 
         var paused = false
         func pauseGuest() -> String? {
@@ -550,6 +558,8 @@ enum EngineRunner {
         case .ready:
             break
         }
+        var visible = true
+        var expectedReference = "образ"
         if let images = DockerProbe.imageList(port: port) {
             let names = images.isEmpty
                 ? "пусто"
@@ -557,8 +567,9 @@ enum EngineRunner {
             log.info("образы", "тест: docker image list после установки: \(names)")
             do {
                 let oci = try OCIArchive.load(url: archive)
+                expectedReference = oci.reference
                 let short = oci.reference.split(separator: "/").last.map(String.init) ?? oci.reference
-                let visible = images.contains { image in
+                visible = images.contains { image in
                     image.references.contains { ref in
                         ref == oci.reference || ref == short || ref.hasSuffix("/" + short)
                     }
@@ -575,6 +586,28 @@ enum EngineRunner {
         } else {
             log.warn("образы", "тест: не удалось получить docker image list после установки")
         }
+        if !visible {
+            return "Docker не показывает образ \(expectedReference)"
+        }
+
+        await progress("сохраняю золотой снапшот с новым образом")
+        let goldenStart = Date()
+        let goldenError = await saveGolden(
+            instance: instance,
+            paths: paths,
+            store: store,
+            identity: identity,
+            log: log
+        ) { stage in
+            await progress("снимаю снапшот: \(stage)")
+        }
+        if let goldenError {
+            log.warn("golden", "снапшот после установки не снят: \(goldenError)")
+        } else {
+            let goldenSeconds = String(format: "%.1f", Date().timeIntervalSince(goldenStart))
+            log.info("golden", "золотой снапшот обновлён после установки за \(goldenSeconds) с")
+        }
+
         let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
         log.info("образы", "тест: установка завершена за \(seconds) с")
         return nil
@@ -859,6 +892,8 @@ final class EngineController: ObservableObject {
         let log = self.log
         let port = EngineStatus.defaultDockerPort
         log.info("образы", "тест: кнопка нажата")
+        let store = self.store
+        let identity = assets.guestIdentity(templates: templates)
 
         Task.detached(priority: .userInitiated) { [weak self] in
             // Показываем и записываем в лог реальный список ДО установки.
@@ -875,6 +910,8 @@ final class EngineController: ObservableObject {
                 instance: instance,
                 paths: paths,
                 templates: templates,
+                store: store,
+                identity: identity,
                 log: log,
                 progress: progress
             )

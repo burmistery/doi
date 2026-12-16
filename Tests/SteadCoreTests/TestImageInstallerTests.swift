@@ -64,13 +64,56 @@ final class TestImageInstallerTests: XCTestCase {
         XCTAssertThrowsError(try SnapshotMap.parse(Data("a\tb\n".utf8)))
     }
 
-    func testLayoutAndApplyWritesLayersIntoExt4Snapshots() throws {
-        let archive = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("App/Resources/test-oci.tar")
-        guard FileManager.default.fileExists(atPath: archive.path) else {
-            throw XCTSkip("нет \(archive.path): собери ./scripts/prepare-guest.sh")
+    private func makeDockerArchive(
+        name: String,
+        tag: String,
+        layers: [[(name: String, type: String, mode: Int, data: Data, link: String)]]
+    ) throws -> (url: URL, oci: OCIArchive) {
+        let tars = layers.map { makeTar($0) }
+        let diffIDs = tars.map { "sha256:" + SHA256.hex($0) }
+        let diffList = diffIDs.map { "\"\($0)\"" }.joined(separator: ",")
+        let config = Data("""
+        {"architecture":"arm64","os":"linux","rootfs":{"type":"layers","diff_ids":[\(diffList)]}}
+        """.utf8)
+        let paths = (0..<tars.count).map { "layer\($0).tar" }
+        let layerList = paths.map { "\"\($0)\"" }.joined(separator: ",")
+        let manifest = Data("""
+        [{"Config":"config.json","RepoTags":["\(tag)"],"Layers":[\(layerList)]}]
+        """.utf8)
+        var entries: [(name: String, type: String, mode: Int, data: Data, link: String)] = [
+            (name: "manifest.json", type: "0", mode: 0o644, data: manifest, link: ""),
+            (name: "config.json", type: "0", mode: 0o644, data: config, link: "")
+        ]
+        for (index, tar) in tars.enumerated() {
+            entries.append((name: paths[index], type: "0", mode: 0o644, data: tar, link: ""))
         }
+        let url = dir.appendingPathComponent(name)
+        try makeTar(entries).write(to: url)
+        return (url, try OCIArchive.load(url: url))
+    }
+
+    func testLayoutAndApplyWritesLayersIntoExt4Snapshots() throws {
+        let (archive, oci) = try makeDockerArchive(
+            name: "three-layers.tar",
+            tag: "stead-test:latest",
+            layers: [
+                [
+                    (name: "app/", type: "5", mode: 0o755, data: Data(), link: ""),
+                    (name: "app/keep.txt", type: "0", mode: 0o644, data: Data("keep-base\n".utf8), link: ""),
+                    (name: "app/old.txt", type: "0", mode: 0o644, data: Data("old\n".utf8), link: "")
+                ],
+                [
+                    (name: "app/keep.txt", type: "0", mode: 0o644, data: Data("keep-middle\n".utf8), link: ""),
+                    (name: "app/mid.txt", type: "0", mode: 0o644, data: Data("mid-layer\n".utf8), link: "")
+                ],
+                [
+                    (name: "app/new.txt", type: "0", mode: 0o644, data: Data("new-top\n".utf8), link: ""),
+                    (name: "app/.wh.old.txt", type: "0", mode: 0o644, data: Data(), link: ""),
+                    (name: "etc/", type: "5", mode: 0o755, data: Data(), link: ""),
+                    (name: "etc/stead-top.txt", type: "0", mode: 0o644, data: Data("top-layer\n".utf8), link: "")
+                ]
+            ]
+        )
         let image = try makeImage()
         let changed = try TestImageInstaller.ensureLayout(imagesDisk: image, archive: archive)
         XCTAssertTrue(changed)
@@ -78,7 +121,6 @@ final class TestImageInstallerTests: XCTestCase {
         XCTAssertTrue(TestImageInstaller.needsInstall(imagesDisk: image, archive: archive))
         XCTAssertTrue(TestImageInstaller.hasIncompleteInstall(imagesDisk: image))
 
-        let oci = try OCIArchive.load(url: archive)
         XCTAssertEqual(oci.reference, "docker.io/library/stead-test:latest")
         XCTAssertEqual(oci.layers.count, 3)
 
@@ -113,13 +155,14 @@ final class TestImageInstallerTests: XCTestCase {
     }
 
     func testTamperedLayerBlobIsRejected() throws {
-        let archive = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("App/Resources/test-oci.tar")
-        guard FileManager.default.fileExists(atPath: archive.path) else {
-            throw XCTSkip("нет \(archive.path): собери ./scripts/prepare-guest.sh")
-        }
-        let original = try OCIArchive.load(url: archive)
+        let (archive, original) = try makeDockerArchive(
+            name: "tamper.tar",
+            tag: "tamper:1",
+            layers: [[
+                (name: "etc/", type: "5", mode: 0o755, data: Data(), link: ""),
+                (name: "etc/hello.txt", type: "0", mode: 0o644, data: Data("hello\n".utf8), link: "")
+            ]]
+        )
         let layerPrefix = [UInt8](original.layers[0].data.prefix(32))
         var tarData = try Data(contentsOf: archive)
         XCTAssertNotNil(tarData.range(of: Data(layerPrefix)), "блоб слоя не найден в архиве")
@@ -206,6 +249,97 @@ final class TestImageInstallerTests: XCTestCase {
         }
     }
 
+    func testOtherArchiveReplacesLayoutAndMarker() throws {
+        // Первый образ: обычный docker-архив с одним слоем.
+        let layerA = makeTar([
+            (name: "etc/", type: "5", mode: 0o755, data: Data(), link: ""),
+            (name: "etc/one.txt", type: "0", mode: 0o644, data: Data("one\n".utf8), link: "")
+        ])
+        let diffA = "sha256:" + SHA256.hex(layerA)
+        let configA = Data("""
+        {"architecture":"arm64","os":"linux","rootfs":{"type":"layers","diff_ids":["\(diffA)"]}}
+        """.utf8)
+        let manifestA = Data("""
+        [{"Config":"config.json","RepoTags":["one:latest"],"Layers":["layer.tar"]}]
+        """.utf8)
+        let archiveA = dir.appendingPathComponent("one.tar")
+        try makeTar([
+            (name: "manifest.json", type: "0", mode: 0o644, data: manifestA, link: ""),
+            (name: "config.json", type: "0", mode: 0o644, data: configA, link: ""),
+            (name: "layer.tar", type: "0", mode: 0o644, data: layerA, link: "")
+        ]).write(to: archiveA)
+        let ociA = try OCIArchive.load(url: archiveA)
+
+        let image = try makeImage()
+        XCTAssertTrue(try TestImageInstaller.ensureLayout(imagesDisk: image, archive: archiveA))
+        let volume = try Ext4Volume(path: image.path)
+        let refA = ociA.reference
+        let mapA = """
+        # stead-snapshots map v1
+        \(ociA.chainIDs[0])\t1\tio.containerd.snapshotter.v1.overlayfs/snapshots/1/fs\t\(diffA)\t0\t-\t\(refA)
+        """
+        try volume.writeFile(TestImageInstaller.mapPath, data: Data(mapA.utf8))
+        try volume.unmount()
+        XCTAssertEqual(try TestImageInstaller.apply(imagesDisk: image, archive: archiveA), 1)
+        XCTAssertFalse(TestImageInstaller.needsInstall(imagesDisk: image, archive: archiveA))
+
+        // Второй архив под другим именем и с другим содержимым слоя.
+        let layerB = makeTar([
+            (name: "etc/", type: "5", mode: 0o755, data: Data(), link: ""),
+            (name: "etc/two.txt", type: "0", mode: 0o644, data: Data("two\n".utf8), link: "")
+        ])
+        let diffB = "sha256:" + SHA256.hex(layerB)
+        let configB = Data("""
+        {"architecture":"arm64","os":"linux","rootfs":{"type":"layers","diff_ids":["\(diffB)"]}}
+        """.utf8)
+        let manifestB = Data("""
+        [{"Config":"config.json","RepoTags":["example/two:1"],"Layers":["layer.tar"]}]
+        """.utf8)
+        let archiveB = dir.appendingPathComponent("two.tar")
+        try makeTar([
+            (name: "manifest.json", type: "0", mode: 0o644, data: manifestB, link: ""),
+            (name: "config.json", type: "0", mode: 0o644, data: configB, link: ""),
+            (name: "layer.tar", type: "0", mode: 0o644, data: layerB, link: "")
+        ]).write(to: archiveB)
+        let ociB = try OCIArchive.load(url: archiveB)
+
+        XCTAssertTrue(try TestImageInstaller.ensureLayout(imagesDisk: image, archive: archiveB),
+                      "расклад от другого архива должен перезаписываться")
+        XCTAssertTrue(TestImageInstaller.needsInstall(imagesDisk: image, archive: archiveB),
+                      "смена архива снимает старый маркер готовности")
+        XCTAssertTrue(TestImageInstaller.hasIncompleteInstall(imagesDisk: image))
+
+        // Гость заново зарегистрировал новый образ и принёс новую карту.
+        let mapB = """
+        # stead-snapshots map v1
+        \(ociB.chainIDs[0])\t1\tio.containerd.snapshotter.v1.overlayfs/snapshots/1/fs\t\(diffB)\t0\t-\t\(ociB.reference)
+        """
+        let writer = try Ext4Volume(path: image.path)
+        try writer.writeFile(TestImageInstaller.mapPath, data: Data(mapB.utf8))
+        // Даже если на диске остался маркер от старого образа, apply обязан
+        // распаковать новый слой, а не поверить маркеру.
+        try writer.writeFile(TestImageInstaller.readyPath, data: Data("image=\(refA)\nlayers=1\n".utf8))
+        let oldBlob = ociA.layers[0].digest.dropFirst("sha256:".count)
+        try writer.unmount()
+        XCTAssertEqual(try TestImageInstaller.apply(imagesDisk: image, archive: archiveB), 1)
+        XCTAssertFalse(TestImageInstaller.needsInstall(imagesDisk: image, archive: archiveB))
+
+        let check = try Ext4Volume(path: image.path, readOnly: true)
+        defer { try? check.unmount() }
+        XCTAssertFalse(check.exists("/steady-oci/blobs/sha256/\(oldBlob)"),
+                       "старые блобы расклада должны быть удалены")
+        XCTAssertEqual(
+            try check.readFile("/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs/etc/two.txt"),
+            Data("two\n".utf8)
+        )
+        XCTAssertFalse(check.exists("/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs/etc/one.txt"))
+        let marker = String(decoding: try check.readFile(TestImageInstaller.readyPath), as: UTF8.self)
+        XCTAssertTrue(marker.contains("image=\(ociB.reference)"))
+        let index = String(decoding: try check.readFile("/steady-oci/index.json"), as: UTF8.self)
+        XCTAssertTrue(index.contains("docker.io/example/two:1"))
+        XCTAssertFalse(index.contains("docker.io/library/one:latest"))
+    }
+
     func testCanonicalReferenceMatchesDockerHubLibraryRules() {
         XCTAssertEqual(OCIArchive.canonicalReference("alpine:3.20"), "docker.io/library/alpine:3.20")
         XCTAssertEqual(OCIArchive.canonicalReference("library/alpine:3.20"), "docker.io/library/alpine:3.20")
@@ -252,15 +386,16 @@ final class TestImageInstallerTests: XCTestCase {
     }
 
     func testTamperedSnapshotMapIsRejected() throws {
-        let archive = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("App/Resources/test-oci.tar")
-        guard FileManager.default.fileExists(atPath: archive.path) else {
-            throw XCTSkip("нет \(archive.path): собери ./scripts/prepare-guest.sh")
-        }
+        let (archive, oci) = try makeDockerArchive(
+            name: "tampered-map.tar",
+            tag: "map:1",
+            layers: [
+                [(name: "a.txt", type: "0", mode: 0o644, data: Data("a\n".utf8), link: "")],
+                [(name: "b.txt", type: "0", mode: 0o644, data: Data("b\n".utf8), link: "")],
+                [(name: "c.txt", type: "0", mode: 0o644, data: Data("c\n".utf8), link: "")]
+            ]
+        )
         let image = try makeImage()
-        _ = try TestImageInstaller.ensureLayout(imagesDisk: image, archive: archive)
-        let oci = try OCIArchive.load(url: archive)
         let fakeDiff = "sha256:" + SHA256.hex(Data("another layer".utf8))
         let volume = try Ext4Volume(path: image.path)
         let chains = oci.chainIDs

@@ -196,9 +196,8 @@ public struct GuestAssets: Sendable {
     }
 
     /// Сброс диска данных к шаблону (после удаления золотого снапшота).
-    /// Диск данных сам по себе не сбрасывает диск образов: его возвращает
-    /// `resetImagesDisk` (вместе со сбросом золотого снапшота), а образы
-    /// переживают обычные перезапуски.
+    /// Диск образов не трогается: он отдельный и переживает сброс золотого
+    /// снапшота и обычные перезапуски, установленные образы сохраняются.
     ///
     /// Файл не удаляется, а перезаписывается на месте (`O_TRUNC` того же inode):
     /// так сброс безопасен при работающем QEMU — его дескриптор продолжает
@@ -211,19 +210,6 @@ public struct GuestAssets: Sendable {
             image: paths.dataDisk
         )
         log("гость: диск данных сброшен на месте (\(GuestAssets.fileSize(paths.dataDisk) / (1 << 20)) МБ)")
-    }
-
-    /// Сброс диска образов к шаблону (вместе со сбросом золотого снапшота).
-    /// Перезаписывает тот же inode на месте: уже открытый QEMU дескриптор после
-    /// `system_reset` видит голый ext4-диск без образов и контейнеров.
-    public func resetImagesDisk(templates: GuestTemplates) throws {
-        log("гость: возвращаю диск образов к шаблону")
-        try SparseImage.unpack(
-            stream: templates.imagesDiskZlib,
-            map: templates.imagesDiskMap,
-            image: paths.imagesDisk
-        )
-        log("гость: диск образов сброшен на месте (\(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ)")
     }
 
     public static func fileSize(_ url: URL) -> Int64 {

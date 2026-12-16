@@ -5,7 +5,10 @@ import Foundation
 /// `guestIdentity` — отпечаток золотого образа (из `guest.img.stamp`): после
 /// пересборки образа старый снапшот перестаёт подходить и не используется.
 public struct GoldenMeta: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+    /// Версия 2: снапшот согласован с отдельным диском образов (после установки
+    /// образа золотой снапшот переснимается). Старые снапшоты v1 не
+    /// восстанавливаются: их состояние containerd помнит диск образов до правок.
+    public static let currentVersion = 2
 
     public var version: Int
     public var createdAt: Date

@@ -176,8 +176,13 @@ final class GoldenSnapshotTests: XCTestCase {
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
         try TestSupport.write([7, 7, 7], to: paths.goldenDataStream)
         try TestSupport.write(Array("{}".utf8), to: paths.goldenDataMap)
+        // Старый формат v1 не восстанавливаем: его containerd помнит диск
+        // образов до правок, и образы «пропадают» после запуска из снапшота.
+        var oldMeta = GoldenMeta(createdAt: Date(), guestIdentity: "stamp-1", vmstateBytes: 8, dataBytes: 3)
+        oldMeta.version = 1
+        try store.writeMeta(oldMeta)
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
         try store.writeMeta(GoldenMeta(createdAt: Date(), guestIdentity: "stamp-1", vmstateBytes: 8, dataBytes: 3))
-
         XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-2"))
 
