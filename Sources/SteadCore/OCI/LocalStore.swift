@@ -21,6 +21,10 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var imageReference: String
     public var command: [String]
+    /// Дополнительные аргументы командной строки контейнера; в Docker уходят
+    /// вместе с `command` в `Cmd` (если `command` пуст — только аргументы,
+    /// они дополняют ENTRYPOINT образа).
+    public var arguments: [String]
     public var environment: [String]
     public var containerPort: Int?
     public var hostPort: Int?
@@ -36,6 +40,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         name: String,
         imageReference: String,
         command: [String] = [],
+        arguments: [String] = [],
         environment: [String] = [],
         containerPort: Int? = nil,
         hostPort: Int? = nil,
@@ -49,6 +54,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.name = name
         self.imageReference = imageReference
         self.command = command
+        self.arguments = arguments
         self.environment = environment
         self.containerPort = containerPort
         self.hostPort = hostPort
@@ -63,12 +69,17 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         name.isEmpty ? String(id.prefix(12)) : name
     }
 
+    /// Итоговая команда для Docker `Cmd`: команда и кастомные аргументы.
+    public var fullCommand: [String] {
+        command + arguments
+    }
+
     public var isPending: Bool {
         state == .pending || state == .failed
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, imageReference, command, environment, containerPort, hostPort, shmSizeBytes
+        case id, name, imageReference, command, arguments, environment, containerPort, hostPort, shmSizeBytes
         case dockerID, state, error, createdAt
     }
 
@@ -78,6 +89,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         imageReference = try container.decode(String.self, forKey: .imageReference)
         command = try container.decodeIfPresent([String].self, forKey: .command) ?? []
+        arguments = try container.decodeIfPresent([String].self, forKey: .arguments) ?? []
         environment = try container.decodeIfPresent([String].self, forKey: .environment) ?? []
         containerPort = try container.decodeIfPresent(Int.self, forKey: .containerPort)
         hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
@@ -121,39 +133,75 @@ public enum ContainerEnvironment {
         return result
     }
 
-    /// Службы KasmVNC, которые в гостевом Linux не работают и только жгут CPU
-    /// под TCI: аудио с бесконечными ALSA underrun, принтер, смарткарта,
-    /// геймпад, загрузки и веб-камера. Пользователь может переопределить
-    /// любую переменную своим значением.
-    public static let kasmServiceDefaults: [String] = [
-        "KASM_SVC_AUDIO=0",
-        "KASM_SVC_AUDIO_INPUT=0",
-        "KASM_SVC_PRINTER=0",
-        "KASM_SVC_SMARTCARD=0",
-        "KASM_SVC_GAMEPAD=0",
-        "KASM_SVC_UPLOADS=0",
-        "KASM_SVC_WEBCAM=0",
-        "START_PULSEAUDIO=0",
-    ]
-
-    /// Дополняет окружение Kasm-образа (`kasmweb/*`) недостающими
-    /// ресурсосберегающими переменными, не трогая заданные пользователем.
-    public static func withKasmDefaults(imageReference: String, environment: [String]) -> [String] {
-        guard imageReference.lowercased().hasPrefix("kasmweb/") else { return environment }
-        let present = Set(environment.compactMap { item -> String? in
-            guard let eq = item.firstIndex(of: "=") else { return nil }
-            return String(item[..<eq])
-        })
-        let missing = kasmServiceDefaults.filter { item in
-            guard let eq = item.firstIndex(of: "=") else { return false }
-            return !present.contains(String(item[..<eq]))
-        }
-        return environment + missing
-    }
-
     private static func isValidKey(_ key: String) -> Bool {
         guard let first = key.first, first.isLetter || first == "_" else { return false }
         return key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+    }
+}
+
+/// Разбор строки команды/аргументов контейнера: пробелы делят на слова,
+/// одинарные и двойные кавычки сохраняют пробелы, обратный слэш экранирует
+/// следующий символ (вне одинарных кавычек).
+public enum ContainerCommandLine {
+    public struct ParseError: Error, Equatable, CustomStringConvertible {
+        public let reason: String
+
+        public var description: String {
+            "аргументы команды: \(reason)"
+        }
+    }
+
+    public static func parse(_ text: String) throws -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var tokenStarted = false
+        var quote: Character?
+        var escaped = false
+        for character in text {
+            if escaped {
+                current.append(character)
+                tokenStarted = true
+                escaped = false
+                continue
+            }
+            if let activeQuote = quote {
+                if character == "\\" && activeQuote == "\"" {
+                    escaped = true
+                } else if character == activeQuote {
+                    quote = nil
+                } else {
+                    current.append(character)
+                }
+                tokenStarted = true
+                continue
+            }
+            if character == "\"" || character == "'" {
+                quote = character
+                tokenStarted = true
+            } else if character == "\\" {
+                escaped = true
+                tokenStarted = true
+            } else if character.isWhitespace {
+                if tokenStarted {
+                    tokens.append(current)
+                    current = ""
+                    tokenStarted = false
+                }
+            } else {
+                current.append(character)
+                tokenStarted = true
+            }
+        }
+        if escaped {
+            throw ParseError(reason: "висячий обратный слэш")
+        }
+        if quote != nil {
+            throw ParseError(reason: "незакрытая кавычка")
+        }
+        if tokenStarted {
+            tokens.append(current)
+        }
+        return tokens
     }
 }
 

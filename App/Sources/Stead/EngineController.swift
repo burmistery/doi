@@ -1265,6 +1265,7 @@ final class EngineController: ObservableObject {
         containerPort rawContainerPort: String,
         hostPort rawHostPort: String,
         command rawCommand: String,
+        arguments rawArguments: String = "",
         environment rawEnvironment: String = "",
         shmSizeMB rawShmSizeMB: String = ""
     ) {
@@ -1324,12 +1325,20 @@ final class EngineController: ObservableObject {
             }
             shmSizeBytes = Int64(megabytes) * 1_048_576
         }
-        let commandText = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = commandText.isEmpty ? [] : commandText.split(separator: " ").map(String.init)
+        let command: [String]
+        let arguments: [String]
+        do {
+            command = try ContainerCommandLine.parse(rawCommand)
+            arguments = try ContainerCommandLine.parse(rawArguments)
+        } catch {
+            operationError = String(describing: error)
+            return
+        }
         let container = LocalContainer(
             name: displayName,
             imageReference: image,
             command: command,
+            arguments: arguments,
             environment: environment,
             containerPort: containerPort,
             hostPort: hostPort,
@@ -1350,7 +1359,7 @@ final class EngineController: ObservableObject {
         operationError = nil
         log.info(
             "контейнеры",
-            "контейнер создан на iPhone: \(displayName), образ \(image), командa \(command.joined(separator: " ").isEmpty ? "по умолчанию" : command.joined(separator: " ")), порт \(containerPort.map(String.init) ?? "—")→\(hostPort.map(String.init) ?? "—")"
+            "контейнер создан на iPhone: \(displayName), образ \(image), команда \(command.isEmpty ? "по умолчанию" : command.joined(separator: " ")), аргументы \(arguments.isEmpty ? "—" : arguments.joined(separator: " ")), порт \(containerPort.map(String.init) ?? "—")→\(hostPort.map(String.init) ?? "—")"
         )
         refreshLog()
         if status.isReady, handle.current != nil {
@@ -1699,14 +1708,11 @@ final class EngineController: ObservableObject {
     }
 
     private nonisolated static func dockerCreateRequest(for container: LocalContainer) -> DockerCreateContainerRequest {
-        let environment = ContainerEnvironment.withKasmDefaults(
-            imageReference: container.imageReference,
-            environment: container.environment
-        )
+        let fullCommand = container.fullCommand
         var request = DockerCreateContainerRequest(
             image: container.imageReference,
-            cmd: container.command.isEmpty ? nil : container.command,
-            env: environment.isEmpty ? nil : environment,
+            cmd: fullCommand.isEmpty ? nil : fullCommand,
+            env: container.environment.isEmpty ? nil : container.environment,
             hostConfig: .init(
                 restartPolicy: .init(name: "unless-stopped"),
                 shmSize: container.shmSizeBytes

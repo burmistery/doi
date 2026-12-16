@@ -80,34 +80,6 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertThrowsError(try ContainerEnvironment.parse("=value\n"))
     }
 
-    func testKasmDefaultsFillMissingServicesAndKeepUserOverrides() {
-        let user = ["KASM_SVC_AUDIO=1", "CUSTOM=value"]
-        let result = ContainerEnvironment.withKasmDefaults(
-            imageReference: "kasmweb/doom:1.18.0",
-            environment: user
-        )
-        XCTAssertEqual(Array(result.prefix(user.count)), user)
-        XCTAssertTrue(result.contains("KASM_SVC_AUDIO=1"))
-        XCTAssertFalse(result.contains("KASM_SVC_AUDIO=0"))
-        XCTAssertTrue(result.contains("KASM_SVC_AUDIO_INPUT=0"))
-        XCTAssertTrue(result.contains("KASM_SVC_PRINTER=0"))
-        XCTAssertTrue(result.contains("KASM_SVC_SMARTCARD=0"))
-        XCTAssertTrue(result.contains("KASM_SVC_GAMEPAD=0"))
-        XCTAssertTrue(result.contains("KASM_SVC_UPLOADS=0"))
-        XCTAssertTrue(result.contains("KASM_SVC_WEBCAM=0"))
-        XCTAssertTrue(result.contains("START_PULSEAUDIO=0"))
-        // Повторное применение не добавляет дублей.
-        XCTAssertEqual(
-            ContainerEnvironment.withKasmDefaults(imageReference: "kasmweb/doom:1.18.0", environment: result),
-            result
-        )
-        // Обычные образы не меняются.
-        XCTAssertEqual(
-            ContainerEnvironment.withKasmDefaults(imageReference: "nginx:latest", environment: ["A=1"]),
-            ["A=1"]
-        )
-    }
-
     func testContainersPersistAndBlockImageRemoval() throws {
         let store = LocalStore(root: root)
         try store.prepare()
@@ -247,6 +219,55 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertNil(decoded.shmSizeBytes)
         XCTAssertEqual(decoded.containerPort, nil)
         XCTAssertEqual(decoded.state, .pending)
+    }
+
+    func testContainerCommandLineParsesQuotesAndRejectsUnclosedQuotes() throws {
+        XCTAssertEqual(try ContainerCommandLine.parse(""), [])
+        XCTAssertEqual(try ContainerCommandLine.parse("  httpd   -f  -p 80  "), ["httpd", "-f", "-p", "80"])
+        XCTAssertEqual(
+            try ContainerCommandLine.parse("--name \"my app\" --msg 'hello world' \"\""),
+            ["--name", "my app", "--msg", "hello world", ""]
+        )
+        XCTAssertEqual(try ContainerCommandLine.parse(#"a\ b c\"d"#), ["a b", "c\"d"])
+        XCTAssertEqual(try ContainerCommandLine.parse(#"'a\b'"#), [#"a\b"#])
+        XCTAssertThrowsError(try ContainerCommandLine.parse(#"--name "не закрыто"#)) { error in
+            guard let parse = error as? ContainerCommandLine.ParseError else {
+                return XCTFail("ожидали ParseError, получили \(error)")
+            }
+            XCTAssertEqual(parse.reason, "незакрытая кавычка")
+        }
+        XCTAssertThrowsError(try ContainerCommandLine.parse("tail\\")) { error in
+            guard let parse = error as? ContainerCommandLine.ParseError else {
+                return XCTFail("ожидали ParseError, получили \(error)")
+            }
+            XCTAssertEqual(parse.reason, "висячий обратный слэш")
+        }
+    }
+
+    func testContainerArgumentsPersistAndJoinCommand() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        let container = LocalContainer(
+            name: "doom",
+            imageReference: "kasmweb/doom:1.18.0",
+            command: ["/usr/bin/app"],
+            arguments: ["-f", "a b", "--port=80"],
+            containerPort: 6901,
+            hostPort: 6901
+        )
+        XCTAssertEqual(container.fullCommand, ["/usr/bin/app", "-f", "a b", "--port=80"])
+        try store.saveContainers([container])
+        let loaded = try XCTUnwrap(try store.containers().first)
+        XCTAssertEqual(loaded.arguments, ["-f", "a b", "--port=80"])
+        XCTAssertEqual(loaded.fullCommand, container.fullCommand)
+
+        // Старая запись без поля arguments читается с пустым списком.
+        let legacy = #"{"id":"old","name":"old","imageReference":"nginx:alpine","command":["nginx"],"environment":[],"state":"pending","createdAt":"2026-12-16T10:00:00Z"}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(LocalContainer.self, from: Data(legacy.utf8))
+        XCTAssertEqual(decoded.arguments, [])
+        XCTAssertEqual(decoded.fullCommand, ["nginx"])
     }
 
     func testDockerCreateRequestEncodesShmSize() throws {
