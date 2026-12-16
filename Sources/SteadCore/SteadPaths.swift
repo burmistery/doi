@@ -23,6 +23,8 @@ public struct SteadPaths: Sendable {
     public var initramfs: URL { guestDir.appendingPathComponent("initramfs-virt") }
     /// Корневой диск гостя (Alpine, только чтение после загрузки).
     public var guestDisk: URL { guestDir.appendingPathComponent("guest.img") }
+    /// Отпечаток сборки, из которой распакован корневой диск на устройстве.
+    public var guestStamp: URL { guestDir.appendingPathComponent("guest.img.stamp") }
     /// Диск данных (`/var/lib/docker`).
     public var dataDisk: URL { guestDir.appendingPathComponent("data.img") }
     /// Диск образов и контейнеров (`/var/lib/containerd`, отдельный ext4).

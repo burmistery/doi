@@ -86,7 +86,7 @@ public struct GuestAssets: Sendable {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
         }
-        return "guest-size-\(GuestAssets.fileSize(paths.guestDisk))"
+        return "guest-zlib-\(GuestAssets.fileSize(templates.guestDiskZlib))"
     }
 
     public var isComplete: Bool {
@@ -124,8 +124,17 @@ public struct GuestAssets: Sendable {
             }
         }
 
-        if GuestAssets.fileSize(paths.guestDisk) < (1 << 20) {
-            log("гость: распаковываю сжатый корневой диск из сборки (guest.img.zlib → guest.img) — разово при первом запуске, это долго")
+        let bundledIdentity = guestIdentity(templates: templates)
+        let installedIdentity = (try? String(contentsOf: paths.guestStamp, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let guestMissing = GuestAssets.fileSize(paths.guestDisk) < (1 << 20)
+        if guestMissing || installedIdentity != bundledIdentity {
+            let updating = !guestMissing
+            if updating {
+                log("гость: корневой диск от другой сборки — распаковываю из шаблона")
+            } else {
+                log("гость: распаковываю сжатый корневой диск из сборки (guest.img.zlib → guest.img) — разово при первом запуске, это долго")
+            }
             let started = Date()
             let temporary = paths.guestDir.appendingPathComponent("guest.img.tmp")
             try? manager.removeItem(at: temporary)
@@ -134,6 +143,7 @@ public struct GuestAssets: Sendable {
                 try manager.removeItem(at: paths.guestDisk)
             }
             try manager.moveItem(at: temporary, to: paths.guestDisk)
+            try Data((bundledIdentity + "\n").utf8).write(to: paths.guestStamp, options: .atomic)
             let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
             log("гость: корневой диск готов, \(size / (1 << 20)) МБ за \(seconds) с")
         }

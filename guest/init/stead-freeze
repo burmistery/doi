@@ -32,7 +32,7 @@ DOCKER_SVC="${STEAD_FREEZE_DOCKER_SVC:-stead-docker}"
 CONTAINERD_SVC="${STEAD_FREEZE_CONTAINERD_SVC:-containerd}"
 API_SVC="${STEAD_FREEZE_API_SVC:-stead-api}"
 STATE="${STEAD_FREEZE_STATE:-/run/stead-freeze}"
-LOG="${STEAD_FREEZE_LOG:-}"
+LOG="${STEAD_FREEZE_LOG:-/var/log/stead-freeze.log}"
 CONSOLE="${STEAD_FREEZE_CONSOLE:-/dev/console}"
 CONTAINERD_TIMEOUT="${STEAD_FREEZE_CONTAINERD_TIMEOUT:-600}"
 
@@ -93,7 +93,15 @@ start_containerd() {
     wait_containerd
 }
 
+is_mounted() {
+    grep -Fq " $MOUNT_POINT " /proc/mounts 2>/dev/null
+}
+
 ensure_mounted() {
+    if is_mounted; then
+        say "$MOUNT_POINT уже смонтирован — проверка и монтаж не нужны"
+        return 0
+    fi
     say "e2fsck -p $DEV"
     e2fsck -p "$DEV"
     rc=$?
@@ -126,6 +134,10 @@ ensure_mounted() {
 }
 
 unmount_images() {
+    if ! is_mounted; then
+        say "$MOUNT_POINT уже размонтирован"
+        return 0
+    fi
     sync
     if ! umount "$MOUNT_POINT" 2>/dev/null; then
         say "ошибка: umount $MOUNT_POINT не удался"

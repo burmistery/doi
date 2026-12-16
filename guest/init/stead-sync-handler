@@ -12,21 +12,21 @@ case "$line" in
         echo ok
         ;;
     freeze)
-        if /usr/local/bin/stead-freeze freeze >/dev/null 2>&1; then
+        if /usr/local/bin/stead-freeze freeze >>/var/log/stead-freeze.log 2>&1; then
             echo ok
         else
             echo err
         fi
         ;;
     stage)
-        if /usr/local/bin/stead-freeze stage >/dev/null 2>&1; then
+        if /usr/local/bin/stead-freeze stage >>/var/log/stead-freeze.log 2>&1; then
             echo ok
         else
             echo err
         fi
         ;;
     thaw)
-        if /usr/local/bin/stead-freeze thaw >/dev/null 2>&1; then
+        if /usr/local/bin/stead-freeze thaw >>/var/log/stead-freeze.log 2>&1; then
             echo ok
         else
             echo err

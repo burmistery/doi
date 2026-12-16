@@ -332,6 +332,27 @@ final class GuestAssetsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: paths.imagesDisk), Data(imagesBytes))
         XCTAssertEqual(assets.guestIdentity(templates: templates), "alpine: 3.20\nsha256: \(stampDigest)")
         XCTAssertTrue(warnings.lines.contains { $0.contains("корневой диск готов") })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.guestStamp.path))
+
+        // Тот же отпечаток — корневой диск на устройстве не трогаем.
+        let markerA = [UInt8](repeating: 0xAA, count: 2 * 1024 * 1024)
+        try TestSupport.write(markerA, to: paths.guestDisk)
+        try assets.prepare(templates: templates)
+        XCTAssertEqual(try Data(contentsOf: paths.guestDisk), Data(markerA))
+
+        // Отпечаток другой сборки (или его нет вовсе, как у старых установок) —
+        // корневой диск перераспаковывается из шаблона, иначе на устройстве
+        // остаётся старый гость без новых служб и команд stead-sync.
+        let markerB = [UInt8](repeating: 0xBB, count: 2 * 1024 * 1024)
+        try TestSupport.write(markerB, to: paths.guestDisk)
+        try TestSupport.write([0xCC], to: paths.guestStamp)
+        try assets.prepare(templates: templates)
+        XCTAssertEqual(try Data(contentsOf: paths.guestDisk), Data(guestBytes))
+        try FileManager.default.removeItem(at: paths.guestStamp)
+        try TestSupport.write(markerB, to: paths.guestDisk)
+        try assets.prepare(templates: templates)
+        XCTAssertEqual(try Data(contentsOf: paths.guestDisk), Data(guestBytes))
+        XCTAssertTrue(warnings.lines.contains { $0.contains("корневой диск от другой сборки") })
 
         // Сброс диска данных возвращает шаблон на месте: уже открытый QEMU
         // дескриптор того же файла должен увидеть новое содержимое.

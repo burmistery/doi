@@ -412,23 +412,28 @@ enum EngineRunner {
         let started = Date()
         let port = EngineStatus.defaultDockerPort
 
+        var lastStatus: String?
         func waitGuestControl() async -> Bool {
             let deadline = Date().addingTimeInterval(30)
             while Date() < deadline {
-                if GuestControl.send(command: "status", timeout: 5) != nil { return true }
+                if let reply = GuestControl.send(command: "status", timeout: 5) {
+                    lastStatus = reply
+                    if reply == "ready" || reply == "not-ready" { return true }
+                }
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
             return false
         }
         guard await waitGuestControl() else {
-            log.error("образы", "тест: служба управления гостем не отвечает")
+            log.error("образы", "тест: служба управления гостем не отвечает (status: \(lastStatus ?? "нет ответа"))")
             return "служба stead-sync не отвечает"
         }
 
         await progress("замораживаю Docker в госте")
         log.info("образы", "тест: замораживаю Docker и containerd в госте (freeze)")
-        guard GuestControl.send(command: "freeze", timeout: 300) == "ok" else {
-            log.error("образы", "тест: гость не подтвердил freeze")
+        let freezeReply = GuestControl.send(command: "freeze", timeout: 300)
+        guard freezeReply == "ok" else {
+            log.error("образы", "тест: гость не подтвердил freeze (ответ: \(freezeReply ?? "нет ответа"))")
             log.info("образы", "тест: пробую вернуть Docker через thaw")
             _ = GuestControl.send(command: "thaw", timeout: 480)
             _ = await waitForDocker(
