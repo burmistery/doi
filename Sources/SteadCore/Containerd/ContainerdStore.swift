@@ -270,6 +270,15 @@ public enum ContainerdStore {
                 removeSnapshotDirectory(volume: volume, id: id)
             }
         }
+        // Каталоги снапшотов без записи в metadata.db (авария во время
+        // распаковки) — убираем, чтобы не копить мусор на images.img.
+        let knownIDs = Set(snapshotIDs.values)
+        if let entries = try? volume.listDirectory(ContainerdLayout.snapshotterSnapshots) {
+            for entry in entries {
+                guard entry.isDirectory, let id = UInt64(entry.name), !knownIDs.contains(id) else { continue }
+                removeSnapshotDirectory(volume: volume, id: id)
+            }
+        }
 
         // 6. Записать изменённые БД. Если ничего не изменилось, файлы не
         // трогаем — повторный запуск не перезаписывает диск.
