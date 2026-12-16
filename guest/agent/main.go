@@ -58,11 +58,28 @@ type CreatePortBinding struct {
 }
 
 type CreateHostConfig struct {
-	PortBindings  map[string][]CreatePortBinding `json:"PortBindings"`
+	PortBindings map[string][]CreatePortBinding `json:"PortBindings"`
+	// ShmSize — размер tmpfs /dev/shm в байтах; 0 — умолчание Docker (64 МиБ).
+	ShmSize       int64 `json:"ShmSize"`
 	RestartPolicy *struct {
 		Name              string `json:"Name"`
 		MaximumRetryCount int    `json:"MaximumRetryCount"`
 	} `json:"RestartPolicy"`
+}
+
+const defaultShmSizeBytes int64 = 64 << 20
+
+// shmSizeKB переводит ShmSize из байтов Docker в килобайты для tmpfs.
+func shmSizeKB(req CreateRequest) int64 {
+	bytes := defaultShmSizeBytes
+	if req.HostConfig != nil && req.HostConfig.ShmSize > 0 {
+		bytes = req.HostConfig.ShmSize
+	}
+	kb := (bytes + 1023) / 1024
+	if kb < 1 {
+		kb = 1
+	}
+	return kb
 }
 
 type CreateRequest struct {
@@ -584,6 +601,10 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		dockerError(w, http.StatusBadRequest, "не указан образ")
 		return
 	}
+	if req.HostConfig != nil && req.HostConfig.ShmSize < 0 {
+		dockerError(w, http.StatusBadRequest, "ShmSize не может быть отрицательным")
+		return
+	}
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	if name == "" {
 		name = "stead-" + randomHex(3)
@@ -694,6 +715,9 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		s.Mounts = kept
 		return nil
 	})
+	if req.HostConfig != nil && req.HostConfig.ShmSize > 0 {
+		specOpts = append(specOpts, oci.WithDevShmSize(shmSizeKB(req)))
+	}
 	if mode == "bridge" {
 		specOpts = append(specOpts, oci.WithLinuxNamespace(specs.LinuxNamespace{
 			Type: specs.NetworkNamespace,

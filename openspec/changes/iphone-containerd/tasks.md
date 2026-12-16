@@ -36,3 +36,4 @@
 - [x] 3.13 Экран не гаснет сам во время скачивания, распаковки и запуска ВМ (`UIApplication.shared.isIdleTimerDisabled` по `keepsScreenAwake`); уход в фон во время операции пишется предупреждением в лог сессии
 - [x] 3.14 Кнопка лога у контейнера в списке: показывает stdout/stderr из Docker (`GET /containers/{id}/logs`); подсказка в форме создания объясняет, что kasmweb/doom 1.18+ слушает HTTPS, а не HTTP
 - [x] 3.15 `scripts/test-web-e2e.py` проверяет `kasmweb/doom:1.18.0`; QEMU-стенд подтвердил, что KasmVNC 1.18 отвечает по HTTPS, а образ и контейнер работают
+- [x] 3.16 Поле «Размер /dev/shm, МБ» в форме создания контейнера: размер хранится в `LocalContainer.shmSizeBytes`, передаётся в `HostConfig.ShmSize` (512 МБ = 536870912 байт), гость применяет `oci.WithDevShmSize` (tmpfs `/dev/shm` `size=524288k`); Go-тест `TestShmSizeKB`, Swift-тесты `testContainerShmSizePersistsAndLegacyRecordsDecode`, `testDockerCreateRequestEncodesShmSize`

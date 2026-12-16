@@ -24,6 +24,8 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     public var environment: [String]
     public var containerPort: Int?
     public var hostPort: Int?
+    /// Размер tmpfs `/dev/shm` в байтах; `nil` — умолчание Docker (64 МБ).
+    public var shmSizeBytes: Int64?
     public var dockerID: String?
     public var state: LocalContainerState
     public var error: String?
@@ -37,6 +39,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         environment: [String] = [],
         containerPort: Int? = nil,
         hostPort: Int? = nil,
+        shmSizeBytes: Int64? = nil,
         dockerID: String? = nil,
         state: LocalContainerState = .pending,
         error: String? = nil,
@@ -49,6 +52,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.environment = environment
         self.containerPort = containerPort
         self.hostPort = hostPort
+        self.shmSizeBytes = shmSizeBytes
         self.dockerID = dockerID
         self.state = state
         self.error = error
@@ -64,7 +68,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, imageReference, command, environment, containerPort, hostPort
+        case id, name, imageReference, command, environment, containerPort, hostPort, shmSizeBytes
         case dockerID, state, error, createdAt
     }
 
@@ -77,6 +81,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         environment = try container.decodeIfPresent([String].self, forKey: .environment) ?? []
         containerPort = try container.decodeIfPresent(Int.self, forKey: .containerPort)
         hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
+        shmSizeBytes = try container.decodeIfPresent(Int64.self, forKey: .shmSizeBytes)
         dockerID = try container.decodeIfPresent(String.self, forKey: .dockerID)
         state = try container.decodeIfPresent(LocalContainerState.self, forKey: .state) ?? .pending
         error = try container.decodeIfPresent(String.self, forKey: .error)
@@ -428,6 +433,9 @@ public enum CatalogMerge {
             if let match {
                 var parts = [match.image]
                 if !match.portSummary.isEmpty { parts.append("порты \(match.portSummary)") }
+                if let shm = container.shmSizeBytes {
+                    parts.append("shm \(shm / 1_048_576) МБ")
+                }
                 if !match.status.isEmpty { parts.append(match.status) }
                 rows.append(
                     ContainerRow(
@@ -453,6 +461,9 @@ public enum CatalogMerge {
                 var details = [container.imageReference]
                 if let host = container.hostPort {
                     details.append("порт \(host)→\(container.containerPort.map(String.init) ?? "?")")
+                }
+                if let shm = container.shmSizeBytes {
+                    details.append("shm \(shm / 1_048_576) МБ")
                 }
                 if let command = container.command.isEmpty ? nil : container.command.joined(separator: " ") {
                     details.append("команда \(command)")

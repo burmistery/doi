@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var hostPort = ""
     @State private var containerCommand = ""
     @State private var containerEnvironment = ""
+    @State private var containerShmSizeMB = ""
     @State private var pendingDelete: PendingDelete?
 
     var body: some View {
@@ -325,6 +326,10 @@ struct ContentView: View {
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
                 .disabled(!controller.canLocalOperate)
+            TextField("Размер /dev/shm, МБ (необязательно), например 512", text: $containerShmSizeMB)
+                .keyboardType(.numberPad)
+                .textFieldStyle(.roundedBorder)
+                .disabled(!controller.canLocalOperate)
             TextField(
                 "Переменные окружения (необязательно), по одной в строке: KEY=value",
                 text: $containerEnvironment,
@@ -343,7 +348,8 @@ struct ContentView: View {
                     containerPort: containerPort,
                     hostPort: hostPort,
                     command: containerCommand,
-                    environment: containerEnvironment
+                    environment: containerEnvironment,
+                    shmSizeMB: containerShmSizeMB
                 )
             } label: {
                 Label("Создать контейнер", systemImage: "plus.circle.fill")

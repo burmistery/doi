@@ -1222,7 +1222,8 @@ final class EngineController: ObservableObject {
         containerPort rawContainerPort: String,
         hostPort rawHostPort: String,
         command rawCommand: String,
-        environment rawEnvironment: String = ""
+        environment rawEnvironment: String = "",
+        shmSizeMB rawShmSizeMB: String = ""
     ) {
         guard canLocalOperate else { return }
         let image = rawImage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1271,6 +1272,15 @@ final class EngineController: ObservableObject {
         let displayName = name.isEmpty
             ? "stead-\(String(UUID().uuidString.prefix(6)).lowercased())"
             : name
+        let shmText = rawShmSizeMB.trimmingCharacters(in: .whitespacesAndNewlines)
+        var shmSizeBytes: Int64?
+        if !shmText.isEmpty {
+            guard let megabytes = Int(shmText), megabytes >= 1, megabytes <= 4096 else {
+                operationError = "размер /dev/shm должен быть целым числом мегабайт от 1 до 4096"
+                return
+            }
+            shmSizeBytes = Int64(megabytes) * 1_048_576
+        }
         let commandText = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         let command = commandText.isEmpty ? [] : commandText.split(separator: " ").map(String.init)
         let container = LocalContainer(
@@ -1280,6 +1290,7 @@ final class EngineController: ObservableObject {
             environment: environment,
             containerPort: containerPort,
             hostPort: hostPort,
+            shmSizeBytes: shmSizeBytes,
             state: .pending
         )
         do {
@@ -1649,7 +1660,10 @@ final class EngineController: ObservableObject {
             image: container.imageReference,
             cmd: container.command.isEmpty ? nil : container.command,
             env: container.environment.isEmpty ? nil : container.environment,
-            hostConfig: .init(restartPolicy: .init(name: "unless-stopped"))
+            hostConfig: .init(
+                restartPolicy: .init(name: "unless-stopped"),
+                shmSize: container.shmSizeBytes
+            )
         )
         if let containerPort = container.containerPort, let hostPort = container.hostPort {
             let key = "\(containerPort)/tcp"

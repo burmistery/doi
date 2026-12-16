@@ -53,6 +53,27 @@ func TestBuildPortSpecs(t *testing.T) {
 	}
 }
 
+func TestShmSizeKB(t *testing.T) {
+	var empty CreateRequest
+	if got := shmSizeKB(empty); got != 65536 {
+		t.Errorf("по умолчанию ждали 65536 КБ (64 МиБ), получили %d", got)
+	}
+	var configured CreateRequest
+	if err := json.Unmarshal([]byte(`{"HostConfig":{"ShmSize":536870912}}`), &configured); err != nil {
+		t.Fatal(err)
+	}
+	if got := shmSizeKB(configured); got != 524288 {
+		t.Errorf("для 512m ждали 524288 КБ, получили %d", got)
+	}
+	var odd CreateRequest
+	if err := json.Unmarshal([]byte(`{"HostConfig":{"ShmSize":1025}}`), &odd); err != nil {
+		t.Fatal(err)
+	}
+	if got := shmSizeKB(odd); got != 2 {
+		t.Errorf("для 1025 байт ждали округление до 2 КБ, получили %d", got)
+	}
+}
+
 func TestValidContainerName(t *testing.T) {
 	for _, name := range []string{"stead-web", "web_1.2", "A-b"} {
 		if !validContainerName(name) {

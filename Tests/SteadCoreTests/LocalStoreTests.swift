@@ -194,6 +194,53 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertTrue(create.absoluteString.contains("platform=linux/arm64"))
     }
 
+    func testContainerShmSizePersistsAndLegacyRecordsDecode() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        let container = LocalContainer(
+            name: "doom",
+            imageReference: "kasmweb/doom:1.18.0",
+            containerPort: 6901,
+            hostPort: 6901,
+            shmSizeBytes: 512 * 1_048_576
+        )
+        try store.saveContainers([container])
+        let loaded = try store.containers()
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded[0].shmSizeBytes, 536_870_912)
+
+        // Старые записи без shmSizeBytes читаются с nil (умолчание Docker 64 МБ).
+        let legacy = """
+        {"id":"old","name":"legacy","imageReference":"nginx:alpine","createdAt":"2026-01-01T00:00:00Z"}
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(LocalContainer.self, from: Data(legacy.utf8))
+        XCTAssertNil(decoded.shmSizeBytes)
+        XCTAssertEqual(decoded.containerPort, nil)
+        XCTAssertEqual(decoded.state, .pending)
+    }
+
+    func testDockerCreateRequestEncodesShmSize() throws {
+        let withShm = DockerCreateContainerRequest(
+            image: "kasmweb/doom:1.18.0",
+            hostConfig: .init(restartPolicy: .init(name: "unless-stopped"), shmSize: 536_870_912)
+        )
+        let data = try JSONEncoder().encode(withShm)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let hostConfig = try XCTUnwrap(json["HostConfig"] as? [String: Any])
+        XCTAssertEqual((hostConfig["ShmSize"] as? NSNumber)?.int64Value, 536_870_912)
+
+        let withoutShm = DockerCreateContainerRequest(
+            image: "nginx:alpine",
+            hostConfig: .init(restartPolicy: .init(name: "unless-stopped"))
+        )
+        let plain = try JSONEncoder().encode(withoutShm)
+        let plainJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: plain) as? [String: Any])
+        let plainHost = try XCTUnwrap(plainJSON["HostConfig"] as? [String: Any])
+        XCTAssertNil(plainHost["ShmSize"])
+    }
+
     func testCatalogMergePrefersStoreAndAdoptsDockerContainer() {
         let stored = StoredImage(
             reference: "nginx:alpine",
