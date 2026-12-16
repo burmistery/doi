@@ -1,0 +1,24 @@
+[submodule ".packages/CodecKit"]
+	path = .packages/CodecKit
+	url = git@github.com:burmistery/CodecKit.git
+	branch = main
+[submodule ".packages/Ext4Kit"]
+	path = .packages/Ext4Kit
+	url = git@github.com:burmistery/Ext4Kit.git
+	branch = main
+[submodule ".packages/OCIKit"]
+	path = .packages/OCIKit
+	url = git@github.com:burmistery/OCIKit.git
+	branch = main
+[submodule ".packages/DockerAPIKit"]
+	path = .packages/DockerAPIKit
+	url = git@github.com:burmistery/DockerAPIKit.git
+	branch = main
+[submodule ".packages/DockerStoreKit"]
+	path = .packages/DockerStoreKit
+	url = git@github.com:burmistery/DockerStoreKit.git
+	branch = main
+[submodule ".packages/QEMUKit"]
+	path = .packages/QEMUKit
+	url = git@github.com:burmistery/QEMUKit.git
+	branch = main

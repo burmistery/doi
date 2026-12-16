@@ -184,13 +184,12 @@ final class GoldenSnapshotTests: XCTestCase {
         try TestSupport.write(Array("{}".utf8), to: paths.goldenDataMap)
         try TestSupport.write([8, 8, 8], to: paths.goldenImagesStream)
         try TestSupport.write(Array("{}".utf8), to: paths.goldenImagesMap)
-        // Старый формат без копии диска образов не восстанавливаем: снимок
-        // всей машины обязан включать и data.img, и images.img.
+        // Снимок версии 3 (до правил восстановления версии 4) не используем.
         var oldMeta = GoldenMeta(
             createdAt: Date(), guestIdentity: "stamp-1",
             vmstateBytes: 8, dataBytes: 3, imagesBytes: 3
         )
-        oldMeta.version = 2
+        oldMeta.version = 3
         try store.writeMeta(oldMeta)
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
         try store.writeMeta(GoldenMeta(
@@ -200,11 +199,13 @@ final class GoldenSnapshotTests: XCTestCase {
         XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-2"))
 
-        // Пока гость снова работает, старый снапшот не должен восстанавливаться
-        // поверх изменившихся дисков; новый снимок (новый каталог) это снимает.
+        // Рабочие диски новее снимка (гость запущен после съёмки) — снимок
+        // остаётся последней целостной точкой и пригоден для восстановления:
+        // память и оба диска откатятся к одному моменту, а изменения из
+        // хранилища iPhone досинхронизируются после старта.
         store.markStale()
         XCTAssertTrue(store.isStale)
-        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
 
         // Без копии диска образов снимок неполный.
         try FileManager.default.removeItem(at: paths.goldenImagesStream)

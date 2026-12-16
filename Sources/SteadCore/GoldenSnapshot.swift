@@ -5,10 +5,12 @@ import Foundation
 /// `guestIdentity` — отпечаток золотого образа (из `guest.img.stamp`): после
 /// пересборки образа старый снапшот перестаёт подходить и не используется.
 public struct GoldenMeta: Codable, Equatable, Sendable {
-    /// Версия 3: снимок всей машины — состояние QEMU и оба изменяемых диска
-    /// (`data.img` и `images.img`) на один момент времени. Старые снапшоты не
-    /// восстанавливаются: они не содержат согласованной копии диска образов.
-    public static let currentVersion = 3
+    /// Версия 4: снимок остаётся пригодным для восстановления и после того,
+    /// как гость снова запущен (рабочие диски новее снимка). Восстановление
+    /// откатывает память и оба диска к последней целостной точке, а изменения
+    /// из хранилища iPhone досинхронизируются после старта. Старые снапшоты
+    /// не восстанавливаются.
+    public static let currentVersion = 4
 
     public var version: Int
     public var createdAt: Date
@@ -82,10 +84,11 @@ public struct GoldenSnapshotStore: Sendable {
         try? Data().write(to: dir.appendingPathComponent("stale"))
     }
 
-    /// Снапшот можно восстанавливать: файлы на месте, образ тот же, файл
-    /// состояния действительно от QEMU и не пуст, а рабочие диски не новее.
+    /// Снапшот — последняя целостная точка машины (память и оба диска на один
+    /// момент). Пометка `stale` значит лишь, что рабочие диски новее снимка:
+    /// восстановление откатит их к этой точке, поэтому снимок всё равно
+    /// пригоден, если файлы на месте, образ тот же, а файл состояния от QEMU.
     public func isUsable(guestIdentity: String) -> Bool {
-        guard !isStale else { return false }
         guard filesPresent else { return false }
         guard let meta = readMeta() else { return false }
         guard meta.version == GoldenMeta.currentVersion else { return false }

@@ -224,7 +224,11 @@ enum EngineRunner {
             status.phase = .restoring
             status.detail = "разворачиваю диски из снапшота"
             await report(status)
-            log.info("golden", "золотой снапшот на месте — восстанавливаю диск данных и образов")
+            if store.isStale {
+                log.info("golden", "золотой снапшот на месте (рабочие диски новее) — откатываю память и диски к последней целостной точке")
+            } else {
+                log.info("golden", "золотой снапшот на месте — восстанавливаю диск данных и образов")
+            }
             do {
                 try restoreGoldenDisks(paths: paths)
             } catch {
@@ -246,6 +250,10 @@ enum EngineRunner {
         QEMU.setLibraryDirectory(Bundle.main.bundlePath)
         guard QEMU.isAvailable else {
             return await failed("движок QEMU недоступен на этом устройстве")
+        }
+
+        if !golden && store.filesPresent {
+            log.info("golden", "золотой снапшот не подходит (образ или версия) — холодный старт, новый снимок будет снят после готовности Docker")
         }
 
         // Консоль гостя читаем только для этой сессии запуска.
@@ -1178,6 +1186,7 @@ final class EngineController: ObservableObject {
                         self.log.info("образы", "образ удалён: \(name)")
                         self.refreshLog()
                         self.refreshDocker(reason: "после удаления образа")
+                        self.syncWithDocker(reason: "после удаления образа", forceSnapshot: true)
                     }
                 } catch {
                     await MainActor.run {
@@ -1267,6 +1276,7 @@ final class EngineController: ObservableObject {
                     self.log.info("контейнеры", "контейнер удалён: \(displayName)")
                     self.refreshLog()
                     self.refreshDocker(reason: "после удаления контейнера")
+                    self.syncWithDocker(reason: "после удаления контейнера", forceSnapshot: true)
                 }
             } catch {
                 await MainActor.run {
@@ -1301,7 +1311,7 @@ final class EngineController: ObservableObject {
     /// на iPhone при выключенном Docker. Образы, которых ещё нет в Docker,
     /// готовятся на диске образов iPhone и монтируются через снапшоты
     /// containerd (без `POST /images/load`).
-    func syncWithDocker(reason: String) {
+    func syncWithDocker(reason: String, forceSnapshot: Bool = false) {
         guard !operationBusy, !preparingReset, !dockerSyncing, !vmFrozen,
               status.isReady, handle.current != nil else { return }
         operationBusy = true
@@ -1314,14 +1324,18 @@ final class EngineController: ObservableObject {
         let handleRef = handle
         let paths = self.paths
         let goldenStore = self.store
+        let assets = self.assets
+        let templates = self.templates
         log.info("docker", "синхронизация с Docker (\(reason))")
         Task.detached(priority: .userInitiated) { [weak self] in
+            var changed = false
             var pending = (try? store.pendingDeletes()) ?? PendingDeletes()
             if !pending.isEmpty {
                 var remainingContainers: [String] = []
                 for id in pending.containerIDs {
                     do {
                         try await client.removeContainer(id: id, force: true)
+                        changed = true
                         log.info("контейнеры", "отложенное удаление выполнено: \(id.prefix(12))")
                     } catch let error as DockerClientError {
                         if case .unexpectedStatus(let code, _) = error, code == 404 {
@@ -1351,6 +1365,7 @@ final class EngineController: ObservableObject {
                         for image in matches {
                             do {
                                 try await client.removeImage(id: image.id)
+                                changed = true
                             } catch {
                                 failed = true
                                 log.warn("образы", "отложенное удаление \(reference) не удалось: \(error)")
@@ -1365,8 +1380,21 @@ final class EngineController: ObservableObject {
                 try? store.savePendingDeletes(pending)
             }
 
+            // Записи iPhone — источник правды для контейнеров, созданных в
+            // приложении. После восстановления снимка старше этих записей
+            // (или потери контейнера Docker) запись возвращается в pending,
+            // чтобы контейнер был создан и запущен заново.
+            if let dockerContainers = try? await client.listContainers(all: true) {
+                let ids = Set(dockerContainers.map(\.id))
+                if let reconciled = try? store.reconcileContainers(withDockerIDs: ids),
+                   reconciled.changed {
+                    log.info("контейнеры", "записи iPhone разошлись с Docker — недостающие контейнеры создаю заново")
+                    changed = true
+                }
+            }
+
             do {
-                try await Self.prepareImagesForDocker(
+                let installed = try await Self.prepareImagesForDocker(
                     client: client,
                     store: store,
                     goldenStore: goldenStore,
@@ -1374,6 +1402,7 @@ final class EngineController: ObservableObject {
                     handleRef: handleRef,
                     log: log
                 )
+                if installed { changed = true }
             } catch {
                 log.error("образы", "подготовка образов на диске iPhone не удалась: \(error)")
             }
@@ -1411,6 +1440,7 @@ final class EngineController: ObservableObject {
                     container.state = .running
                     container.error = nil
                     try Self.updateContainer(container, in: store)
+                    changed = true
                     log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker: \(id.prefix(12))")
                 } catch {
                     container.state = .failed
@@ -1420,6 +1450,31 @@ final class EngineController: ObservableObject {
                 }
                 await MainActor.run { [weak self] in self?.loadLocalState() }
             }
+
+            // Изменилось состояние Docker (образы, контейнеры, удаления) —
+            // сразу фиксируем новую целостную точку: принудительное закрытие
+            // приложения не даст снять снимок в фоне, а следующий запуск
+            // должен подняться из снапшота, а не с нуля.
+            if (changed || forceSnapshot), let instance = handleRef.current, QEMU.isAlive(instance) {
+                let identity = templates.map { assets.guestIdentity(templates: $0) } ?? ""
+                let savedAt = Date()
+                log.info("golden", "снимаю снимок после синхронизации с Docker (\(reason))")
+                let error = await EngineRunner.saveGolden(
+                    instance: instance,
+                    paths: paths,
+                    store: goldenStore,
+                    identity: identity,
+                    log: log,
+                    progress: { _ in }
+                )
+                if let error {
+                    log.warn("golden", "снимок после синхронизации не снят: \(error)")
+                } else {
+                    let seconds = String(format: "%.1f", Date().timeIntervalSince(savedAt))
+                    log.info("golden", "снимок после синхронизации готов за \(seconds) с")
+                }
+            }
+
             await MainActor.run {
                 guard let self else { return }
                 self.operationBusy = false
@@ -1491,16 +1546,16 @@ final class EngineController: ObservableObject {
         paths: SteadPaths,
         handleRef: EngineHandle,
         log: EngineLog
-    ) async throws {
+    ) async throws -> Bool {
         let stored = try store.images()
-        guard !stored.isEmpty else { return }
+        guard !stored.isEmpty else { return false }
         let dockerImages = try await client.listImages()
         let missing = stored.filter { image in
             !dockerImages.contains { dockerImage in
                 dockerImage.references.contains { ImageName.same($0, image.reference) }
             }
         }
-        guard !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return false }
         guard let instance = handleRef.current, QEMU.isAlive(instance) else {
             throw LocalStoreError.io("движок не запущен — образы не подготовить")
         }
@@ -1568,6 +1623,7 @@ final class EngineController: ObservableObject {
             }
             let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
             log.info("образы", "образы готовы в Docker через диск iPhone за \(elapsed) с")
+            return true
         } catch {
             if paused {
                 _ = QEMU.resume(instance)

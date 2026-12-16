@@ -93,6 +93,46 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(try store.images().count, 0)
     }
 
+    func testReconcileContainersRecreatesMissingInDocker() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        let present = LocalContainer(
+            id: "local-a", name: "web", imageReference: "nginx:alpine",
+            dockerID: "docker-a", state: .running
+        )
+        let missing = LocalContainer(
+            id: "local-b", name: "cache", imageReference: "redis:7",
+            dockerID: "docker-b", state: .running, error: "старая ошибка"
+        )
+        let exited = LocalContainer(
+            id: "local-c", name: "job", imageReference: "alpine:3",
+            dockerID: "docker-c", state: .exited
+        )
+        let pending = LocalContainer(
+            id: "local-d", name: "offline", imageReference: "nginx:alpine",
+            state: .pending
+        )
+        try store.saveContainers([present, missing, exited, pending])
+
+        // В восстановленном Docker есть только web; cache и job пропали.
+        let result = try store.reconcileContainers(withDockerIDs: ["docker-a"])
+        XCTAssertTrue(result.changed)
+        let byID = Dictionary(uniqueKeysWithValues: result.containers.map { ($0.id, $0) })
+        XCTAssertEqual(byID["local-a"]?.state, .running)
+        XCTAssertEqual(byID["local-a"]?.dockerID, "docker-a")
+        XCTAssertEqual(byID["local-b"]?.state, .pending)
+        XCTAssertNil(byID["local-b"]?.dockerID)
+        XCTAssertNil(byID["local-b"]?.error)
+        XCTAssertEqual(byID["local-c"]?.state, .pending)
+        XCTAssertNil(byID["local-c"]?.dockerID)
+        XCTAssertEqual(byID["local-d"]?.state, .pending)
+
+        // Записи сохранены: повторная сверка с тем же Docker ничего не меняет.
+        let again = try store.reconcileContainers(withDockerIDs: ["docker-a"])
+        XCTAssertFalse(again.changed)
+        XCTAssertEqual(try store.containers(), result.containers)
+    }
+
     func testPendingDeletesArePersistedAndCleared() throws {
         let store = LocalStore(root: root)
         try store.prepare()

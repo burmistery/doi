@@ -50,7 +50,7 @@ fi
         if ls /apks/*.apk >/dev/null 2>&1; then
             apk add --no-network --allow-untrusted /apks/*.apk
         else
-            apk add --no-cache docker containerd-ctr openrc socat zstd util-linux e2fsprogs \
+            apk add --no-cache docker containerd-ctr openrc socat zstd util-linux e2fsprogs e2fsprogs-extra \
                 linux-virt mkinitfs
         fi
         rc-update add cgroups boot

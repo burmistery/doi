@@ -23,7 +23,7 @@ App/xtool/
 App/.build/
 App/Support/Info.plist
 
-# Локальные копии вынесенных пакетов (scripts/fetch-packages.sh)
-.packages/
+# Локальные копии вынесенных пакетов — git-сабмодули в .packages/
+# (scripts/fetch-packages.sh), коммиты фиксируются в этом репозитории.
 Package.resolved
 App/Package.resolved

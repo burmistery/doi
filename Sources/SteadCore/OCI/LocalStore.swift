@@ -204,6 +204,26 @@ public struct LocalStore: Sendable {
         }
     }
 
+    /// Свести записи iPhone с контейнерами живого Docker: если контейнер,
+    /// который приложение считает запущенным, в Docker отсутствует (после
+    /// восстановления снимка старше изменений или Docker потерял контейнер),
+    /// запись возвращается в `pending`, чтобы синхронизация создала его заново.
+    public func reconcileContainers(
+        withDockerIDs ids: Set<String>
+    ) throws -> (containers: [LocalContainer], changed: Bool) {
+        var list = try containers()
+        var changed = false
+        for index in list.indices where !list[index].isPending {
+            if let dockerID = list[index].dockerID, ids.contains(dockerID) { continue }
+            list[index].state = .pending
+            list[index].dockerID = nil
+            list[index].error = nil
+            changed = true
+        }
+        if changed { try saveContainers(list) }
+        return (list, changed)
+    }
+
     public func pendingDeletes() throws -> PendingDeletes {
         guard FileManager.default.fileExists(atPath: pendingURL.path) else { return PendingDeletes() }
         do {
