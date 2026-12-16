@@ -306,8 +306,9 @@ final class GuestAssetsTests: XCTestCase {
         let imagesMap = bundle.appendingPathComponent("images.img.map.json")
         try SparseImage.pack(image: imagesImage, stream: imagesZlib, map: imagesMap)
 
+        let stampDigest = SHA256.hex(Data("guest.img 2 MiB".utf8))
         let stamp = bundle.appendingPathComponent("guest.img.stamp")
-        try Data("alpine: 3.20\nsha256: abc\n".utf8).write(to: stamp)
+        try Data("alpine: 3.20\nsha256: \(stampDigest)\n".utf8).write(to: stamp)
 
         let paths = SteadPaths(root: dir.appendingPathComponent("work", isDirectory: true))
         let warnings = Warnings()
@@ -329,7 +330,7 @@ final class GuestAssetsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: paths.guestDisk), Data(guestBytes))
         XCTAssertEqual(try Data(contentsOf: paths.dataDisk), Data(dataBytes))
         XCTAssertEqual(try Data(contentsOf: paths.imagesDisk), Data(imagesBytes))
-        XCTAssertEqual(assets.guestIdentity(templates: templates), "alpine: 3.20\nsha256: abc")
+        XCTAssertEqual(assets.guestIdentity(templates: templates), "alpine: 3.20\nsha256: \(stampDigest)")
         XCTAssertTrue(warnings.lines.contains { $0.contains("корневой диск готов") })
 
         // Сброс диска данных возвращает шаблон на месте: уже открытый QEMU

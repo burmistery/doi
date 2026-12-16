@@ -22,17 +22,19 @@ final class DockerProbeTests: XCTestCase {
     }
 
     func testParseImagesReadsDockerImageListRows() {
+        let id1 = "sha256:" + SHA256.hex(Data("stead-test:latest manifest".utf8))
+        let id2 = "sha256:" + SHA256.hex(Data("stead-test:latest config".utf8))
         let body = #"""
         [
-            {"Id":"sha256:1111111111111111111111111111111111111111111111111111111111111111","RepoTags":["docker.io/library/stead-test:latest"],"Created":1700000000,"Size":5242880},
-            {"Id":"sha256:2222222222222222222222222222222222222222222222222222222222222222","RepoTags":null,"Created":1700000001,"Size":1024}
+            {"Id":"\#(id1)","RepoTags":["docker.io/library/stead-test:latest"],"Created":1700000000,"Size":5242880},
+            {"Id":"\#(id2)","RepoTags":null,"Created":1700000001,"Size":1024}
         ]
         """#
         let images = DockerProbe.parseImages(body)
         XCTAssertEqual(images?.count, 2)
         XCTAssertEqual(images?.first?.displayName, "docker.io/library/stead-test:latest")
         XCTAssertEqual(images?.first?.sizeBytes, 5_242_880)
-        XCTAssertEqual(images?.first?.id, "sha256:" + String(repeating: "1", count: 64))
+        XCTAssertEqual(images?.first?.id, id1)
         XCTAssertEqual(images?.last?.references, [])
         XCTAssertTrue(images?.last?.displayName.contains("<none>") ?? false)
         XCTAssertEqual(DockerProbe.parseImages("[]")?.count, 0)
@@ -40,7 +42,8 @@ final class DockerProbeTests: XCTestCase {
     }
 
     func testImageListReadsLiveHttpResponse() throws {
-        let body = #"[{"Id":"sha256:abc","RepoTags":["stead-test:latest"],"Created":1700000000,"Size":951305}]"#
+        let imageID = "sha256:" + SHA256.hex(Data("stead-test layer tar".utf8))
+        let body = #"[{"Id":"\#(imageID)","RepoTags":["stead-test:latest"],"Created":1700000000,"Size":951305}]"#
         let reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
         let listener = socket(AF_INET, socketStreamType, 0)
         XCTAssertGreaterThanOrEqual(listener, 0)
@@ -85,6 +88,7 @@ final class DockerProbeTests: XCTestCase {
         XCTAssertEqual(images?.count, 1)
         XCTAssertEqual(images?.first?.displayName, "stead-test:latest")
         XCTAssertEqual(images?.first?.sizeBytes, 951_305)
+        XCTAssertEqual(images?.first?.id, imageID)
         _ = served.wait(timeout: .now() + 3)
     }
 

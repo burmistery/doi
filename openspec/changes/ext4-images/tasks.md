@@ -6,6 +6,7 @@
 - [x] 1.3 Добавить `images.img` в шаблоны (`scripts/prepare-guest.sh`), `SteadPaths.imagesDisk`, `GuestAssets`
 - [x] 1.4 Передать третий диск `images` в QEMU (`shim.c`) и научить шим сбрасывать его кэш
 - [x] 1.5 Покрыть карту, расклад и установку юнит-тестами (`TestImageInstallerTests`)
+- [x] 1.6 Считать SHA-256 (FIPS 180-4) и сверять манифест, конфиг, блобы, `diff_id`, `chain_id`; тесты на эталонные векторы и отказ при подмене
 
 ## 2. Гость: службы диска образов и заморозки
 - [x] 2.1 Служба `stead-images`: `e2fsck -p /dev/vdc`, монтаж в `/var/lib/containerd`

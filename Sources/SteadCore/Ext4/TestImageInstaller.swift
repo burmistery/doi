@@ -22,6 +22,9 @@ public enum TestImageInstaller {
         case noSnapshotForImage(String)
         case badFsPath(String)
         case layerMissing(String, Int)
+        case layerMapMismatch(String, expected: Int, actual: Int)
+        case diffIDMismatch(String, Int, expected: String, actual: String)
+        case chainIDMismatch(String, Int, expected: String, actual: String)
 
         public var description: String {
             switch self {
@@ -29,6 +32,12 @@ public enum TestImageInstaller {
             case .noSnapshotForImage(let ref): return "для образа \(ref) нет снапшотов в карте"
             case .badFsPath(let path): return "негодный fs_path в карте: \(path)"
             case .layerMissing(let ref, let index): return "в OCI-архиве нет слоя \(index) для \(ref)"
+            case .layerMapMismatch(let ref, let expected, let actual):
+                return "в карте для \(ref) слоёв \(actual), в образе \(expected)"
+            case .diffIDMismatch(let ref, let index, let expected, let actual):
+                return "слой \(index) \(ref): diff_id в карте \(actual) не совпадает с \(expected)"
+            case .chainIDMismatch(let ref, let index, let expected, let actual):
+                return "слой \(index) \(ref): chain_id в карте \(actual) не совпадает с вычисленным \(expected)"
             }
         }
     }
@@ -98,6 +107,11 @@ public enum TestImageInstaller {
         let allRows = try SnapshotMap.parse(mapData)
         let rows = SnapshotMap.rows(forImage: targetRef, in: allRows)
         guard !rows.isEmpty else { throw Error.noSnapshotForImage(targetRef) }
+        guard rows.count == oci.layers.count,
+              Set(rows.map(\.layerIndex)) == Set(0..<oci.layers.count) else {
+            throw Error.layerMapMismatch(targetRef, expected: oci.layers.count, actual: rows.count)
+        }
+        let expectedChains = oci.chainIDs
 
         var applied = 0
         for row in rows {
@@ -110,6 +124,22 @@ public enum TestImageInstaller {
             let fsRoot = "/" + row.fsPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard fsRoot != "/" else { throw Error.badFsPath(row.fsPath) }
             let layer = oci.layers[row.layerIndex]
+            guard row.diffID == layer.diffID else {
+                throw Error.diffIDMismatch(targetRef, row.layerIndex, expected: layer.diffID, actual: row.diffID)
+            }
+            guard row.chainID == expectedChains[row.layerIndex] else {
+                throw Error.chainIDMismatch(
+                    targetRef, row.layerIndex,
+                    expected: expectedChains[row.layerIndex], actual: row.chainID
+                )
+            }
+            let expectedParent = row.layerIndex == 0 ? nil : expectedChains[row.layerIndex - 1]
+            guard row.parentChainID == expectedParent else {
+                throw Error.chainIDMismatch(
+                    targetRef, row.layerIndex,
+                    expected: expectedParent ?? "-", actual: row.parentChainID ?? "-"
+                )
+            }
             try clearDirectory(volume, path: fsRoot)
             let writer = Ext4LayerWriter(volume: volume, root: fsRoot)
             let report = try writer.apply(
