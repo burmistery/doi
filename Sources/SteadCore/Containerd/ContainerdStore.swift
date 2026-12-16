@@ -409,7 +409,7 @@ public enum ContainerdStore {
         try volume.setMode(work, mode: 0o711)
 
         let started = Date()
-        log("образ \(imageDisplay): слой \(layerIndex + 1)/\(layerCount) — распаковываю в снапшот \(chainID.prefix(19))…")
+        log("образ \(imageDisplay): слой \(layerIndex + 1)/\(layerCount) — распаковываю файлы слоя overlayfs в \(chainID.prefix(19))…")
         let result: LayerApplyReport
         do {
             result = try StreamingLayerExtractor.apply(

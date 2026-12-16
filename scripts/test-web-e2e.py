@@ -37,7 +37,7 @@ TOOL = ROOT / ".build" / "debug" / "steadimagetool"
 if not TOOL.exists():
     TOOL = ROOT / ".build" / "out" / "Products" / "Debug-linux-x86_64" / "steadimagetool"
 CODE_SERVER_IMAGE = "codercom/code-server:latest"
-DOOM_IMAGE = "kasmweb/doom:1.16.0"
+DOOM_IMAGE = os.environ.get("WEB_E2E_DOOM_IMAGE", "kasmweb/doom:1.18.0")
 CODE_SERVER_PASSWORD = os.environ.get("WEB_E2E_CODE_PASSWORD", "stead-e2e-pass")
 
 TMP = Path(tempfile.mkdtemp(prefix="stead-web-e2e-", dir=os.environ.get("TMPDIR", "/tmp")))

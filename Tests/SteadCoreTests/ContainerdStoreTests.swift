@@ -295,7 +295,7 @@ final class ContainerdStoreTests: XCTestCase {
         let image = try makeImage(sizeMB: 128)
         defer { try? FileManager.default.removeItem(at: image.deletingLastPathComponent()) }
         let layerURL = image.deletingLastPathComponent().appendingPathComponent("big-layer.tar")
-        FileManager.default.createFile(atPath: layerURL.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: layerURL.path, contents: nil)
         let output = try FileHandle(forWritingTo: layerURL)
         var hasher = SHA256.Hasher()
         func write(_ data: Data) throws {

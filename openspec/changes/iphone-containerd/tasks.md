@@ -23,7 +23,7 @@
 ## 3. Минимальный гость без Alpine и dockerd
 - [x] 3.1 `guest/build.sh` собирает свой initramfs (без Alpine Init) и rootfs без Alpine/OpenRC/dockerd: static busybox, `/sbin/init`, containerd, shim, runc, iproute2, iptables-nft с xtables, e2fsprogs, нужные модули ядра, `stead-agent`; Go подтягивается из PATH или скачивается в кэш
 - [x] 3.2 `stead-agent`: Docker API на 2375 поверх containerd (образы, контейнеры, start/stop/delete/logs), OCI-спека из образа, bridge-сеть 172.18.0.0/16 с NAT и veth-netns, прокси портов, автостарт контейнеров `unless-stopped`, контроль раннего шлагбаума на 2376
-- [x] 3.3 `/sbin/init`: remount rw, псевдо-ФС/cgroup2/tmpfs, модули, сеть 10.0.2.15, ранний шлагбаум, e2fsck/монтирование data.img и images.img, resize2fs только при росте диска, запуск containerd и агента
+- [x] 3.3 `/sbin/init`: псевдо-ФС/cgroup2/tmpfs, модули, сеть 10.0.2.15, ранний шлагбаум, e2fsck/монтирование data.img и images.img, resize2fs только при росте диска, запуск containerd и агента; корень всегда read-only (без `remount,rw`), `/etc/hostname`, `/etc/hosts` и `/etc/resolv.conf` зашиты в образ
 - [x] 3.4 `ContainerdSnapshotterDB` сохраняет sequence bucket'а `v1/snapshots` не ниже максимального id; тест `ContainerdStoreTests` проверяет sequence
 - [x] 3.5 lwext4 принимает ro_compat `orphan_present` (0x10000); тест `Ext4VolumeTests.testWritableAfterLinuxOrphanPresentFeature`; удаление образа после работы гостя проверено на QEMU-стенде
 - [x] 3.6 QEMU-шим пересчитывает файловые смещения `LC_SYMTAB` через `__LINKEDIT`; проверено сопоставлением адресов символов `libqemu-aarch64-softmmu.dylib`
@@ -32,3 +32,7 @@
 - [x] 3.9 Проверка QEMU-стендом: холодная загрузка, два контейнера nginx на одном приватном порту, доступ по проброшенным портам, выход в интернет из контейнера, автостарт после выключения/включения, удаление контейнера и образа, удаление образа при выключенной ВМ, resize2fs при росте images.img; Go-тесты агента и `./scripts/test.sh --fast`
 - [x] 3.10 Полный `./scripts/test.sh`, `./scripts/ios.sh build` — без предупреждений
 - [ ] 3.11 Проверка на iPhone: запуск контейнера без Alpine/dockerd, проброс порта, повторный запуск после выключения и включения ВМ в том же сеансе (код и сборка готовы, на устройстве не проверено)
+- [x] 3.12 Корень гостя не перемонтируется на запись: `/sbin/init` не делает `remount,rw` и не пишет `/etc/hostname`, `/etc/hosts`, `/etc/resolv.conf`; EXT4-fs error на vda после восстановления golden устранён (QEMU-стенд: vda смонтирован ro, ошибок EXT4 нет)
+- [x] 3.13 Экран не гаснет сам во время скачивания, распаковки и запуска ВМ (`UIApplication.shared.isIdleTimerDisabled` по `keepsScreenAwake`); уход в фон во время операции пишется предупреждением в лог сессии
+- [x] 3.14 Кнопка лога у контейнера в списке: показывает stdout/stderr из Docker (`GET /containers/{id}/logs`); подсказка в форме создания объясняет, что kasmweb/doom 1.18+ слушает HTTPS, а не HTTP
+- [x] 3.15 `scripts/test-web-e2e.py` проверяет `kasmweb/doom:1.18.0`; QEMU-стенд подтвердил, что KasmVNC 1.18 отвечает по HTTPS, а образ и контейнер работают

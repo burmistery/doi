@@ -738,6 +738,10 @@ final class EngineController: ObservableObject {
     @Published var operationStage = ""
     @Published var operationError: String?
     @Published var pullProgress: DockerPullProgress?
+    @Published var containerLogsVisible = false
+    @Published var containerLogsTitle = ""
+    @Published var containerLogsText = ""
+    @Published var containerLogsLoading = false
 
     let paths: SteadPaths
     private let templates: GuestTemplates?
@@ -814,6 +818,35 @@ final class EngineController: ObservableObject {
         DockerClient(transport: LoopbackDockerTransport(port: EngineStatus.defaultDockerPort))
     }
 
+    /// Показать лог контейнера из Docker (stdout+stderr). Это главный способ
+    /// понять, запустилось ли приложение внутри контейнера, если порт молчит.
+    func showContainerLogs(_ row: ContainerRow) {
+        containerLogsTitle = row.displayName
+        containerLogsText = ""
+        containerLogsVisible = true
+        guard status.isReady, let id = row.dockerID else {
+            containerLogsLoading = false
+            containerLogsText = "Контейнер ещё не запущен в Docker: лог появится после включения ВМ."
+            return
+        }
+        containerLogsLoading = true
+        let client = dockerClient
+        Task {
+            let text: String
+            do {
+                let raw = try await client.containerLogs(id: id, tail: 400)
+                text = raw.isEmpty ? "(лог пуст — контейнер ещё ничего не вывел)" : raw
+            } catch {
+                text = "Не удалось получить лог: \(error.localizedDescription)"
+            }
+            await MainActor.run {
+                guard self.containerLogsVisible, self.containerLogsTitle == row.displayName else { return }
+                self.containerLogsText = text
+                self.containerLogsLoading = false
+            }
+        }
+    }
+
     var canOperate: Bool {
         !busy && !operationBusy && status.isReady && handle.current != nil
     }
@@ -822,6 +855,13 @@ final class EngineController: ObservableObject {
     /// при выключенной ВМ и во время загрузки движка.
     var canLocalOperate: Bool {
         !operationBusy
+    }
+
+    /// Пока идёт скачивание/распаковка или запуск ВМ, экран не должен
+    /// гаснуть сам: иначе приложение уходит в фон и iOS приостанавливает
+    /// долгую запись на images.img (а при нехватке памяти — убивает процесс).
+    var keepsScreenAwake: Bool {
+        busy || operationBusy
     }
 
     var imageRows: [ImageRow] {
@@ -1648,8 +1688,12 @@ final class EngineController: ObservableObject {
     /// таймеры успеют выйти за дедлайн, и движок не поднимется. Таймауты
     /// ожидания на хосте при этом замирают до возврата на экран.
     func enterBackground() {
-        guard !operationBusy else { return }
+        if operationBusy {
+            log.warn("app", "приложение ушло в фон во время операции «\(operationStage)» — iOS приостановит работу")
+            return
+        }
         guard !backgroundSuspended else { return }
+        log.info("app", "приложение в фоне")
         guard let instance = handle.current, QEMU.isAlive(instance) else { return }
         if EngineRunner.guestStatus(instance) == "running" {
             if QEMU.pause(instance) == 0 {
@@ -1665,6 +1709,9 @@ final class EngineController: ObservableObject {
     }
 
     func enterForeground() {
+        if operationBusy {
+            log.info("app", "приложение вернулось на экран во время операции «\(operationStage)»")
+        }
         if backgroundSuspended {
             backgroundSuspended = false
             clock.resume()

@@ -56,6 +56,10 @@ struct ContentView: View {
                 LogsView()
                     .environmentObject(controller)
             }
+            .sheet(isPresented: $controller.containerLogsVisible) {
+                ContainerLogsView()
+                    .environmentObject(controller)
+            }
             .confirmationDialog(
                 pendingDelete?.title ?? "",
                 isPresented: Binding(
@@ -348,7 +352,7 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .disabled(!controller.canLocalOperate || containerImage.trimmingCharacters(in: .whitespaces).isEmpty)
 
-            Text("Создание работает при выключенной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>.")
+            Text("Создание работает при выключенной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>. Если приложение внутри слушает TLS (например, kasmweb/doom 1.18+) — открывайте https://<IP-телефона>:<порт>; на http браузер будет ждать ответа до таймаута.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -377,6 +381,13 @@ struct ContentView: View {
                                 }
                             }
                             Spacer()
+                            Button {
+                                controller.showContainerLogs(row)
+                            } label: {
+                                Image(systemName: "doc.text")
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!controller.canLocalOperate)
                             Button(role: .destructive) {
                                 pendingDelete = .container(row)
                             } label: {
@@ -448,5 +459,34 @@ private extension View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// Лог контейнера из Docker: stdout+stderr приложения внутри контейнера.
+struct ContainerLogsView: View {
+    @EnvironmentObject private var controller: EngineController
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if controller.containerLogsLoading {
+                    ProgressView("Читаю лог контейнера…")
+                        .padding(20)
+                } else {
+                    Text(controller.containerLogsText)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                }
+            }
+            .navigationTitle(controller.containerLogsTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { controller.containerLogsVisible = false }
+                }
+            }
+        }
     }
 }

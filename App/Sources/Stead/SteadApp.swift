@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct SteadApp: App {
@@ -11,6 +12,9 @@ struct SteadApp: App {
                 .environmentObject(controller)
                 .preferredColorScheme(.dark)
                 .onAppear { controller.startOnAppear() }
+                .onChange(of: controller.keepsScreenAwake, initial: true) { _, awake in
+                    UIApplication.shared.isIdleTimerDisabled = awake
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
