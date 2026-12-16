@@ -288,6 +288,63 @@ final class ContainerdStoreTests: XCTestCase {
         XCTAssertTrue(mark.snapshots.contains("container-key"))
     }
 
+    /// Распаковка большого несжатого слоя не должна копить его байты в памяти:
+    /// на iPhone пик памяти при таком слое раньше доходил до 2 ГБ, и iOS
+    /// убивал приложение по jetsam посреди распаковки.
+    func testStreamingExtractorDoesNotBufferWholeLayerInMemory() throws {
+        let image = try makeImage(sizeMB: 128)
+        defer { try? FileManager.default.removeItem(at: image.deletingLastPathComponent()) }
+        let layerURL = image.deletingLastPathComponent().appendingPathComponent("big-layer.tar")
+        FileManager.default.createFile(atPath: layerURL.path, contents: nil)
+        let output = try FileHandle(forWritingTo: layerURL)
+        var hasher = SHA256.Hasher()
+        func write(_ data: Data) throws {
+            try output.write(contentsOf: data)
+            hasher.update(data)
+        }
+        let bodySize = 64 * 1024 * 1024
+        try write(tarHeader("big.bin", size: bodySize))
+        let block = Data(repeating: 0x5A, count: 256 * 1024)
+        for _ in 0..<(bodySize / block.count) {
+            try write(block)
+        }
+        try write(Data(count: 1024))
+        try output.close()
+        let diffID = "sha256:" + hasher.finalizeHex()
+
+        #if os(Linux)
+        func peakRSSKB() -> Int {
+            let status = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
+            for line in status.split(separator: "\n") where line.hasPrefix("VmHWM:") {
+                return Int(line.split(whereSeparator: { $0 == " " || $0 == "\t" }).dropFirst().first ?? "") ?? 0
+            }
+            return 0
+        }
+        let before = peakRSSKB()
+        #endif
+
+        let volume = try Ext4Volume(path: image.path)
+        defer { try? volume.unmount() }
+        try volume.ensureDirectory("/snap/fs")
+        let report = try StreamingLayerExtractor.apply(
+            volume: volume,
+            root: "/snap/fs",
+            layerURL: layerURL,
+            expectedDiffID: diffID,
+            whiteoutMode: .native
+        )
+        XCTAssertEqual(report.appliedEntries, 1)
+        XCTAssertTrue(volume.exists("/snap/fs/big.bin"))
+
+        #if os(Linux)
+        let after = peakRSSKB()
+        if before > 0 && after > 0 {
+            let deltaMB = (after - before) / 1024
+            XCTAssertLessThan(deltaMB, 24, "распаковка слоя 64 МиБ подняла пик памяти на \(deltaMB) МиБ")
+        }
+        #endif
+    }
+
     func testStreamingExtractorRejectsTamperedDiffID() throws {
         let image = try makeImage()
         defer { try? FileManager.default.removeItem(at: image.deletingLastPathComponent()) }

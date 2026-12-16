@@ -6,6 +6,7 @@
 - [x] 1.3 `ContainerdStore.sync`: копирование каждого блоба по одной копии с проверкой sha256/размера, потоковая распаковка gzip/raw прямо в `fs` снапшота с проверкой diff_id, идемпотентность, удаление и GC; тесты `ContainerdStoreTests`
 - [x] 1.4 CLI-команда `steadimagetool containerd-sync`; проверка на реальном containerd 2.4.3: образ и цепочка снапшотов видны без запуска гостя
 - [x] 1.5 Удалены гостевые `stead-freeze`, `stead-snapshots`, `stead-images-import`, `stead-sync`, `/steady-oci` из `images.img` и `prepare-guest.sh`; образ гостя пересобран
+- [x] 1.6 Распаковка слоя `StreamingLayerExtractor` не копит слой в памяти: буфер чтения компактится по мере вычитывания (раньше `Data.removeFirst` оставлял весь поток в памяти — 2,3 ГБ RSS на слое `kasmweb/doom:1.16.0` 1/14, iOS убивал приложение по jetsam). Проверено на реальном слое 963 МБ (95 900 записей, diff_id сошёлся): пик RSS 40 МБ вместо 2,3 ГБ; регрессионный тест `testStreamingExtractorDoesNotBufferWholeLayerInMemory`, `./scripts/test.sh` — 42 теста без падений, `./scripts/ios.sh build` зелёная
 
 ## 2. Ранний неизменяемый golden и ВМ
 - [x] 2.1 `GoldenMeta` версия 5: только `vmstate.bin` + `meta.json`; удалены диски golden, `stale`, `delete`, `markStale`, сброс и фоновая пересъёмка

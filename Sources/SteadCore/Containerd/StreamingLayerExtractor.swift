@@ -43,6 +43,8 @@ private final class DecompressedStream {
     private var initialized = false
     private var eof = false
     private var buffer = Data()
+    private var offset = 0
+    private var available: Int { buffer.count - offset }
     private var hasher = SHA256.Hasher()
     private var finishedHash: String?
 
@@ -96,9 +98,19 @@ private final class DecompressedStream {
         return digest
     }
 
+    private func compactBuffer() {
+        guard offset > 0 else { return }
+        if offset >= buffer.count {
+            buffer = Data()
+        } else {
+            buffer = Data(buffer[offset...])
+        }
+        offset = 0
+    }
+
     private func fill() throws {
         guard !eof else { return }
-        while buffer.count < 512 * 1024 && !eof {
+        while available < 512 * 1024 && !eof {
             let chunk = try handle.read(upToCount: 256 * 1024) ?? Data()
             if !gzip {
                 if chunk.isEmpty {
@@ -149,14 +161,17 @@ private final class DecompressedStream {
                     if produced == 0 && zstream.avail_in == 0 { break }
                 }
             }
+            if available >= 512 * 1024 {
+                break
+            }
         }
     }
 
     private func ensureBuffer(_ count: Int) throws {
-        while buffer.count < count && !eof {
+        while available < count && !eof {
             try fill()
         }
-        if buffer.count < count {
+        if available < count {
             throw LayerApplyError.malformedArchive("слой \(url.lastPathComponent) оборван")
         }
     }
@@ -165,30 +180,46 @@ private final class DecompressedStream {
         guard count >= 0 else { throw LayerApplyError.malformedArchive("отрицательная длина чтения") }
         if count == 0 { return Data() }
         try ensureBuffer(count)
-        let result = buffer.prefix(count)
-        buffer.removeFirst(count)
-        return Data(result)
+        let result = Data(buffer[offset..<(offset + count)])
+        offset += count
+        if offset >= 512 * 1024 || offset == buffer.count {
+            compactBuffer()
+        }
+        return result
     }
 
     func readUpTo(_ maxCount: Int) throws -> Data? {
-        if buffer.isEmpty && !eof {
+        if available == 0 && !eof {
             try fill()
         }
-        if buffer.isEmpty {
+        if available == 0 {
             return eof ? nil : Data()
         }
-        let take = min(maxCount, buffer.count)
-        let result = buffer.prefix(take)
-        buffer.removeFirst(take)
-        return Data(result)
+        let take = min(maxCount, available)
+        let result = Data(buffer[offset..<(offset + take)])
+        offset += take
+        if offset >= 512 * 1024 || offset == buffer.count {
+            compactBuffer()
+        }
+        return result
     }
 
     func skip(_ count: Int) throws {
         var left = count
         while left > 0 {
-            let piece = min(left, 256 * 1024)
-            _ = try readExact(piece)
-            left -= piece
+            if available == 0 {
+                try fill()
+                if available == 0 {
+                    if eof { throw LayerApplyError.malformedArchive("слой \(url.lastPathComponent) оборван") }
+                    continue
+                }
+            }
+            let take = min(left, available)
+            offset += take
+            left -= take
+        }
+        if offset >= 512 * 1024 || offset == buffer.count {
+            compactBuffer()
         }
     }
 }
