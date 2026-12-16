@@ -9,8 +9,6 @@ public struct GuestTemplates: Sendable {
     public let dataDiskMap: URL
     public let imagesDiskZlib: URL
     public let imagesDiskMap: URL
-    /// Тестовый OCI-образ (временно в бандле, до проверки на устройстве).
-    public let testImageArchive: URL?
     public let stamp: URL
 
     public init(
@@ -21,7 +19,6 @@ public struct GuestTemplates: Sendable {
         dataDiskMap: URL,
         imagesDiskZlib: URL,
         imagesDiskMap: URL,
-        testImageArchive: URL? = nil,
         stamp: URL
     ) {
         self.kernel = kernel
@@ -31,7 +28,6 @@ public struct GuestTemplates: Sendable {
         self.dataDiskMap = dataDiskMap
         self.imagesDiskZlib = imagesDiskZlib
         self.imagesDiskMap = imagesDiskMap
-        self.testImageArchive = testImageArchive
         self.stamp = stamp
     }
 }
@@ -62,7 +58,6 @@ extension GuestTemplates {
             dataDiskMap: dataMap,
             imagesDiskZlib: imagesDisk,
             imagesDiskMap: imagesMap,
-            testImageArchive: asset("test-oci.tar"),
             stamp: stamp
         )
     }
@@ -148,6 +143,23 @@ public struct GuestAssets: Sendable {
             log("гость: корневой диск готов, \(size / (1 << 20)) МБ за \(seconds) с")
         }
 
+        // Если приложение прервалось между подменой диска снапшотом и удалением
+        // прошлой копии, возвращаем рабочий диск из `.old`, чтобы не разворачивать
+        // шаблон и не терять данные.
+        for (disk, name) in [(paths.dataDisk, "диск данных"), (paths.imagesDisk, "диск образов")] {
+            let old = disk.appendingPathExtension("old")
+            let temporary = disk.appendingPathExtension("restore")
+            try? manager.removeItem(at: temporary)
+            let have = GuestAssets.fileSize(disk)
+            if have < (1 << 20), manager.fileExists(atPath: old.path) {
+                try? manager.removeItem(at: disk)
+                try manager.moveItem(at: old, to: disk)
+                log("гость: \(name) восстановлен из прошлой копии после прерванного снапшота")
+            } else if have >= (1 << 20) {
+                try? manager.removeItem(at: old)
+            }
+        }
+
         if GuestAssets.fileSize(paths.dataDisk) < (1 << 20) {
             log("гость: разворачиваю диск данных из шаблона")
             let started = Date()
@@ -172,27 +184,6 @@ public struct GuestAssets: Sendable {
             log("гость: диск образов готов, \(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ за \(seconds) с")
         }
 
-    }
-
-    /// Убрать последствия незавершённой автоустановки тестового образа прежних
-    /// сборок (OCI-расклад есть, маркера готовности нет). Вызывать только
-    /// когда гость не работает или ВМ на паузе и диск не смонтирован.
-    /// Возвращает true, если диск был сброшен к шаблону.
-    @discardableResult
-    public func cleanupIncompleteTestInstall(templates: GuestTemplates) throws -> Bool {
-        guard templates.testImageArchive != nil,
-              GuestAssets.fileSize(paths.imagesDisk) >= (1 << 20),
-              TestImageInstaller.hasIncompleteInstall(imagesDisk: paths.imagesDisk) else {
-            return false
-        }
-        log("гость: на диске образов незавершённая установка — возвращаю шаблон")
-        try SparseImage.unpack(
-            stream: templates.imagesDiskZlib,
-            map: templates.imagesDiskMap,
-            image: paths.imagesDisk
-        )
-        log("гость: диск образов сброшен на месте (\(GuestAssets.fileSize(paths.imagesDisk) / (1 << 20)) МБ)")
-        return true
     }
 
     public static func fileSize(_ url: URL) -> Int64 {

@@ -176,15 +176,35 @@ final class GoldenSnapshotTests: XCTestCase {
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
         try TestSupport.write([7, 7, 7], to: paths.goldenDataStream)
         try TestSupport.write(Array("{}".utf8), to: paths.goldenDataMap)
-        // Старый формат v1 не восстанавливаем: его containerd помнит диск
-        // образов до правок, и образы «пропадают» после запуска из снапшота.
-        var oldMeta = GoldenMeta(createdAt: Date(), guestIdentity: "stamp-1", vmstateBytes: 8, dataBytes: 3)
-        oldMeta.version = 1
+        try TestSupport.write([8, 8, 8], to: paths.goldenImagesStream)
+        try TestSupport.write(Array("{}".utf8), to: paths.goldenImagesMap)
+        // Старый формат без копии диска образов не восстанавливаем: снимок
+        // всей машины обязан включать и data.img, и images.img.
+        var oldMeta = GoldenMeta(
+            createdAt: Date(), guestIdentity: "stamp-1",
+            vmstateBytes: 8, dataBytes: 3, imagesBytes: 3
+        )
+        oldMeta.version = 2
         try store.writeMeta(oldMeta)
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
-        try store.writeMeta(GoldenMeta(createdAt: Date(), guestIdentity: "stamp-1", vmstateBytes: 8, dataBytes: 3))
+        try store.writeMeta(GoldenMeta(
+            createdAt: Date(), guestIdentity: "stamp-1",
+            vmstateBytes: 8, dataBytes: 3, imagesBytes: 3
+        ))
         XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
         XCTAssertFalse(store.isUsable(guestIdentity: "stamp-2"))
+
+        // Пока гость снова работает, старый снапшот не должен восстанавливаться
+        // поверх изменившихся дисков; новый снимок (новый каталог) это снимает.
+        store.markStale()
+        XCTAssertTrue(store.isStale)
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+
+        // Без копии диска образов снимок неполный.
+        try FileManager.default.removeItem(at: paths.goldenImagesStream)
+        XCTAssertFalse(store.filesPresent)
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        try TestSupport.write([8, 8, 8], to: paths.goldenImagesStream)
 
         // Чужой файл состояния (-incoming с ним уронил бы QEMU через exit()).
         try TestSupport.write(Array("NOPE".utf8), to: paths.goldenVMState)

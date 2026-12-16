@@ -5,29 +5,32 @@ import Foundation
 /// `guestIdentity` — отпечаток золотого образа (из `guest.img.stamp`): после
 /// пересборки образа старый снапшот перестаёт подходить и не используется.
 public struct GoldenMeta: Codable, Equatable, Sendable {
-    /// Версия 2: снапшот согласован с отдельным диском образов (после установки
-    /// образа золотой снапшот переснимается). Старые снапшоты v1 не
-    /// восстанавливаются: их состояние containerd помнит диск образов до правок.
-    public static let currentVersion = 2
+    /// Версия 3: снимок всей машины — состояние QEMU и оба изменяемых диска
+    /// (`data.img` и `images.img`) на один момент времени. Старые снапшоты не
+    /// восстанавливаются: они не содержат согласованной копии диска образов.
+    public static let currentVersion = 3
 
     public var version: Int
     public var createdAt: Date
     public var guestIdentity: String
     public var vmstateBytes: Int64
     public var dataBytes: Int64
+    public var imagesBytes: Int64
 
     public init(
         version: Int = GoldenMeta.currentVersion,
         createdAt: Date,
         guestIdentity: String,
         vmstateBytes: Int64,
-        dataBytes: Int64
+        dataBytes: Int64,
+        imagesBytes: Int64 = 0
     ) {
         self.version = version
         self.createdAt = createdAt
         self.guestIdentity = guestIdentity
         self.vmstateBytes = vmstateBytes
         self.dataBytes = dataBytes
+        self.imagesBytes = imagesBytes
     }
 }
 
@@ -42,7 +45,10 @@ public struct GoldenSnapshotStore: Sendable {
     /// Все файлы снапшота на месте (без проверки содержимого).
     public var filesPresent: Bool {
         let manager = FileManager.default
-        for url in [paths.goldenVMState, paths.goldenDataStream, paths.goldenDataMap, paths.goldenMeta] {
+        for url in [
+            paths.goldenVMState, paths.goldenDataStream, paths.goldenDataMap,
+            paths.goldenImagesStream, paths.goldenImagesMap, paths.goldenMeta,
+        ] {
             if !manager.fileExists(atPath: url.path) { return false }
         }
         return true
@@ -62,14 +68,29 @@ public struct GoldenSnapshotStore: Sendable {
         try encoder.encode(meta).write(to: paths.goldenMeta, options: .atomic)
     }
 
+    /// Пометка «рабочие диски изменились после съёмки снапшота». Ставится,
+    /// когда гость после восстановления или снятия снимка снова запущен:
+    /// с этого момента старый снапшот не должен перетирать более новые диски.
+    /// Снимается сам собой при следующей успешной съёмке (новый каталог).
+    public var isStale: Bool {
+        FileManager.default.fileExists(atPath: paths.goldenDir.appendingPathComponent("stale").path)
+    }
+
+    public func markStale() {
+        let dir = paths.goldenDir
+        guard FileManager.default.fileExists(atPath: dir.path) else { return }
+        try? Data().write(to: dir.appendingPathComponent("stale"))
+    }
+
     /// Снапшот можно восстанавливать: файлы на месте, образ тот же, файл
-    /// состояния действительно от QEMU и не пуст.
+    /// состояния действительно от QEMU и не пуст, а рабочие диски не новее.
     public func isUsable(guestIdentity: String) -> Bool {
+        guard !isStale else { return false }
         guard filesPresent else { return false }
         guard let meta = readMeta() else { return false }
         guard meta.version == GoldenMeta.currentVersion else { return false }
         guard meta.guestIdentity == guestIdentity else { return false }
-        guard meta.vmstateBytes > 0 else { return false }
+        guard meta.vmstateBytes > 0, meta.dataBytes > 0, meta.imagesBytes > 0 else { return false }
         guard GoldenSnapshotStore.stateFileHasMagic(paths.goldenVMState) else { return false }
         return true
     }

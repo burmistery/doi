@@ -32,6 +32,13 @@ case "$line" in
             echo err
         fi
         ;;
+    quiesce)
+        if /usr/local/bin/stead-freeze quiesce >>/var/log/stead-freeze.log 2>&1; then
+            echo ok
+        else
+            echo err
+        fi
+        ;;
     status)
         /usr/local/bin/stead-freeze status 2>/dev/null || true
         ;;

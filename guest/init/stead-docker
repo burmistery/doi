@@ -85,14 +85,13 @@ start() {
         return 1
     }
 
-    # Регистрируем образы с отдельного ext4-диска без распаковки слоёв:
-    # сами слои в снапшоты пишет iPhone, пока ВМ заморожена. Затем dockerd
-    # штатно видит образы.
-    if [ -x /usr/local/bin/stead-images-import ]; then
-        say "этап=образы"
-        /usr/local/bin/stead-images-import prepare >>/dev/console 2>&1 || \
-            say "предупреждение: stead-images-import prepare завершился с ошибкой"
-    fi
+    # Скачанные через Docker API образы живут в containerd на отдельном диске
+    # (/var/lib/containerd — vdc). Старый OCI-расклад тестового образа из
+    # прошлых сборок больше не импортируется: убираем его файлы, чтобы Docker
+    # не воскрешал тестовый образ после обновления приложения.
+    rm -rf /var/lib/containerd/steady-oci \
+           /var/lib/containerd/stead-test-image.ready \
+           /var/lib/containerd/stead-snapshots.map 2>/dev/null || true
 
     say "этап=dockerd"
     attempt=1

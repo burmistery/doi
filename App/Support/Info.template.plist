@@ -50,5 +50,7 @@
     </array>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Stead запускает Docker-контейнеры на телефоне и открывает их порты для доступа из локальной сети.</string>
 </dict>
 </plist>

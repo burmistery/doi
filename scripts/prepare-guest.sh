@@ -63,26 +63,6 @@ cache_put() {
     mv -f "$CACHE/.$name.tmp.$$" "$CACHE/$name"
 }
 
-make_test_oci() {
-    local work="$1" stage="$1.dir"
-    # Для проверки на настоящем образе (например, `docker save alpine` / skopeo
-    # docker-archive) можно подставить готовый архив: STEAD_TEST_IMAGE=<файл>.
-    # Приложение читает и обычный OCI-расклад, и docker-архив.
-    if [ -n "${STEAD_TEST_IMAGE:-}" ]; then
-        [ -s "$STEAD_TEST_IMAGE" ] || die "нет STEAD_TEST_IMAGE=$STEAD_TEST_IMAGE"
-        stead_cp "$STEAD_TEST_IMAGE" "$OUT/.test-oci.tar.tmp.$$"
-        mv -f "$OUT/.test-oci.tar.tmp.$$" "$OUT/test-oci.tar"
-        return 0
-    fi
-    rm -rf "$stage"
-    mkdir -p "$stage"
-    python3 "$ROOT/scripts/make-test-oci.py" build "$CACHE/rootfs.tar.zst" "$stage" >/dev/null \
-        || die "не удалось собрать тестовый OCI-образ"
-    tar -cf "$OUT/.test-oci.tar.tmp.$$" -C "$stage" oci-layout index.json blobs
-    mv -f "$OUT/.test-oci.tar.tmp.$$" "$OUT/test-oci.tar"
-    rm -rf "$stage"
-}
-
 mkdir -p "$OUT"
 TMP="$(mktemp -d)"
 trap 'chmod -R u+w "$TMP" 2>/dev/null || true; rm -rf "$TMP"' EXIT
@@ -103,7 +83,6 @@ if [ "${FORCE:-0}" != "1" ] && cache_guest_ready; then
         mv -f "$TMP_OUT/$name" "$OUT/$name"
     done
     touch "$OUT/guest.img.zlib" "$OUT/guest.img.stamp"
-    make_test_oci "$TMP/test-oci"
     echo "==> гостевой образ готов"
     exit 0
 fi
@@ -238,8 +217,6 @@ zcat "$TMP_OUT/initramfs-virt" | grep -ac 'ext4' >/dev/null \
         printf '%s %s\n' "$(sha256sum "$script" | cut -d' ' -f1)" "$(basename "$script")"
     done
 } > "$TMP_OUT/guest.img.stamp"
-
-make_test_oci "$TMP/test-oci"
 
 for name in $ARTIFACTS; do
     cache_put "$TMP_OUT/$name" "$name"

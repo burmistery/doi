@@ -19,6 +19,10 @@
 #                         vdc в /var/lib/containerd, поднять containerd, затем
 #                         dockerd (stead-docker сам зарегистрирует образы и
 #                         поднимет Docker до ответа API) и stead-api.
+#   stead-freeze quiesce — остановить контейнеры, dockerd и containerd,
+#                         сбросить кэши и размонтировать vdc (как freeze) —
+#                         перед сбросом среды, чтобы не рвать работающие
+#                         контейнеры и файловую систему жёстким reset.
 #   stead-freeze status  — 0, если гость сообщил о готовности к заморозке.
 #
 # Порядок остановки жёсткий: dockerd → containerd → sync → umount: пока пишут
@@ -205,6 +209,18 @@ do_stage() {
     return 0
 }
 
+do_quiesce() {
+    if pidof dockerd >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then
+        ids="$(docker ps -q 2>/dev/null || true)"
+        if [ -n "$ids" ]; then
+            say "quiesce: останавливаю контейнеры ($ids)"
+            # shellcheck disable=SC2086
+            docker stop -t 5 $ids >/dev/null 2>&1 || true
+        fi
+    fi
+    do_freeze
+}
+
 do_thaw() {
     rm -f "$STATE/ready" 2>/dev/null || true
 
@@ -233,6 +249,7 @@ do_thaw() {
 
 case "${1:-}" in
     freeze) do_freeze ;;
+    quiesce) do_quiesce ;;
     stage) do_stage ;;
     thaw) do_thaw ;;
     status)

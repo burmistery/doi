@@ -1093,7 +1093,20 @@ int stead_qemu_add_hostfwd(stead_qemu *instance, const char *rule)
              "{\"execute\":\"human-monitor-command\",\"arguments\":"
              "{\"command-line\":\"hostfwd_add net0 %s\"}}\n",
              rule);
-    return qmp_command(instance->monitor_port, command);
+    char reply[4096];
+    int rc = qmp_exchange(instance->monitor_port, command, reply, sizeof(reply));
+    if (rc != 0) {
+        return rc;
+    }
+    // HMP сообщает об ошибке (порт уже занят, правило уже есть) текстом в
+    // поле return, а не JSON-ошибкой QMP. Без этой проверки UI считал бы
+    // проброс добавленным, хотя порт на телефоне не слушается.
+    if (strstr(reply, "could not set up") != NULL || strstr(reply, "invalid") != NULL
+        || strstr(reply, "failed") != NULL) {
+        set_failure("hostfwd", reply);
+        return -1;
+    }
+    return 0;
 }
 
 int stead_qemu_savevm(stead_qemu *instance)
