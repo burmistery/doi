@@ -17,17 +17,26 @@ public struct GoldenMeta: Codable, Equatable, Sendable {
     public var createdAt: Date
     public var guestIdentity: String
     public var vmstateBytes: Int64
+    /// Конфигурация машины, с которой снят vmstate: память (МБ) и число
+    /// vCPU. QEMU не примет снимок с другой RAM/CPU, поэтому это часть
+    /// пригодности golden. У старых снимков полей нет — они непригодны.
+    public var memoryMB: Int?
+    public var cpus: Int?
 
     public init(
         version: Int = GoldenMeta.currentVersion,
         createdAt: Date,
         guestIdentity: String,
-        vmstateBytes: Int64
+        vmstateBytes: Int64,
+        memoryMB: Int? = nil,
+        cpus: Int? = nil
     ) {
         self.version = version
         self.createdAt = createdAt
         self.guestIdentity = guestIdentity
         self.vmstateBytes = vmstateBytes
+        self.memoryMB = memoryMB
+        self.cpus = cpus
     }
 }
 
@@ -67,11 +76,12 @@ public struct GoldenSnapshotStore: Sendable {
         try encoder.encode(meta).write(to: target, options: .atomic)
     }
 
-    public func isUsable(guestIdentity: String) -> Bool {
+    public func isUsable(guestIdentity: String, memoryMB: Int, cpus: Int) -> Bool {
         guard filesPresent else { return false }
         guard let meta = readMeta() else { return false }
         guard meta.version == GoldenMeta.currentVersion else { return false }
         guard meta.guestIdentity == guestIdentity else { return false }
+        guard meta.memoryMB == memoryMB, meta.cpus == cpus else { return false }
         guard meta.vmstateBytes > 0 else { return false }
         guard GoldenSnapshotStore.stateFileHasMagic(paths.goldenVMState) else { return false }
         guard StateDisk.hasValidHeader(paths.goldenState) else { return false }

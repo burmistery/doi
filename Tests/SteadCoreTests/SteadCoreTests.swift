@@ -176,7 +176,7 @@ final class GoldenSnapshotTests: XCTestCase {
         try paths.ensureDirectories()
         let store = GoldenSnapshotStore(paths: paths)
 
-        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
 
         try FileManager.default.createDirectory(at: paths.goldenDir, withIntermediateDirectories: true)
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
@@ -188,38 +188,49 @@ final class GoldenSnapshotTests: XCTestCase {
         )
         oldMeta.version = 4
         try store.writeMeta(oldMeta)
-        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
+        // Снимок текущей версии без конфигурации машины (старый golden до
+        // 2048 МБ / 4 vCPU) непригоден: QEMU не примет с ним другую RAM/CPU.
         try store.writeMeta(GoldenMeta(
             createdAt: Date(), guestIdentity: "stamp-1",
             vmstateBytes: 8
         ))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
+        try store.writeMeta(GoldenMeta(
+            createdAt: Date(), guestIdentity: "stamp-1",
+            vmstateBytes: 8, memoryMB: 2048, cpus: 4
+        ))
         XCTAssertTrue(store.filesPresent)
-        XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
-        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-2"))
+        XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-2", memoryMB: 2048, cpus: 4))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 1024, cpus: 4))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 2))
 
         // Без файла состояния снимок неполный.
         try FileManager.default.removeItem(at: paths.goldenVMState)
         XCTAssertFalse(store.filesPresent)
-        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
 
         // Без qcow2-копии для восстановления в текущем процессе снимок тоже
         // неполный: старый golden без state.qcow2 должен пересняться.
         try FileManager.default.removeItem(at: paths.goldenState)
         XCTAssertFalse(store.filesPresent)
-        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
         try StateDisk.create(at: paths.goldenState)
-        XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1"))
+        XCTAssertTrue(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
 
         // Чужой файл состояния (-incoming с ним уронил бы QEMU через exit()).
         try TestSupport.write(Array("NOPE".utf8), to: paths.goldenVMState)
-        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1"))
+        XCTAssertFalse(store.isUsable(guestIdentity: "stamp-1", memoryMB: 2048, cpus: 4))
 
         // Метаданные читаются и содержат только состояние ВМ (без дисков).
         try TestSupport.write(Array("QEVM".utf8) + [1, 2, 3, 4], to: paths.goldenVMState)
         let meta = try XCTUnwrap(store.readMeta())
         XCTAssertEqual(meta.version, GoldenMeta.currentVersion)
         XCTAssertEqual(meta.vmstateBytes, 8)
+        XCTAssertEqual(meta.memoryMB, 2048)
+        XCTAssertEqual(meta.cpus, 4)
     }
 
     func testStateDiskIsValidQcow2AndGoldenCopyStaysImmutable() throws {

@@ -93,8 +93,8 @@ struct EngineRunResult: Sendable {
 }
 
 enum EngineRunner {
-    static let memoryMB = 1024
-    static let cpuCount = 2
+    static let memoryMB = 2048
+    static let cpuCount = 4
     static let coldTimeout: TimeInterval = 480
     static let restoreTimeout: TimeInterval = 480
 
@@ -170,7 +170,7 @@ enum EngineRunner {
             return await failed("подготовка образов на images.img: \(error)")
         }
 
-        let golden = store.isUsable(guestIdentity: identity)
+        let golden = store.isUsable(guestIdentity: identity, memoryMB: memoryMB, cpus: cpuCount)
         if golden {
             status.phase = .restoring
             status.detail = "восстанавливаю золотой снапшот"
@@ -465,7 +465,9 @@ enum EngineRunner {
         let meta = GoldenMeta(
             createdAt: Date(),
             guestIdentity: identity,
-            vmstateBytes: vmstateBytes
+            vmstateBytes: vmstateBytes,
+            memoryMB: memoryMB,
+            cpus: cpuCount
         )
         do {
             try store.writeMeta(meta, to: staging)
@@ -950,7 +952,7 @@ final class EngineController: ObservableObject {
                 return
             }
             let identity = assets.guestIdentity(templates: templates)
-            guard store.isUsable(guestIdentity: identity) else {
+            guard store.isUsable(guestIdentity: identity, memoryMB: EngineRunner.memoryMB, cpus: EngineRunner.cpuCount) else {
                 status.fail("золотой снапшот не готов — перезапустите приложение")
                 return
             }
