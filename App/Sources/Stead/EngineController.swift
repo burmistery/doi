@@ -1055,7 +1055,7 @@ final class EngineController: ObservableObject {
         hostPort rawHostPort: String,
         command rawCommand: String
     ) {
-        guard canOperate else { return }
+        guard canLocalOperate else { return }
         let image = rawImage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !image.isEmpty else {
             operationError = "укажите образ, из которого создать контейнер"
