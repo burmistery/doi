@@ -1,0 +1,431 @@
+import Foundation
+
+/// Состояние контейнера, созданного в приложении. Создание не зависит от
+/// Docker: запись живёт на iPhone, а в Docker контейнер попадает при первой
+/// возможности (после запуска или разморозки ВМ).
+public enum LocalContainerState: String, Codable, Sendable {
+    case pending
+    case running
+    case exited
+    case failed
+}
+
+/// Контейнер, которым владеет приложение. Даже когда Docker выключен, запись
+/// о контейнере хранится на iPhone и видна в списке; `dockerID` появляется
+/// после импорта образа и создания контейнера в Docker.
+public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var imageReference: String
+    public var command: [String]
+    public var containerPort: Int?
+    public var hostPort: Int?
+    public var dockerID: String?
+    public var state: LocalContainerState
+    public var error: String?
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        imageReference: String,
+        command: [String] = [],
+        containerPort: Int? = nil,
+        hostPort: Int? = nil,
+        dockerID: String? = nil,
+        state: LocalContainerState = .pending,
+        error: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.imageReference = imageReference
+        self.command = command
+        self.containerPort = containerPort
+        self.hostPort = hostPort
+        self.dockerID = dockerID
+        self.state = state
+        self.error = error
+        self.createdAt = createdAt
+    }
+
+    public var displayName: String {
+        name.isEmpty ? String(id.prefix(12)) : name
+    }
+
+    public var isPending: Bool {
+        state == .pending || state == .failed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, imageReference, command, containerPort, hostPort
+        case dockerID, state, error, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        imageReference = try container.decode(String.self, forKey: .imageReference)
+        command = try container.decodeIfPresent([String].self, forKey: .command) ?? []
+        containerPort = try container.decodeIfPresent(Int.self, forKey: .containerPort)
+        hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
+        dockerID = try container.decodeIfPresent(String.self, forKey: .dockerID)
+        state = try container.decodeIfPresent(LocalContainerState.self, forKey: .state) ?? .pending
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
+            ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
+/// Удаления, которые не дошли до Docker, пока он был выключен. Выполняются
+/// при первом подключении к Docker и только после успеха снимаются.
+public struct PendingDeletes: Codable, Equatable, Sendable {
+    public var containerIDs: [String]
+    public var imageReferences: [String]
+
+    public init(containerIDs: [String] = [], imageReferences: [String] = []) {
+        self.containerIDs = containerIDs
+        self.imageReferences = imageReferences
+    }
+
+    public var isEmpty: Bool {
+        containerIDs.isEmpty && imageReferences.isEmpty
+    }
+}
+
+public enum LocalStoreError: Error, Equatable, CustomStringConvertible {
+    case imageInUse(String)
+    case io(String)
+
+    public var description: String {
+        switch self {
+        case .imageInUse(let reference):
+            return "образ «\(reference)» используется контейнером — сначала удалите контейнер"
+        case .io(let reason):
+            return "хранилище iPhone: \(reason)"
+        }
+    }
+}
+
+/// Данные на самом iPhone: OCI-расклад образов и список контейнеров.
+///
+/// Живёт в `Application Support/Stead/Store`, отдельно от дисков гостя:
+/// скачивание образов и создание контейнеров работают при выключенной ВМ и
+/// выключенном Docker, а в Docker всё попадает при его появлении.
+public struct LocalStore: Sendable {
+    public let root: URL
+    public let layout: ImageLayout
+
+    public init(root: URL) {
+        self.root = root
+        self.layout = ImageLayout(root: root.appendingPathComponent("oci", isDirectory: true))
+    }
+
+    public var containersURL: URL { root.appendingPathComponent("containers.json") }
+    public var pendingURL: URL { root.appendingPathComponent("pending.json") }
+
+    /// Готовит каталоги, чистит недокачанные слои прошлых запусков. Скачанные
+    /// блобы и записи не трогает.
+    public func prepare() throws {
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            try layout.prepare()
+        } catch {
+            throw LocalStoreError.io(error.localizedDescription)
+        }
+        layout.cleanTemporaryFiles()
+    }
+
+    /// Образы из OCI-индекса. Это источник правды без Docker.
+    public func images() throws -> [StoredImage] {
+        let descriptors = try layout.images()
+        return descriptors.compactMap { descriptor -> StoredImage? in
+            guard let reference = descriptor.reference else { return nil }
+            let downloadedAt = descriptor.annotations?[ImageLayout.downloadedAtAnnotation]
+                .flatMap(RegistryClient.date(fromISO8601:)) ?? Date(timeIntervalSince1970: 0)
+            let registry = descriptor.annotations?[ImageLayout.registryAnnotation]
+                ?? RegistryReference.parse(reference)?.registry
+                ?? RegistryReference.defaultRegistry
+            return StoredImage(
+                reference: reference,
+                digest: descriptor.digest,
+                sizeBytes: layout.imageSize(digest: descriptor.digest),
+                platform: descriptor.platform?.text ?? "linux/arm64",
+                downloadedAt: downloadedAt,
+                sourceRegistry: registry
+            )
+        }
+    }
+
+    /// Удалить образ из хранилища iPhone. Образ, занятый контейнером, не
+    /// удаляется — как и в Docker.
+    public func removeImage(reference: String) throws {
+        let busy = try containers().contains { ImageName.same($0.imageReference, reference) }
+        if busy { throw LocalStoreError.imageInUse(reference) }
+        do {
+            try layout.removeImage(reference: reference)
+        } catch {
+            throw LocalStoreError.io(error.localizedDescription)
+        }
+    }
+
+    public func storedReference(matching reference: String) throws -> String? {
+        try images().first { ImageName.same($0.reference, reference) }?.reference
+    }
+
+    public func containers() throws -> [LocalContainer] {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: containersURL.path) else { return [] }
+        do {
+            let data = try Data(contentsOf: containersURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode([LocalContainer].self, from: data)
+        } catch {
+            throw LocalStoreError.io("не читается список контейнеров: \(error.localizedDescription)")
+        }
+    }
+
+    public func saveContainers(_ containers: [LocalContainer]) throws {
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(containers).write(to: containersURL, options: .atomic)
+        } catch {
+            throw LocalStoreError.io("список контейнеров не записался: \(error.localizedDescription)")
+        }
+    }
+
+    public func pendingDeletes() throws -> PendingDeletes {
+        guard FileManager.default.fileExists(atPath: pendingURL.path) else { return PendingDeletes() }
+        do {
+            let data = try Data(contentsOf: pendingURL)
+            return try JSONDecoder().decode(PendingDeletes.self, from: data)
+        } catch {
+            throw LocalStoreError.io("не читается очередь удалений: \(error.localizedDescription)")
+        }
+    }
+
+    public func savePendingDeletes(_ pending: PendingDeletes) throws {
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if pending.isEmpty {
+                try? manager.removeItem(at: pendingURL)
+            } else {
+                try encoder.encode(pending).write(to: pendingURL, options: .atomic)
+            }
+        } catch {
+            throw LocalStoreError.io("очередь удалений не записалась: \(error.localizedDescription)")
+        }
+    }
+
+    /// Собирает `docker-archive` для `POST /images/load` из локального
+    /// OCI-расклада. Слои не распаковываются и не пересобираются.
+    public func makeDockerArchive(reference: String, to url: URL) throws -> DockerArchive.Contents {
+        let spelling = try storedReference(matching: reference) ?? reference
+        return try DockerArchive.write(layout: layout, reference: spelling, to: url)
+    }
+}
+
+/// Строка списка образов: одно место хранения или оба сразу.
+public struct ImageRow: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var reference: String
+    public var digest: String
+    public var sizeBytes: Int64
+    public var inStore: Bool
+    public var inDocker: Bool
+    public var dockerID: String?
+
+    public init(
+        id: String,
+        reference: String,
+        digest: String,
+        sizeBytes: Int64,
+        inStore: Bool,
+        inDocker: Bool,
+        dockerID: String?
+    ) {
+        self.id = id
+        self.reference = reference
+        self.digest = digest
+        self.sizeBytes = sizeBytes
+        self.inStore = inStore
+        self.inDocker = inDocker
+        self.dockerID = dockerID
+    }
+
+    public var presence: String {
+        switch (inStore, inDocker) {
+        case (true, true): return "на iPhone · в Docker"
+        case (true, false): return "на iPhone"
+        case (false, true): return "в Docker"
+        case (false, false): return "нет"
+        }
+    }
+}
+
+/// Строка списка контейнеров: локальная запись и/или живой контейнер Docker.
+public struct ContainerRow: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var displayName: String
+    public var image: String
+    public var stateLabel: String
+    public var details: String
+    public var localID: String?
+    public var dockerID: String?
+    public var isPending: Bool
+    public var error: String?
+
+    public init(
+        id: String,
+        displayName: String,
+        image: String,
+        stateLabel: String,
+        details: String,
+        localID: String?,
+        dockerID: String?,
+        isPending: Bool,
+        error: String?
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.image = image
+        self.stateLabel = stateLabel
+        self.details = details
+        self.localID = localID
+        self.dockerID = dockerID
+        self.isPending = isPending
+        self.error = error
+    }
+}
+
+/// Сведение данных iPhone и ответов Docker в один список без дублей.
+public enum CatalogMerge {
+    public static func images(
+        stored: [StoredImage],
+        docker: [DockerImage],
+        dockerKnown: Bool
+    ) -> [ImageRow] {
+        var rows: [ImageRow] = []
+        var claimed: Set<String> = []
+        for image in stored {
+            let match = docker.first { candidate in
+                candidate.references.contains { ImageName.same($0, image.reference) }
+            }
+            if let match { claimed.insert(match.id) }
+            rows.append(
+                ImageRow(
+                    id: "store:\(image.canonical)",
+                    reference: image.reference,
+                    digest: image.digest,
+                    sizeBytes: image.sizeBytes,
+                    inStore: true,
+                    inDocker: match != nil,
+                    dockerID: match?.id
+                )
+            )
+        }
+        for image in docker where !claimed.contains(image.id) {
+            rows.append(
+                ImageRow(
+                    id: "docker:\(image.id)",
+                    reference: image.displayName,
+                    digest: "",
+                    sizeBytes: image.sizeBytes,
+                    inStore: false,
+                    inDocker: true,
+                    dockerID: image.id
+                )
+            )
+        }
+        return rows
+    }
+
+    public static func containers(
+        local: [LocalContainer],
+        docker: [DockerContainer],
+        dockerKnown: Bool
+    ) -> [ContainerRow] {
+        let byID = Dictionary(uniqueKeysWithValues: docker.map { ($0.id, $0) })
+        var claimed: Set<String> = []
+        var rows: [ContainerRow] = []
+        for container in local {
+            let match = container.dockerID.flatMap { byID[$0] }
+            if let match { claimed.insert(match.id) }
+            if let match {
+                var parts = [match.image]
+                if !match.portSummary.isEmpty { parts.append("порты \(match.portSummary)") }
+                if !match.status.isEmpty { parts.append(match.status) }
+                rows.append(
+                    ContainerRow(
+                        id: container.id,
+                        displayName: container.name.isEmpty ? match.displayName : container.name,
+                        image: container.imageReference,
+                        stateLabel: match.state,
+                        details: parts.joined(separator: " · "),
+                        localID: container.id,
+                        dockerID: match.id,
+                        isPending: false,
+                        error: container.error
+                    )
+                )
+            } else {
+                let stateLabel: String
+                switch container.state {
+                case .pending: stateLabel = "ждёт Docker"
+                case .running: stateLabel = "running"
+                case .exited: stateLabel = "exited"
+                case .failed: stateLabel = "ошибка"
+                }
+                var details = [container.imageReference]
+                if let host = container.hostPort {
+                    details.append("порт \(host)→\(container.containerPort.map(String.init) ?? "?")")
+                }
+                if let command = container.command.isEmpty ? nil : container.command.joined(separator: " ") {
+                    details.append("команда \(command)")
+                }
+                rows.append(
+                    ContainerRow(
+                        id: container.id,
+                        displayName: container.displayName,
+                        image: container.imageReference,
+                        stateLabel: stateLabel,
+                        details: details.joined(separator: " · "),
+                        localID: container.id,
+                        dockerID: container.dockerID,
+                        isPending: container.isPending,
+                        error: container.error
+                    )
+                )
+            }
+        }
+        for container in docker where !claimed.contains(container.id) {
+            var parts = [container.image]
+            if !container.portSummary.isEmpty { parts.append("порты \(container.portSummary)") }
+            if !container.status.isEmpty { parts.append(container.status) }
+            rows.append(
+                ContainerRow(
+                    id: "docker:\(container.id)",
+                    displayName: container.displayName,
+                    image: container.image,
+                    stateLabel: container.state,
+                    details: parts.joined(separator: " · "),
+                    localID: nil,
+                    dockerID: container.id,
+                    isPending: false,
+                    error: nil
+                )
+            )
+        }
+        return rows
+    }
+}

@@ -32,6 +32,8 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / "App" / "Resources"
 TOOL = ROOT / ".build" / "debug" / "steadimagetool"
+if not TOOL.exists():
+    TOOL = ROOT / ".build" / "out" / "Products" / "Debug-linux-x86_64" / "steadimagetool"
 REF_IMAGE = os.environ.get("E2E_IMAGE_REF", "nginx:alpine")
 PULL_FROM = os.environ.get("E2E_PULL_FROM", "nginx")
 PULL_TAG = os.environ.get("E2E_PULL_TAG", "alpine")
@@ -368,6 +370,35 @@ def pull_image(dport: int, repository: str, tag: str) -> None:
         conn.close()
 
 
+def load_image_archive(dport: int, archive: Path) -> None:
+    log(f"загружаю образ из docker-archive (наш OCI → DockerArchive): {archive.name} ({archive.stat().st_size // (1 << 20)} МБ)")
+    conn = http.client.HTTPConnection("127.0.0.1", dport, timeout=900)
+    try:
+        conn.request(
+            "POST",
+            "/images/load?quiet=1",
+            body=archive.read_bytes(),
+            headers={"Host": "docker", "Content-Type": "application/x-tar"},
+        )
+        resp = conn.getresponse()
+        body = resp.read()
+        status = resp.status
+    finally:
+        conn.close()
+    if status != 200:
+        die(f"images/load: HTTP {status}: {body[:500]!r}")
+    for line in body.splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if "error" in obj or "errorDetail" in obj:
+            die(f"images/load вернул ошибку: {line[:500]!r}")
+    log("образ загружен в Docker из архива")
+
+
 def create_and_start(
     dport: int, name: str, command: list[str], container_port: int, host_port: int
 ) -> str:
@@ -522,8 +553,13 @@ def main() -> int:
     if list_images(dport):
         log("на диске образов уже есть образы — начинаю с ними")
 
-    # 1. Скачивание образа через Docker API (как в приложении).
-    pull_image(dport, PULL_FROM, PULL_TAG)
+    # 1. Скачивание образа через Docker API (или загрузка архива, который
+    #    приложение собрало из своего OCI-хранилища).
+    archive = os.environ.get("E2E_IMAGE_ARCHIVE")
+    if archive:
+        load_image_archive(dport, Path(archive))
+    else:
+        pull_image(dport, PULL_FROM, PULL_TAG)
     assert_image_present(dport, "после скачивания")
 
     # 2. Создание/запуск контейнера + проброс порта (как в приложении).

@@ -1,6 +1,25 @@
 import SwiftUI
 import SteadCore
 
+private enum PendingDelete {
+    case image(ImageRow)
+    case container(ContainerRow)
+
+    var title: String {
+        switch self {
+        case .image: return "Удалить образ?"
+        case .container: return "Удалить контейнер?"
+        }
+    }
+
+    var actionTitle: String {
+        switch self {
+        case .image(let row): return "Удалить \(row.reference)"
+        case .container(let row): return "Удалить \(row.displayName)"
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject private var controller: EngineController
     @State private var showLogs = false
@@ -11,14 +30,14 @@ struct ContentView: View {
     @State private var containerPort = ""
     @State private var hostPort = ""
     @State private var containerCommand = ""
-    @State private var pendingImageDelete: DockerImage?
-    @State private var pendingContainerDelete: DockerContainer?
+    @State private var pendingDelete: PendingDelete?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     header
+                    vmToggle
                     operationStatus
                     imagesCard
                     containersCard
@@ -33,40 +52,29 @@ struct ContentView: View {
                     .environmentObject(controller)
             }
             .confirmationDialog(
-                "Удалить образ?",
+                pendingDelete?.title ?? "",
                 isPresented: Binding(
-                    get: { pendingImageDelete != nil },
-                    set: { if !$0 { pendingImageDelete = nil } }
+                    get: { pendingDelete != nil },
+                    set: { if !$0 { pendingDelete = nil } }
                 ),
                 titleVisibility: .visible
             ) {
-                if let image = pendingImageDelete {
-                    Button("Удалить \(image.displayName)", role: .destructive) {
-                        pendingImageDelete = nil
-                        controller.deleteImage(id: image.id, displayName: image.displayName)
+                if let pending = pendingDelete {
+                    Button(pending.actionTitle, role: .destructive) {
+                        pendingDelete = nil
+                        switch pending {
+                        case .image(let row):
+                            controller.deleteImageRow(row)
+                        case .container(let row):
+                            controller.deleteContainerRow(row)
+                        }
                     }
                 }
-                Button("Отмена", role: .cancel) { pendingImageDelete = nil }
+                Button("Отмена", role: .cancel) { pendingDelete = nil }
             }
-            .confirmationDialog(
-                "Удалить контейнер?",
-                isPresented: Binding(
-                    get: { pendingContainerDelete != nil },
-                    set: { if !$0 { pendingContainerDelete = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                if let container = pendingContainerDelete {
-                    Button("Удалить \(container.displayName)", role: .destructive) {
-                        pendingContainerDelete = nil
-                        controller.deleteContainer(id: container.id, displayName: container.displayName)
-                    }
-                }
-                Button("Отмена", role: .cancel) { pendingContainerDelete = nil }
-            }
-            .onChange(of: controller.dockerImages) { _, images in
-                if containerImage.isEmpty, let first = images.first {
-                    containerImage = first.displayName
+            .onChange(of: controller.imageRows) { _, rows in
+                if containerImage.isEmpty, let first = rows.first {
+                    containerImage = first.reference
                 }
             }
         }
@@ -75,21 +83,41 @@ struct ContentView: View {
     private var header: some View {
         VStack(spacing: 10) {
             indicator
-            Text(controller.status.title)
+            Text(controller.vmFrozen ? "ВМ заморожена" : controller.status.title)
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
-            if !controller.status.detail.isEmpty {
+            if controller.vmFrozen {
+                Text("Docker выключен — образы можно скачивать, а контейнеры создавать прямо на iPhone. После включения ВМ они появятся в Docker.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            } else if !controller.status.detail.isEmpty {
                 Text(controller.status.detail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            if let seconds = controller.readySeconds, controller.status.isReady {
+            if let seconds = controller.readySeconds, controller.status.isReady, !controller.vmFrozen {
                 Text(String(format: "%.1f с до готовности Docker", seconds))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
         }
+    }
+
+    private var vmToggle: some View {
+        Button {
+            controller.toggleVM()
+        } label: {
+            Label(
+                controller.vmToggleTitle,
+                systemImage: controller.vmFrozen ? "play.fill" : "pause.fill"
+            )
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(controller.vmFrozen ? .green : .orange)
+        .disabled(!controller.canToggleVM)
     }
 
     private var indicator: some View {
@@ -100,7 +128,7 @@ struct ContentView: View {
             Circle()
                 .fill(indicatorColor)
                 .frame(width: 72, height: 72)
-            if controller.status.isBusy {
+            if controller.status.isBusy || controller.operationBusy || controller.dockerSyncing {
                 ProgressView()
                     .progressViewStyle(.circular)
                     .tint(.black)
@@ -110,6 +138,7 @@ struct ContentView: View {
     }
 
     private var indicatorColor: Color {
+        if controller.vmFrozen { return .blue }
         switch controller.status.indicator {
         case .idle: return .gray
         case .busy: return .orange
@@ -120,7 +149,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var operationStatus: some View {
-        if controller.operationBusy || controller.preparingReset {
+        if controller.operationBusy || controller.preparingReset || controller.dockerSyncing {
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -134,7 +163,7 @@ struct ContentView: View {
                     Text(pullProgressText(progress))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -177,10 +206,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader(
                 title: "Образы",
-                subtitle: controller.dockerImagesKnown
-                    ? "в Docker: \(controller.dockerImages.count)"
-                    : "жду ответа Docker API",
-                color: !controller.dockerImagesKnown ? .gray : (controller.dockerImages.isEmpty ? .blue : .green)
+                subtitle: "на iPhone: \(controller.localImages.count) · в Docker: \(controller.dockerImagesKnown ? "\(controller.dockerImages.count)" : "—")",
+                color: imageSectionColor
             )
 
             HStack(spacing: 8) {
@@ -188,7 +215,7 @@ struct ContentView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder)
-                    .disabled(!controller.canOperate)
+                    .disabled(!controller.canLocalOperate)
                     .onSubmit {
                         controller.downloadImage(reference: imageReference)
                     }
@@ -196,41 +223,43 @@ struct ContentView: View {
                     controller.downloadImage(reference: imageReference)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!controller.canOperate || imageReference.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(!controller.canLocalOperate || imageReference.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            Text("Скачивание идёт напрямую из реестра на iPhone (OCI, несколькими соединениями параллельно) и не требует Docker. В Docker образ попадёт при создании контейнера.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
-            if controller.dockerImagesKnown {
-                if controller.dockerImages.isEmpty {
-                    Text("(образов нет)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(controller.dockerImages, id: \.id) { image in
-                            HStack(alignment: .top, spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(image.displayName)
-                                        .font(.callout.monospaced())
-                                        .multilineTextAlignment(.leading)
-                                    Text(imageRow(image))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("В контейнер") {
-                                    containerImage = image.displayName
-                                }
-                                .font(.caption)
-                                .buttonStyle(.bordered)
-                                .disabled(!controller.canOperate)
-                                Button(role: .destructive) {
-                                    pendingImageDelete = image
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(!controller.canOperate)
+            let rows = controller.imageRows
+            if rows.isEmpty {
+                Text("(образов нет)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(rows) { row in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.reference)
+                                    .font(.callout.monospaced())
+                                    .multilineTextAlignment(.leading)
+                                Text(imageRowLine(row))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            Button("В контейнер") {
+                                containerImage = row.reference
+                            }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .disabled(!controller.canLocalOperate)
+                            Button(role: .destructive) {
+                                pendingDelete = .image(row)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!controller.canLocalOperate || (!row.inStore && !row.inDocker))
                         }
                     }
                 }
@@ -239,10 +268,21 @@ struct ContentView: View {
         .cardStyle()
     }
 
-    private func imageRow(_ image: DockerImage) -> String {
-        let shortId = String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12))
-        let size = ByteCountFormatter.string(fromByteCount: image.sizeBytes, countStyle: .file)
-        return "\(shortId) · \(size)"
+    private var imageSectionColor: Color {
+        if !controller.localImages.isEmpty || !controller.dockerImages.isEmpty { return .green }
+        return controller.dockerImagesKnown ? .blue : .gray
+    }
+
+    private func imageRowLine(_ row: ImageRow) -> String {
+        var parts = [row.presence]
+        if row.sizeBytes > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: row.sizeBytes, countStyle: .file))
+        }
+        if !row.digest.isEmpty {
+            let short = row.digest.replacingOccurrences(of: "sha256:", with: "").prefix(12)
+            parts.append(String(short))
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - Контейнеры
@@ -251,41 +291,37 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader(
                 title: "Контейнеры",
-                subtitle: controller.dockerContainersKnown
-                    ? "в Docker: \(controller.dockerContainers.count)"
-                    : "жду ответа Docker API",
-                color: !controller.dockerContainersKnown
-                    ? .gray
-                    : (controller.dockerContainers.isEmpty ? .blue : .green)
+                subtitle: "на iPhone: \(controller.localContainers.count) · в Docker: \(controller.dockerContainersKnown ? "\(controller.dockerContainers.count)" : "—")",
+                color: containerSectionColor
             )
 
             TextField("Образ для контейнера", text: $containerImage)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
-                .disabled(!controller.canOperate)
+                .disabled(!controller.canLocalOperate)
             TextField("Имя контейнера (необязательно)", text: $containerName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
-                .disabled(!controller.canOperate)
+                .disabled(!controller.canLocalOperate)
             HStack(spacing: 8) {
                 TextField("Порт контейнера, 80", text: $containerPort)
                     .keyboardType(.numberPad)
                     .textFieldStyle(.roundedBorder)
-                    .disabled(!controller.canOperate)
+                    .disabled(!controller.canLocalOperate)
                 Text("→")
                     .foregroundStyle(.secondary)
                 TextField("Порт телефона, 8080", text: $hostPort)
                     .keyboardType(.numberPad)
                     .textFieldStyle(.roundedBorder)
-                    .disabled(!controller.canOperate)
+                    .disabled(!controller.canLocalOperate)
             }
             TextField("Команда (необязательно), например httpd -f -p 80", text: $containerCommand)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
-                .disabled(!controller.canOperate)
+                .disabled(!controller.canLocalOperate)
 
             Button {
                 controller.createAndRunContainer(
@@ -296,42 +332,48 @@ struct ContentView: View {
                     command: containerCommand
                 )
             } label: {
-                Label("Создать и запустить", systemImage: "play.circle.fill")
+                Label("Создать контейнер", systemImage: "plus.circle.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!controller.canOperate || containerImage.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(!controller.canLocalOperate || containerImage.trimmingCharacters(in: .whitespaces).isEmpty)
 
-            Text("Порт телефона откроется на 0.0.0.0 — контейнер доступен по адресу http://<IP-телефона>:<порт>. Пусто — без проброса порта.")
+            Text("Создание работает и при замороженной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
-            if controller.dockerContainersKnown {
-                if controller.dockerContainers.isEmpty {
-                    Text("(контейнеров нет)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(controller.dockerContainers, id: \.id) { container in
-                            HStack(alignment: .top, spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(container.displayName)
-                                        .font(.callout.monospaced())
-                                    Text(containerRow(container))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
+            let rows = controller.containerRows
+            if rows.isEmpty {
+                Text("(контейнеров нет)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(rows) { row in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.displayName)
+                                    .font(.callout.monospaced())
+                                Text(containerRowLine(row))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.leading)
+                                if let error = row.error, !error.isEmpty {
+                                    Text(error)
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
                                         .multilineTextAlignment(.leading)
+                                        .lineLimit(4)
                                 }
-                                Spacer()
-                                Button(role: .destructive) {
-                                    pendingContainerDelete = container
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(!controller.canOperate)
                             }
+                            Spacer()
+                            Button(role: .destructive) {
+                                pendingDelete = .container(row)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!controller.canLocalOperate)
                         }
                     }
                 }
@@ -340,11 +382,14 @@ struct ContentView: View {
         .cardStyle()
     }
 
-    private func containerRow(_ container: DockerContainer) -> String {
-        var parts = [container.state, container.image]
-        if !container.portSummary.isEmpty { parts.append("порты \(container.portSummary)") }
-        if !container.status.isEmpty { parts.append(container.status) }
-        return parts.joined(separator: " · ")
+    private var containerSectionColor: Color {
+        if !controller.localContainers.isEmpty || !controller.dockerContainers.isEmpty { return .green }
+        return controller.dockerContainersKnown ? .blue : .gray
+    }
+
+    private func containerRowLine(_ row: ContainerRow) -> String {
+        if row.details.isEmpty { return row.stateLabel }
+        return "\(row.stateLabel) · \(row.details)"
     }
 
     // MARK: - Низ экрана
@@ -378,7 +423,7 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(controller.busy || controller.preparingReset || controller.operationBusy)
+            .disabled(controller.busy || controller.preparingReset || controller.operationBusy || controller.vmFrozen)
         }
     }
 

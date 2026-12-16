@@ -18,6 +18,8 @@ public struct SteadPaths: Sendable {
     public var snapshotsDir: URL { root.appendingPathComponent("Snapshots", isDirectory: true) }
     /// Сессии логов (по файлу на запуск приложения).
     public var logsDir: URL { root.appendingPathComponent("Logs", isDirectory: true) }
+    /// Данные на iPhone: OCI-образы и контейнеры приложения (доступны без Docker).
+    public var storeDir: URL { root.appendingPathComponent("Store", isDirectory: true) }
 
     public var kernel: URL { guestDir.appendingPathComponent("vmlinuz") }
     public var initramfs: URL { guestDir.appendingPathComponent("initramfs-virt") }

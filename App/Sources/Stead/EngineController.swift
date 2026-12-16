@@ -627,6 +627,15 @@ final class EngineController: ObservableObject {
     @Published var dockerImagesKnown = false
     @Published var dockerContainers: [DockerContainer] = []
     @Published var dockerContainersKnown = false
+    /// Образы, скачанные на iPhone в OCI-хранилище (доступны без Docker).
+    @Published var localImages: [StoredImage] = []
+    /// Контейнеры, созданные в приложении (доступны без Docker).
+    @Published var localContainers: [LocalContainer] = []
+    /// ВМ заморожена кнопкой: Docker на паузе, образы и контейнеры можно
+    /// готовить на iPhone.
+    @Published var vmFrozen = false
+    /// Идёт импорт/создание отложенных контейнеров в Docker.
+    @Published var dockerSyncing = false
     /// Операция с Docker API: скачивание образа, создание/удаление контейнера.
     @Published var operationBusy = false
     @Published var operationStage = ""
@@ -639,6 +648,7 @@ final class EngineController: ObservableObject {
     private let templates: GuestTemplates?
     private let assets: GuestAssets
     private let store: GoldenSnapshotStore
+    private let localStore: LocalStore
     private let log: EngineLog
     private let handle = EngineHandle()
     private var started = false
@@ -676,8 +686,14 @@ final class EngineController: ObservableObject {
         }
         self.assets = assets
         store = GoldenSnapshotStore(paths: paths)
+        localStore = LocalStore(root: paths.storeDir)
 
         log.info("app", "Stead запущен")
+        do {
+            try localStore.prepare()
+        } catch {
+            log.warn("store", "хранилище iPhone не подготовилось: \(error)")
+        }
         if templates == nil {
             log.error("app", "в бандле нет гостевых файлов (vmlinuz/guest.img.zlib)")
         }
@@ -685,6 +701,7 @@ final class EngineController: ObservableObject {
             Task { @MainActor in self?.refreshLog() }
         }
         sessions = SessionLog.sessions(in: paths.logsDir)
+        loadLocalState()
         refreshLog()
     }
 
@@ -699,7 +716,119 @@ final class EngineController: ObservableObject {
     }
 
     var canOperate: Bool {
-        !busy && !operationBusy && !preparingReset && status.isReady && handle.current != nil
+        !busy && !operationBusy && !preparingReset && !vmFrozen && status.isReady && handle.current != nil
+    }
+
+    /// Скачивание образов и создание контейнеров не требуют Docker: работают и
+    /// при замороженной ВМ, и во время загрузки движка.
+    var canLocalOperate: Bool {
+        !operationBusy && !preparingReset
+    }
+
+    var imageRows: [ImageRow] {
+        CatalogMerge.images(stored: localImages, docker: dockerImages, dockerKnown: dockerImagesKnown)
+    }
+
+    var containerRows: [ContainerRow] {
+        CatalogMerge.containers(local: localContainers, docker: dockerContainers, dockerKnown: dockerContainersKnown)
+    }
+
+    var vmToggleTitle: String {
+        vmFrozen || !status.isReady ? "Включить ВМ" : "Выключить ВМ (заморозить)"
+    }
+
+    var canToggleVM: Bool {
+        guard !busy, !operationBusy, !preparingReset else { return false }
+        if vmFrozen { return handle.current != nil }
+        if status.isReady { return handle.current != nil }
+        return true
+    }
+
+    private func loadLocalState() {
+        do {
+            localImages = try localStore.images()
+        } catch {
+            log.warn("store", "образы на iPhone не прочитались: \(error)")
+        }
+        do {
+            localContainers = try localStore.containers()
+        } catch {
+            log.warn("store", "контейнеры на iPhone не прочитались: \(error)")
+        }
+    }
+
+    /// Кнопка «Выключить ВМ (заморозить)» / «Включить ВМ». Заморозка — пауза
+    /// VCPU после `sync` гостя: Docker и контейнеры замирают, диски не рвутся,
+    /// а приложение продолжает качать образы и создавать контейнеры на iPhone.
+    func toggleVM() {
+        if vmFrozen {
+            unfreezeVM()
+            return
+        }
+        guard !busy, !operationBusy, !preparingReset else { return }
+        guard status.isReady, let instance = handle.current, stead_qemu_is_alive(instance) != 0 else {
+            launch(reset: false)
+            return
+        }
+        operationBusy = true
+        operationError = nil
+        operationStage = "замораживаю ВМ"
+        let log = self.log
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let code = stead_qemu_pause(instance)
+            let reason = code == 0 ? "" : String(cString: stead_qemu_last_error())
+            await MainActor.run {
+                guard let self else { return }
+                self.operationBusy = false
+                self.operationStage = ""
+                if code == 0 {
+                    self.vmFrozen = true
+                    log.info("engine", "ВМ заморожена: Docker выключен, образы и контейнеры можно готовить на iPhone")
+                } else {
+                    self.operationError = "не удалось заморозить ВМ: \(reason)"
+                    log.error("engine", "заморозка ВМ не удалась: \(reason)")
+                }
+                self.refreshLog()
+            }
+        }
+    }
+
+    private func unfreezeVM() {
+        guard vmFrozen, let instance = handle.current else { return }
+        operationBusy = true
+        operationError = nil
+        operationStage = "включаю ВМ"
+        let log = self.log
+        let store = self.store
+        Task.detached(priority: .userInitiated) { [weak self] in
+            // Пока ВМ стояла, гость не писал на диски, но после запуска сразу
+            // начнёт: старый золотой снапшот не должен перетереть работу.
+            store.markStale()
+            let code = stead_qemu_resume(instance)
+            let reason = code == 0 ? "" : String(cString: stead_qemu_last_error())
+            await MainActor.run {
+                guard let self else { return }
+                self.operationBusy = false
+                self.operationStage = ""
+                if code == 0 {
+                    self.vmFrozen = false
+                    log.info("engine", "ВМ включена после заморозки")
+                    self.refreshLog()
+                    Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 700_000_000)
+                        await MainActor.run {
+                            guard let self, !self.vmFrozen, !self.operationBusy else { return }
+                            self.refreshDocker(reason: "после включения ВМ")
+                            self.syncWithDocker(reason: "после включения ВМ")
+                        }
+                    }
+                } else {
+                    self.operationError = "не удалось включить ВМ: \(reason)"
+                    log.error("engine", "включение ВМ не удалось: \(reason)")
+                    self.refreshLog()
+                }
+            }
+        }
     }
 
     /// Сброс состояния движка. Перед перезагрузкой гостя контейнеры и Docker
@@ -707,6 +836,10 @@ final class EngineController: ObservableObject {
     /// запись на диск; после загрузки работавшие контейнеры запускаются снова.
     func resetGolden() {
         guard !busy, !operationBusy, !preparingReset else { return }
+        guard !vmFrozen else {
+            operationError = "ВМ заморожена — сначала нажмите «Включить ВМ»"
+            return
+        }
         guard status.isReady, let instance = handle.current, stead_qemu_is_alive(instance) != 0 else {
             launch(reset: true)
             return
@@ -734,7 +867,7 @@ final class EngineController: ObservableObject {
 
     /// Перечитать образы и контейнеры у живого Docker API.
     func refreshDocker(reason: String = "текущий список") {
-        guard status.isReady, handle.current != nil else { return }
+        guard status.isReady, !vmFrozen, handle.current != nil else { return }
         let client = dockerClient
         Task.detached(priority: .utility) { [weak self] in
             let images = try? await client.listImages()
@@ -813,10 +946,11 @@ final class EngineController: ObservableObject {
         }
     }
 
-    /// Скачать образ из реестра через Docker API (образ сразу попадает в
-    /// containerd на диске образов; отдельного tar на телефоне не остаётся).
+    /// Скачать образ напрямую из реестра в OCI-хранилище на iPhone: это не
+    /// требует Docker и работает при замороженной ВМ, а слои качаются
+    /// параллельно (несколько соединений) с проверкой sha256 каждого блоба.
     func downloadImage(reference rawReference: String) {
-        guard canOperate else { return }
+        guard canLocalOperate else { return }
         let reference = rawReference.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reference.isEmpty else {
             operationError = "введите имя образа, например nginx:alpine"
@@ -824,25 +958,40 @@ final class EngineController: ObservableObject {
         }
         operationBusy = true
         operationError = nil
-        pullProgress = DockerPullProgress(statusText: "подключаюсь к Docker")
+        pullProgress = DockerPullProgress(statusText: "получаю манифест (OCI, без Docker)")
         operationStage = "скачиваю \(reference)"
-        let client = dockerClient
+        let layout = localStore.layout
         let log = self.log
-        log.info("образы", "скачивание образа: \(reference)")
+        log.info("образы", "скачивание образа напрямую из реестра (OCI, без Docker): \(reference)")
         Task.detached(priority: .userInitiated) { [weak self] in
+            let client = RegistryClient(
+                transport: URLSessionRegistryTransport(),
+                availableBytes: { Self.availableDiskBytes() }
+            )
             do {
-                try await client.pullImage(reference: reference, platform: "linux/arm64") { progress in
+                let stored = try await client.pull(reference: reference, into: layout) { progress in
+                    let mapped = Self.mapPullProgress(progress)
                     Task { @MainActor in
-                        self?.pullProgress = progress
+                        self?.pullProgress = mapped
                     }
                 }
                 await MainActor.run {
                     guard let self else { return }
-                    self.log.info("образы", "образ скачан: \(reference)")
+                    self.loadLocalState()
+                    let size = ByteCountFormatter.string(fromByteCount: stored.sizeBytes, countStyle: .file)
+                    log.info("образы", "образ скачан на iPhone: \(stored.reference) · \(size) · \(stored.digest)")
                     self.operationBusy = false
                     self.operationStage = ""
-                    self.pullProgress = DockerPullProgress(fraction: 1, statusText: "скачано")
-                    self.refreshDocker(reason: "после скачивания")
+                    self.pullProgress = DockerPullProgress(
+                        downloadedBytes: stored.sizeBytes,
+                        totalBytes: stored.sizeBytes,
+                        fraction: 1,
+                        statusText: "скачано на iPhone (OCI)"
+                    )
+                    self.refreshLog()
+                    if self.status.isReady, !self.vmFrozen, self.handle.current != nil {
+                        self.syncWithDocker(reason: "после скачивания образа")
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -852,10 +1001,45 @@ final class EngineController: ObservableObject {
                     self.operationStage = ""
                     self.pullProgress = nil
                     self.operationError = message
-                    self.log.error("образы", "скачивание \(reference) не удалось: \(message)")
+                    log.error("образы", "скачивание \(reference) не удалось: \(message)")
                 }
             }
         }
+    }
+
+    private nonisolated static func availableDiskBytes() -> Int64? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    private nonisolated static func mapPullProgress(_ progress: PullProgress) -> DockerPullProgress {
+        let phase: String
+        switch progress.phase {
+        case .starting: phase = "получаю манифест"
+        case .downloading: phase = "скачиваю слои"
+        case .extracting: phase = "распаковываю"
+        case .verifying: phase = "проверяю sha256"
+        case .registering: phase = "сохраняю образ"
+        }
+        var parts = ["\(phase) (OCI, без Docker)"]
+        if progress.activeLayers > 1 {
+            parts.append("параллельно слоёв: \(progress.activeLayers)")
+        }
+        if progress.bytesPerSecond > 0 {
+            parts.append(String(format: "%.1f МБ/с", progress.bytesPerSecond / 1_048_576))
+        }
+        if let remaining = progress.secondsRemaining {
+            parts.append("осталось ~\(remaining) с")
+        }
+        return DockerPullProgress(
+            downloadedBytes: progress.downloadedBytes,
+            totalBytes: progress.totalBytes,
+            fraction: progress.fraction,
+            layersDone: progress.layersDone,
+            layersKnown: progress.layersKnown,
+            statusText: parts.joined(separator: " · ")
+        )
     }
 
     func clearOperationError() {
@@ -908,116 +1092,177 @@ final class EngineController: ObservableObject {
             return
         }
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = name.isEmpty
+            ? "stead-\(String(UUID().uuidString.prefix(6)).lowercased())"
+            : name
         let commandText = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = commandText.isEmpty ? nil : commandText.split(separator: " ").map(String.init)
-
-        var request = DockerCreateContainerRequest(
-            image: image,
-            cmd: command,
-            hostConfig: .init(restartPolicy: .init(name: "unless-stopped"))
+        let command = commandText.isEmpty ? [] : commandText.split(separator: " ").map(String.init)
+        let container = LocalContainer(
+            name: displayName,
+            imageReference: image,
+            command: command,
+            containerPort: containerPort,
+            hostPort: hostPort,
+            state: .pending
         )
-        if let containerPort, let hostPort {
-            let key = "\(containerPort)/tcp"
-            request.exposedPorts = [key: [:]]
-            request.hostConfig?.portBindings = [
-                key: [.init(hostIP: "0.0.0.0", hostPort: String(hostPort))]
-            ]
-        } else if let containerPort {
-            request.exposedPorts = ["\(containerPort)/tcp": [:]]
+        do {
+            var list = try localStore.containers()
+            list.append(container)
+            try localStore.saveContainers(list)
+            localContainers = list
+        } catch {
+            let message = String(describing: error)
+            operationError = message
+            log.error("контейнеры", "контейнер \(displayName) не сохранился на iPhone: \(message)")
+            return
         }
-
-        operationBusy = true
         operationError = nil
-        operationStage = "создаю контейнер \(name.isEmpty ? image : name)"
-        let client = dockerClient
-        let log = self.log
-        let instance = handle.current
-        log.info("контейнеры", "создаю контейнер: образ \(image), имя \(name.isEmpty ? "(авто)" : name), командa \(command?.joined(separator: " ") ?? "по умолчанию"), порт \(containerPort.map(String.init) ?? "—")→\(hostPort.map(String.init) ?? "—")")
-        Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                let id = try await client.createContainer(
-                    name: name.isEmpty ? nil : name,
-                    request: request
-                )
-                try await client.startContainer(id: id)
-                if let hostPort {
-                    if let instance {
-                        let rule = "tcp:0.0.0.0:\(hostPort)-:\(hostPort)"
-                        if stead_qemu_add_hostfwd(instance, rule) == 0 {
-                            await MainActor.run { _ = self?.forwardedPorts.insert(hostPort) }
-                            log.info("порты", "проброс порта \(hostPort) с телефона в гостя добавлен")
-                        } else {
-                            log.warn("порты", "проброс порта \(hostPort) не добавлен: \(String(cString: stead_qemu_last_error()))")
-                        }
+        log.info(
+            "контейнеры",
+            "контейнер создан на iPhone: \(displayName), образ \(image), командa \(command.joined(separator: " ").isEmpty ? "по умолчанию" : command.joined(separator: " ")), порт \(containerPort.map(String.init) ?? "—")→\(hostPort.map(String.init) ?? "—")"
+        )
+        refreshLog()
+        if status.isReady, !vmFrozen, handle.current != nil {
+            syncWithDocker(reason: "после создания контейнера")
+        } else {
+            log.info("контейнеры", "Docker выключен — контейнер \(displayName) ждёт включения ВМ")
+        }
+    }
+
+    /// Удалить образ: из хранилища iPhone и/или из Docker. Если Docker
+    /// выключен, удаление из Docker ставится в очередь и выполняется при
+    /// включении ВМ.
+    func deleteImageRow(_ row: ImageRow) {
+        guard !operationBusy, !preparingReset else { return }
+        operationError = nil
+        let name = row.reference
+        let dockerReady = status.isReady && !vmFrozen && handle.current != nil
+        if row.inStore,
+           let containers = try? localStore.containers(),
+           containers.contains(where: { ImageName.same($0.imageReference, row.reference) }) {
+            let message = LocalStoreError.imageInUse(row.reference).description
+            operationError = message
+            log.error("образы", "удаление \(name) не удалось: \(message)")
+            return
+        }
+        if dockerReady {
+            operationBusy = true
+            operationStage = "удаляю образ \(name)"
+            let client = dockerClient
+            let log = self.log
+            let store = localStore
+            let hadLocal = row.inStore
+            let knownDockerID = row.dockerID
+            log.info("образы", "удаляю образ (iPhone и Docker): \(name)")
+            Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    // Если список Docker устарел или образа не было в нём,
+                    // всё равно проверяем Docker по имени: удаление должно
+                    // убрать образ из обоих мест.
+                    var dockerID = knownDockerID
+                    if dockerID == nil {
+                        dockerID = try await client.findImage(reference: name)?.id
+                    }
+                    if let dockerID {
+                        try await client.removeImage(id: dockerID)
+                    }
+                    if hadLocal { try? store.removeImage(reference: name) }
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.loadLocalState()
+                        self.operationBusy = false
+                        self.operationStage = ""
+                        self.log.info("образы", "образ удалён: \(name)")
+                        self.refreshLog()
+                        self.refreshDocker(reason: "после удаления образа")
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard let self else { return }
+                        let message = String(describing: error)
+                        self.operationBusy = false
+                        self.operationStage = ""
+                        self.operationError = message
+                        self.log.error("образы", "удаление \(name) не удалось: \(message)")
                     }
                 }
-                await MainActor.run {
-                    guard let self else { return }
-                    self.log.info("контейнеры", "контейнер создан и запущен: \(id.prefix(12))")
-                    self.operationBusy = false
-                    self.operationStage = ""
-                    self.refreshDocker(reason: "после создания контейнера")
-                }
-            } catch {
-                await MainActor.run {
-                    guard let self else { return }
-                    let message = String(describing: error)
-                    self.operationBusy = false
-                    self.operationStage = ""
-                    self.operationError = message
-                    self.log.error("контейнеры", "создание контейнера не удалось: \(message)")
-                }
             }
+            return
         }
-    }
-
-    func deleteImage(id: String, displayName: String) {
-        guard canOperate else { return }
-        operationBusy = true
-        operationError = nil
-        operationStage = "удаляю образ \(displayName)"
-        let client = dockerClient
-        let log = self.log
-        log.info("образы", "удаляю образ \(displayName)")
-        Task.detached(priority: .userInitiated) { [weak self] in
+        if row.inStore {
             do {
-                try await client.removeImage(id: id)
-                await MainActor.run {
-                    guard let self else { return }
-                    self.log.info("образы", "образ удалён: \(displayName)")
-                    self.operationBusy = false
-                    self.operationStage = ""
-                    self.refreshDocker(reason: "после удаления образа")
-                }
+                try localStore.removeImage(reference: row.reference)
+                log.info("образы", "образ удалён с iPhone: \(name)")
             } catch {
-                await MainActor.run {
-                    guard let self else { return }
-                    let message = String(describing: error)
-                    self.operationBusy = false
-                    self.operationStage = ""
-                    self.operationError = message
-                    self.log.error("образы", "удаление \(displayName) не удалось: \(message)")
-                }
+                let message = String(describing: error)
+                operationError = message
+                log.error("образы", "удаление \(name) не удалось: \(message)")
+                return
             }
         }
+        // Docker выключен: даже если в последнем списке образа не было,
+        // ставим ссылку в очередь — при включении Docker проверим и уберём,
+        // если он там есть. Лишняя запись безвредна: sync её просто снимет.
+        enqueuePendingDelete(imageReference: row.reference)
+        if let dockerID = row.dockerID {
+            dockerImages.removeAll { $0.id == dockerID }
+        }
+        dockerImages.removeAll { image in
+            image.references.contains { ImageName.same($0, row.reference) }
+        }
+        log.info("образы", "Docker выключен — удаление образа \(name) из Docker отложено")
+        loadLocalState()
+        refreshLog()
     }
 
-    func deleteContainer(id: String, displayName: String) {
-        guard canOperate else { return }
-        operationBusy = true
+    /// Удалить контейнер: локальную запись и/или контейнер Docker. Без Docker
+    /// запись убирается сразу, а удаление в Docker ждёт включения ВМ.
+    func deleteContainerRow(_ row: ContainerRow) {
+        guard !operationBusy, !preparingReset else { return }
         operationError = nil
+        let displayName = row.displayName
+        if let localID = row.localID {
+            do {
+                var list = try localStore.containers()
+                list.removeAll { $0.id == localID }
+                try localStore.saveContainers(list)
+                localContainers = list
+            } catch {
+                let message = String(describing: error)
+                operationError = message
+                log.error("контейнеры", "контейнер \(displayName) не удалился с iPhone: \(message)")
+                return
+            }
+        }
+        guard let dockerID = row.dockerID else {
+            log.info("контейнеры", "контейнер удалён с iPhone: \(displayName)")
+            refreshLog()
+            return
+        }
+        let dockerReady = status.isReady && !vmFrozen && handle.current != nil
+        if !dockerReady {
+            enqueuePendingDelete(containerID: dockerID)
+            localContainers.removeAll { $0.dockerID == dockerID }
+            dockerContainers.removeAll { $0.id == dockerID }
+            log.info("контейнеры", "Docker выключен — удаление контейнера \(displayName) отложено")
+            refreshLog()
+            return
+        }
+        operationBusy = true
         operationStage = "удаляю контейнер \(displayName)"
         let client = dockerClient
         let log = self.log
         log.info("контейнеры", "удаляю контейнер \(displayName)")
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                try await client.removeContainer(id: id, force: true)
+                try await client.removeContainer(id: dockerID, force: true)
                 await MainActor.run {
                     guard let self else { return }
-                    self.log.info("контейнеры", "контейнер удалён: \(displayName)")
+                    self.loadLocalState()
                     self.operationBusy = false
                     self.operationStage = ""
+                    self.log.info("контейнеры", "контейнер удалён: \(displayName)")
+                    self.refreshLog()
                     self.refreshDocker(reason: "после удаления контейнера")
                 }
             } catch {
@@ -1031,6 +1276,196 @@ final class EngineController: ObservableObject {
                 }
             }
         }
+    }
+
+    private func enqueuePendingDelete(containerID: String? = nil, imageReference: String? = nil) {
+        var pending = (try? localStore.pendingDeletes()) ?? PendingDeletes()
+        if let containerID, !pending.containerIDs.contains(containerID) {
+            pending.containerIDs.append(containerID)
+        }
+        if let imageReference,
+           !pending.imageReferences.contains(where: { ImageName.same($0, imageReference) }) {
+            pending.imageReferences.append(imageReference)
+        }
+        do {
+            try localStore.savePendingDeletes(pending)
+        } catch {
+            log.warn("store", "очередь удалений не сохранилась: \(error)")
+        }
+    }
+
+    /// Выполнить отложенные удаления и создать в Docker контейнеры, созданные
+    /// на iPhone при выключенном Docker. Образ, которого ещё нет в Docker,
+    /// импортируется из OCI-хранилища iPhone через `POST /images/load`.
+    func syncWithDocker(reason: String) {
+        guard !operationBusy, !preparingReset, !dockerSyncing, !vmFrozen,
+              status.isReady, handle.current != nil else { return }
+        operationBusy = true
+        dockerSyncing = true
+        operationError = nil
+        operationStage = "готовлю контейнеры в Docker"
+        let client = dockerClient
+        let store = localStore
+        let log = self.log
+        let handleRef = handle
+        log.info("docker", "синхронизация с Docker (\(reason))")
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var pending = (try? store.pendingDeletes()) ?? PendingDeletes()
+            if !pending.isEmpty {
+                var remainingContainers: [String] = []
+                for id in pending.containerIDs {
+                    do {
+                        try await client.removeContainer(id: id, force: true)
+                        log.info("контейнеры", "отложенное удаление выполнено: \(id.prefix(12))")
+                    } catch let error as DockerClientError {
+                        if case .unexpectedStatus(let code, _) = error, code == 404 {
+                            log.info("контейнеры", "отложенное удаление \(id.prefix(12)): в Docker уже нет")
+                        } else {
+                            remainingContainers.append(id)
+                            log.warn("контейнеры", "отложенное удаление \(id.prefix(12)) не удалось: \(error)")
+                        }
+                    } catch {
+                        remainingContainers.append(id)
+                        log.warn("контейнеры", "отложенное удаление \(id.prefix(12)) не удалось: \(error)")
+                    }
+                }
+                pending.containerIDs = remainingContainers
+                if !pending.imageReferences.isEmpty,
+                   let images = try? await client.listImages() {
+                    var remainingImages: [String] = []
+                    for reference in pending.imageReferences {
+                        let matches = images.filter { image in
+                            image.references.contains { ImageName.same($0, reference) }
+                        }
+                        if matches.isEmpty {
+                            log.info("образы", "отложенное удаление \(reference): в Docker уже нет")
+                            continue
+                        }
+                        var failed = false
+                        for image in matches {
+                            do {
+                                try await client.removeImage(id: image.id)
+                            } catch {
+                                failed = true
+                                log.warn("образы", "отложенное удаление \(reference) не удалось: \(error)")
+                            }
+                        }
+                        if failed { remainingImages.append(reference) } else {
+                            log.info("образы", "отложенное удаление образа выполнено: \(reference)")
+                        }
+                    }
+                    pending.imageReferences = remainingImages
+                }
+                try? store.savePendingDeletes(pending)
+            }
+
+            let containers = (try? store.containers()) ?? []
+            for var container in containers where container.isPending {
+                do {
+                    try await Self.ensureImageInDocker(
+                        reference: container.imageReference,
+                        client: client,
+                        store: store,
+                        log: log
+                    )
+                    let request = Self.dockerCreateRequest(for: container)
+                    let id: String
+                    if let existing = container.dockerID {
+                        id = existing
+                    } else {
+                        id = try await client.createContainer(
+                            name: container.name.isEmpty ? nil : container.name,
+                            request: request
+                        )
+                        container.dockerID = id
+                    }
+                    try await client.startContainer(id: id)
+                    if let hostPort = container.hostPort, let instance = handleRef.current {
+                        let rule = "tcp:0.0.0.0:\(hostPort)-:\(hostPort)"
+                        if stead_qemu_add_hostfwd(instance, rule) == 0 {
+                            await MainActor.run { [weak self] in _ = self?.forwardedPorts.insert(hostPort) }
+                            log.info("порты", "проброс порта \(hostPort) с телефона в гостя добавлен")
+                        } else {
+                            log.warn("порты", "проброс порта \(hostPort) не добавлен: \(String(cString: stead_qemu_last_error()))")
+                        }
+                    }
+                    container.state = .running
+                    container.error = nil
+                    try Self.updateContainer(container, in: store)
+                    log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker: \(id.prefix(12))")
+                } catch {
+                    container.state = .failed
+                    container.error = String(describing: error)
+                    try? Self.updateContainer(container, in: store)
+                    log.error("контейнеры", "контейнер \(container.displayName) не создан в Docker: \(container.error ?? "")")
+                }
+                await MainActor.run { [weak self] in self?.loadLocalState() }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.operationBusy = false
+                self.dockerSyncing = false
+                self.operationStage = ""
+                self.loadLocalState()
+                self.refreshLog()
+                self.refreshDocker(reason: reason)
+            }
+        }
+    }
+
+    private nonisolated static func updateContainer(_ container: LocalContainer, in store: LocalStore) throws {
+        var list = try store.containers()
+        if let index = list.firstIndex(where: { $0.id == container.id }) {
+            list[index] = container
+        } else {
+            list.append(container)
+        }
+        try store.saveContainers(list)
+    }
+
+    private nonisolated static func dockerCreateRequest(for container: LocalContainer) -> DockerCreateContainerRequest {
+        var request = DockerCreateContainerRequest(
+            image: container.imageReference,
+            cmd: container.command.isEmpty ? nil : container.command,
+            hostConfig: .init(restartPolicy: .init(name: "unless-stopped"))
+        )
+        if let containerPort = container.containerPort, let hostPort = container.hostPort {
+            let key = "\(containerPort)/tcp"
+            request.exposedPorts = [key: [:]]
+            request.hostConfig?.portBindings = [
+                key: [.init(hostIP: "0.0.0.0", hostPort: String(hostPort))]
+            ]
+        } else if let containerPort = container.containerPort {
+            request.exposedPorts = ["\(containerPort)/tcp": [:]]
+        }
+        return request
+    }
+
+    /// Убедиться, что образ есть в Docker: если нет — собрать docker-архив из
+    /// OCI-расклада на iPhone (без пересборки слоёв) и загрузить через API.
+    private nonisolated static func ensureImageInDocker(
+        reference: String,
+        client: DockerClient,
+        store: LocalStore,
+        log: EngineLog
+    ) async throws {
+        if try await client.findImage(reference: reference) != nil { return }
+        guard let stored = try store.storedReference(matching: reference) else {
+            throw LocalStoreError.io("образа «\(reference)» нет ни в хранилище iPhone, ни в Docker — скачайте его")
+        }
+        let temporary = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stead-import-\(UUID().uuidString).tar")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        log.info("образы", "импортирую образ \(stored) в Docker из хранилища iPhone")
+        _ = try store.makeDockerArchive(reference: stored, to: temporary)
+        try await client.loadImage(fileAt: temporary)
+        guard try await client.findImage(reference: stored) != nil else {
+            throw DockerClientError.unexpectedStatus(
+                code: 200,
+                message: "Docker не подтвердил импорт образа \(stored)"
+            )
+        }
+        log.info("образы", "образ импортирован в Docker: \(stored)")
     }
 
     /// После сброса вернуть к жизни контейнеры, работавшие до перезагрузки.
@@ -1060,7 +1495,7 @@ final class EngineController: ObservableObject {
     /// этом не останавливаются: пауза VCPU и sync перед сохранением дают
     /// целостный снимок, а при возврате приложение продолжит с того же места.
     func enterBackground() {
-        guard !busy, !preparingReset, handle.current != nil else { return }
+        guard !vmFrozen, !busy, !preparingReset, handle.current != nil else { return }
         guard !operationBusy else {
             // Долгая операция (скачивание образа) не должна пересечься со
             // снятием состояния; просто ставим гостя на паузу.
@@ -1126,6 +1561,7 @@ final class EngineController: ObservableObject {
     }
 
     func enterForeground() {
+        guard !vmFrozen else { return }
         guard handle.current != nil else { return }
         let pending = snapshotTask
         snapshotTask = nil
@@ -1172,6 +1608,7 @@ final class EngineController: ObservableObject {
         operationStage = ""
         pullProgress = nil
         forwardedPorts = []
+        vmFrozen = false
         let log = self.log
         log.info("app", reset ? "сброс золотого снапшота" : "запуск движка")
 
@@ -1204,6 +1641,7 @@ final class EngineController: ObservableObject {
                     self.startMonitor()
                     self.refreshDocker(reason: "после запуска")
                     self.restartPendingContainers()
+                    self.syncWithDocker(reason: "после запуска")
                 } else if result.readySeconds == nil,
                           self.status.detail.contains("движок завершился"),
                           self.restartAttempts < 3 {
@@ -1232,7 +1670,7 @@ final class EngineController: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, !Task.isCancelled else { return }
-                guard !self.busy, !self.operationBusy, !self.preparingReset, self.status.phase == .ready else { continue }
+                guard !self.busy, !self.operationBusy, !self.preparingReset, !self.vmFrozen, self.status.phase == .ready else { continue }
                 guard let instance = self.handle.current else { continue }
                 if stead_qemu_is_alive(instance) == 0 {
                     self.restartAttempts += 1

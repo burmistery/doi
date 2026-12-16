@@ -38,6 +38,10 @@ public struct DockerResponse: Equatable, Sendable {
 public protocol DockerTransport: Sendable {
     func send(_ request: DockerRequest) async throws -> DockerResponse
 
+    /// Отправка с телом из файла: образ для `POST /images/load` весит десятки и
+    /// сотни мегабайт, поэтому его нельзя читать в память целиком.
+    func sendFile(_ request: DockerRequest, fileAt url: URL) async throws -> DockerResponse
+
     /// Потоковая отправка: `onChunk` вызывается по мере прихода данных.
     /// Нужна для прогресса скачивания образа: Docker пишет строки JSON по мере
     /// загрузки слоёв.
@@ -48,6 +52,12 @@ public protocol DockerTransport: Sendable {
 }
 
 public extension DockerTransport {
+    func sendFile(_ request: DockerRequest, fileAt url: URL) async throws -> DockerResponse {
+        var withBody = request
+        withBody.body = try Data(contentsOf: url)
+        return try await send(withBody)
+    }
+
     func stream(
         _ request: DockerRequest,
         onChunk: @escaping @Sendable (Data) -> Void
@@ -340,6 +350,40 @@ public struct DockerClient: Sendable {
         try expectSuccess(response)
     }
 
+    /// Импортировать образ в Docker из `docker-archive` (то же, что `docker load`).
+    /// Демон может ответить HTTP 200 и прислать ошибку внутри NDJSON-потока,
+    /// поэтому тело проверяется построчно.
+    public func loadImage(fileAt url: URL) async throws {
+        let response = try await transport.sendFile(
+            DockerRequest(
+                method: "POST",
+                path: "/images/load",
+                query: ["quiet": "1"],
+                headers: ["Content-Type": "application/x-tar"]
+            ),
+            fileAt: url
+        )
+        try expectSuccess(response)
+        let text = String(decoding: response.body, as: UTF8.self)
+        for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+            let message = (object["error"] as? String)
+                ?? (object["errorDetail"] as? [String: Any])?["message"] as? String
+            if let message, !message.isEmpty {
+                throw DockerClientError.unexpectedStatus(code: response.status, message: message)
+            }
+        }
+    }
+
+    /// Есть ли образ с такой ссылкой в Docker (сравнение по правилам docker:
+    /// `nginx`, `nginx:alpine`, `docker.io/library/nginx:alpine` — один образ).
+    public func findImage(reference: String) async throws -> DockerImage? {
+        let images = try await listImages()
+        return images.first { image in
+            image.references.contains { ImageName.same($0, reference) }
+        }
+    }
+
     public func listContainers(all: Bool = true) async throws -> [DockerContainer] {
         let response = try await transport.send(
             DockerRequest(method: "GET", path: "/containers/json", query: ["all": all ? "1" : "0"])
@@ -449,7 +493,7 @@ public struct DockerClient: Sendable {
         }
     }
 
-    private static func pathComponent(_ raw: String) -> String {
+    static func pathComponent(_ raw: String) -> String {
         raw.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn:
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")) ?? raw
     }
@@ -565,6 +609,24 @@ private final class PullTracker: @unchecked Sendable {
     }
 }
 
+/// Сборка URL Docker API без двойного кодирования пути.
+public enum DockerURL {
+    public static func make(port: UInt16, path: String, query: [String: String] = [:]) -> URL? {
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = "127.0.0.1"
+        components.port = Int(port)
+        let encodedPath = path.hasPrefix("/") ? path : "/" + path
+        components.percentEncodedPath = encodedPath
+        if !query.isEmpty {
+            components.queryItems = query
+                .sorted { $0.key < $1.key }
+                .map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        return components.url
+    }
+}
+
 #if canImport(Darwin)
 /// Транспорт Docker API поверх URLSession на loopback-порту QEMU.
 public struct LoopbackDockerTransport: DockerTransport {
@@ -589,6 +651,13 @@ public struct LoopbackDockerTransport: DockerTransport {
     public func send(_ request: DockerRequest) async throws -> DockerResponse {
         let urlRequest = try makeRequest(request)
         let (data, response) = try await session.data(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return DockerResponse(status: status, body: data)
+    }
+
+    public func sendFile(_ request: DockerRequest, fileAt url: URL) async throws -> DockerResponse {
+        let urlRequest = try makeRequest(request)
+        let (data, response) = try await session.upload(for: urlRequest, fromFile: url)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return DockerResponse(status: status, body: data)
     }
@@ -619,16 +688,13 @@ public struct LoopbackDockerTransport: DockerTransport {
     }
 
     private func makeRequest(_ request: DockerRequest) throws -> URLRequest {
-        var components = URLComponents(
-            url: baseURL.appendingPathComponent(request.path),
-            resolvingAgainstBaseURL: false
-        )
-        if !request.query.isEmpty {
-            components?.queryItems = request.query
-                .sorted { $0.key < $1.key }
-                .map { URLQueryItem(name: $0.key, value: $0.value) }
+        // Путь уже закодирован один раз (`DockerClient.pathComponent`), поэтому
+        // подставляем его как percentEncodedPath: `appendingPathComponent`
+        // закодировал бы `%` второй раз (`sha256%3A…` → `sha256%253A…`), и
+        // Docker не находил бы образ при удалении.
+        guard let url = DockerURL.make(port: UInt16(baseURL.port ?? 0), path: request.path, query: request.query) else {
+            throw DockerClientError.emptyResponse
         }
-        guard let url = components?.url else { throw DockerClientError.emptyResponse }
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = request.method
         urlRequest.httpBody = request.body
