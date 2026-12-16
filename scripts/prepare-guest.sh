@@ -65,6 +65,15 @@ cache_put() {
 
 make_test_oci() {
     local work="$1" stage="$1.dir"
+    # Для проверки на настоящем образе (например, `docker save alpine` / skopeo
+    # docker-archive) можно подставить готовый архив: STEAD_TEST_IMAGE=<файл>.
+    # Приложение читает и обычный OCI-расклад, и docker-архив.
+    if [ -n "${STEAD_TEST_IMAGE:-}" ]; then
+        [ -s "$STEAD_TEST_IMAGE" ] || die "нет STEAD_TEST_IMAGE=$STEAD_TEST_IMAGE"
+        stead_cp "$STEAD_TEST_IMAGE" "$OUT/.test-oci.tar.tmp.$$"
+        mv -f "$OUT/.test-oci.tar.tmp.$$" "$OUT/test-oci.tar"
+        return 0
+    fi
     rm -rf "$stage"
     mkdir -p "$stage"
     python3 "$ROOT/scripts/make-test-oci.py" build "$CACHE/rootfs.tar.zst" "$stage" >/dev/null \

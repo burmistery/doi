@@ -20,16 +20,25 @@
   восстановление снапшота
 
 ### Requirement: Нативная установка OCI-образа без Docker
-Пока гости остановлен и `/dev/vdc` размонтирован, iPhone-код SHALL читать OCI-расклад
-(`oci-layout`, `index.json`, `blobs/sha256/*`) и записывать слои в `fs` снапшотов
-containerd, указанных в `stead-snapshots.map`, преобразуя whiteout в нативный
-маркер overlayfs и не используя `dockerd` или `containerd`.
+Пока гость остановлен и `/dev/vdc` размонтирован, iPhone-код SHALL читать OCI-расклад
+(`oci-layout`, `index.json`, `blobs/sha256/*`) или обычный docker-архив
+(`docker save`: `manifest.json`, конфиг, слои), приводить его к OCI-раскладу и
+записывать слои в `fs` снапшотов containerd, указанных в `stead-snapshots.map`,
+преобразуя whiteout в нативный маркер overlayfs и не используя `dockerd` или
+`containerd`.
 
 #### Scenario: Слои записаны силами iPhone
 - **WHEN** ВМ на паузе и выполняется `TestImageInstaller.apply`
 - **THEN** каждый слой из архива распаковывается в соответствующий
   `/io.containerd.snapshotter.v1.overlayfs/snapshots/<id>/fs`, а после установки
   создаётся файл-маркер `/stead-test-image.ready`
+
+#### Scenario: Обычный docker-архив понимается без предварительной конвертации
+- **WHEN** `OCIArchive.load` получает `docker save`-архив с `manifest.json`,
+  конфигом и слоями (в т.ч. `layer.tar` через symlink)
+- **THEN** архив приводится к каноническому OCI-раскладу с именем из `RepoTags`,
+  gzip-слой распаковывается zlib, `diff_id` сверяется по sha256, а распакованные
+  слои записываются в снапшоты ext4 так же, как для OCI-расклада
 
 #### Scenario: Повторная установка не дублируется
 - **WHEN** маркер `/stead-test-image.ready` уже существует

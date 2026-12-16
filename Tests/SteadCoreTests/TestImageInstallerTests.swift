@@ -134,6 +134,123 @@ final class TestImageInstallerTests: XCTestCase {
         }
     }
 
+    func testDockerSaveArchiveIsNormalizedAndApplied() throws {
+        // Собираем обычный docker-архив (как `docker save`/skopeo):
+        // manifest.json + config + layer.tar; слой доступен и через symlink.
+        let layerTar = makeTar([
+            (name: "etc/", type: "5", mode: 0o755, data: Data(), link: ""),
+            (name: "etc/hello.txt", type: "0", mode: 0o644, data: Data("hello docker\n".utf8), link: "")
+        ])
+        let diffID = "sha256:" + SHA256.hex(layerTar)
+        let config = Data("""
+        {"architecture":"arm64","os":"linux","rootfs":{"type":"layers","diff_ids":["\(diffID)"]}}
+        """.utf8)
+        let manifest = Data("""
+        [{"Config":"config.json","RepoTags":["alpine:3.20"],"Layers":["layer/layer.tar"]}]
+        """.utf8)
+        let outer = makeTar([
+            (name: "manifest.json", type: "0", mode: 0o644, data: manifest, link: ""),
+            (name: "config.json", type: "0", mode: 0o644, data: config, link: ""),
+            (name: "blob.tar", type: "0", mode: 0o644, data: layerTar, link: ""),
+            (name: "layer/layer.tar", type: "2", mode: 0o777, data: Data(), link: "../blob.tar")
+        ])
+        let archive = dir.appendingPathComponent("alpine-docker.tar")
+        try outer.write(to: archive)
+
+        let oci = try OCIArchive.load(url: archive)
+        XCTAssertEqual(oci.reference, "docker.io/library/alpine:3.20")
+        XCTAssertEqual(oci.layers.count, 1)
+        XCTAssertEqual(oci.layers[0].diffID, diffID)
+        XCTAssertNotNil(oci.files["index.json"])
+        let indexText = String(decoding: oci.files["index.json"] ?? Data(), as: UTF8.self)
+        XCTAssertTrue(indexText.contains("\"org.opencontainers.image.ref.name\":\"docker.io/library/alpine:3.20\""),
+                      "гость разбирает index.json шелл-разбором: слэши не должны быть \\/")
+        XCTAssertNotNil(oci.files["oci-layout"])
+        XCTAssertNotNil(oci.files["blobs/sha256/\(oci.layers[0].digest.dropFirst("sha256:".count))"])
+
+        let image = try makeImage()
+        let changed = try TestImageInstaller.ensureLayout(imagesDisk: image, archive: archive)
+        XCTAssertTrue(changed)
+        let volume = try Ext4Volume(path: image.path)
+        let chain = oci.chainIDs[0]
+        let map = """
+        # stead-snapshots map v1
+        \(chain)\t1\tio.containerd.snapshotter.v1.overlayfs/snapshots/1/fs\t\(diffID)\t0\t-\t\(oci.reference)
+        """
+        try volume.writeFile(TestImageInstaller.mapPath, data: Data(map.utf8))
+        try volume.unmount()
+
+        let applied = try TestImageInstaller.apply(imagesDisk: image, archive: archive)
+        XCTAssertEqual(applied, 1)
+        let check = try Ext4Volume(path: image.path, readOnly: true)
+        defer { try? check.unmount() }
+        XCTAssertEqual(
+            try check.readFile("/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs/etc/hello.txt"),
+            Data("hello docker\n".utf8)
+        )
+
+        // Подмена содержимого слоя ломает diff_id из конфига.
+        let broken = dir.appendingPathComponent("broken-docker.tar")
+        let brokenLayer = Data(String(decoding: layerTar, as: UTF8.self).replacingOccurrences(of: "hello docker", with: "hello hacked").utf8)
+        let brokenOuter = makeTar([
+            (name: "manifest.json", type: "0", mode: 0o644, data: manifest, link: ""),
+            (name: "config.json", type: "0", mode: 0o644, data: config, link: ""),
+            (name: "blob.tar", type: "0", mode: 0o644, data: brokenLayer, link: ""),
+            (name: "layer/layer.tar", type: "2", mode: 0o777, data: Data(), link: "../blob.tar")
+        ])
+        try brokenOuter.write(to: broken)
+        XCTAssertThrowsError(try OCIArchive.load(url: broken)) { error in
+            guard case OCIArchive.Error.digestMismatch = error else {
+                return XCTFail("ожидалась ошибка sha256, получено \(error)")
+            }
+        }
+    }
+
+    func testCanonicalReferenceMatchesDockerHubLibraryRules() {
+        XCTAssertEqual(OCIArchive.canonicalReference("alpine:3.20"), "docker.io/library/alpine:3.20")
+        XCTAssertEqual(OCIArchive.canonicalReference("library/alpine:3.20"), "docker.io/library/alpine:3.20")
+        XCTAssertEqual(OCIArchive.canonicalReference("ghcr.io/a/b:1"), "ghcr.io/a/b:1")
+        XCTAssertEqual(OCIArchive.canonicalReference("localhost:5000/x:1"), "localhost:5000/x:1")
+    }
+
+    private func makeTar(
+        _ entries: [(name: String, type: String, mode: Int, data: Data, link: String)]
+    ) -> Data {
+        var output = Data()
+        for entry in entries {
+            var header = [UInt8](repeating: 0, count: 512)
+            func put(_ text: String, _ offset: Int, _ limit: Int) {
+                for (index, byte) in text.utf8.prefix(limit).enumerated() {
+                    header[offset + index] = byte
+                }
+            }
+            put(entry.name, 0, 100)
+            put(String(format: "%07o", entry.mode & 0o7777), 100, 8)
+            put("0000000", 108, 8)
+            put("0000000", 116, 8)
+            put(String(format: "%011o", entry.data.count), 124, 12)
+            put("00000000000", 136, 12)
+            for index in 148..<156 { header[index] = 32 }
+            if let type = entry.type.utf8.first { header[156] = type }
+            put(entry.link, 157, 100)
+            put("ustar", 257, 6)
+            put("00", 263, 2)
+            var sum = 0
+            for byte in header { sum += Int(byte) }
+            put(String(format: "%06o", sum), 148, 6)
+            header[154] = 0
+            header[155] = 32
+            output.append(contentsOf: header)
+            output.append(entry.data)
+            let remainder = entry.data.count % 512
+            if remainder != 0 {
+                output.append(contentsOf: [UInt8](repeating: 0, count: 512 - remainder))
+            }
+        }
+        output.append(contentsOf: [UInt8](repeating: 0, count: 1024))
+        return output
+    }
+
     func testTamperedSnapshotMapIsRejected() throws {
         let archive = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

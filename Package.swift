@@ -14,6 +14,12 @@ let package = Package(
     targets: [
         // zlib напрямую: Swift-модуля для неё нет, подключаем через system library.
         .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
+        .target(
+            name: "CSHA256",
+            path: "Sources/CSHA256",
+            publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-O2"])]
+        ),
         // lwext4 (ext4 rw для образа): C-таргет собирается SwiftPM напрямую.
         .target(
             name: "CLEXT4",
@@ -26,7 +32,7 @@ let package = Package(
         ),
         .target(
             name: "SteadCore",
-            dependencies: ["CZlib", "CLEXT4"],
+            dependencies: ["CZlib", "CSHA256", "CLEXT4"],
             path: "Sources/SteadCore"
         ),
         .executableTarget(

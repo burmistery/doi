@@ -1,7 +1,10 @@
 import Foundation
 
-/// OCI-расклад (`oci-layout`, `index.json`, `blobs/sha256/*`), упакованный
-/// одним tar-архивом в бандл приложения. Временный тестовый образ.
+/// Образ из файла-архива: либо обычный OCI-расклад (`oci-layout`, `index.json`,
+/// `blobs/sha256/*`), либо стандартный docker-архив (`docker save`: `manifest.json`,
+/// `<config>.json`, слои `layer.tar` / сжатые блобы). Оба формата приводятся к
+/// одному виду: канонический OCI-расклад для containerd и данные слоёв для
+/// нативной распаковки iPhone-кодом.
 public struct OCIArchive {
     public struct Layer: Sendable {
         public let digest: String
@@ -47,17 +50,20 @@ public struct OCIArchive {
         } catch {
             throw Error.badArchive("не разобран tar: \(error)")
         }
-
-        var files: [String: Data] = [:]
-        for entry in entries {
-            guard entry.kind == .file else { continue }
-            var path = entry.path
-            while path.hasPrefix("./") { path.removeFirst(2) }
-            while path.hasPrefix("/") { path.removeFirst() }
-            guard !path.isEmpty else { continue }
-            files[path] = Data(bytes[entry.payload])
+        let tree = ArchiveTree(entries: entries, bytes: bytes)
+        if tree.hasFile("index.json") {
+            return try loadOCI(tree)
         }
+        if tree.hasFile("manifest.json") {
+            return try loadDocker(tree)
+        }
+        throw Error.badArchive("нет ни index.json (OCI), ни manifest.json (docker save)")
+    }
 
+    // MARK: - OCI layout
+
+    private static func loadOCI(_ tree: ArchiveTree) throws -> OCIArchive {
+        let files = tree.allFiles()
         func json(_ path: String) throws -> [String: Any] {
             guard let data = files[path] else { throw Error.badArchive("нет \(path)") }
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -125,6 +131,151 @@ public struct OCIArchive {
         )
     }
 
+    // MARK: - Docker save archive
+
+    /// Разбор обычного `docker save` / `skopeo copy ... docker-archive:`:
+    /// `manifest.json` с RepoTags/Config/Layers, конфиг с `rootfs.diff_ids`,
+    /// слои — обычные tar или gzip-блобы. На выходе тот же канонический
+    /// OCI-расклад, который понимает `ctr images import --no-unpack` в госте.
+    private static func loadDocker(_ tree: ArchiveTree) throws -> OCIArchive {
+        guard let manifestJSONData = tree.fileData("manifest.json"),
+              let rawManifests = try? JSONSerialization.jsonObject(with: manifestJSONData) as? [[String: Any]],
+              !rawManifests.isEmpty else {
+            throw Error.badArchive("manifest.json не JSON-массив образов")
+        }
+        guard let entry = rawManifests.first(where: { ($0["RepoTags"] as? [String])?.isEmpty == false })
+                ?? rawManifests.first else {
+            throw Error.badArchive("в manifest.json нет записей")
+        }
+        let repoTags = entry["RepoTags"] as? [String] ?? []
+        guard let rawReference = repoTags.first(where: { !$0.isEmpty }) else {
+            throw Error.badArchive("в manifest.json нет RepoTags")
+        }
+        let reference = canonicalReference(rawReference)
+        guard let configPath = entry["Config"] as? String, !configPath.isEmpty else {
+            throw Error.badArchive("в manifest.json нет Config")
+        }
+        guard let configData = tree.fileData(configPath) else {
+            throw Error.badArchive("нет конфига образа: \(configPath)")
+        }
+        guard let config = try? JSONSerialization.jsonObject(with: configData) as? [String: Any],
+              let rootfs = config["rootfs"] as? [String: Any],
+              let diffIDs = rootfs["diff_ids"] as? [String] else {
+            throw Error.badArchive("в конфиге нет rootfs.diff_ids")
+        }
+        guard let layerPaths = entry["Layers"] as? [String] else {
+            throw Error.badArchive("в manifest.json нет Layers")
+        }
+        guard layerPaths.count == diffIDs.count else {
+            throw Error.badArchive("число слоёв (\(layerPaths.count)) не равно diff_ids (\(diffIDs.count))")
+        }
+
+        var layers: [Layer] = []
+        var descriptors: [[String: Any]] = []
+        for (index, layerPath) in layerPaths.enumerated() {
+            guard let data = tree.fileData(layerPath) else {
+                throw Error.badArchive("нет файла слоя \(index): \(layerPath)")
+            }
+            let unpacked: [UInt8]
+            let mediaType: String
+            let actualDiffID: String
+            let blobDigest: String
+            if GzipDecoder.looksLikeGzip([UInt8](data.prefix(2))) {
+                mediaType = "application/vnd.oci.image.layer.v1.tar+gzip"
+                blobDigest = "sha256:\(SHA256.hex(data))"
+                do {
+                    unpacked = try GzipDecoder.decompress([UInt8](data))
+                } catch {
+                    throw Error.badArchive("слой \(index) не распаковывается: \(error)")
+                }
+                actualDiffID = "sha256:\(SHA256.hex(unpacked))"
+            } else if GzipDecoder.looksLikeZstd([UInt8](data.prefix(4))) {
+                throw Error.badArchive("слой \(index) сжат zstd — это сжатие пока не поддерживается")
+            } else {
+                // Несжатый docker-слой: digest блоба и diff_id — один и тот же
+                // sha256, второй раз 9+ МиБ не хешируем.
+                mediaType = "application/vnd.oci.image.layer.v1.tar"
+                blobDigest = "sha256:\(SHA256.hex(data))"
+                actualDiffID = blobDigest
+            }
+            guard actualDiffID == diffIDs[index] else {
+                throw Error.digestMismatch(
+                    "diff_id слоя \(index)",
+                    expected: diffIDs[index],
+                    actual: actualDiffID
+                )
+            }
+            layers.append(Layer(digest: blobDigest, diffID: actualDiffID, data: data))
+            descriptors.append([
+                "mediaType": mediaType,
+                "digest": blobDigest,
+                "size": data.count
+            ])
+        }
+
+        let configDigest = "sha256:\(SHA256.hex(configData))"
+        let manifestObject: [String: Any] = [
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": [
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": configDigest,
+                "size": configData.count
+            ],
+            "layers": descriptors
+        ]
+        let manifestData = try JSONSerialization.data(
+            withJSONObject: manifestObject,
+            options: [.sortedKeys, .withoutEscapingSlashes]
+        )
+        let manifestDigest = "sha256:\(SHA256.hex(manifestData))"
+        let indexObject: [String: Any] = [
+            "schemaVersion": 2,
+            "manifests": [[
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": manifestDigest,
+                "size": manifestData.count,
+                "annotations": ["org.opencontainers.image.ref.name": reference]
+            ]]
+        ]
+        let indexData = try JSONSerialization.data(
+            withJSONObject: indexObject,
+            options: [.sortedKeys, .withoutEscapingSlashes]
+        ) + Data("\n".utf8)
+
+        var files: [String: Data] = [:]
+        files["oci-layout"] = Data("{\"imageLayoutVersion\":\"1.0.0\"}\n".utf8)
+        files["index.json"] = indexData
+        for (path, data) in [
+            ("blobs/sha256/\(try hex(of: manifestDigest))", manifestData),
+            ("blobs/sha256/\(try hex(of: configDigest))", configData)
+        ] {
+            files[path] = data
+        }
+        for layer in layers {
+            files["blobs/sha256/\(try hex(of: layer.digest))"] = layer.data
+        }
+
+        return OCIArchive(
+            reference: reference,
+            configDigest: configDigest,
+            manifestDigest: manifestDigest,
+            layers: layers,
+            files: files
+        )
+    }
+
+    public static func canonicalReference(_ raw: String) -> String {
+        let ref = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ref.contains("@") { return ref }
+        if !ref.contains("/") { return "docker.io/library/\(ref)" }
+        let first = ref.split(separator: "/", maxSplits: 1)[0].lowercased()
+        if first == "localhost" || first.contains(".") || first.contains(":") {
+            return ref
+        }
+        return "docker.io/\(ref)"
+    }
+
     /// Записать расклад в каталог ext4-образа (например `/steady-oci`).
     public func write(to volume: Ext4Volume, root: String = TestImageInstaller.layoutPath) throws {
         try volume.ensureDirectory(root)
@@ -181,5 +332,78 @@ public struct OCIArchive {
             throw Error.badDigest(digest)
         }
         return value
+    }
+}
+
+/// Файлы внешнего tar-архива с разрешением symlink/hardlink-записей
+/// (например, в docker-архиве `layer.tar` бывает ссылкой на блоб).
+private struct ArchiveTree {
+    private var files: [String: Data] = [:]
+    private var links: [String: (target: String, hard: Bool)] = [:]
+
+    init(entries: [TarEntry], bytes: [UInt8]) {
+        for entry in entries {
+            let path = Self.normalize(entry.path, base: [])
+            guard !path.isEmpty else { continue }
+            let key = path.joined(separator: "/")
+            switch entry.kind {
+            case .file:
+                files[key] = Data(bytes[entry.payload])
+            case .symlink:
+                links[key] = (entry.linkname, false)
+            case .hardlink:
+                links[key] = (entry.linkname, true)
+            default:
+                break
+            }
+        }
+    }
+
+    func hasFile(_ path: String) -> Bool {
+        fileData(path) != nil
+    }
+
+    func allFiles() -> [String: Data] {
+        files
+    }
+
+    func fileData(_ path: String) -> Data? {
+        let components = Self.normalize(path, base: [])
+        guard !components.isEmpty else { return nil }
+        return resolve(components: components, depth: 0)
+    }
+
+    private func resolve(components: [String], depth: Int) -> Data? {
+        guard depth < 40 else { return nil }
+        let key = components.joined(separator: "/")
+        if let data = files[key] { return data }
+        guard let link = links[key] else { return nil }
+        let target: [String]
+        if link.hard {
+            target = Self.normalize(link.target, base: [])
+        } else if link.target.hasPrefix("/") {
+            target = Self.normalize(link.target, base: [])
+        } else {
+            target = Self.normalize(link.target, base: Array(components.dropLast()))
+        }
+        guard !target.isEmpty else { return nil }
+        return resolve(components: target, depth: depth + 1)
+    }
+
+    /// Нормализует путь архива и раскрывает `.` / `..`; выход выше корня
+    /// архива даёт пустой путь.
+    private static func normalize(_ raw: String, base: [String]) -> [String] {
+        var stack = base
+        for part in raw.split(separator: "/", omittingEmptySubsequences: true) {
+            let piece = String(part)
+            if piece == "." { continue }
+            if piece == ".." {
+                if stack.isEmpty { return [] }
+                stack.removeLast()
+                continue
+            }
+            stack.append(piece)
+        }
+        return stack
     }
 }

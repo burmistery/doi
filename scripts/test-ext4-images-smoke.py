@@ -30,20 +30,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / "App" / "Resources"
-CANON_REF = "docker.io/library/stead-test:latest"
+CANON_REF = os.environ.get("E2E_REF", "docker.io/library/stead-test:latest")
+IMAGE_ARCHIVE = Path(os.environ.get("E2E_IMAGE", str(RES / "test-oci.tar")))
 TOOL = ROOT / ".build" / "debug" / "steadimagetool"
-CHECK_CMD = (
+CHECK_CMD = os.environ.get("E2E_CHECK_CMD", (
     "test ! -e /app/old.txt && "
     'test "$(cat /app/keep.txt)" = keep-middle && '
     'test "$(cat /app/mid.txt)" = mid-layer && '
     'test "$(cat /app/new.txt)" = new-top && '
     'test "$(cat /etc/stead-top.txt)" = top-layer && '
     "echo ext4-images-ok"
-)
+))
 
 
 def log(msg: str) -> None:
-    print(f"==> {msg}", flush=True)
+    print(f"[{time.strftime('%H:%M:%S')}] ==> {msg}", flush=True)
 
 
 def die(msg: str) -> None:
@@ -154,7 +155,16 @@ def qmp(port: int, command: str) -> None:
 
 def run(cmd: list[str], check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     print("    " + " ".join(str(c) for c in cmd), flush=True)
-    return subprocess.run(cmd, check=check, timeout=timeout, text=True, capture_output=True)
+    res = subprocess.run(cmd, check=False, timeout=timeout, text=True, capture_output=True)
+    if res.returncode != 0:
+        print(f"    код {res.returncode}", flush=True)
+        if res.stdout.strip():
+            print(res.stdout.strip(), flush=True)
+        if res.stderr.strip():
+            print(res.stderr.strip(), flush=True)
+        if check:
+            raise subprocess.CalledProcessError(res.returncode, cmd, res.stdout, res.stderr)
+    return res
 
 
 def docker_request(port: int, method: str, path: str, body: dict | None = None, timeout: int = 300) -> tuple[int, bytes]:
@@ -193,10 +203,12 @@ def main() -> int:
     for name in [
         "vmlinuz", "initramfs-virt", "guest.img.zlib",
         "data.img.zlib", "data.img.map.json", "images.img.zlib",
-        "images.img.map.json", "test-oci.tar",
+        "images.img.map.json",
     ]:
         if not (RES / name).is_file():
             die(f"нет ресурса {RES / name} (собери ./scripts/prepare-guest.sh)")
+    if not IMAGE_ARCHIVE.is_file():
+        die(f"нет архива образа {IMAGE_ARCHIVE}")
 
     log(f"разворачиваю ресурсы в {TMP}")
     run(["python3", str(ROOT / "scripts/guest-unpack.py"), str(RES), str(TMP / "guest")])
@@ -215,8 +227,9 @@ def main() -> int:
         f"user,id=net0,hostfwd=tcp:127.0.0.1:{dport}-:2375,"
         f"hostfwd=tcp:127.0.0.1:{cport}-:2376"
     )
+    tcg_thread = os.environ.get("E2E_TCG_THREAD", "single")
     args = [
-        qemu, "-M", "virt", "-cpu", "max", "-accel", "tcg,thread=single", "-smp", "2", "-m", "1024",
+        qemu, "-M", "virt", "-cpu", "max", "-accel", f"tcg,thread={tcg_thread}", "-smp", "2", "-m", "1024",
         "-nographic", "-monitor", "none",
         "-kernel", str(RES / "vmlinuz"),
         "-initrd", str(RES / "initramfs-virt"),
@@ -238,8 +251,12 @@ def main() -> int:
     status, body = docker_request(dport, "GET", "/images/json", timeout=60)
     if status != 200:
         die(f"docker image list до установки: HTTP {status}: {body[:200]!r}")
-    if b"stead-test" in body:
-        die(f"на голом диске уже есть тестовый образ: {body[:300]!r}")
+    try:
+        listed = json.loads(body)
+    except ValueError:
+        listed = []
+    if listed:
+        die(f"на голом диске уже есть образы: {body[:300]!r}")
     log(f"docker image list до установки: {body.decode(errors='replace')}")
 
     log("freeze: останавливаю Docker/containerd в госте и размонтирую vdc")
@@ -249,8 +266,8 @@ def main() -> int:
     log("QMP stop (ВМ на паузе)")
     qmp(qport, "stop")
 
-    log("кладу OCI-расклад на диск образов (lwext4, iPhone-сторона)")
-    res = run([str(TOOL), "layout", str(images_img), str(RES / "test-oci.tar")])
+    log(f"кладу OCI-расклад на диск образов (lwext4, iPhone-сторона): {IMAGE_ARCHIVE}")
+    res = run([str(TOOL), "layout", str(images_img), str(IMAGE_ARCHIVE)])
     print(res.stdout.strip(), flush=True)
 
     log("QMP cont и stage: containerd без dockerd регистрирует образ и пишет карту")
@@ -261,7 +278,7 @@ def main() -> int:
     qmp(qport, "stop")
 
     log("нативная распаковка слоёв в ext4 силами iPhone-кода (lwext4)")
-    res = run([str(TOOL), "apply", str(images_img), str(RES / "test-oci.tar")], timeout=600)
+    res = run([str(TOOL), "apply", str(images_img), str(IMAGE_ARCHIVE)], timeout=600)
     print(res.stdout.strip(), flush=True)
     if "образ установлен" not in res.stdout:
         die("TestImageInstaller.apply не отчитался об установке")
@@ -281,7 +298,7 @@ def main() -> int:
     wait_docker(dport)
 
     status, body = docker_request(dport, "GET", "/images/json", timeout=60)
-    if status != 200 or b"stead-test" not in body:
+    if status != 200 or CANON_REF.encode() not in body:
         die(f"Docker не видит образ: HTTP {status}: {body[:200]!r}")
     log(f"docker image list после установки: {body.decode(errors='replace')}")
     log("Docker видит образ в /images/json")

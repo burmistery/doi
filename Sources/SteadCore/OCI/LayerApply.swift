@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
 // Copyright (C) 2026 Stead contributors
 
+import CZlib
 import Foundation
 #if canImport(Darwin)
 import Darwin
@@ -776,7 +777,7 @@ private final class Extraction {
     }
 }
 
-// MARK: - Gzip / DEFLATE (чистый Swift, без zlib)
+// MARK: - Gzip / DEFLATE (через zlib)
 
 #if !canImport(Darwin)
 // Swift-модуль Glibc на Linux не экспортирует lsetxattr, хотя символ есть в
@@ -791,9 +792,11 @@ private func steadLsetxattr(
 ) -> Int32
 #endif
 
-/// Разбор gzip-слоя. На iPhone нет системного zlib/libzstd для Swift-кода, а
-/// тянуть C-цель ради спайка не хочется, поэтому DEFLATE разбирается здесь;
-/// zstd честно отклоняется с понятной ошибкой.
+/// Разбор gzip-слоя. Раньше DEFLATE разбирался чистым Swift, но на
+/// реальном образе в несколько МиБ он шёл секундами (а на iPhone — десятками);
+/// zlib уже линкуется в приложение (Zlib.swift, диски гостя), поэтому слой
+/// распаковывается штатным быстрым inflate. zstd по-прежнему честно
+/// отклоняется: его в приложении нет.
 enum GzipDecoder {
     static func looksLikeGzip(_ bytes: [UInt8]) -> Bool {
         bytes.count >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B
@@ -804,80 +807,65 @@ enum GzipDecoder {
     }
 
     static func decompress(_ input: [UInt8]) throws -> [UInt8] {
+        guard looksLikeGzip(input) else {
+            throw LayerApplyError.malformedArchive("нет заголовка gzip")
+        }
         var result: [UInt8] = []
-        var position = 0
-        while position < input.count {
-            guard input.count - position >= 10 else {
-                throw LayerApplyError.malformedArchive("короткий заголовок gzip")
-            }
-            guard input[position] == 0x1F, input[position + 1] == 0x8B else {
+        var remaining = input
+        while !remaining.isEmpty {
+            if remaining.allSatisfy({ $0 == 0 }) { break }
+            guard looksLikeGzip(remaining) else {
                 throw LayerApplyError.malformedArchive("не gzip-поток")
             }
-            guard input[position + 2] == 8 else {
-                throw LayerApplyError.unsupportedCompression("gzip метод \(input[position + 2])")
-            }
-            let flags = input[position + 3]
-            position += 10
-            if flags & 0x04 != 0 {
-                guard position + 2 <= input.count else { throw LayerApplyError.malformedArchive("FEXTRA") }
-                let extra = Int(input[position]) | (Int(input[position + 1]) << 8)
-                position += 2 + extra
-            }
-            if flags & 0x08 != 0 {
-                while position < input.count, input[position] != 0 { position += 1 }
-                position += 1
-            }
-            if flags & 0x10 != 0 {
-                while position < input.count, input[position] != 0 { position += 1 }
-                position += 1
-            }
-            if flags & 0x02 != 0 { position += 2 }
-            guard position < input.count else {
-                throw LayerApplyError.malformedArchive("заголовок gzip обрезан")
-            }
-
-            var reader = Inflater.BitReader(bytes: input, start: position)
-            var member: [UInt8] = []
-            try Inflater.inflate(&reader, into: &member)
-            reader.alignToByte()
-            let trailer = reader.bytePos
-            guard trailer + 8 <= input.count else {
-                throw LayerApplyError.malformedArchive("нет трейлера gzip")
-            }
-            let expectedCRC = le32(input, trailer)
-            let expectedSize = le32(input, trailer + 4)
-            guard crc32(member) == expectedCRC else {
-                throw LayerApplyError.malformedArchive("не сходится CRC32 gzip")
-            }
-            guard UInt32(truncatingIfNeeded: member.count) == expectedSize else {
-                throw LayerApplyError.malformedArchive("не сходится размер gzip")
-            }
-            result.append(contentsOf: member)
-            position = trailer + 8
+            let consumed = try inflateMember(remaining, into: &result)
+            if consumed >= remaining.count { break }
+            remaining = Array(remaining[consumed...])
         }
         return result
     }
 
-    private static func le32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
-        UInt32(bytes[offset])
-            | (UInt32(bytes[offset + 1]) << 8)
-            | (UInt32(bytes[offset + 2]) << 16)
-            | (UInt32(bytes[offset + 3]) << 24)
-    }
+    /// Распаковывает один gzip-поток (zlib сам проверяет CRC32 и размер) и
+    /// возвращает число байт входа, которое он занял.
+    private static func inflateMember(_ input: [UInt8], into result: inout [UInt8]) throws -> Int {
+        var stream = z_stream()
+        let initRC = inflateInit2_(&stream, 15 + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+        guard initRC == Z_OK else {
+            throw LayerApplyError.malformedArchive("gzip: zlib не инициализируется (\(initRC))")
+        }
+        defer { inflateEnd(&stream) }
 
-    private static func crc32(_ bytes: [UInt8]) -> UInt32 {
-        var crc: UInt32 = 0xFFFF_FFFF
-        for byte in bytes {
-            crc ^= UInt32(byte)
-            for _ in 0..<8 {
-                if crc & 1 != 0 {
-                    crc = (crc >> 1) ^ 0xEDB8_8320
-                } else {
-                    crc >>= 1
+        let chunkSize = 1 << 20
+        var output = [UInt8](repeating: 0, count: chunkSize)
+        var consumed = 0
+        try input.withUnsafeBufferPointer { inputBuffer in
+            guard let inBase = inputBuffer.baseAddress else { return }
+            stream.next_in = UnsafeMutablePointer(mutating: inBase)
+            stream.avail_in = uInt(inputBuffer.count)
+            while true {
+                let rc: Int32 = output.withUnsafeMutableBufferPointer { outBuffer in
+                    stream.next_out = outBuffer.baseAddress
+                    stream.avail_out = uInt(outBuffer.count)
+                    let code = inflate(&stream, Z_NO_FLUSH)
+                    let produced = outBuffer.count - Int(stream.avail_out)
+                    if produced > 0 {
+                        result.append(contentsOf: outBuffer[0..<produced])
+                    }
+                    return code
+                }
+                switch rc {
+                case Z_OK:
+                    continue
+                case Z_BUF_ERROR:
+                    throw LayerApplyError.malformedArchive("gzip: поток оборван")
+                case Z_STREAM_END:
+                    consumed = inputBuffer.count - Int(stream.avail_in)
+                    return
+                default:
+                    throw LayerApplyError.malformedArchive("gzip: ошибка распаковки (\(rc))")
                 }
             }
         }
-        return crc ^ 0xFFFF_FFFF
+        return consumed
     }
 }
 
