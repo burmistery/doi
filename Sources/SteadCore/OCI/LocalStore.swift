@@ -1,4 +1,7 @@
 import Foundation
+import OCIKit
+import DockerAPIKit
+import CodecKit
 
 /// Состояние контейнера, созданного в приложении. Создание не зависит от
 /// Docker: запись живёт на iPhone, а в Docker контейнер попадает при первой

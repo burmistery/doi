@@ -5,6 +5,7 @@
 import Foundation
 import SteadCore
 import os
+import OCIKit
 
 private let registryLog = Logger(subsystem: "dev.stead.app", category: "registry")
 

@@ -2,6 +2,11 @@
 // Copyright (C) 2026 Stead contributors
 
 import XCTest
+import CodecKit
+import Ext4Kit
+import OCIKit
+import DockerAPIKit
+import DockerStoreKit
 @testable import SteadCore
 
 /// Сборка `docker-archive` из `Store/oci` и загрузка её в демон

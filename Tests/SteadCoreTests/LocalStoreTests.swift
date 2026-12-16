@@ -1,4 +1,9 @@
 import XCTest
+import CodecKit
+import Ext4Kit
+import OCIKit
+import DockerStoreKit
+import DockerAPIKit
 @testable import SteadCore
 
 /// Хранилище на iPhone и слияние с Docker — без сети и без Docker.
@@ -17,16 +22,16 @@ final class LocalStoreTests: XCTestCase {
 
     private func seedImage(in store: LocalStore, reference: String = "nginx:alpine") throws -> String {
         let layout = store.layout
-        let config = ImageLayoutTests.configJSON(architecture: "arm64")
+        let config = ImageFixtures.configJSON(architecture: "arm64")
         let configDigest = try layout.storeBlob(config)
         let layer = Data(repeating: 0x5A, count: 2048)
         let layerDigest = try layout.storeBlob(layer)
-        let manifest = ImageLayoutTests.manifestJSON(
+        let manifest = ImageFixtures.manifestJSON(
             config: (configDigest, Int64(config.count)),
             layers: [(layerDigest, Int64(layer.count))]
         )
         let manifestDigest = try layout.storeBlob(manifest)
-        var descriptor = ImageLayoutTests.descriptor(
+        var descriptor = ImageFixtures.descriptor(
             reference: reference,
             digest: manifestDigest,
             size: Int64(manifest.count)

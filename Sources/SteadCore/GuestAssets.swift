@@ -1,4 +1,6 @@
 import Foundation
+import CodecKit
+import Ext4Kit
 
 /// Файлы золотого образа в бандле приложения.
 public struct GuestTemplates: Sendable {

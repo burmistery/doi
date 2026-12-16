@@ -2,6 +2,12 @@
 //
 // Ядро Stead: чистая логика без UIKit, собирается и тестируется на Linux
 // (`./scripts/test.sh`) и на iOS в составе приложения.
+// Проверенные инструменты вынесены в отдельные универсальные пакеты:
+// CodecKit (SHA-256/zlib), Ext4Kit (ext4-образ), OCIKit (OCI-слои/реестр),
+// DockerAPIKit (Docker Engine API), DockerStoreKit (файлы Docker в ext4-образе),
+// QEMUKit (обвязка QEMU-движка). Здесь только вызовы, без реализации.
+// Пакеты лежат отдельными git-репозиториями (github.com/burmistery/<Name>),
+// их копии для сборки кладёт ./scripts/fetch-packages.sh в .packages/.
 import PackageDescription
 
 let package = Package(
@@ -11,38 +17,49 @@ let package = Package(
         .library(name: "SteadCore", targets: ["SteadCore"]),
         .executable(name: "steadimagetool", targets: ["SteadImageTool"])
     ],
+    dependencies: [
+        .package(path: ".packages/CodecKit"),
+        .package(path: ".packages/Ext4Kit"),
+        .package(path: ".packages/OCIKit"),
+        .package(path: ".packages/DockerAPIKit"),
+        .package(path: ".packages/DockerStoreKit"),
+        .package(path: ".packages/QEMUKit")
+    ],
     targets: [
-        // zlib напрямую: Swift-модуля для неё нет, подключаем через system library.
-        .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
-        .target(
-            name: "CSHA256",
-            path: "Sources/CSHA256",
-            publicHeadersPath: "include",
-            cSettings: [.unsafeFlags(["-O2"])]
-        ),
-        // lwext4 (ext4 rw для образа): C-таргет собирается SwiftPM напрямую.
-        .target(
-            name: "CLEXT4",
-            path: "Sources/CLEXT4",
-            publicHeadersPath: "include",
-            // lwext4 — вендорный 32-битный код: на arm64 clang ругается на
-            // неявные сужения size_t/long → uint32_t. Поведение от этого не
-            // меняется, поэтому для библиотеки предупреждение отключаем.
-            cSettings: [.unsafeFlags(["-Wno-shorten-64-to-32"])]
-        ),
         .target(
             name: "SteadCore",
-            dependencies: ["CZlib", "CSHA256", "CLEXT4"],
+            dependencies: [
+                .product(name: "CodecKit", package: "CodecKit"),
+                .product(name: "Ext4Kit", package: "Ext4Kit"),
+                .product(name: "OCIKit", package: "OCIKit"),
+                .product(name: "DockerAPIKit", package: "DockerAPIKit"),
+                .product(name: "DockerStoreKit", package: "DockerStoreKit"),
+                .product(name: "QEMUKit", package: "QEMUKit")
+            ],
             path: "Sources/SteadCore"
         ),
         .executableTarget(
             name: "SteadImageTool",
-            dependencies: ["SteadCore"],
+            dependencies: [
+                "SteadCore",
+                .product(name: "CodecKit", package: "CodecKit"),
+                .product(name: "Ext4Kit", package: "Ext4Kit"),
+                .product(name: "OCIKit", package: "OCIKit"),
+                .product(name: "DockerStoreKit", package: "DockerStoreKit")
+            ],
             path: "Sources/SteadImageTool"
         ),
         .testTarget(
             name: "SteadCoreTests",
-            dependencies: ["SteadCore"],
+            dependencies: [
+                "SteadCore",
+                .product(name: "CodecKit", package: "CodecKit"),
+                .product(name: "Ext4Kit", package: "Ext4Kit"),
+                .product(name: "OCIKit", package: "OCIKit"),
+                .product(name: "DockerAPIKit", package: "DockerAPIKit"),
+                .product(name: "DockerStoreKit", package: "DockerStoreKit"),
+                .product(name: "QEMUKit", package: "QEMUKit")
+            ],
             path: "Tests/SteadCoreTests"
         )
     ],

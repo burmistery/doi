@@ -25,6 +25,7 @@ info() { printf '==> %s\n' "$*"; }
 
 prepare() {
     [ -x "$XTOOL" ] || die "не найден xtool"
+    "$ROOT/scripts/fetch-packages.sh"
     "$ROOT/scripts/prepare-guest.sh"
     "$ROOT/scripts/fetch-engine.sh" "$APP"
     "$ROOT/scripts/gen-build-info.sh"

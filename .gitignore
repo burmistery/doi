@@ -22,3 +22,8 @@ App/Resources/bios/
 App/xtool/
 App/.build/
 App/Support/Info.plist
+
+# Локальные копии вынесенных пакетов (scripts/fetch-packages.sh)
+.packages/
+Package.resolved
+App/Package.resolved

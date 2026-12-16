@@ -1,5 +1,6 @@
 import Foundation
 import SteadCore
+import OCIKit
 
 /// Сетевой транспорт реестра для Linux-стенда (`steadimagetool oci-pull`).
 ///

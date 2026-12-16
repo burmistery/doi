@@ -8,6 +8,7 @@ if [ -d "$HOME/.local/swift/usr/bin" ]; then
     export PATH="$HOME/.local/swift/usr/bin:$PATH"
 fi
 cd "$ROOT"
+"$ROOT/scripts/fetch-packages.sh"
 if [ "${1:-}" = "--fast" ]; then
     exec swift test --filter SteadCoreTests
 fi

@@ -1,5 +1,11 @@
 import Foundation
 import XCTest
+import CodecKit
+import Ext4Kit
+import OCIKit
+import DockerAPIKit
+import DockerStoreKit
+import QEMUKit
 @testable import SteadCore
 
 enum TestSupport {

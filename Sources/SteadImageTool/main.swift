@@ -1,5 +1,9 @@
 import Foundation
 import SteadCore
+import CodecKit
+import Ext4Kit
+import OCIKit
+import DockerStoreKit
 
 /// Утилита для Linux-стенда: гоняет тот же Swift-код (lwext4), что и iPhone.
 ///   steadimagetool layout <images.img> <oci.tar>

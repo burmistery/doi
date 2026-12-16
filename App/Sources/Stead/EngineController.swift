@@ -2,7 +2,12 @@ import Foundation
 import SwiftUI
 import UIKit
 import SteadCore
-import QEMUShim
+import QEMUKit
+import CodecKit
+import Ext4Kit
+import OCIKit
+import DockerAPIKit
+import DockerStoreKit
 
 /// Потокобезопасная обёртка над сессией логов: пишет в файл и будит интерфейс.
 final class EngineLog: @unchecked Sendable {
@@ -123,38 +128,38 @@ enum EngineRunner {
             // установленные образы сохраняются. Новый снапшот снимаем после
             // загрузки.
             if let instance = handle.current {
-                if stead_qemu_is_alive(instance) != 0 {
+                if QEMU.isAlive(instance) {
                 log.info("engine", "сброс: перезагружаю гостя без очистки дисков")
-                guard stead_qemu_pause(instance) == 0 else {
-                    return await failed("пауза перед сбросом: \(String(cString: stead_qemu_last_error()))")
+                guard QEMU.pause(instance) == 0 else {
+                    return await failed("пауза перед сбросом: \(QEMU.lastError)")
                 }
                 func resumeAfterFailure() async {
-                    if stead_qemu_resume(instance) == 0 {
+                    if QEMU.resume(instance) == 0 {
                         log.info("engine", "сброс прерван, гость продолжает работу")
                     } else {
-                        log.error("engine", "не удалось вернуть гостя к работе: \(String(cString: stead_qemu_last_error()))")
+                        log.error("engine", "не удалось вернуть гостя к работе: \(QEMU.lastError)")
                     }
                 }
-                guard stead_qemu_flush_data_disk(instance) == 0 else {
-                    let reason = String(cString: stead_qemu_last_error())
+                guard QEMU.flushDataDisk(instance) == 0 else {
+                    let reason = QEMU.lastError
                     await resumeAfterFailure()
                     return await failed("сброс диска данных: \(reason)")
                 }
-                guard stead_qemu_flush_images_disk(instance) == 0 else {
-                    let reason = String(cString: stead_qemu_last_error())
+                guard QEMU.flushImagesDisk(instance) == 0 else {
+                    let reason = QEMU.lastError
                     await resumeAfterFailure()
                     return await failed("сброс диска образов: \(reason)")
                 }
                 try? store.delete()
                 log.info("golden", "золотой снапшот удалён (диски data.img и images.img сохранены)")
-                guard stead_qemu_reset(instance) == 0 else {
-                    let reason = String(cString: stead_qemu_last_error())
+                guard QEMU.reset(instance) == 0 else {
+                    let reason = QEMU.lastError
                     await resumeAfterFailure()
                     return await failed("перезагрузка гостя: \(reason)")
                 }
                 let startedAt = Date()
-                guard stead_qemu_resume(instance) == 0 else {
-                    return await failed("гость не продолжил работу после сброса: \(String(cString: stead_qemu_last_error()))")
+                guard QEMU.resume(instance) == 0 else {
+                    return await failed("гость не продолжил работу после сброса: \(QEMU.lastError)")
                 }
                 log.info("engine", "гость перезагружен после сброса в текущем процессе")
 
@@ -228,18 +233,18 @@ enum EngineRunner {
             }
         }
         if golden {
-            stead_qemu_set_restore_source(paths.goldenVMState.path)
+            QEMU.restore(fromStateFile: paths.goldenVMState.path)
         } else {
-            stead_qemu_clear_restore_source()
+            QEMU.clearRestore()
         }
 
         if let previous = handle.current {
-            _ = stead_qemu_stop(previous)
+            _ = QEMU.stop(previous)
             handle.set(nil)
         }
 
-        stead_qemu_set_library_dir(Bundle.main.bundlePath)
-        guard stead_qemu_is_available() != 0 else {
+        QEMU.setLibraryDirectory(Bundle.main.bundlePath)
+        guard QEMU.isAvailable else {
             return await failed("движок QEMU недоступен на этом устройстве")
         }
 
@@ -254,18 +259,20 @@ enum EngineRunner {
         defer { console.stop() }
 
         let startedAt = Date()
-        guard let instance = stead_qemu_start(
-            paths.kernel.path,
-            paths.initramfs.path,
-            paths.guestDisk.path,
-            paths.dataDisk.path,
-            paths.imagesDisk.path,
-            paths.consoleLog.path,
-            Int32(memoryMB),
-            Int32(cpuCount),
-            Int32(EngineStatus.defaultDockerPort)
+        guard let instance = QEMU.start(
+            QEMU.Configuration(
+                kernel: paths.kernel.path,
+                initramfs: paths.initramfs.path,
+                disk: paths.guestDisk.path,
+                dataDisk: paths.dataDisk.path,
+                imagesDisk: paths.imagesDisk.path,
+                consolePath: paths.consoleLog.path,
+                memoryMB: memoryMB,
+                cpus: cpuCount,
+                dockerPort: Int(EngineStatus.defaultDockerPort)
+            )
         ) else {
-            let reason = String(cString: stead_qemu_last_error())
+            let reason = QEMU.lastError
             return await failed("QEMU не стартовал: \(reason)")
         }
         handle.set(instance)
@@ -382,7 +389,7 @@ enum EngineRunner {
         let deadline = Date().addingTimeInterval(60)
         var resumeAttempted = false
         while Date() < deadline {
-            if stead_qemu_is_alive(instance) == 0 {
+            if !QEMU.isAlive(instance) {
                 return "движок завершился при восстановлении"
             }
             let state = guestStatus(instance)
@@ -391,8 +398,8 @@ enum EngineRunner {
                 break
             case .resume:
                 store.markStale()
-                if stead_qemu_resume(instance) != 0 {
-                    return "не снялась пауза: \(String(cString: stead_qemu_last_error()))"
+                if QEMU.resume(instance) != 0 {
+                    return "не снялась пауза: \(QEMU.lastError)"
                 }
                 resumeAttempted = true
                 // Сразу перечитываем состояние, а не проверяем старое «paused».
@@ -408,11 +415,7 @@ enum EngineRunner {
     }
 
     static func guestStatus(_ instance: OpaquePointer) -> String {
-        var buffer = [CChar](repeating: 0, count: 32)
-        let code = stead_qemu_guest_status(instance, &buffer, buffer.count)
-        guard code == 0 else { return "" }
-        let end = buffer.firstIndex(of: 0) ?? buffer.count
-        return String(decoding: buffer[..<end].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        QEMU.guestStatus(instance) ?? ""
     }
 
     enum WaitOutcome {
@@ -430,7 +433,7 @@ enum EngineRunner {
         let started = Date()
         var nextReport: TimeInterval = 5
         while Date().timeIntervalSince(started) < timeout {
-            if stead_qemu_is_alive(instance) == 0 {
+            if !QEMU.isAlive(instance) {
                 let tail = consoleTail(console)
                 if !tail.isEmpty { log.error("console", "хвост консоли: \(tail)") }
                 return .failed("движок завершился, не дождавшись Docker")
@@ -481,12 +484,12 @@ enum EngineRunner {
 
         await progress("ставлю гостя на паузу")
         let pauseStart = Date()
-        let paused = stead_qemu_pause(instance) == 0
+        let paused = QEMU.pause(instance) == 0
         let pauseSeconds = elapsed(since: pauseStart)
         if paused {
             log.info("golden", "этап пауза: \(pauseSeconds) с")
         } else {
-            log.warn("golden", "этап пауза: отказ за \(pauseSeconds) с: \(String(cString: stead_qemu_last_error()))")
+            log.warn("golden", "этап пауза: отказ за \(pauseSeconds) с: \(QEMU.lastError)")
         }
 
         func resumeGuest() async {
@@ -496,12 +499,12 @@ enum EngineRunner {
             // и старый снапшот не должен оказаться «свежее» этих записей.
             store.markStale()
             let resumeStart = Date()
-            let resumed = stead_qemu_resume(instance) == 0
+            let resumed = QEMU.resume(instance) == 0
             let resumeSeconds = elapsed(since: resumeStart)
             if resumed {
                 log.info("golden", "этап возобновление: \(resumeSeconds) с")
             } else {
-                log.warn("golden", "этап возобновление: отказ за \(resumeSeconds) с: \(String(cString: stead_qemu_last_error()))")
+                log.warn("golden", "этап возобновление: отказ за \(resumeSeconds) с: \(QEMU.lastError)")
             }
         }
 
@@ -515,8 +518,8 @@ enum EngineRunner {
         await progress("сохраняю состояние")
         let stateStart = Date()
         log.info("golden", "этап сохранение состояния: начали")
-        if stead_qemu_save_state(instance, vmstate.path) != 0 {
-            let reason = String(cString: stead_qemu_last_error())
+        if QEMU.saveState(instance, to: vmstate.path) != 0 {
+            let reason = QEMU.lastError
             return await fail(
                 stage: "сохранение состояния",
                 reason: "состояние: \(reason)",
@@ -766,7 +769,7 @@ final class EngineController: ObservableObject {
             return
         }
         guard !busy, !operationBusy, !preparingReset else { return }
-        guard status.isReady, let instance = handle.current, stead_qemu_is_alive(instance) != 0 else {
+        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else {
             launch(reset: false)
             return
         }
@@ -775,8 +778,8 @@ final class EngineController: ObservableObject {
         operationStage = "замораживаю ВМ"
         let log = self.log
         Task.detached(priority: .userInitiated) { [weak self] in
-            let code = stead_qemu_pause(instance)
-            let reason = code == 0 ? "" : String(cString: stead_qemu_last_error())
+            let code = QEMU.pause(instance)
+            let reason = code == 0 ? "" : QEMU.lastError
             await MainActor.run {
                 guard let self else { return }
                 self.operationBusy = false
@@ -804,8 +807,8 @@ final class EngineController: ObservableObject {
             // Пока ВМ стояла, гость не писал на диски, но после запуска сразу
             // начнёт: старый золотой снапшот не должен перетереть работу.
             store.markStale()
-            let code = stead_qemu_resume(instance)
-            let reason = code == 0 ? "" : String(cString: stead_qemu_last_error())
+            let code = QEMU.resume(instance)
+            let reason = code == 0 ? "" : QEMU.lastError
             await MainActor.run {
                 guard let self else { return }
                 self.operationBusy = false
@@ -840,7 +843,7 @@ final class EngineController: ObservableObject {
             operationError = "ВМ заморожена — сначала нажмите «Включить ВМ»"
             return
         }
-        guard status.isReady, let instance = handle.current, stead_qemu_is_alive(instance) != 0 else {
+        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else {
             launch(reset: true)
             return
         }
@@ -915,7 +918,7 @@ final class EngineController: ObservableObject {
     /// пустая (кроме служебных портов Docker API), поэтому её нужно собрать
     /// заново по живому списку контейнеров.
     private func syncHostForwards(for containers: [DockerContainer]) {
-        guard let instance = handle.current, stead_qemu_is_alive(instance) != 0 else { return }
+        guard let instance = handle.current, QEMU.isAlive(instance) else { return }
         let reserved: Set<Int> = [
             Int(EngineStatus.defaultDockerPort),
             Int(EngineStatus.defaultDockerPort) + 1,
@@ -929,17 +932,17 @@ final class EngineController: ObservableObject {
         }
         for port in wanted.subtracting(forwardedPorts).sorted() {
             let rule = "tcp:0.0.0.0:\(port)-:\(port)"
-            if stead_qemu_add_hostfwd(instance, rule) == 0 {
+            if QEMU.addForward(instance, rule: rule) == 0 {
                 forwardedPorts.insert(port)
                 log.info("порты", "проброс порта \(port) с телефона в гостя добавлен")
             } else {
-                log.warn("порты", "проброс порта \(port) не добавлен: \(String(cString: stead_qemu_last_error()))")
+                log.warn("порты", "проброс порта \(port) не добавлен: \(QEMU.lastError)")
             }
         }
         let stale = forwardedPorts.subtracting(wanted)
         for port in stale.sorted() {
             let rule = "tcp:0.0.0.0:\(port)"
-            if stead_qemu_remove_hostfwd(instance, rule) == 0 {
+            if QEMU.removeForward(instance, rule: rule) == 0 {
                 log.info("порты", "проброс порта \(port) снят")
             }
             forwardedPorts.remove(port)
@@ -1398,11 +1401,11 @@ final class EngineController: ObservableObject {
                     try await client.startContainer(id: id)
                     if let hostPort = container.hostPort, let instance = handleRef.current {
                         let rule = "tcp:0.0.0.0:\(hostPort)-:\(hostPort)"
-                        if stead_qemu_add_hostfwd(instance, rule) == 0 {
+                        if QEMU.addForward(instance, rule: rule) == 0 {
                             await MainActor.run { [weak self] in _ = self?.forwardedPorts.insert(hostPort) }
                             log.info("порты", "проброс порта \(hostPort) с телефона в гостя добавлен")
                         } else {
-                            log.warn("порты", "проброс порта \(hostPort) не добавлен: \(String(cString: stead_qemu_last_error()))")
+                            log.warn("порты", "проброс порта \(hostPort) не добавлен: \(QEMU.lastError)")
                         }
                     }
                     container.state = .running
@@ -1498,7 +1501,7 @@ final class EngineController: ObservableObject {
             }
         }
         guard !missing.isEmpty else { return }
-        guard let instance = handleRef.current, stead_qemu_is_alive(instance) != 0 else {
+        guard let instance = handleRef.current, QEMU.isAlive(instance) else {
             throw LocalStoreError.io("движок не запущен — образы не подготовить")
         }
         let started = Date()
@@ -1510,8 +1513,8 @@ final class EngineController: ObservableObject {
         var guestFrozen = true
         var paused = false
         do {
-            guard stead_qemu_pause(instance) == 0 else {
-                throw LocalStoreError.io("не удалось поставить ВМ на паузу: \(String(cString: stead_qemu_last_error()))")
+            guard QEMU.pause(instance) == 0 else {
+                throw LocalStoreError.io("не удалось поставить ВМ на паузу: \(QEMU.lastError)")
             }
             paused = true
             let layoutChanged = try TestImageInstaller.ensureLayout(
@@ -1523,16 +1526,16 @@ final class EngineController: ObservableObject {
             // Диск образов изменился после снятия золотого снапшота — старый
             // снапшот больше не соответствует состоянию диска.
             goldenStore.markStale()
-            guard stead_qemu_resume(instance) == 0 else {
-                throw LocalStoreError.io("не удалось снять паузу ВМ: \(String(cString: stead_qemu_last_error()))")
+            guard QEMU.resume(instance) == 0 else {
+                throw LocalStoreError.io("не удалось снять паузу ВМ: \(QEMU.lastError)")
             }
             paused = false
             log.info("образы", "регистрирую образы в containerd без распаковки")
             guard GuestControl.send(command: "stage", timeout: 1800) == "ok" else {
                 throw LocalStoreError.io("гость не зарегистрировал образы в containerd")
             }
-            guard stead_qemu_pause(instance) == 0 else {
-                throw LocalStoreError.io("не удалось поставить ВМ на паузу перед записью слоёв: \(String(cString: stead_qemu_last_error()))")
+            guard QEMU.pause(instance) == 0 else {
+                throw LocalStoreError.io("не удалось поставить ВМ на паузу перед записью слоёв: \(QEMU.lastError)")
             }
             paused = true
             let installed = try TestImageInstaller.installPending(
@@ -1542,8 +1545,8 @@ final class EngineController: ObservableObject {
             )
             log.info("образы", "слои записаны на диск iPhone: новых образов \(installed.count)")
             goldenStore.markStale()
-            guard stead_qemu_resume(instance) == 0 else {
-                throw LocalStoreError.io("не удалось снять паузу ВМ: \(String(cString: stead_qemu_last_error()))")
+            guard QEMU.resume(instance) == 0 else {
+                throw LocalStoreError.io("не удалось снять паузу ВМ: \(QEMU.lastError)")
             }
             paused = false
             log.info("образы", "включаю Docker в госте")
@@ -1567,7 +1570,7 @@ final class EngineController: ObservableObject {
             log.info("образы", "образы готовы в Docker через диск iPhone за \(elapsed) с")
         } catch {
             if paused {
-                _ = stead_qemu_resume(instance)
+                _ = QEMU.resume(instance)
             }
             if guestFrozen {
                 _ = GuestControl.send(command: "thaw", timeout: 1800)
@@ -1615,7 +1618,7 @@ final class EngineController: ObservableObject {
             // Долгая операция (скачивание образа) не должна пересечься со
             // снятием состояния; просто ставим гостя на паузу.
             if let instance = handle.current {
-                Task.detached { _ = stead_qemu_pause(instance) }
+                Task.detached { _ = QEMU.pause(instance) }
             }
             return
         }
@@ -1658,7 +1661,7 @@ final class EngineController: ObservableObject {
             )
             if let error {
                 log.warn("golden", "снапшот при уходе в фон не снят: \(error)")
-                _ = stead_qemu_pause(instance)
+                _ = QEMU.pause(instance)
             } else {
                 let seconds = String(format: "%.1f", Date().timeIntervalSince(start))
                 log.info("golden", "состояние сохранено при уходе в фон за \(seconds) с; контейнеры продолжат работу после возврата")
@@ -1688,7 +1691,7 @@ final class EngineController: ObservableObject {
                 _ = await pending.value
             }
             store.markStale()
-            if stead_qemu_resume(instance) == 0 {
+            if QEMU.resume(instance) == 0 {
                 log.info("engine", "работа продолжена после фона")
             }
         }
@@ -1787,7 +1790,7 @@ final class EngineController: ObservableObject {
                 guard let self, !Task.isCancelled else { return }
                 guard !self.busy, !self.operationBusy, !self.preparingReset, !self.vmFrozen, self.status.phase == .ready else { continue }
                 guard let instance = self.handle.current else { continue }
-                if stead_qemu_is_alive(instance) == 0 {
+                if !QEMU.isAlive(instance) {
                     self.restartAttempts += 1
                     if self.restartAttempts > 3 {
                         self.log.error("engine", "движок не поднялся после трёх перезапусков — нужен сброс")

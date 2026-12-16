@@ -3,6 +3,8 @@
 // Манифест приложения в том виде, который ждёт xtool: библиотечный продукт
 // с точкой входа `@main struct SteadApp: App`. xtool собирает из него .app.
 // XcodeGen/xcodebuild тот же код собирает как application-таргет.
+// Шов к QEMU и прочие инструменты теперь живут в отдельных пакетах (QEMUKit и др.);
+// их локальные копии в .packages/ кладёт ./scripts/fetch-packages.sh.
 import PackageDescription
 
 let package = Package(
@@ -14,23 +16,25 @@ let package = Package(
         .library(name: "Stead", targets: ["Stead"])
     ],
     dependencies: [
-        .package(path: "..")
+        .package(path: ".."),
+        .package(path: "../.packages/QEMUKit"),
+        .package(path: "../.packages/Ext4Kit"),
+        .package(path: "../.packages/OCIKit"),
+        .package(path: "../.packages/DockerAPIKit"),
+        .package(path: "../.packages/DockerStoreKit"),
+        .package(path: "../.packages/CodecKit")
     ],
     targets: [
-        // Шов к QEMU: C-интерфейс и заглушка, пока нет xcframework.
-        .target(
-            name: "QEMUShim",
-            path: "Sources/QEMUShim"
-        ),
-        // zlib напрямую: libcompression отдавала 76 КБ из 2 ГБ и рапортовала
-        // конец потока, поэтому распаковка идёт через проверенную zlib.
-        // CZlib объявлен в корневом пакете (SteadCore) — дублировать нельзя,
-        // SwiftPM не допускает одинаковых имён таргетов в графе пакетов.
         .target(
             name: "Stead",
             dependencies: [
-                "QEMUShim",
-                .product(name: "SteadCore", package: "Stead")
+                .product(name: "SteadCore", package: "Stead"),
+                .product(name: "QEMUKit", package: "QEMUKit"),
+                .product(name: "Ext4Kit", package: "Ext4Kit"),
+                .product(name: "OCIKit", package: "OCIKit"),
+                .product(name: "DockerAPIKit", package: "DockerAPIKit"),
+                .product(name: "DockerStoreKit", package: "DockerStoreKit"),
+                .product(name: "CodecKit", package: "CodecKit")
             ],
             path: "Sources/Stead"
         )
