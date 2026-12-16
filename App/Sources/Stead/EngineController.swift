@@ -413,26 +413,9 @@ enum EngineRunner {
         }
         log.info("golden", "этап пауза: \(elapsed(since: pauseStart)) с")
 
-        await progress("сохраняю состояние QEMU")
-        let stateStart = Date()
-        if QEMU.saveState(instance, to: vmstate.path) != 0 {
-            let reason = QEMU.lastError
-            _ = QEMU.resume(instance)
-            try? manager.removeItem(at: staging)
-            return "состояние: \(reason)"
-        }
-        log.info("golden", "этап сохранение состояния: \(elapsed(since: stateStart)) с, vmstate.bin \(megabytes(vmstate)) МБ")
-
-        let vmstateBytes = GuestAssets.fileSize(vmstate)
-        guard vmstateBytes > 0, GoldenSnapshotStore.stateFileHasMagic(vmstate) else {
-            _ = QEMU.resume(instance)
-            try? manager.removeItem(at: staging)
-            return "файл состояния QEMU не похож на QEVM"
-        }
-
-        // Копия того же раннего состояния во внутреннем снимке qcow2: только
-        // по ней QEMU может восстановиться в текущем процессе (snapshot-load)
-        // без второго qemu_init. Рабочие raw-диски в снимок не входят.
+        // Копию того же раннего состояния пишем во внутренний снимок qcow2
+        // ДО `migrate` в файл: после завершения migrate блок-слой QEMU уже не
+        // принимает snapshot-save. Рабочие raw-диски в снимок не входят.
         await progress("сохраняю снимок QEMU в qcow2")
         let snapshotStart = Date()
         if QEMU.snapshotSave(instance, tag: "golden") != 0 {
@@ -458,6 +441,23 @@ enum EngineRunner {
             "golden",
             "этап снимок состояния в qcow2: \(elapsed(since: snapshotStart)) с, state.qcow2 \(megabytes(stateFile)) МБ"
         )
+
+        await progress("сохраняю состояние QEMU")
+        let stateStart = Date()
+        if QEMU.saveState(instance, to: vmstate.path) != 0 {
+            let reason = QEMU.lastError
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "состояние: \(reason)"
+        }
+        log.info("golden", "этап сохранение состояния: \(elapsed(since: stateStart)) с, vmstate.bin \(megabytes(vmstate)) МБ")
+
+        let vmstateBytes = GuestAssets.fileSize(vmstate)
+        guard vmstateBytes > 0, GoldenSnapshotStore.stateFileHasMagic(vmstate) else {
+            _ = QEMU.resume(instance)
+            try? manager.removeItem(at: staging)
+            return "файл состояния QEMU не похож на QEVM"
+        }
         let meta = GoldenMeta(
             createdAt: Date(),
             guestIdentity: identity,
@@ -538,6 +538,12 @@ enum EngineRunner {
         guard QEMU.isAlive(instance) else {
             return await failed("движок QEMU завершился — перезапустите приложение")
         }
+        // Сначала гарантированно останавливаем гостя (если он ещё работал
+        // после неудачного включения), и только потом правим images.img:
+        // гость не должен исполняться во время подготовки образов.
+        guard QEMU.pause(instance) == 0 else {
+            return await failed("пауза перед восстановлением: \(QEMU.lastError)")
+        }
 
         log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
         do {
@@ -559,9 +565,6 @@ enum EngineRunner {
         status.detail = "восстанавливаю золотой снапшот"
         await report(status)
 
-        guard QEMU.pause(instance) == 0 else {
-            return await failed("пауза перед восстановлением: \(QEMU.lastError)")
-        }
         if QEMU.snapshotLoad(instance, tag: "golden") != 0 {
             return await failed("восстановление golden в QEMU: \(QEMU.lastError)")
         }
@@ -737,7 +740,6 @@ final class EngineController: ObservableObject {
     private let handle = EngineHandle()
     private var started = false
     private var monitorTask: Task<Void, Never>?
-    private var restartAttempts = 0
     /// Порты, которые приложение уже пробросило с телефона в гостя через QEMU.
     private var forwardedPorts: Set<Int> = []
 
@@ -855,12 +857,15 @@ final class EngineController: ObservableObject {
             let log = self.log
             let ports = forwardedPorts
             forwardedPorts = []
+            // Указатель на C-объект QEMU неизменяем; доступ к нему сериализует
+            // сам QEMUKit, поэтому его можно передать фоновой задаче.
+            nonisolated(unsafe) let engine = instance
             log.info("engine", "выключение ВМ по кнопке")
             Task.detached(priority: .userInitiated) { [weak self] in
                 for port in ports.sorted() {
-                    _ = QEMU.removeForward(instance, rule: "tcp:0.0.0.0:\(port)")
+                    _ = QEMU.removeForward(engine, rule: "tcp:0.0.0.0:\(port)")
                 }
-                let failure = await EngineRunner.suspendGuest(instance: instance, log: log)
+                let failure = await EngineRunner.suspendGuest(instance: engine, log: log)
                 await MainActor.run {
                     guard let self else { return }
                     self.operationBusy = false
@@ -921,6 +926,7 @@ final class EngineController: ObservableObject {
         let log = self.log
         let paths = self.paths
         let layout = localStore.layout
+        nonisolated(unsafe) let engine = instance
         log.info("app", "запуск ВМ")
         log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -928,7 +934,7 @@ final class EngineController: ObservableObject {
                 await MainActor.run { self?.status = status }
             }
             let result = await EngineRunner.resumeSuspended(
-                instance: instance,
+                instance: engine,
                 paths: paths,
                 layout: layout,
                 log: log,
@@ -941,7 +947,6 @@ final class EngineController: ObservableObject {
                 self.readySeconds = result.readySeconds
                 self.refreshLog()
                 if self.status.phase == .ready {
-                    self.restartAttempts = 0
                     self.startMonitor()
                     self.refreshDocker(reason: "после запуска")
                     self.syncWithDocker(reason: "после запуска")
@@ -1640,14 +1645,11 @@ final class EngineController: ObservableObject {
         }
     }
 
-    private func launch(automatic: Bool = false) {
+    private func launch() {
         guard !busy, !operationBusy else { return }
         guard let templates else {
             status.fail("в сборке нет гостевых файлов")
             return
-        }
-        if !automatic {
-            restartAttempts = 0
         }
         monitorTask?.cancel()
         monitorTask = nil
@@ -1690,7 +1692,6 @@ final class EngineController: ObservableObject {
                 self.readySeconds = result.readySeconds
                 self.refreshLog()
                 if self.status.phase == .ready {
-                    self.restartAttempts = 0
                     self.startMonitor()
                     self.refreshDocker(reason: "после запуска")
                     self.syncWithDocker(reason: "после запуска")
@@ -1699,9 +1700,9 @@ final class EngineController: ObservableObject {
         }
     }
 
-    /// Следит за живым движком: если QEMU завершился сам (краш гостя или
-    /// движка), поднимает его заново в этом же сеансе, а не оставляет
-    /// приложение с мёртвым Docker до перезапуска.
+    /// Следит за живым движком: если QEMU завершился сам в текущем процессе,
+    /// честно сообщает, что нужен перезапуск приложения (второй `qemu_init`
+    /// в этом процессе невозможен).
     private func startMonitor() {
         monitorTask?.cancel()
         monitorTask = Task { [weak self] in
@@ -1711,7 +1712,6 @@ final class EngineController: ObservableObject {
                 guard !self.busy, !self.operationBusy, self.status.phase == .ready else { continue }
                 guard let instance = self.handle.current else { continue }
                 if !QEMU.isAlive(instance) {
-                    self.restartAttempts = 0
                     self.log.error("engine", "движок QEMU завершился — для запуска перезапустите приложение")
                     self.handle.set(nil)
                     self.handle.stopConsole()
