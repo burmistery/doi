@@ -69,6 +69,7 @@ type CreateRequest struct {
 	Image        string            `json:"Image"`
 	Cmd          []string          `json:"Cmd"`
 	Entrypoint   []string          `json:"Entrypoint"`
+	Env          []string          `json:"Env"`
 	ExposedPorts map[string]any    `json:"ExposedPorts"`
 	HostConfig   *CreateHostConfig `json:"HostConfig"`
 }
@@ -665,6 +666,11 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		oci.WithEnv([]string{"HOSTNAME=" + shortHostname(name)}),
 		oci.WithMounts(containerMounts(id)),
 	}
+	if len(req.Env) > 0 {
+		// Env из запроса Docker дополняет образ и перекрывает совпадающие
+		// ключи — как в docker create -e KEY=value.
+		specOpts = append(specOpts, oci.WithEnv(req.Env))
+	}
 	if len(req.Entrypoint) > 0 {
 		entry := req.Entrypoint
 		cmd := req.Cmd
@@ -676,6 +682,19 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 	}
+	specOpts = append(specOpts, func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+		// containerd кладёт tmpfs на /run и тем самым закрывает каталоги
+		// образа (/run/pulse у KasmVNC). Как в Docker, /run остаётся слоем образа.
+		kept := s.Mounts[:0]
+		for _, m := range s.Mounts {
+			if m.Destination == "/run" && m.Type == "tmpfs" {
+				continue
+			}
+			kept = append(kept, m)
+		}
+		s.Mounts = kept
+		return nil
+	})
 	if mode == "bridge" {
 		specOpts = append(specOpts, oci.WithLinuxNamespace(specs.LinuxNamespace{
 			Type: specs.NetworkNamespace,

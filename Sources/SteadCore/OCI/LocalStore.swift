@@ -21,6 +21,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var imageReference: String
     public var command: [String]
+    public var environment: [String]
     public var containerPort: Int?
     public var hostPort: Int?
     public var dockerID: String?
@@ -33,6 +34,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         name: String,
         imageReference: String,
         command: [String] = [],
+        environment: [String] = [],
         containerPort: Int? = nil,
         hostPort: Int? = nil,
         dockerID: String? = nil,
@@ -44,6 +46,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.name = name
         self.imageReference = imageReference
         self.command = command
+        self.environment = environment
         self.containerPort = containerPort
         self.hostPort = hostPort
         self.dockerID = dockerID
@@ -61,7 +64,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, imageReference, command, containerPort, hostPort
+        case id, name, imageReference, command, environment, containerPort, hostPort
         case dockerID, state, error, createdAt
     }
 
@@ -71,6 +74,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         imageReference = try container.decode(String.self, forKey: .imageReference)
         command = try container.decodeIfPresent([String].self, forKey: .command) ?? []
+        environment = try container.decodeIfPresent([String].self, forKey: .environment) ?? []
         containerPort = try container.decodeIfPresent(Int.self, forKey: .containerPort)
         hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
         dockerID = try container.decodeIfPresent(String.self, forKey: .dockerID)
@@ -78,6 +82,43 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         error = try container.decodeIfPresent(String.self, forKey: .error)
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
             ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
+/// Переменные окружения контейнера из многострочного поля в приложении:
+/// одна строка — одна пара `KEY=value`. Значение может содержать пробелы и
+/// знаки `=`, имя — буквы, цифры и `_`, первая буква или `_`.
+public enum ContainerEnvironment {
+    public struct ParseError: Error, Equatable, CustomStringConvertible {
+        public let line: Int
+        public let reason: String
+
+        public var description: String {
+            "переменные окружения, строка \(line): \(reason)"
+        }
+    }
+
+    public static func parse(_ text: String) throws -> [String] {
+        var result: [String] = []
+        for (offset, rawLine) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            guard let eq = line.firstIndex(of: "=") else {
+                throw ParseError(line: offset + 1, reason: "ожидали KEY=value")
+            }
+            let key = String(line[..<eq])
+            let value = String(line[line.index(after: eq)...])
+            guard isValidKey(key) else {
+                throw ParseError(line: offset + 1, reason: "недопустимое имя «\(key)»")
+            }
+            result.append("\(key)=\(value)")
+        }
+        return result
+    }
+
+    private static func isValidKey(_ key: String) -> Bool {
+        guard let first = key.first, first.isLetter || first == "_" else { return false }
+        return key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 }
 

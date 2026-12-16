@@ -57,6 +57,29 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(try store.storedReference(matching: "docker.io/library/nginx:alpine"), "nginx:alpine")
     }
 
+    func testContainerEnvironmentParsesAndRejectsMalformedLines() throws {
+        XCTAssertEqual(try ContainerEnvironment.parse(""), [])
+        XCTAssertEqual(
+            try ContainerEnvironment.parse("PASSWORD=***\nGREETING=hello world\nTOKEN=a=b\n\n"),
+            ["PASSWORD=***", "GREETING=hello world", "TOKEN=a=b"]
+        )
+        XCTAssertThrowsError(try ContainerEnvironment.parse("A=1\nBROKEN\n")) { error in
+            guard let parse = error as? ContainerEnvironment.ParseError else {
+                return XCTFail("ожидали ParseError, получили \(error)")
+            }
+            XCTAssertEqual(parse.line, 2)
+            XCTAssertTrue(parse.description.contains("KEY=value"))
+        }
+        XCTAssertThrowsError(try ContainerEnvironment.parse("1BAD=x\n")) { error in
+            guard let parse = error as? ContainerEnvironment.ParseError else {
+                return XCTFail("ожидали ParseError, получили \(error)")
+            }
+            XCTAssertEqual(parse.line, 1)
+            XCTAssertTrue(parse.description.contains("1BAD"))
+        }
+        XCTAssertThrowsError(try ContainerEnvironment.parse("=value\n"))
+    }
+
     func testContainersPersistAndBlockImageRemoval() throws {
         let store = LocalStore(root: root)
         try store.prepare()
@@ -66,6 +89,7 @@ final class LocalStoreTests: XCTestCase {
             name: "web",
             imageReference: "docker.io/library/nginx:alpine",
             command: ["nginx", "-g", "daemon off;"],
+            environment: ["PASSWORD=***", "GREETING=hello world"],
             containerPort: 80,
             hostPort: 8080
         )
@@ -74,6 +98,7 @@ final class LocalStoreTests: XCTestCase {
         let loaded = try store.containers()
         XCTAssertEqual(loaded.count, 1)
         XCTAssertEqual(loaded[0].name, "web")
+        XCTAssertEqual(loaded[0].environment, ["PASSWORD=***", "GREETING=hello world"])
         XCTAssertEqual(loaded[0].containerPort, 80)
         XCTAssertEqual(loaded[0].hostPort, 8080)
         XCTAssertEqual(loaded[0].state, .pending)

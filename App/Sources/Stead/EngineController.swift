@@ -1165,12 +1165,20 @@ final class EngineController: ObservableObject {
         name rawName: String,
         containerPort rawContainerPort: String,
         hostPort rawHostPort: String,
-        command rawCommand: String
+        command rawCommand: String,
+        environment rawEnvironment: String = ""
     ) {
         guard canLocalOperate else { return }
         let image = rawImage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !image.isEmpty else {
             operationError = "укажите образ, из которого создать контейнер"
+            return
+        }
+        let environment: [String]
+        do {
+            environment = try ContainerEnvironment.parse(rawEnvironment)
+        } catch {
+            operationError = String(describing: error)
             return
         }
         let containerPort = Int(rawContainerPort.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -1213,6 +1221,7 @@ final class EngineController: ObservableObject {
             name: displayName,
             imageReference: image,
             command: command,
+            environment: environment,
             containerPort: containerPort,
             hostPort: hostPort,
             state: .pending
@@ -1583,6 +1592,7 @@ final class EngineController: ObservableObject {
         var request = DockerCreateContainerRequest(
             image: container.imageReference,
             cmd: container.command.isEmpty ? nil : container.command,
+            env: container.environment.isEmpty ? nil : container.environment,
             hostConfig: .init(restartPolicy: .init(name: "unless-stopped"))
         )
         if let containerPort = container.containerPort, let hostPort = container.hostPort {

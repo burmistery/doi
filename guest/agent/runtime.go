@@ -144,8 +144,9 @@ func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
 		{"/sbin/ip", "link", "set", vethPeer, "netns", mc.NetNS},
 		{"/sbin/ip", "link", "set", mc.Veth, "master", bridgeName},
 		{"/sbin/ip", "link", "set", mc.Veth, "up"},
-		{"/sbin/ip", "-n", mc.NetNS, "addr", "add", ip + "/16", "dev", vethPeer},
-		{"/sbin/ip", "-n", mc.NetNS, "link", "set", vethPeer, "up"},
+		{"/sbin/ip", "-n", mc.NetNS, "link", "set", vethPeer, "name", "eth0"},
+		{"/sbin/ip", "-n", mc.NetNS, "addr", "add", ip + "/16", "dev", "eth0"},
+		{"/sbin/ip", "-n", mc.NetNS, "link", "set", "eth0", "up"},
 		{"/sbin/ip", "-n", mc.NetNS, "route", "add", "default", "via", bridgeGateway},
 	}
 	for _, step := range steps {

@@ -38,6 +38,9 @@ func TestBuildPortSpecs(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &req); err != nil {
 		t.Fatal(err)
 	}
+	if req.Env != nil {
+		t.Fatalf("без Env ожидали nil, получили %v", req.Env)
+	}
 	ports := buildPortSpecs(req)
 	if len(ports) != 2 {
 		t.Fatalf("получено %d портов: %+v", len(ports), ports)

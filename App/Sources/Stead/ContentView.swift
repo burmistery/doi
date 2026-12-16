@@ -34,6 +34,7 @@ struct ContentView: View {
     @State private var containerPort = ""
     @State private var hostPort = ""
     @State private var containerCommand = ""
+    @State private var containerEnvironment = ""
     @State private var pendingDelete: PendingDelete?
 
     var body: some View {
@@ -320,6 +321,16 @@ struct ContentView: View {
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
                 .disabled(!controller.canLocalOperate)
+            TextField(
+                "Переменные окружения (необязательно), по одной в строке: KEY=value",
+                text: $containerEnvironment,
+                axis: .vertical
+            )
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .lineLimit(2...4)
+            .textFieldStyle(.roundedBorder)
+            .disabled(!controller.canLocalOperate)
 
             Button {
                 controller.createAndRunContainer(
@@ -327,7 +338,8 @@ struct ContentView: View {
                     name: containerName,
                     containerPort: containerPort,
                     hostPort: hostPort,
-                    command: containerCommand
+                    command: containerCommand,
+                    environment: containerEnvironment
                 )
             } label: {
                 Label("Создать контейнер", systemImage: "plus.circle.fill")
