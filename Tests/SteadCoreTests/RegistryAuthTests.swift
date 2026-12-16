@@ -200,7 +200,7 @@ final class RegistryAuthTests: XCTestCase {
 
         let manifestRequest = try XCTUnwrap(transport.requests.first { $0.url.path == hubManifestPath })
         XCTAssertEqual(manifestRequest.headers["Authorization"], "Bearer hub-token")
-        XCTAssertTrue(try layout.hasBlob(try XCTUnwrap(layout.images().first?.digest)))
+        XCTAssertTrue(layout.hasBlob(try XCTUnwrap(layout.images().first?.digest)))
     }
 
     /// Учётные данные, которые реестр не принял, — всё равно «нужен вход»,
