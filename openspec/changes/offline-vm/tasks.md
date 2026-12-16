@@ -24,6 +24,7 @@
 - [x] 5.6 Диск образов увеличен до 16 ГБ (`IMAGES_SIZE`): старый файл на телефоне дополняется разреженно без потери данных, гость расширяет ext4 через `resize2fs /dev/vdc`; тест `GuestAssetsTests`
 - [x] 5.7 `swift test --filter TestImageInstallerTests`, `./scripts/test.sh --fast`, `./scripts/ios.sh build`, `openspec validate offline-vm --strict`
 - [ ] 5.8 Проверка на iPhone: скачать `codercom/code-server:latest`, создать контейнер и измерить время до запуска (код и сборка готовы, на устройстве не проверено)
+- [x] 5.9 Потоковая установка слоёв: слой читается и распаковывается по частям с диска (`LayerFileStream`, `TarParser.parse(fileAt:)`, `Ext4LayerWriter.applyPrepared`, `Ext4Volume.writeFile(streamFrom:)`), в память целиком не грузится; тесты `TestImageInstallerTests` на gzip-слой, подмену diff_id и подмену блоба
 
 ## 4. Проверки и фиксация
 - [x] 4.1 `./scripts/test.sh --fast` — юнит-тесты ядра зелёные (включая OCI и локальное хранилище)
