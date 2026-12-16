@@ -195,23 +195,6 @@ public struct GuestAssets: Sendable {
         return true
     }
 
-    /// Сброс диска данных к шаблону (после удаления золотого снапшота).
-    /// Диск образов не трогается: он отдельный и переживает сброс золотого
-    /// снапшота и обычные перезапуски, установленные образы сохраняются.
-    ///
-    /// Файл не удаляется, а перезаписывается на месте (`O_TRUNC` того же inode):
-    /// так сброс безопасен при работающем QEMU — его дескриптор продолжает
-    /// указывать на тот же файл, и после `system_reset` гость видит чистый диск.
-    public func resetDataDisk(templates: GuestTemplates) throws {
-        log("гость: возвращаю диск данных к шаблону")
-        try SparseImage.unpack(
-            stream: templates.dataDiskZlib,
-            map: templates.dataDiskMap,
-            image: paths.dataDisk
-        )
-        log("гость: диск данных сброшен на месте (\(GuestAssets.fileSize(paths.dataDisk) / (1 << 20)) МБ)")
-    }
-
     public static func fileSize(_ url: URL) -> Int64 {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let number = attributes[.size] as? NSNumber else { return 0 }

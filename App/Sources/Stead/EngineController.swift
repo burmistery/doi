@@ -117,12 +117,14 @@ enum EngineRunner {
             let identity = assets.guestIdentity(templates: templates)
 
             // Если ВМ уже работает, не поднимаем QEMU заново (второй qemu_init
-            // на iOS невозможен): останавливаем гостя, подменяем диск данных на
-            // месте, делаем system_reset и ждём холодную загрузку в том же
-            // процессе. Новый золотой снапшот снимаем сразу после загрузки.
+            // на iOS невозможен): останавливаем гостя, удаляем золотой снапшот,
+            // делаем system_reset и ждём холодную загрузку в том же процессе.
+            // Диски (data.img и images.img) не стираются: контейнеры, тома и
+            // установленные образы сохраняются. Новый снапшот снимаем после
+            // загрузки.
             if let instance = handle.current {
                 if stead_qemu_is_alive(instance) != 0 {
-                log.info("engine", "сброс: останавливаю гостя для замены диска данных")
+                log.info("engine", "сброс: перезагружаю гостя без очистки дисков")
                 guard stead_qemu_pause(instance) == 0 else {
                     return await failed("пауза перед сбросом: \(String(cString: stead_qemu_last_error()))")
                 }
@@ -144,15 +146,7 @@ enum EngineRunner {
                     return await failed("сброс диска образов: \(reason)")
                 }
                 try? store.delete()
-                log.info("golden", "золотой снапшот удалён")
-                do {
-                    // Диск образов отдельный и переживает сброс золотого
-                    // снапшота: установленные образы не теряются.
-                    try assets.resetDataDisk(templates: templates)
-                } catch {
-                    await resumeAfterFailure()
-                    return await failed("сброс дисков: \(error)")
-                }
+                log.info("golden", "золотой снапшот удалён (диски data.img и images.img сохранены)")
                 guard stead_qemu_reset(instance) == 0 else {
                     let reason = String(cString: stead_qemu_last_error())
                     await resumeAfterFailure()
@@ -216,13 +210,7 @@ enum EngineRunner {
             }
 
             try? store.delete()
-            log.info("golden", "золотой снапшот удалён")
-            do {
-                // Диск образов отдельный и переживает сброс золотого снапшота.
-                try assets.resetDataDisk(templates: templates)
-            } catch {
-                return await failed("сброс дисков: \(error)")
-            }
+            log.info("golden", "золотой снапшот удалён (диски data.img и images.img сохранены)")
         }
 
         let identity = assets.guestIdentity(templates: templates)

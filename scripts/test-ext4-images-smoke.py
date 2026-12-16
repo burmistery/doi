@@ -153,6 +153,40 @@ def qmp(port: int, command: str) -> None:
     die(f"QMP {command}: не подключился")
 
 
+def qmp_commands(port: int, commands: list[dict]) -> None:
+    """Одна QMP-сессия для последовательности команд (stop, flush, reset, cont)."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        s.settimeout(30)
+        with s.makefile("rwb", buffering=0) as f:
+            f.readline()  # greeting
+            f.write(b'{"execute":"qmp_capabilities"}\n')
+            _qmp_read_response(f, "qmp_capabilities")
+            for command in commands:
+                f.write(json.dumps(command).encode() + b"\n")
+                response = _qmp_read_response(f, command["execute"])
+                value = response.get("return", "")
+                if command["execute"] == "human-monitor-command" and value:
+                    die(f"QMP hmp {command['arguments']['command-line']}: {value!r}")
+
+
+def _qmp_read_response(f, name: str) -> dict:
+    while True:
+        line = f.readline().decode()
+        if not line:
+            die(f"QMP {name}: соединение закрыто")
+            raise SystemExit(1)
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            die(f"QMP {name}: {line!r}")
+            raise SystemExit(1)
+        if "return" in message:
+            return message
+        if "error" in message:
+            die(f"QMP {name}: {message['error']}")
+        # события (RESET и т. п.) пропускаем
+
+
 def run(cmd: list[str], check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     print("    " + " ".join(str(c) for c in cmd), flush=True)
     res = subprocess.run(cmd, check=False, timeout=timeout, text=True, capture_output=True)
@@ -321,46 +355,48 @@ def main() -> int:
     status, logs = docker_request(dport, "GET", f"/containers/{cid}/logs?stdout=1&stderr=1", timeout=60)
     if b"ext4-images-ok" not in logs:
         die(f"контейнер не прошёл проверку: HTTP {status}: {logs[:500]!r}")
-    docker_request(dport, "DELETE", f"/containers/{cid}?force=1", timeout=60)
+    if os.environ.get("E2E_REBOOT") != "1":
+        docker_request(dport, "DELETE", f"/containers/{cid}?force=1", timeout=60)
     log("E2E OK: образ на отдельном ext4 виден Docker, слои записаны iPhone-кодом, контейнер работает")
 
     if os.environ.get("E2E_REBOOT") == "1":
-        log("перезапускаю ВМ на том же images.img: образ должен пережить холодную загрузку")
-        if PID.poll() is None:
-            PID.terminate()
-            try:
-                PID.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                PID.kill()
-                PID.wait(timeout=10)
-        LOG = TMP / "console-reboot.log"
-        dport, cport, qport = fast_port(), fast_port(), fast_port()
-        netdev = (
-            f"user,id=net0,hostfwd=tcp:127.0.0.1:{dport}-:2375,"
-            f"hostfwd=tcp:127.0.0.1:{cport}-:2376"
-        )
-        args = [
-            qemu, "-M", "virt", "-cpu", "max", "-accel", f"tcg,thread={tcg_thread}", "-smp", "2", "-m", "1024",
-            "-nographic", "-monitor", "none",
-            "-kernel", str(RES / "vmlinuz"),
-            "-initrd", str(RES / "initramfs-virt"),
-            "-append", "console=ttyAMA0 root=/dev/vda rw loglevel=7",
-            "-drive", f"file={guest / 'guest.img'},if=virtio,format=raw,cache=writeback,id=root",
-            "-drive", f"file={data_img},if=virtio,format=raw,cache=writeback,id=data",
-            "-drive", f"file={images_img},if=virtio,format=raw,cache=writeback,id=images",
-            "-netdev", netdev,
-            "-device", "virtio-net-pci,netdev=net0",
-            "-qmp", f"tcp:127.0.0.1:{qport},server=on,wait=off",
-            "-L", bios,
-        ]
-        with LOG.open("wb") as out:
-            PID = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT)
-        wait_log("docker отвечает", int(os.environ.get("E2E_BOOT_TIMEOUT", "900")))
+        log("перезапускаю гостя на тех же дисках: образ и контейнер должны пережить холодную загрузку")
+        # Ровно как в приложении при сбросе золотого снапшота: пауза, сброс
+        # кэшей QEMU на data/images, system_reset и cont в том же процессе.
+        mark = log_size()
+        # Как stead_qemu_pause: сначала просим гостя сделать sync, чтобы
+        # недописанные блоки (логи контейнера, метаданные Docker) дошли до диска.
+        if control(cport, "sync") != "ok":
+            die("sync гостя перед перезапуском не подтверждён")
+        qmp_commands(qport, [
+            {"execute": "stop"},
+            {
+                "execute": "human-monitor-command",
+                "arguments": {"command-line": 'qemu-io "data" "flush"'},
+            },
+            {
+                "execute": "human-monitor-command",
+                "arguments": {"command-line": 'qemu-io "images" "flush"'},
+            },
+            {"execute": "system_reset"},
+            {"execute": "cont"},
+        ])
+        wait_log("docker отвечает", int(os.environ.get("E2E_BOOT_TIMEOUT", "900")), offset=mark)
         wait_docker(dport)
         status, body = docker_request(dport, "GET", "/images/json", timeout=60)
         if status != 200 or CANON_REF.encode() not in body:
             die(f"после перезапуска Docker не видит образ: HTTP {status}: {body[:200]!r}")
         log(f"после перезапуска docker image list: {body.decode(errors='replace')}")
+        # Контейнер, созданный до перезапуска, лежит на data.img: после
+        # холодной загрузки Docker должен его помнить и отдавать его логи.
+        status, body = docker_request(dport, "GET", "/containers/json?all=1", timeout=60)
+        if status != 200 or cid.encode() not in body:
+            die(f"после перезапуска пропал контейнер {cid}: HTTP {status}: {body[:400]!r}")
+        log("после перезапуска контейнер stead-e2e сохранился")
+        status, logs = docker_request(dport, "GET", f"/containers/{cid}/logs?stdout=1&stderr=1", timeout=60)
+        if b"ext4-images-ok" not in logs:
+            die(f"логи контейнера после перезапуска не сохранились: HTTP {status}: {logs[:500]!r}")
+        docker_request(dport, "DELETE", f"/containers/{cid}?force=1", timeout=60)
         status, body = docker_request(
             dport, "POST", "/containers/create?name=stead-e2e-reboot",
             {"Image": CANON_REF, "Entrypoint": ["/bin/sh"], "Cmd": ["-c", CHECK_CMD]},

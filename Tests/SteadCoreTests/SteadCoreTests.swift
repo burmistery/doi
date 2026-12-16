@@ -359,19 +359,15 @@ final class GuestAssetsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: paths.guestDisk), Data(guestBytes))
         XCTAssertTrue(warnings.lines.contains { $0.contains("корневой диск от другой сборки") })
 
-        // Сброс диска данных возвращает шаблон на месте: уже открытый QEMU
-        // дескриптор того же файла должен увидеть новое содержимое.
-        try TestSupport.write([1, 1, 1], to: paths.dataDisk)
-        let openBeforeReset = try FileHandle(forReadingFrom: paths.dataDisk)
-        defer { try? openBeforeReset.close() }
-        try assets.resetDataDisk(templates: templates)
-        XCTAssertEqual(try Data(contentsOf: paths.dataDisk), Data(dataBytes))
-        try openBeforeReset.seek(toOffset: 0)
-        XCTAssertEqual(try openBeforeReset.read(upToCount: dataBytes.count), Data(dataBytes))
-        // Диск образов сброс не трогает.
-        try TestSupport.write([9, 9, 9], to: paths.imagesDisk)
-        try assets.resetDataDisk(templates: templates)
-        XCTAssertEqual(try Data(contentsOf: paths.imagesDisk), Data([9, 9, 9]))
+        // Повторный prepare не трогает уже созданные диски данных и образов:
+        // после сброса золотого снапшота контейнеры, тома и образы остаются.
+        let dataMarker = [UInt8](repeating: 0x44, count: 2 * 1024 * 1024)
+        let imagesMarker = [UInt8](repeating: 0x55, count: 2 * 1024 * 1024)
+        try TestSupport.write(dataMarker, to: paths.dataDisk)
+        try TestSupport.write(imagesMarker, to: paths.imagesDisk)
+        try assets.prepare(templates: templates)
+        XCTAssertEqual(try Data(contentsOf: paths.dataDisk), Data(dataMarker))
+        XCTAssertEqual(try Data(contentsOf: paths.imagesDisk), Data(imagesMarker))
     }
 }
 
