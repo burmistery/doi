@@ -10,6 +10,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/gen-config.sh"
+. "$ROOT/guest/init/stead.conf"
 OUT="${GUEST_BUILD_DIR:-$ROOT/dist/guest}"
 ALPINE_VERSION="${ALPINE_VERSION:-3.25}"
 GUEST_ARCH="${GUEST_ARCH:-arm64}"
@@ -62,20 +64,20 @@ chmod 0777 "$OUT"
 STARTED_AT="$(date +%s)"
 
 if [ -f "$OUT/rootfs.tar.zst" ] && [ -f "$OUT/vmlinuz" ] && [ -f "$OUT/initramfs-virt" ] \
-   && [ -f "$OUT/stead-agent" ] && [ "${FORCE:-0}" != "1" ]; then
+   && [ -f "$OUT/$STEAD_AGENT_BINARY" ] && [ "${FORCE:-0}" != "1" ]; then
     echo "==> исходники гостя уже собраны (FORCE=1 — пересобрать)"
     exit 0
 fi
 
-echo "==> stead-agent (linux/$GUEST_ARCH, статически)"
+echo "==> $STEAD_AGENT_BINARY (linux/$GUEST_ARCH, статически)"
 (
     cd "$ROOT/guest/agent"
     CGO_ENABLED=0 GOOS=linux GOARCH="$GUEST_ARCH" GOTOOLCHAIN=local \
         "$GO_BIN" build -mod=readonly -trimpath -ldflags="-s -w" \
-        -o "$OUT/stead-agent.tmp" .
+        -o "$OUT/$STEAD_AGENT_BINARY.tmp" .
 )
-mv -f "$OUT/stead-agent.tmp" "$OUT/stead-agent"
-chmod 0644 "$OUT/stead-agent"
+mv -f "$OUT/$STEAD_AGENT_BINARY.tmp" "$OUT/$STEAD_AGENT_BINARY"
+chmod 0644 "$OUT/$STEAD_AGENT_BINARY"
 
 echo "==> минимальный гость: ядро + rootfs без Alpine/dockerd ($GUEST_ARCH)"
 APK_CACHE="${APK_CACHE:-$ROOT/dist/apks}"
@@ -90,6 +92,7 @@ fi
     "${MOUNT_CACHE[@]}" \
     "alpine:$ALPINE_VERSION" \
     /bin/sh -euc '
+        . /init-src/stead.conf
         if ls /apks/*.apk >/dev/null 2>&1; then
             apk add --no-network --allow-untrusted /apks/*.apk
         else
@@ -170,7 +173,7 @@ STEAD_INIT
         mkdir -p "$R"/bin "$R"/sbin "$R"/usr/bin "$R"/usr/sbin "$R"/usr/local/bin \
                  "$R"/etc/containerd "$R"/proc "$R"/sys "$R"/dev "$R"/run \
                  "$R"/tmp "$R"/root "$R"/var/log "$R"/var/empty \
-                 "$R"/var/lib/stead/containers "$R"/var/lib/containerd \
+                 "$R$STEAD_STATE_DIR" "$R$STEAD_CONTAINER_DIR" "$R$STEAD_CONTAINERD_DIR" \
                  "$R"/lib "$R"/usr/lib
 
         cp /bin/busybox.static "$R/bin/busybox"
@@ -216,16 +219,17 @@ STEAD_INIT
                 cp -L "$dep" "$R$dep"
             done
         done
-        cp /out/stead-agent "$R/usr/local/bin/stead-agent"
-        chmod 0755 "$R/usr/local/bin/stead-agent"
+        cp "/out/$STEAD_AGENT_BINARY" "$R/usr/local/bin/$STEAD_AGENT_BINARY"
+        chmod 0755 "$R/usr/local/bin/$STEAD_AGENT_BINARY"
         cp /init-src/init "$R/sbin/init"
+        cp /init-src/stead.conf "$R/etc/stead.conf"
         chmod 0755 "$R/sbin/init"
 
         printf "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/var/empty:/sbin/nologin\n" > "$R/etc/passwd"
         printf "root:x:0:\nnobody:x:65534:\n" > "$R/etc/group"
-        printf "stead\n" > "$R/etc/hostname"
-        printf "127.0.0.1\tlocalhost stead\n" > "$R/etc/hosts"
-        printf "nameserver 10.0.2.3\n" > "$R/etc/resolv.conf"
+        printf "%s\n" "$STEAD_HOSTNAME" > "$R/etc/hostname"
+        printf "127.0.0.1\tlocalhost %s\n" "$STEAD_HOSTNAME" > "$R/etc/hosts"
+        printf "nameserver %s\n" "$STEAD_GUEST_DNS" > "$R/etc/resolv.conf"
         printf "minimal-linux\n" > "$R/etc/stead-release"
         ln -sfn ../run "$R/var/run"
 
@@ -267,7 +271,7 @@ STEAD_INIT
                 exit 1
             fi
         done
-        for required in /sbin/init /usr/local/bin/stead-agent /usr/bin/containerd \
+        for required in /sbin/init "/usr/local/bin/$STEAD_AGENT_BINARY" /usr/bin/containerd \
                         /usr/bin/containerd-shim-runc-v2 /usr/bin/runc /sbin/ip \
                         /usr/sbin/iptables /sbin/e2fsck /usr/sbin/resize2fs; do
             [ -e "$R$required" ] || { echo "ОШИБКА: в образе нет $required" >&2; exit 1; }

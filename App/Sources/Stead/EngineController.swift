@@ -109,10 +109,10 @@ enum EngineRunner {
     /// 1536 МБ, а не 2048: на iPhone 16 Pro при 2048 МБ + контейнере с /dev/shm 1 ГБ
     /// приложение убил jetsam (лимит на процесс ≈ 3,3 ГБ, включая TCI-буферы QEMU).
     /// Производительность Doom упирается в интерпретатор TCI, а не в RAM.
-    static let memoryMB = 1536
-    static let cpuCount = 4
-    static let coldTimeout: TimeInterval = 480
-    static let restoreTimeout: TimeInterval = 480
+    static let memoryMB = SteadConfig.VM.memoryMB
+    static let cpuCount = SteadConfig.VM.cpus
+    static let coldTimeout: TimeInterval = SteadConfig.VM.coldTimeout
+    static let restoreTimeout: TimeInterval = SteadConfig.VM.restoreTimeout
 
     static func run(
         paths: SteadPaths,
@@ -254,7 +254,8 @@ enum EngineRunner {
                 consolePath: paths.consoleLog.path,
                 memoryMB: memoryMB,
                 cpus: cpuCount,
-                dockerPort: Int(EngineStatus.defaultDockerPort)
+                dockerPort: Int(EngineStatus.defaultDockerPort),
+                tbSizeMB: SteadConfig.VM.tbSizeMB
             )
         ) else {
             let reason = QEMU.lastError
@@ -797,14 +798,14 @@ final class EngineController: ObservableObject {
             appropriateFor: nil,
             create: true
         )) ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let root = support.appendingPathComponent("Stead", isDirectory: true)
+        let root = support.appendingPathComponent(SteadConfig.App.supportDirectoryName, isDirectory: true)
         paths = SteadPaths(root: root)
         templates = GuestTemplates.inBundle(.main)
 
         var session = try? SessionLog(directory: paths.logsDir)
         if session == nil {
             let fallback = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("SteadLogs", isDirectory: true)
+                .appendingPathComponent(SteadConfig.App.logsDirectoryName, isDirectory: true)
             session = try? SessionLog(directory: fallback)
         }
         let log = EngineLog(session: session)
@@ -816,7 +817,7 @@ final class EngineController: ObservableObject {
         store = GoldenSnapshotStore(paths: paths)
         localStore = LocalStore(root: paths.storeDir)
 
-        log.info("app", "Stead запущен")
+        log.info("app", "\(SteadConfig.App.displayName) запущен")
         do {
             try localStore.prepare()
         } catch {
@@ -1075,7 +1076,7 @@ final class EngineController: ObservableObject {
         clock.reset()
         nonisolated(unsafe) let engine = instance
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size 256 МБ")
+        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
         log.info("memory", "память приложения до восстановления ВМ: \(Self.footprintMB()) МБ")
         log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -1189,11 +1190,11 @@ final class EngineController: ObservableObject {
     /// заново по живому списку контейнеров.
     private func syncHostForwards(for containers: [DockerContainer]) {
         guard let instance = handle.current, QEMU.isAlive(instance) else { return }
-        let reserved: Set<Int> = [
-            Int(EngineStatus.defaultDockerPort),
-            Int(EngineStatus.defaultDockerPort) + 1,
-            Int(EngineStatus.defaultDockerPort) + 2,
-        ]
+        let reserved: Set<Int> = Set([
+            Int(SteadConfig.Ports.hostDocker),
+            Int(SteadConfig.Ports.hostMonitor),
+            Int(SteadConfig.Ports.hostControl),
+        ])
         var wanted: Set<Int> = []
         for container in containers {
             for port in container.publicPorts where !reserved.contains(port) {
@@ -1388,13 +1389,13 @@ final class EngineController: ObservableObject {
                 operationError = "порт телефона должен быть от 1024 до 65535"
                 return
             }
-            let reserved: Set<Int> = [
-                Int(EngineStatus.defaultDockerPort),
-                Int(EngineStatus.defaultDockerPort) + 1,
-                Int(EngineStatus.defaultDockerPort) + 2,
-            ]
+            let reserved: Set<Int> = Set([
+                Int(SteadConfig.Ports.hostDocker),
+                Int(SteadConfig.Ports.hostMonitor),
+                Int(SteadConfig.Ports.hostControl),
+            ])
             if reserved.contains(hostPort) {
-                operationError = "порт \(hostPort) занят служебными портами Docker (2375–2377)"
+                operationError = "порт \(hostPort) занят служебными портами Docker (\(SteadConfig.Ports.reservedRange))"
                 return
             }
         }
@@ -1404,7 +1405,7 @@ final class EngineController: ObservableObject {
         }
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = name.isEmpty
-            ? "stead-\(String(UUID().uuidString.prefix(6)).lowercased())"
+            ? "\(SteadConfig.Naming.temporaryContainerPrefix)\(String(UUID().uuidString.prefix(6)).lowercased())"
             : name
         let shmText = rawShmSizeMB.trimmingCharacters(in: .whitespacesAndNewlines)
         var shmSizeBytes: Int64?
@@ -1944,7 +1945,7 @@ final class EngineController: ObservableObject {
         forwardedPorts = []
         let log = self.log
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size 256 МБ")
+        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
         log.info("memory", "память приложения до запуска ВМ: \(EngineController.footprintMB()) МБ")
 
         let paths = self.paths

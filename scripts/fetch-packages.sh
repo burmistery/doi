@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Пакеты Stead (CodecKit, Ext4Kit, OCIKit, DockerAPIKit, DockerStoreKit,
+# Пакеты Stead (BoltKit, CodecKit, Ext4Kit, OCIKit, DockerAPIKit, DockerStoreKit,
 # QEMUKit) подключены git-сабмодулями в .packages/<Name>. Коммиты сабмодулей
 # зафиксированы в этом репозитории, поэтому `git pull --recurse-submodules`
 # (или `git pull` при `git config submodule.recurse true`) подтягивает и их.

@@ -9,6 +9,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/gen-config.sh"
+. "$ROOT/guest/init/stead.conf"
 CACHE="${STEAD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/stead}/guest"
 OUT="${GUEST_OUT_DIR:-$ROOT/App/Resources}"
 SRC="$ROOT/dist/guest"
@@ -58,7 +60,7 @@ cache_guest_ready() {
 
 cache_sources_ready() {
     local f
-    for f in rootfs.tar.zst vmlinuz initramfs-virt stead-agent; do
+    for f in rootfs.tar.zst vmlinuz initramfs-virt "$STEAD_AGENT_BINARY"; do
         [ -s "$CACHE/$f" ] || return 1
     done
     [ "$(cat "$CACHE/rootfs.stamp" 2>/dev/null || true)" = "$BUILD_HASH" ]
@@ -98,7 +100,7 @@ fi
 if [ "${FORCE:-0}" = "1" ] || ! cache_sources_ready; then
     echo "==> собираю исходники минимального гостя (без Alpine/dockerd, aarch64)"
     FORCE=1 "$ROOT/guest/build.sh"
-    for f in rootfs.tar.zst vmlinuz initramfs-virt stead-agent; do
+    for f in rootfs.tar.zst vmlinuz initramfs-virt "$STEAD_AGENT_BINARY"; do
         [ -s "$SRC/$f" ] || die "guest/build.sh не дал $SRC/$f"
         cache_put "$SRC/$f" "$f"
     done
@@ -123,8 +125,8 @@ if [ -e "$ROOTFS/etc/alpine-release" ] || [ -e "$ROOTFS/usr/bin/dockerd" ] ||
     die "в rootfs остались Alpine/OpenRC/dockerd"
 fi
 # Корень containerd — отдельный диск образов (/dev/vdc), не симлинк.
-rm -rf "$ROOTFS/var/lib/containerd"
-mkdir -p "$ROOTFS/var/lib/containerd"
+rm -rf "$ROOTFS$STEAD_CONTAINERD_DIR"
+mkdir -p "$ROOTFS$STEAD_CONTAINERD_DIR"
 
 printf '==> собираю системный образ %s\n' "$DISK_SIZE"
 truncate -s "$DISK_SIZE" "$SYSTEM_IMG"
@@ -135,8 +137,8 @@ has_file() {
 }
 
 has_file "$SYSTEM_IMG" /sbin/init "Type: regular" || die "в образе нет /sbin/init"
-has_file "$SYSTEM_IMG" /usr/local/bin/stead-agent "Type: regular" \
-    || die "в образе нет stead-agent"
+has_file "$SYSTEM_IMG" "/usr/local/bin/$STEAD_AGENT_BINARY" "Type: regular" \
+    || die "в образе нет $STEAD_AGENT_BINARY"
 has_file "$SYSTEM_IMG" /usr/bin/containerd "Type: regular" \
     || die "в образе нет containerd"
 has_file "$SYSTEM_IMG" /usr/bin/containerd-shim-runc-v2 "Type: regular" \

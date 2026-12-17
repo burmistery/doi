@@ -9,6 +9,7 @@ if [ -d "$HOME/.local/swift/usr/bin" ]; then
 fi
 cd "$ROOT"
 "$ROOT/scripts/fetch-packages.sh"
+"$ROOT/scripts/gen-config.sh"
 if [ "${1:-}" = "--fast" ]; then
     exec swift test --filter SteadCoreTests
 fi

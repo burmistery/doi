@@ -35,14 +35,14 @@ const (
 	containerdSocket = "/run/containerd/containerd.sock"
 	namespace        = "moby"
 	snapshotter      = "overlayfs"
-	stateDir         = "/var/lib/stead"
-	listenAddr       = "0.0.0.0:2375"
-	controlAddr      = "0.0.0.0:2376"
-	bridgeName       = "stead0"
-	bridgeSubnet     = "172.18.0.0/16"
-	bridgeGateway    = "172.18.0.1"
-	guestDNS         = "10.0.2.3"
-	guestIP          = "10.0.2.15"
+	stateDir      = configGuestStateDir
+	listenAddr    = configDockerListen
+	controlAddr   = configControlListen
+	bridgeName    = configBridgeName
+	bridgeSubnet  = configBridgeSubnet
+	bridgeGateway = configBridgeGateway
+	guestDNS      = configGuestDNS
+	guestIP       = configGuestIP
 )
 
 type PortSpec struct {
@@ -245,7 +245,7 @@ func handleControl(conn net.Conn) {
 	case "quiesce":
 		say("команда quiesce: останавливаю контейнеры и синхронизирую диски")
 		client := &http.Client{Timeout: 110 * time.Second}
-		req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:2375/_stead/quiesce", nil)
+		req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(configGuestDockerPort)+"/_stead/quiesce", nil)
 		resp, err := client.Do(req)
 		if err != nil {
 			log.Printf("quiesce: агент недоступен: %v", err)
@@ -279,7 +279,7 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case path == "/version":
 		writeJSON(w, http.StatusOK, map[string]any{
-			"Version":    "stead-agent",
+			"Version":    configAgentBinary,
 			"ApiVersion": "1.41",
 			"Os":         "linux",
 			"Arch":       "arm64",
@@ -616,7 +616,7 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	if name == "" {
-		name = "stead-" + randomHex(3)
+		name = configContainerPrefix + randomHex(3)
 	}
 	if !validContainerName(name) {
 		dockerError(w, http.StatusBadRequest, "недопустимое имя контейнера")

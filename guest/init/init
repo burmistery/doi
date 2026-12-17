@@ -8,6 +8,9 @@
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
+# Конфиг сгенерирован scripts/gen-config.sh из config/stead.json.
+. /etc/stead.conf
+
 # Корень всегда read-only: всё изменяемое живёт на tmpfs и рабочих дисках
 # vdb/vdc. Записи на корневой ext4 оставляют грязный журнал в памяти, а
 # golden-снапшот хранит память ВМ, но не откатывает диск — после восстановления
@@ -44,29 +47,29 @@ check_fs() {
 # Для containerd/rootfs нужен полный e2fsck перед resize2fs; если ФС уже под
 # размер устройства (обычный случай), не тратим время на проверку и resize.
 resize_images_fs() {
-    fs_blocks="$(dumpe2fs -h /dev/vdc 2>/dev/null | awk -F: '$1 == "Block count" {gsub(/ /, "", $2); print $2; exit}')"
-    fs_block_size="$(dumpe2fs -h /dev/vdc 2>/dev/null | awk -F: '$1 == "Block size" {gsub(/ /, "", $2); print $2; exit}')"
+    fs_blocks="$(dumpe2fs -h "$STEAD_IMAGES_DEVICE" 2>/dev/null | awk -F: '$1 == "Block count" {gsub(/ /, "", $2); print $2; exit}')"
+    fs_block_size="$(dumpe2fs -h "$STEAD_IMAGES_DEVICE" 2>/dev/null | awk -F: '$1 == "Block size" {gsub(/ /, "", $2); print $2; exit}')"
     sectors="$(cat /sys/class/block/vdc/size 2>/dev/null || echo 0)"
     if [ -z "$fs_blocks" ] || [ -z "$fs_block_size" ] || [ "$sectors" -eq 0 ]; then
-        say "resize2fs /dev/vdc: не удалось прочитать размеры, пропускаю"
+        say "resize2fs $STEAD_IMAGES_DEVICE: не удалось прочитать размеры, пропускаю"
         return 0
     fi
     need="$(awk -v fb="$fs_blocks" -v bs="$fs_block_size" -v sec="$sectors" \
         'BEGIN { print (fb * bs < sec * 512) ? 1 : 0 }')"
     if [ "$need" -eq 0 ]; then
-        say "resize2fs /dev/vdc: ФС уже под размер устройства ($fs_blocks блоков по $fs_block_size)"
+        say "resize2fs $STEAD_IMAGES_DEVICE: ФС уже под размер устройства ($fs_blocks блоков по $fs_block_size)"
         return 0
     fi
-    say "resize2fs /dev/vdc: ФС меньше устройства — проверяю e2fsck -fy и расширяю"
-    e2fsck -f -y /dev/vdc >>/tmp/fsck.log 2>&1
-    say "e2fsck -fy /dev/vdc (перед resize): код $?"
-    resize2fs /dev/vdc >/tmp/resize.log 2>&1
+    say "resize2fs $STEAD_IMAGES_DEVICE: ФС меньше устройства — проверяю e2fsck -fy и расширяю"
+    e2fsck -f -y "$STEAD_IMAGES_DEVICE" >>/tmp/fsck.log 2>&1
+    say "e2fsck -fy $STEAD_IMAGES_DEVICE (перед resize): код $?"
+    resize2fs "$STEAD_IMAGES_DEVICE" >/tmp/resize.log 2>&1
     rc=$?
     msg="$(tr '\n' ' ' </tmp/resize.log | tr -s ' ')"
     if [ "$rc" -eq 0 ]; then
-        say "resize2fs /dev/vdc: $msg"
+        say "resize2fs $STEAD_IMAGES_DEVICE: $msg"
     else
-        say "resize2fs /dev/vdc: код $rc: $msg"
+        say "resize2fs $STEAD_IMAGES_DEVICE: код $rc: $msg"
     fi
 }
 
@@ -85,7 +88,7 @@ mount -t tmpfs -o mode=1777 tmpfs /tmp
 mount -t tmpfs -o mode=0755 tmpfs /var/log
 mkdir -p /run/netns /run/containerd
 mountpoint -q /sys/fs/cgroup 2>/dev/null || mount -t cgroup2 none /sys/fs/cgroup
-hostname stead 2>/dev/null || true
+hostname "$STEAD_HOSTNAME" 2>/dev/null || true
 
 # Модули ядра из /lib/modules (gzip заранее распакован сборкой, порядок
 # зависимостей — /etc/stead-modules).
@@ -104,15 +107,15 @@ done
 /sbin/ip link set lo up >/dev/null 2>&1 || true
 if [ -e /sys/class/net/eth0 ]; then
     /sbin/ip link set eth0 up >/dev/null 2>&1 || true
-    /sbin/ip addr add 10.0.2.15/24 dev eth0 >/dev/null 2>&1 || true
-    /sbin/ip route add default via 10.0.2.2 >/dev/null 2>&1 || true
-    say "сеть: eth0 10.0.2.15/24, шлюз 10.0.2.2"
+    /sbin/ip addr add "$STEAD_GUEST_IP/24" dev eth0 >/dev/null 2>&1 || true
+    /sbin/ip route add default via "$STEAD_GUEST_GATEWAY" >/dev/null 2>&1 || true
+    say "сеть: eth0 $STEAD_GUEST_IP/24, шлюз $STEAD_GUEST_GATEWAY"
 else
     say "ошибка: нет eth0 — virtio_net не загрузился"
 fi
 
 rm -f /run/stead-go
-/usr/local/bin/stead-agent --control >>/var/log/stead-control.log 2>&1 &
+"/usr/local/bin/$STEAD_AGENT_BINARY" --control >>/var/log/$STEAD_AGENT_BINARY-control.log 2>&1 &
 echo $! >/run/stead-control.pid
 say "этап=early-handoff (жду go от хоста)"
 
@@ -128,55 +131,55 @@ else
     say "этап=early-handoff: таймаут ${waited} с — продолжаю загрузку"
 fi
 
-if wait_block /dev/vdb; then
-    if ! blkid /dev/vdb >/dev/null 2>&1; then
-        say "диск данных без ФС — форматирую /dev/vdb"
+if wait_block "$STEAD_DATA_DEVICE"; then
+    if ! blkid "$STEAD_DATA_DEVICE" >/dev/null 2>&1; then
+        say "диск данных без ФС — форматирую $STEAD_DATA_DEVICE"
         mke2fs -q -F -O ^metadata_csum,^orphan_file \
-            -E lazy_itable_init=0,lazy_journal_init=0 /dev/vdb >>/tmp/fsck.log 2>&1 || true
+            -E lazy_itable_init=0,lazy_journal_init=0 "$STEAD_DATA_DEVICE" >>/tmp/fsck.log 2>&1 || true
     fi
-    check_fs /dev/vdb
-    if mount -t ext4 /dev/vdb /var/lib/stead; then
-        say "диск данных смонтирован в /var/lib/stead"
+    check_fs "$STEAD_DATA_DEVICE"
+    if mount -t ext4 "$STEAD_DATA_DEVICE" "$STEAD_STATE_DIR"; then
+        say "диск данных смонтирован в $STEAD_STATE_DIR"
     else
-        say "mount /dev/vdb не удался — повторяю e2fsck -fy"
-        e2fsck -fy /dev/vdb >>/tmp/fsck.log 2>&1
-        say "e2fsck -fy /dev/vdb (повтор): код $?"
-        if mount -t ext4 /dev/vdb /var/lib/stead; then
-            say "диск данных смонтирован в /var/lib/stead (повтор)"
+        say "mount $STEAD_DATA_DEVICE не удался — повторяю e2fsck -fy"
+        e2fsck -fy "$STEAD_DATA_DEVICE" >>/tmp/fsck.log 2>&1
+        say "e2fsck -fy $STEAD_DATA_DEVICE (повтор): код $?"
+        if mount -t ext4 "$STEAD_DATA_DEVICE" "$STEAD_STATE_DIR"; then
+            say "диск данных смонтирован в $STEAD_STATE_DIR (повтор)"
         else
-            say "ошибка: /dev/vdb не смонтировался"
+            say "ошибка: $STEAD_DATA_DEVICE не смонтировался"
         fi
     fi
 else
-    say "ошибка: нет диска данных /dev/vdb"
+    say "ошибка: нет диска данных $STEAD_DATA_DEVICE"
 fi
 
-if wait_block /dev/vdc; then
-    check_fs /dev/vdc
+if wait_block "$STEAD_IMAGES_DEVICE"; then
+    check_fs "$STEAD_IMAGES_DEVICE"
     resize_images_fs
-    if mount -t ext4 /dev/vdc /var/lib/containerd; then
-        say "диск образов смонтирован в /var/lib/containerd"
+    if mount -t ext4 "$STEAD_IMAGES_DEVICE" "$STEAD_CONTAINERD_DIR"; then
+        say "диск образов смонтирован в $STEAD_CONTAINERD_DIR"
     else
-        say "mount /dev/vdc не удался — повторяю e2fsck -fy"
-        e2fsck -fy /dev/vdc >>/tmp/fsck.log 2>&1
-        say "e2fsck -fy /dev/vdc (повтор): код $?"
-        if mount -t ext4 /dev/vdc /var/lib/containerd; then
-            say "диск образов смонтирован в /var/lib/containerd (повтор)"
+        say "mount $STEAD_IMAGES_DEVICE не удался — повторяю e2fsck -fy"
+        e2fsck -fy "$STEAD_IMAGES_DEVICE" >>/tmp/fsck.log 2>&1
+        say "e2fsck -fy $STEAD_IMAGES_DEVICE (повтор): код $?"
+        if mount -t ext4 "$STEAD_IMAGES_DEVICE" "$STEAD_CONTAINERD_DIR"; then
+            say "диск образов смонтирован в $STEAD_CONTAINERD_DIR (повтор)"
         else
-            say "ошибка: /dev/vdc не смонтировался"
+            say "ошибка: $STEAD_IMAGES_DEVICE не смонтировался"
         fi
     fi
 else
-    say "ошибка: нет диска образов /dev/vdc"
+    say "ошибка: нет диска образов $STEAD_IMAGES_DEVICE"
 fi
 
-mkdir -p /var/lib/stead/containers /var/lib/containerd /run/containerd /run/netns
+mkdir -p "$STEAD_STATE_DIR" "$STEAD_CONTAINER_DIR" "$STEAD_CONTAINERD_DIR" /run/containerd /run/netns
 say "этап=containerd (запуск)"
 /usr/bin/containerd --config /etc/containerd/config.toml >>/var/log/containerd.log 2>&1 &
 echo $! >/run/containerd.pid
 say "этап=agent"
-/usr/local/bin/stead-agent >>/var/log/stead-agent.log 2>&1 &
-echo $! >/run/stead-agent.pid
+"/usr/local/bin/$STEAD_AGENT_BINARY" >>/var/log/$STEAD_AGENT_BINARY.log 2>&1 &
+echo $! >/run/$STEAD_AGENT_BINARY.pid
 
 while true; do
     sleep 3600

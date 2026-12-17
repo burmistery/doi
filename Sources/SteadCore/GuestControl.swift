@@ -12,7 +12,7 @@ import Glibc
 /// Docker; `quiesce` — штатно остановить контейнеры и синхронизировать диски
 /// перед реальным выключением ВМ; `status` — пройден ли шлагбаум.
 public enum GuestControl {
-    public static var defaultPort: UInt16 { EngineStatus.defaultDockerPort + 2 }
+    public static var defaultPort: UInt16 { SteadConfig.Ports.hostControl }
 
     /// Отправить команду и получить строку ответа (`ok`, `err`, `ready`…).
     /// Возвращает nil, если гость не принял соединение или не ответил.

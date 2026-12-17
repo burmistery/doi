@@ -22,3 +22,7 @@
 	path = .packages/QEMUKit
 	url = git@github.com:burmistery/QEMUKit.git
 	branch = main
+[submodule ".packages/BoltKit"]
+	path = .packages/BoltKit
+	url = git@github.com:burmistery/BoltKit.git
+	branch = main

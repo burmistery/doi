@@ -44,9 +44,9 @@ public struct EngineStatus: Equatable, Sendable {
         self.dockerPort = dockerPort
     }
 
-    public static let defaultDockerPort: UInt16 = 23750
+    public static let defaultDockerPort: UInt16 = SteadConfig.Ports.hostDocker
     /// Порт QMP-монитора QEMU: всегда следующий за Docker-портом.
-    public static var defaultMonitorPort: UInt16 { defaultDockerPort + 1 }
+    public static var defaultMonitorPort: UInt16 { SteadConfig.Ports.hostMonitor }
 
     public var isReady: Bool { phase == .ready }
 

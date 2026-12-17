@@ -4,7 +4,7 @@
 // (`./scripts/test.sh`) и на iOS в составе приложения.
 // Проверенные инструменты вынесены в отдельные универсальные пакеты:
 // CodecKit (SHA-256/zlib), Ext4Kit (ext4-образ), OCIKit (OCI-слои/реестр),
-// DockerAPIKit (Docker Engine API), DockerStoreKit (файлы Docker в ext4-образе),
+// DockerAPIKit (Docker Engine API), BoltKit (хранилище в формате bbolt), DockerStoreKit (файлы Docker в ext4-образе),
 // QEMUKit (обвязка QEMU-движка). Здесь только вызовы, без реализации.
 // Пакеты лежат отдельными git-репозиториями (github.com/burmistery/<Name>),
 // их копии для сборки кладёт ./scripts/fetch-packages.sh в .packages/.
@@ -22,6 +22,7 @@ let package = Package(
         .package(path: ".packages/Ext4Kit"),
         .package(path: ".packages/OCIKit"),
         .package(path: ".packages/DockerAPIKit"),
+        .package(path: ".packages/BoltKit"),
         .package(path: ".packages/DockerStoreKit"),
         .package(path: ".packages/QEMUKit")
     ],
@@ -34,6 +35,7 @@ let package = Package(
                 .product(name: "Ext4Kit", package: "Ext4Kit"),
                 .product(name: "OCIKit", package: "OCIKit"),
                 .product(name: "DockerAPIKit", package: "DockerAPIKit"),
+                .product(name: "BoltKit", package: "BoltKit"),
                 .product(name: "DockerStoreKit", package: "DockerStoreKit"),
                 .product(name: "QEMUKit", package: "QEMUKit")
             ],
@@ -58,6 +60,7 @@ let package = Package(
                 .product(name: "Ext4Kit", package: "Ext4Kit"),
                 .product(name: "OCIKit", package: "OCIKit"),
                 .product(name: "DockerAPIKit", package: "DockerAPIKit"),
+                .product(name: "BoltKit", package: "BoltKit"),
                 .product(name: "DockerStoreKit", package: "DockerStoreKit"),
                 .product(name: "QEMUKit", package: "QEMUKit")
             ],

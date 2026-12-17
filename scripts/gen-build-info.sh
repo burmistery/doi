@@ -18,6 +18,12 @@
 set -euo pipefail
 
 ROOT="${STEAD_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+APP_NAME="$(python3 - "$ROOT/config/stead.json" <<'PY' 2>/dev/null || true
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["app"]["displayName"])
+PY
+)"
+APP_NAME="${APP_NAME:-unknown}"
 INFO_TEMPLATE="${STEAD_INFO_TEMPLATE:-$ROOT/App/Support/Info.template.plist}"
 INFO_OUT="${STEAD_INFO_OUT:-$ROOT/App/Support/Info.plist}"
 BUILD_INFO_OUT="${STEAD_BUILD_INFO_OUT:-$ROOT/App/Resources/build-info.json}"
@@ -32,7 +38,7 @@ banner_from_file() {
     build="$(sed -n 's/.*"build": "\([^"]*\)".*/\1/p' "$file" | head -1)"
     sha="$(sed -n 's/.*"sha": "\([^"]*\)".*/\1/p' "$file" | head -1)"
     [ -n "$version" ] && [ -n "$build" ] || return 0
-    printf 'Stead %s (%s) @ %s\n' "$version" "$build" "${sha:-unknown}"
+    printf '%s %s (%s) @ %s\n' "$APP_NAME" "$version" "$build" "${sha:-unknown}"
 }
 
 if [ "${1:-}" = "--banner" ]; then

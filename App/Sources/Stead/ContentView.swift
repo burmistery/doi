@@ -53,7 +53,7 @@ struct ContentView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity)
             }
-            .navigationTitle("Stead")
+            .navigationTitle(SteadConfig.App.displayName)
             .sheet(isPresented: $showLogs) {
                 LogsView()
                     .environmentObject(controller)

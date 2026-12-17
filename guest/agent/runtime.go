@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"context"
 	"errors"
 	"fmt"
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	steadContainerDir = "/var/lib/stead/containers"
+	steadContainerDir = configGuestContainerDir
 	netnsDir          = "/run/netns"
 )
 
@@ -68,7 +69,7 @@ func (a *Agent) setupBridgeLocked() error {
 			return err
 		}
 	}
-	if _, err := runCmd("/sbin/ip", "addr", "replace", bridgeGateway+"/16", "dev", bridgeName); err != nil {
+	if _, err := runCmd("/sbin/ip", "addr", "replace", bridgeGateway+"/"+bridgePrefixLen(), "dev", bridgeName); err != nil {
 		return err
 	}
 	if _, err := runCmd("/sbin/ip", "link", "set", bridgeName, "up"); err != nil {
@@ -164,13 +165,27 @@ func (a *Agent) allocateIPLocked(id string) string {
 	for _, ip := range a.usedIPs {
 		used[ip] = true
 	}
-	for host := 2; host < 65000; host++ {
-		ip := fmt.Sprintf("172.18.%d.%d", host/254, host%254)
-		if !used[ip] {
-			return ip
+	_, network, err := net.ParseCIDR(bridgeSubnet)
+	if err != nil || network.IP.To4() == nil {
+		return ""
+	}
+	base := binary.BigEndian.Uint32(network.IP.To4())
+	ones, bits := network.Mask.Size()
+	size := uint32(1) << uint(bits-ones)
+	if size < 4 {
+		return ""
+	}
+	for host := uint32(2); host < size-1; host++ {
+		ip := make(net.IP, 4)
+		binary.BigEndian.PutUint32(ip, base+host)
+		if ip.String() == bridgeGateway {
+			continue
+		}
+		if !used[ip.String()] {
+			return ip.String()
 		}
 	}
-	return "172.18.0.2"
+	return ""
 }
 
 func (a *Agent) cleanupNetwork(mc *managedContainer) {
@@ -592,4 +607,14 @@ func (a *Agent) quiesceAll() {
 		}
 	}
 	syscall.Sync()
+}
+
+// bridgePrefixLen возвращает длину маски bridgeSubnet (например, "16").
+func bridgePrefixLen() string {
+	_, network, err := net.ParseCIDR(bridgeSubnet)
+	if err != nil {
+		return "24"
+	}
+	ones, _ := network.Mask.Size()
+	return fmt.Sprintf("%d", ones)
 }

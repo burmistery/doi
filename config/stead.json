@@ -1,0 +1,51 @@
+{
+  "app": {
+    "displayName": "Stead",
+    "bundleID": "dev.stead.app",
+    "supportDirectoryName": "Stead",
+    "logsDirectoryName": "SteadLogs",
+    "localNetworkUsageDescription": "{name} запускает Docker-контейнеры на телефоне и открывает их порты для доступа из локальной сети."
+  },
+  "vm": {
+    "memoryMB": 1536,
+    "cpus": 4,
+    "tbSizeMB": 256,
+    "coldTimeoutSeconds": 480,
+    "restoreTimeoutSeconds": 480
+  },
+  "ports": {
+    "hostDocker": 23750,
+    "hostMonitor": 23751,
+    "hostControl": 23752,
+    "guestDocker": 2375,
+    "guestControl": 2376,
+    "reserved": [
+      2375,
+      2376,
+      2377
+    ]
+  },
+  "naming": {
+    "containerPrefix": "stead-",
+    "temporaryContainerPrefix": "stead-",
+    "registryTempPrefix": "stead-registry-"
+  },
+  "guest": {
+    "hostname": "stead",
+    "stateDir": "/var/lib/stead",
+    "containerDir": "/var/lib/stead/containers",
+    "containerdDir": "/var/lib/containerd",
+    "rootDevice": "/dev/vda",
+    "dataDevice": "/dev/vdb",
+    "imagesDevice": "/dev/vdc",
+    "bridgeName": "stead0",
+    "bridgeSubnet": "172.18.0.0/16",
+    "bridgeGateway": "172.18.0.1",
+    "guestIP": "10.0.2.15",
+    "guestDNS": "10.0.2.3",
+    "guestGateway": "10.0.2.2",
+    "dockerListen": "0.0.0.0:2375",
+    "controlListen": "0.0.0.0:2376",
+    "agentBinary": "stead-agent"
+  }
+}
