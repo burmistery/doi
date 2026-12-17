@@ -23,11 +23,17 @@ public enum RestoreResume {
         if state.isEmpty || state == "inmigrate" {
             return .pending
         }
-        if state == "paused" {
+        // `prelaunch` — та же остановка, что и `paused`: так QEMU отвечает
+        // после `system_reset` (машина в `shutdown`/`internal-error`), из
+        // неё состояние снимается только командой `cont`.
+        if state == "paused" || state == "prelaunch" {
             if resumeAttempted {
                 return .failed("гость не вышел из паузы")
             }
             return .resume
+        }
+        if state == "shutdown" || state == "internal-error" {
+            return .failed("гость остановлен в состоянии \(state) — нужен сброс")
         }
         return .done
     }
