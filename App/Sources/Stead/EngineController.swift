@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import SwiftUI
 import UIKit
 import SteadCore
@@ -59,6 +60,7 @@ final class EngineHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var pointer: OpaquePointer?
     private var console: ConsoleTailer?
+    private var qemuLog: ConsoleTailer?
 
     var current: OpaquePointer? {
         lock.lock()
@@ -82,8 +84,19 @@ final class EngineHandle: @unchecked Sendable {
         old?.stop()
     }
 
+    /// Читатель `qemu.log`: ошибки QEMU (в том числе перед `exit()`) должны
+    /// попадать в журнал сеанса, а не оставаться в файле на диске.
+    func setQEMULog(_ tailer: ConsoleTailer?) {
+        lock.lock()
+        let old = qemuLog
+        qemuLog = tailer
+        lock.unlock()
+        old?.stop()
+    }
+
     func stopConsole() {
         setConsole(nil)
+        setQEMULog(nil)
     }
 }
 
@@ -219,6 +232,15 @@ enum EngineRunner {
         )
         console.start()
         handle.setConsole(console)
+
+        let qemuLog = ConsoleTailer(
+            url: paths.qemuLog,
+            pollInterval: 0.25,
+            onLine: { line in log.warn("qemu", line) },
+            onError: { reason in log.warn("qemu", "чтение qemu.log: \(reason)") }
+        )
+        qemuLog.start()
+        handle.setQEMULog(qemuLog)
 
         let startedAt = Date()
         guard let instance = QEMU.start(
@@ -817,8 +839,37 @@ final class EngineController: ObservableObject {
         guard !started else { return }
         started = true
         log.info("app", "ВМ сама не запускается: подготовка образов и контейнеров идёт на iPhone, запуск — по кнопке")
+        let previousQEMU = LogTail.lastLines(at: paths.qemuLog, maxLines: 10)
+        if !previousQEMU.isEmpty {
+            log.warn("qemu", "хвост qemu.log прошлого запуска (до аварийного выхода): " + previousQEMU.joined(separator: " | "))
+        }
+        try? FileManager.default.removeItem(at: paths.qemuLog)
+        log.info("memory", "память приложения при запуске: \(Self.footprintMB()) МБ")
         loadLocalState()
         refreshLog()
+    }
+
+    /// Физическая память процесса (phys_footprint) в мегабайтах — то, что
+    /// считает jetsam. Лог нужен, чтобы отличать нехватку памяти от ошибок
+    /// QEMU/диска при разборе вылетов.
+    nonisolated static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
+        )
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), rebound, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return -1 }
+        return Int(info.phys_footprint / (1024 * 1024))
+    }
+
+    /// iOS предупредил о нехватке памяти: пишем след в журнал, чтобы вылет
+    /// через секунды после этого был объясним.
+    func memoryWarning() {
+        log.warn("memory", "iOS предупредил о нехватке памяти: память приложения \(Self.footprintMB()) МБ")
     }
 
     private var dockerClient: DockerClient {
@@ -1024,7 +1075,8 @@ final class EngineController: ObservableObject {
         clock.reset()
         nonisolated(unsafe) let engine = instance
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI)")
+        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size 256 МБ")
+        log.info("memory", "память приложения до восстановления ВМ: \(Self.footprintMB()) МБ")
         log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
         Task.detached(priority: .userInitiated) { [weak self] in
             let report: @Sendable (EngineStatus) async -> Void = { status in
@@ -1059,8 +1111,18 @@ final class EngineController: ObservableObject {
               !backgroundSuspended else { return }
         let client = dockerClient
         Task.detached(priority: .utility) { [weak self] in
-            let images = try? await client.listImages()
-            let containers = try? await client.listContainers(all: true)
+            let images: Result<[DockerImage], Error>
+            do {
+                images = .success(try await client.listImages())
+            } catch {
+                images = .failure(error)
+            }
+            let containers: Result<[DockerContainer], Error>
+            do {
+                containers = .success(try await client.listContainers(all: true))
+            } catch {
+                containers = .failure(error)
+            }
             await MainActor.run {
                 self?.applyDockerImages(images, reason: reason)
                 self?.applyDockerContainers(containers, reason: reason)
@@ -1068,35 +1130,57 @@ final class EngineController: ObservableObject {
         }
     }
 
-    private func applyDockerImages(_ images: [DockerImage]?, reason: String) {
-        guard let images else {
+    /// Краткое описание сетевой ошибки с доменом и кодом: без него
+    /// «не ответил» не отличить отказ соединения (`ECONNREFUSED`) от
+    /// зависшего Docker API.
+    private static func describeError(_ error: Error) -> String {
+        if let client = error as? DockerClientError {
+            return client.description
+        }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            return "\(ns.localizedDescription) (NSURLErrorDomain \(ns.code))"
+        }
+        return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
+    }
+
+    private func applyDockerImages(_ images: Result<[DockerImage], Error>, reason: String) {
+        let list: [DockerImage]
+        switch images {
+        case .success(let value):
+            list = value
+        case .failure(let error):
             dockerImagesKnown = false
-            log.warn("образы", "docker image list (\(reason)): Docker API не ответил")
+            log.warn("образы", "docker image list (\(reason)): Docker API не ответил — \(Self.describeError(error))")
             return
         }
-        dockerImages = images
+        dockerImages = list
         dockerImagesKnown = true
-        let names = images.isEmpty
+        let names = list.isEmpty
             ? "пусто"
-            : images.map { "\($0.displayName) \($0.id.prefix(19)) \($0.sizeBytes / (1 << 20)) МБ" }.joined(separator: "; ")
+            : list.map { "\($0.displayName) \($0.id.prefix(19)) \($0.sizeBytes / (1 << 20)) МБ" }.joined(separator: "; ")
         log.info("образы", "docker image list (\(reason)): \(names)")
         refreshLog()
     }
 
-    private func applyDockerContainers(_ containers: [DockerContainer]?, reason: String) {
-        guard let containers else {
+    private func applyDockerContainers(_ containers: Result<[DockerContainer], Error>, reason: String) {
+        let list: [DockerContainer]
+        switch containers {
+        case .success(let value):
+            list = value
+        case .failure(let error):
             dockerContainersKnown = false
-            log.warn("контейнеры", "docker container list (\(reason)): Docker API не ответил")
+            log.warn("контейнеры", "docker container list (\(reason)): Docker API не ответил — \(Self.describeError(error))")
             return
         }
-        dockerContainers = containers
+        dockerContainers = list
         dockerContainersKnown = true
-        let names = containers.isEmpty
+        let names = list.isEmpty
             ? "пусто"
-            : containers.map { "\($0.displayName) (\($0.state), образ \($0.image))" }.joined(separator: "; ")
+            : list.map { "\($0.displayName) (\($0.state), образ \($0.image))" }.joined(separator: "; ")
         log.info("контейнеры", "docker container list (\(reason)): \(names)")
         refreshLog()
-        syncHostForwards(for: containers)
+        syncHostForwards(for: list)
     }
 
     /// Проброс портов опубликованных контейнеров с телефона в гостя. После
@@ -1157,6 +1241,7 @@ final class EngineController: ObservableObject {
         // когда Docker не готов (ВМ выключена/на паузе).
         let vmOffline = !(status.isReady && handle.current != nil)
         log.info("образы", "скачивание образа напрямую из реестра (OCI, без Docker): \(reference)")
+        log.info("memory", "память до скачивания \(reference): \(Self.footprintMB()) МБ")
         Task.detached(priority: .userInitiated) { [weak self] in
             let client = RegistryClient(
                 transport: URLSessionRegistryTransport(),
@@ -1169,6 +1254,10 @@ final class EngineController: ObservableObject {
                         self?.pullProgress = mapped
                     }
                 }
+                log.info(
+                    "memory",
+                    "память после скачивания \(reference) (OCI на iPhone): \(Self.footprintMB()) МБ"
+                )
                 if vmOffline {
                     await MainActor.run {
                         self?.operationStage = "готовлю образ в containerd на images.img"
@@ -1183,6 +1272,7 @@ final class EngineController: ObservableObject {
                         "образы",
                         "образ разложен в containerd на images.img: новых слоёв \(syncReport.addedLayers), изменено \(syncReport.changed)"
                     )
+                    log.info("memory", "память после раскладки \(reference) в containerd: \(Self.footprintMB()) МБ")
                 } else {
                     log.info("образы", "образ сохранён на iPhone; в containerd на images.img попадёт после выключения ВМ")
                 }
@@ -1775,23 +1865,62 @@ final class EngineController: ObservableObject {
             clock.resume()
             log.info("engine", "приложение вернулось на экран — ВМ продолжает работу без QMP")
         }
-        guard status.isReady else { return }
-        // После возврата на экран перечитываем списки: за время паузы процесса
-        // состояние Docker API могло измениться. QMP и пауза ВМ не трогаются,
-        // поэтому монитор остаётся способен ответить.
-        scheduleDockerRefresh(reason: "после возврата на экран", delay: 1.0)
-    }
-
-    private func scheduleDockerRefresh(reason: String, delay: TimeInterval) {
+        guard status.isReady, handle.current != nil, !busy, !operationBusy else { return }
+        // После возврата на экран гость мог не очнуться (зависший containerd,
+        // оборванный Docker API): проверяем Docker API до чтения списков и при
+        // отказе восстанавливаем ранний golden в том же QEMU без перезапуска
+        // приложения. Обычный путь — один ping и перечитывание списков.
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = Task { [weak self] in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard let self, !Task.isCancelled, !self.backgroundSuspended else { return }
+            guard !self.busy, !self.operationBusy, self.status.isReady,
+                  let instance = self.handle.current else { return }
+            let log = self.log
+            nonisolated(unsafe) let engine = instance
+            let port = EngineStatus.defaultDockerPort
+            let outcome: (reachable: Bool, guest: String) = await Task.detached(priority: .userInitiated) {
+                var reachable = false
+                for attempt in 0..<4 {
+                    if DockerProbe.ping(port: port, timeout: 1.5) {
+                        reachable = true
+                        break
+                    }
+                    if !QEMU.isAlive(engine) { break }
+                    if attempt < 3 {
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                }
+                var guest = QEMU.guestStatus(engine) ?? "QMP не ответил"
+                if !reachable, guest == "paused" {
+                    _ = QEMU.resume(engine)
+                    for _ in 0..<6 {
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        if DockerProbe.ping(port: port, timeout: 1.5) {
+                            reachable = true
+                            break
+                        }
+                    }
+                    guest = QEMU.guestStatus(engine) ?? guest
+                }
+                return (reachable, guest)
+            }.value
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self?.refreshDocker(reason: reason)
+            if outcome.reachable {
+                self.refreshDocker(reason: "после возврата на экран")
+                return
             }
+            guard self.status.isReady, self.handle.current != nil,
+                  !self.busy, !self.operationBusy else { return }
+            if !QEMU.isAlive(instance) {
+                log.error("engine", "после возврата на экран движок QEMU завершился — перезапустите приложение")
+                return
+            }
+            log.warn(
+                "engine",
+                "после возврата на экран Docker API не отвечает (гость: \(outcome.guest)) — восстанавливаю ранний golden в текущем движке"
+            )
+            self.resumeSuspendedVM(instance: instance)
         }
     }
 
@@ -1815,7 +1944,8 @@ final class EngineController: ObservableObject {
         forwardedPorts = []
         let log = self.log
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI)")
+        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size 256 МБ")
+        log.info("memory", "память приложения до запуска ВМ: \(EngineController.footprintMB()) МБ")
 
         let paths = self.paths
         let assets = self.assets

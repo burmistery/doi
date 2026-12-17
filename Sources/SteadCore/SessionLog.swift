@@ -1,5 +1,28 @@
 import Foundation
 
+/// Последние строки текстового файла — для показа хвоста `qemu.log` от
+/// прошлого запуска после аварийного завершения приложения.
+public enum LogTail {
+    public static func lastLines(
+        at url: URL,
+        maxLines: Int = 10,
+        maxBytes: Int = 8192
+    ) -> [String] {
+        guard maxLines > 0, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        guard size > 0 else { return [] }
+        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        guard (try? handle.seek(toOffset: start)) != nil,
+              let data = try? handle.readToEnd(), !data.isEmpty else { return [] }
+        let text = String(decoding: data, as: UTF8.self)
+        let lines = text.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return Array(lines.suffix(maxLines))
+    }
+}
+
 public enum LogLevel: String, Sendable {
     case info = "I"
     case warn = "W"

@@ -15,6 +15,9 @@ struct SteadApp: App {
                 .onChange(of: controller.keepsScreenAwake, initial: true) { _, awake in
                     UIApplication.shared.isIdleTimerDisabled = awake
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    controller.memoryWarning()
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

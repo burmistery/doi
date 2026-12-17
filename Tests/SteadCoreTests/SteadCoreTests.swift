@@ -448,6 +448,24 @@ final class GuestAssetsTests: XCTestCase {
     }
 }
 
+final class LogTailTests: XCTestCase {
+    func testReturnsOnlyLastLinesFromByteWindow() throws {
+        let dir = TestSupport.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("qemu.log")
+        try Data("строка 1\nстрока 2\nстрока 3\n".utf8).write(to: url)
+        XCTAssertEqual(LogTail.lastLines(at: url, maxLines: 2), ["строка 2", "строка 3"])
+        XCTAssertEqual(LogTail.lastLines(at: url, maxLines: 10), ["строка 1", "строка 2", "строка 3"])
+        XCTAssertEqual(LogTail.lastLines(at: url, maxLines: 1, maxBytes: 15), ["строка 3"])
+    }
+
+    func testMissingFileGivesEmptyTail() throws {
+        let dir = TestSupport.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertEqual(LogTail.lastLines(at: dir.appendingPathComponent("нет.log")), [])
+    }
+}
+
 final class Warnings: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String] = []

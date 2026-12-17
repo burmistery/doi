@@ -35,6 +35,9 @@ public struct SteadPaths: Sendable {
     public var stateWork: URL { guestDir.appendingPathComponent("state-work.qcow2") }
     /// Консоль гостя за текущий запуск (`-serial file:…`).
     public var consoleLog: URL { guestDir.appendingPathComponent("console.log") }
+    /// Диагностический вывод QEMU (stderr/stdout: `exit()`, ошибки устройств,
+    /// блокировок и сети). Живёт рядом с консолью гостя.
+    public var qemuLog: URL { guestDir.appendingPathComponent("qemu.log") }
 
     public var goldenDir: URL { snapshotsDir.appendingPathComponent("golden", isDirectory: true) }
     public var goldenVMState: URL { goldenDir.appendingPathComponent("vmstate.bin") }
