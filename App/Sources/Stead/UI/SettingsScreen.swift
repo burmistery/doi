@@ -10,7 +10,6 @@ struct SettingsScreen: View {
     @AppStorage("stead.appearance") private var appearanceRaw = SteadAppearance.system.rawValue
     @State private var path: [AppRoute] = []
     @State private var storage: StorageInfo?
-    @AppStorage("stead.haptics") private var haptics = true
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -22,7 +21,6 @@ struct SettingsScreen: View {
                     engineCard
                     storageCard
                     appearanceCard
-                    appSettingsCard
                     aboutCard
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
@@ -192,49 +190,6 @@ struct SettingsScreen: View {
             }
             .steadCard()
         }
-    }
-
-    private var appSettingsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PlainSectionLabel(text: "Приложение")
-            VStack(spacing: 0) {
-                Toggle(isOn: Binding(get: { haptics }, set: { value in
-                    haptics = value
-                    if value { Haptics.tap() }
-                })) {
-                    Text("Тактильная отдача")
-                        .font(SteadFont.body)
-                        .foregroundStyle(SteadColors.label)
-                }
-                .tint(SteadColors.blue)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .frame(minHeight: 46)
-                ListDivider()
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                } label: {
-                    HStack {
-                        Text("Открыть настройки iOS")
-                            .font(SteadFont.body)
-                            .foregroundStyle(SteadColors.label)
-                        Spacer()
-                        Image(systemName: Glyph.arrowNE.systemName)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(SteadColors.label3)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 46)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            .steadCard()
-        }
-        .padding(.top, 18)
     }
 
     private var aboutCard: some View {

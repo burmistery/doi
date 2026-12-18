@@ -2006,7 +2006,9 @@ final class EngineController: ObservableObject {
     /// Кнопка запуска контейнера. Доступна и при выключенной ВМ: нажатие
     /// сначала включает движок, затем запускает выбранный контейнер.
     func canStartContainer(_ row: ContainerRow) -> Bool {
-        canLocalOperate && !busy && !dockerSyncing && !row.isRunning
+        // Можно нажать и во время запуска ВМ: запуск встанет в очередь
+        // (pendingStartContainerID) и выполнится, когда Docker поднимется.
+        canLocalOperate && !dockerSyncing && !row.isRunning
     }
 
     /// Кнопка остановки контейнера. Доступна только у запущенного контейнера

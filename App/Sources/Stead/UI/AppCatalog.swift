@@ -128,11 +128,10 @@ enum AppCatalog {
 
     /// Человеческое имя: метка `stead.name`, потом каталог, потом имя контейнера.
     static func displayName(name: String, image: String, labels: [String: String]) -> String {
-        if let custom = labels[humanNameLabel]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+        if let custom = labels[humanNameLabel]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty,
+           custom != look(for: image)?.name {
             return custom
-        }
-        if let look = look(for: image) {
-            return look.name
         }
         if !name.isEmpty { return name }
         return image

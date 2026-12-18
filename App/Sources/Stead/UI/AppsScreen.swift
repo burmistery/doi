@@ -98,6 +98,7 @@ struct AppsScreen: View {
     @State private var toast: String?
     @State private var selection: Set<String>?
     @State private var sharePayload: SharePayload?
+    @State private var dropTarget: String?
 
     private var groups: [LocalGroup] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -440,7 +441,8 @@ struct AppsScreen: View {
                     item: item,
                     onOpenDetail: { path.append(.detail(item.id)) },
                     onToggle: { toggle(item) },
-                    onOpenBrowser: { openBrowser(item) }
+                    onOpenBrowser: { openBrowser(item) },
+                    isDropTarget: dropTarget == "app-\(item.id)"
                 )
                 Button {
                     path.append(.detail(item.id))
@@ -456,6 +458,16 @@ struct AppsScreen: View {
             }
             .contentShape(Rectangle())
             .contextMenu { appMenu(item) }
+            .draggable(item.id)
+            .dropDestination(for: String.self) { ids, _ in
+                handleDrop(ids, onto: .app(item))
+            } isTargeted: { targeted in
+                if targeted {
+                    dropTarget = "app-\(item.id)"
+                } else if dropTarget == "app-\(item.id)" {
+                    dropTarget = nil
+                }
+            }
         }
     }
 
@@ -466,7 +478,8 @@ struct AppsScreen: View {
                 group: group,
                 members: members,
                 onOpen: { if selection == nil { path.append(.group(group.name)) } },
-                onToggle: { toggleGroup(group, members: members) }
+                onToggle: { toggleGroup(group, members: members) },
+                isDropTarget: dropTarget == "group-\(group.name)"
             )
             Button {
                 if selection == nil { path.append(.group(group.name)) }
@@ -481,7 +494,17 @@ struct AppsScreen: View {
             .buttonStyle(.plain)
         }
         if selection == nil {
-            content.contextMenu { groupMenu(group, members: members) }
+            content
+                .contextMenu { groupMenu(group, members: members) }
+                .dropDestination(for: String.self) { ids, _ in
+                    handleDrop(ids, onto: .group(group))
+                } isTargeted: { targeted in
+                    if targeted {
+                        dropTarget = "group-\(group.name)"
+                    } else if dropTarget == "group-\(group.name)" {
+                        dropTarget = nil
+                    }
+                }
         } else {
             content.opacity(0.55)
         }
@@ -541,6 +564,16 @@ struct AppsScreen: View {
                 path.append(.cloneItem(item.id))
             } label: {
                 Label("Клонировать", systemImage: "doc.on.doc")
+            }
+            if let group = local.groupID, !group.isEmpty {
+                Button {
+                    Task { @MainActor in
+                        let error = await controller.setContainerGroup(item.row, to: nil)
+                        if let error, !error.isEmpty { showToast(error) }
+                    }
+                } label: {
+                    Label("Убрать из группы «\(group)»", systemImage: Glyph.folder.systemName)
+                }
             }
         }
         Button {
@@ -729,6 +762,72 @@ struct AppsScreen: View {
         .transition(.scale(scale: 0.85, anchor: .topTrailing).combined(with: .opacity))
     }
 
+    // MARK: - Перетаскивание: группы создаются только здесь
+
+    private enum DropTarget {
+        case app(AppItem)
+        case group(LocalGroup)
+    }
+
+    /// Бросили приложение на другое приложение — новая группа (или группа
+    /// цели, если она уже есть); на папку — приложение входит в неё.
+    private func handleDrop(_ ids: [String], onto target: DropTarget) -> Bool {
+        let dropped = ids.compactMap { id in items.first { $0.id == id } }
+        guard !dropped.isEmpty else { return false }
+        switch target {
+        case .group(let group):
+            guard !dropped.contains(where: { $0.local?.groupID == group.name }) else { return false }
+            Task { @MainActor in
+                for item in dropped {
+                    if let error = await controller.setContainerGroup(item.row, to: group.name), !error.isEmpty {
+                        showToast(error)
+                        return
+                    }
+                }
+                showToast("В группе «\(group.name)»")
+                Haptics.success()
+            }
+            return true
+        case .app(let targetItem):
+            let incoming = dropped.filter { $0.id != targetItem.id }
+            guard !incoming.isEmpty else { return false }
+            Task { @MainActor in
+                var groupName = targetItem.local?.groupID
+                if let existing = groupName, !existing.isEmpty {
+                    for item in incoming {
+                        if let error = await controller.setContainerGroup(item.row, to: existing), !error.isEmpty {
+                            showToast(error)
+                            return
+                        }
+                    }
+                    showToast("В группе «\(existing)»")
+                } else {
+                    var index = 1
+                    var candidate = "Группа"
+                    let taken = Set(controller.containerGroups.map(\.name))
+                    while taken.contains(candidate) {
+                        index += 1
+                        candidate = "Группа \(index)"
+                    }
+                    groupName = candidate
+                    if let error = await controller.createGroup(name: candidate), !error.isEmpty {
+                        showToast(error)
+                        return
+                    }
+                    for item in [targetItem] + incoming {
+                        if let error = await controller.setContainerGroup(item.row, to: candidate), !error.isEmpty {
+                            showToast(error)
+                            return
+                        }
+                    }
+                    showToast("Создана группа «\(candidate)»")
+                }
+                Haptics.success()
+            }
+            return true
+        }
+    }
+
     // MARK: - Действия
 
     private func toggle(_ item: AppItem) {
@@ -818,6 +917,7 @@ struct AppBlockView: View {
     let onToggle: () -> Void
     let onOpenBrowser: () -> Void
     var selectionMode = false
+    var isDropTarget = false
 
     @EnvironmentObject private var controller: EngineController
 
@@ -900,8 +1000,10 @@ struct AppBlockView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(tintColor.opacity(0.5), lineWidth: 1)
+                .strokeBorder(isDropTarget ? SteadColors.blue : tintColor.opacity(0.5), lineWidth: isDropTarget ? 2 : 1)
         )
+        .scaleEffect(isDropTarget ? 1.04 : 1)
+        .animation(.easeOut(duration: 0.15), value: isDropTarget)
     }
 
     private var canToggle: Bool {

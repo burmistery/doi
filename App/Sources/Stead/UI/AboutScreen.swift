@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SteadCore
 
 /// Экран «О программе» (макет `s-about`): название и версия, строки Docker и
@@ -28,6 +29,27 @@ struct AboutScreen: View {
                     KeyValueRow(key: "Версия программы", value: AppInfo.version)
                     ListDivider()
                     KeyValueRow(key: "Устройство", value: "iPhone")
+                    ListDivider()
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        HStack {
+                            Text("Настройки Stead в iOS")
+                                .font(SteadFont.body)
+                                .foregroundStyle(SteadColors.label)
+                            Spacer()
+                            Image(systemName: Glyph.arrowNE.systemName)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(SteadColors.label3)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
                 .steadCard()
                 .padding(.top, 12)

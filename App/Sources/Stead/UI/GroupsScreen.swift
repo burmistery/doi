@@ -346,6 +346,7 @@ struct GroupBlockView: View {
     let members: [AppItem]
     let onOpen: () -> Void
     let onToggle: () -> Void
+    var isDropTarget = false
 
     @EnvironmentObject private var controller: EngineController
 
@@ -443,8 +444,10 @@ struct GroupBlockView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color(hex: 0xFF375F).opacity(0.5), lineWidth: 1)
+                .strokeBorder(isDropTarget ? SteadColors.blue : Color(hex: 0xFF375F).opacity(0.5), lineWidth: isDropTarget ? 2 : 1)
         )
+        .scaleEffect(isDropTarget ? 1.04 : 1)
+        .animation(.easeOut(duration: 0.15), value: isDropTarget)
     }
 
     /// Папка: сетка 2×2 из мини-плиток участников и счётчика.

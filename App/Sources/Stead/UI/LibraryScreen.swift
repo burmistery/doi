@@ -19,6 +19,8 @@ struct LibraryScreen: View {
     @State private var confirmPrune = false
     @State private var actionNote: String?
     @State private var actionError: String?
+    @State private var selectedRepo: CatalogRepository?
+    @State private var sheetBrowser: BrowserTarget?
 
     private var installed: [ImageRow] {
         controller.imageRows.filter { $0.inStore || $0.inDocker }
@@ -147,6 +149,22 @@ struct LibraryScreen: View {
                 controller.stopContainerLogs()
             }) {
                 ContainerLogsSheet().environmentObject(controller)
+            }
+            .fullScreenCover(item: $selectedRepo) { repo in
+                CatalogImageSheet(
+                    repo: repo,
+                    installed: installed.contains { ImageNameMatch.same($0.reference, repo.reference) },
+                    onCreate: { target in
+                        selectedRepo = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            path.append(.create(image: target.reference, name: ""))
+                        }
+                    },
+                    onOpenHub: { url in sheetBrowser = BrowserTarget(url: url) }
+                )
+                .sheet(item: $sheetBrowser) { target in
+                    SafariSheet(url: target.url).ignoresSafeArea()
+                }
             }
             .confirmationDialog("Очистить неиспользуемые образы?", isPresented: $confirmPrune, titleVisibility: .visible) {
                 Button("Очистить", role: .destructive) {
@@ -472,6 +490,8 @@ struct LibraryScreen: View {
         }
         .padding(14)
         .steadCard()
+        .contentShape(Rectangle())
+        .onTapGesture { selectedRepo = repo }
     }
 
     private func repoMeta(_ repo: CatalogRepository, installed: Bool) -> String {
@@ -664,5 +684,131 @@ struct ImageDetailScreen: View {
         } message: {
             Text("Приложения, созданные из образа, останутся. Образ можно скачать заново.")
         }
+    }
+}
+
+
+// MARK: - Карточка образа во весь экран (описание из каталога Docker Hub)
+
+struct CatalogImageSheet: View {
+    let repo: CatalogRepository
+    let installed: Bool
+    let onCreate: (CatalogRepository) -> Void
+    let onOpenHub: (URL) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var hubURL: URL? {
+        if repo.isOfficial && !repo.name.contains("/") {
+            return URL(string: "https://hub.docker.com/_/\(repo.name)")
+        }
+        return URL(string: "https://hub.docker.com/r/\(repo.fullName)")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 14) {
+                        GlyphTile(glyph: AppCatalog.glyph(for: repo.reference), tint: AppCatalog.tint(for: repo.reference), size: .lg)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(repo.reference)
+                                .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SteadColors.label)
+                                .textSelection(.enabled)
+                            HStack(spacing: 6) {
+                                if repo.isOfficial {
+                                    tag("Официальный")
+                                }
+                                if repo.isAutomated {
+                                    tag("Проверенный издатель")
+                                }
+                                if installed {
+                                    tag("Установлен")
+                                }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .steadCard()
+
+                    PlainSectionLabel(text: "Описание")
+                    Text(repo.shortDescription.isEmpty
+                         ? "Описание не указано в каталоге Docker Hub."
+                         : repo.shortDescription)
+                        .font(SteadFont.body)
+                        .foregroundStyle(SteadColors.label)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(16)
+                        .steadCard()
+
+                    PlainSectionLabel(text: "Образ")
+                    VStack(spacing: 0) {
+                        KeyValueRow(key: "Загрузок", value: repo.pullCount > 0 ? pulls(repo.pullCount) : "—")
+                        ListDivider()
+                        KeyValueRow(key: "Звёзд", value: repo.starCount > 0 ? "\(repo.starCount)" : "—")
+                        ListDivider()
+                        KeyValueRow(key: "Издатель", value: repo.isOfficial ? "Docker" : (repo.namespace.isEmpty ? "—" : repo.namespace))
+                    }
+                    .steadCard()
+
+                    Button {
+                        onCreate(repo)
+                    } label: {
+                        Text("Создать приложение")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PrimaryButtonStyle(tint: SteadColors.blue))
+                    .padding(.top, 20)
+
+                    if let hubURL {
+                        Button {
+                            onOpenHub(hubURL)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: Glyph.arrowNE.systemName)
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("Открыть на Docker Hub")
+                                    .font(.system(size: 15, weight: .semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .padding(.top, 10)
+                    }
+                }
+                .padding(.horizontal, SteadMetrics.screenPadding)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.hidden)
+            .background(SteadColors.bg)
+            .navigationTitle("Образ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func tag(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(SteadColors.label2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.1), in: Capsule())
+    }
+
+    private func pulls(_ count: Int64) -> String {
+        if count >= 1_000_000_000 { return String(format: "%.1f млрд", Double(count) / 1_000_000_000) }
+        if count >= 1_000_000 { return String(format: "%.1f млн", Double(count) / 1_000_000) }
+        if count >= 1_000 { return String(format: "%.1f тыс.", Double(count) / 1_000) }
+        return "\(count)"
     }
 }

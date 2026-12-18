@@ -64,9 +64,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var content: some View {
-        if controller.status.isBusy {
-            BootView()
-        } else if controller.status.phase == .failed {
+        if controller.status.phase == .failed {
             EngineErrorView()
         } else {
             MainTabs(tab: $tab)
