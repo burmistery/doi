@@ -293,6 +293,26 @@ func proxyServe(listener net.Listener, target string) {
 
 // ---------- контейнеры ----------
 
+// restoreState решает, что делать с контейнером при старте гостя: вернуть
+// состояние created/exited и не запускать или поставить в очередь автозапуска.
+// При выключенном containers.autoStart ни один контейнер не запускается, но
+// все метаданные загружаются и видны Docker API.
+func restoreState(desired, restartPolicy string, autoStart bool) (state string, shouldStart bool) {
+	if desired == "" {
+		desired = "running"
+	}
+	switch {
+	case desired == "created":
+		return "created", false
+	case !autoStart:
+		return "exited", false
+	case desired == "stopped" || restartPolicy == "no":
+		return "exited", false
+	default:
+		return "created", true
+	}
+}
+
 func (a *Agent) restoreContainers() {
 	list, err := a.client.Containers(a.ctx)
 	if err != nil {
@@ -306,6 +326,7 @@ func (a *Agent) restoreContainers() {
 		created int64
 	}
 	var items []pending
+	loaded := 0
 	for _, c := range list {
 		info, ierr := c.Info(a.ctx)
 		if ierr != nil {
@@ -346,14 +367,17 @@ func (a *Agent) restoreContainers() {
 		a.mu.Lock()
 		a.containers[mc.ID] = mc
 		a.mu.Unlock()
-		if mc.Desired == "created" {
-			continue
-		}
-		if mc.Desired == "stopped" || mc.RestartPolicy == "no" {
-			mc.State = "exited"
+		loaded++
+		state, shouldStart := restoreState(mc.Desired, mc.RestartPolicy, configContainersAutoStart)
+		mc.State = state
+		if !shouldStart {
 			continue
 		}
 		items = append(items, pending{mc: mc, desired: mc.Desired, restart: mc.RestartPolicy, created: created})
+	}
+	if !configContainersAutoStart {
+		say("автозапуск контейнеров выключен (containers.autoStart=false): загружено %d, запущено 0", loaded)
+		return
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].created < items[j].created })
 	if len(items) == 0 {

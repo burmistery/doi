@@ -20,6 +20,7 @@ def main() -> int:
     ports = config["ports"]
     naming = config["naming"]
     guest = config["guest"]
+    containers = config["containers"]
 
     # --- Swift: AppConfig.swift -------------------------------------------
     swift = f"""// SPDX-License-Identifier: GPL-2.0-only
@@ -35,6 +36,10 @@ public enum SteadConfig {{
         public static let bundleID = {swift_string(app["bundleID"])}
         public static let supportDirectoryName = {swift_string(app["supportDirectoryName"])}
         public static let logsDirectoryName = {swift_string(app["logsDirectoryName"])}
+    }}
+
+    public enum Containers {{
+        public static let autoStart = {str(bool(containers["autoStart"])).lower()}
     }}
 
     public enum VM {{
@@ -95,25 +100,26 @@ public enum SteadConfig {{
 package main
 
 const (
-\tconfigGuestHostname      = {json.dumps(guest["hostname"])}
-\tconfigGuestStateDir      = {json.dumps(guest["stateDir"])}
-\tconfigGuestContainerDir  = {json.dumps(guest["containerDir"])}
-\tconfigGuestContainerdDir = {json.dumps(guest["containerdDir"])}
-\tconfigGuestRootDevice    = {json.dumps(guest["rootDevice"])}
-\tconfigGuestDataDevice    = {json.dumps(guest["dataDevice"])}
-\tconfigGuestImagesDevice  = {json.dumps(guest["imagesDevice"])}
-\tconfigBridgeName         = {json.dumps(guest["bridgeName"])}
-\tconfigBridgeSubnet       = {json.dumps(guest["bridgeSubnet"])}
-\tconfigBridgeGateway      = {json.dumps(guest["bridgeGateway"])}
-\tconfigGuestIP            = {json.dumps(guest["guestIP"])}
-\tconfigGuestDNS           = {json.dumps(guest["guestDNS"])}
-\tconfigDockerListen       = {json.dumps(guest["dockerListen"])}
-\tconfigControlListen      = {json.dumps(guest["controlListen"])}
-\tconfigGuestDockerPort    = {to_int(ports["guestDocker"])}
-\tconfigGuestControlPort   = {to_int(ports["guestControl"])}
-\tconfigContainerPrefix    = {json.dumps(naming["containerPrefix"])}
-\tconfigAgentBinary        = {json.dumps(guest["agentBinary"])}
-\tconfigRestoreWorkers     = {to_int(guest["restoreWorkers"])}
+	configGuestHostname       = {json.dumps(guest["hostname"])}
+	configGuestStateDir       = {json.dumps(guest["stateDir"])}
+	configGuestContainerDir   = {json.dumps(guest["containerDir"])}
+	configGuestContainerdDir  = {json.dumps(guest["containerdDir"])}
+	configGuestRootDevice     = {json.dumps(guest["rootDevice"])}
+	configGuestDataDevice     = {json.dumps(guest["dataDevice"])}
+	configGuestImagesDevice   = {json.dumps(guest["imagesDevice"])}
+	configBridgeName          = {json.dumps(guest["bridgeName"])}
+	configBridgeSubnet        = {json.dumps(guest["bridgeSubnet"])}
+	configBridgeGateway       = {json.dumps(guest["bridgeGateway"])}
+	configGuestIP             = {json.dumps(guest["guestIP"])}
+	configGuestDNS            = {json.dumps(guest["guestDNS"])}
+	configDockerListen        = {json.dumps(guest["dockerListen"])}
+	configControlListen       = {json.dumps(guest["controlListen"])}
+	configGuestDockerPort     = {to_int(ports["guestDocker"])}
+	configGuestControlPort    = {to_int(ports["guestControl"])}
+	configContainerPrefix     = {json.dumps(naming["containerPrefix"])}
+	configAgentBinary         = {json.dumps(guest["agentBinary"])}
+	configRestoreWorkers      = {to_int(guest["restoreWorkers"])}
+	configContainersAutoStart = {str(bool(containers["autoStart"])).lower()}
 )
 """
     write(root / "guest/agent/config_gen.go", go)

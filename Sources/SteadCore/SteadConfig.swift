@@ -13,6 +13,10 @@ public enum SteadConfig {
         public static let logsDirectoryName = "SteadLogs"
     }
 
+    public enum Containers {
+        public static let autoStart = false
+    }
+
     public enum VM {
         public static let memoryMB = 1536
         public static let cpus = 4

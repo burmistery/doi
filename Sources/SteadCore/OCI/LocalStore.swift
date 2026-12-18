@@ -8,6 +8,8 @@ import CodecKit
 /// возможности (после запуска или разморозки ВМ).
 public enum LocalContainerState: String, Codable, Sendable {
     case pending
+    /// Создан в Docker, но ещё ни разу не запускался.
+    case created
     case running
     case exited
     case failed
@@ -348,6 +350,20 @@ public struct LocalStore: Sendable {
         return (list, changed)
     }
 
+    /// Перевести записи запущенных контейнеров в `exited`: ВМ выключена или
+    /// приложение запущено заново, а процессов контейнеров уже нет. Нужно,
+    /// чтобы интерфейс не показывал остановленный контейнер запущенным.
+    public func markRunningContainersStopped() throws -> (containers: [LocalContainer], changed: Bool) {
+        var list = try containers()
+        var changed = false
+        for index in list.indices where list[index].state == .running {
+            list[index].state = .exited
+            changed = true
+        }
+        if changed { try saveContainers(list) }
+        return (list, changed)
+    }
+
     public func pendingDeletes() throws -> PendingDeletes {
         guard FileManager.default.fileExists(atPath: pendingURL.path) else { return PendingDeletes() }
         do {
@@ -453,6 +469,12 @@ public struct ContainerRow: Equatable, Sendable, Identifiable {
         self.isPending = isPending
         self.error = error
     }
+
+    /// Контейнер запущен (или перезапускается) по данным Docker/локальной
+    /// записи; по этому признаку доступна кнопка остановки.
+    public var isRunning: Bool {
+        stateLabel == "running" || stateLabel == "restarting"
+    }
 }
 
 /// Сведение данных iPhone и ответов Docker в один список без дублей.
@@ -502,7 +524,9 @@ public enum CatalogMerge {
         docker: [DockerContainer],
         dockerKnown: Bool
     ) -> [ContainerRow] {
-        let byID = Dictionary(uniqueKeysWithValues: docker.map { ($0.id, $0) })
+        let byID = dockerKnown
+            ? Dictionary(uniqueKeysWithValues: docker.map { ($0.id, $0) })
+            : [:]
         var claimed: Set<String> = []
         var rows: [ContainerRow] = []
         for container in local {
@@ -532,6 +556,7 @@ public enum CatalogMerge {
                 let stateLabel: String
                 switch container.state {
                 case .pending: stateLabel = "ждёт Docker"
+                case .created: stateLabel = "created"
                 case .running: stateLabel = "running"
                 case .exited: stateLabel = "exited"
                 case .failed: stateLabel = "ошибка"
@@ -561,7 +586,7 @@ public enum CatalogMerge {
                 )
             }
         }
-        for container in docker where !claimed.contains(container.id) {
+        for container in docker where dockerKnown && !claimed.contains(container.id) {
             var parts = [container.image]
             if !container.portSummary.isEmpty { parts.append("порты \(container.portSummary)") }
             if !container.status.isEmpty { parts.append(container.status) }

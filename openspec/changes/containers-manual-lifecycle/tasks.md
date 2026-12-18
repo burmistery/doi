@@ -1,0 +1,15 @@
+# Tasks
+
+## 1. Конфигурация и гость
+- [x] 1.1 Добавить `containers.autoStart: false` в `config/stead.json`, генерацию в Swift и Go; `./scripts/gen-config.sh`
+- [x] 1.2 `guest/agent/runtime.go`: при `autoStart=false` `restoreContainers` загружает контейнеры, но не запускает их (`created`/`exited`), при `true` — прежний автозапуск; `go test ./...`
+
+## 2. Хост и модель
+- [x] 2.1 `LocalContainerState.created`, `ContainerRow.isRunning`, `CatalogMerge` для нового состояния; тесты `SteadCoreTests` (декодирование старого JSON, состояние строки)
+- [x] 2.2 `LocalStore.markRunningContainersStopped()` и нормализация `.running` при неработающем движке
+- [x] 2.3 `EngineController.syncWithDocker`: создаёт контейнеры без запуска при `autoStart=false`; `createContainer` больше не запускает контейнер; тексты логов обновлены
+
+## 3. Кнопки и сценарии
+- [x] 3.1 `EngineController.startContainer`/`stopContainer`, отложенный запуск при выключенном движке, выключение ВМ после остановки последнего запущенного контейнера
+- [x] 3.2 `ContentView`: кнопки запуска/остановки у каждого контейнера, те же `canStartContainer`/`canStopContainer` для `.disabled`, обновлённая подсказка
+- [ ] 3.3 Проверки: `./scripts/test.sh`, `guest/agent go test ./...`, `sh -n`, `./scripts/ios.sh build`, `openspec validate containers-manual-lifecycle --strict`; на устройстве не проверено

@@ -6,23 +6,24 @@
 package main
 
 const (
-	configGuestHostname      = "stead"
-	configGuestStateDir      = "/var/lib/stead"
-	configGuestContainerDir  = "/var/lib/stead/containers"
-	configGuestContainerdDir = "/var/lib/containerd"
-	configGuestRootDevice    = "/dev/vda"
-	configGuestDataDevice    = "/dev/vdb"
-	configGuestImagesDevice  = "/dev/vdc"
-	configBridgeName         = "stead0"
-	configBridgeSubnet       = "172.18.0.0/16"
-	configBridgeGateway      = "172.18.0.1"
-	configGuestIP            = "10.0.2.15"
-	configGuestDNS           = "10.0.2.3"
-	configDockerListen       = "0.0.0.0:2375"
-	configControlListen      = "0.0.0.0:2376"
-	configGuestDockerPort    = 2375
-	configGuestControlPort   = 2376
-	configContainerPrefix    = "stead-"
-	configAgentBinary        = "stead-agent"
-	configRestoreWorkers     = 4
+	configGuestHostname       = "stead"
+	configGuestStateDir       = "/var/lib/stead"
+	configGuestContainerDir   = "/var/lib/stead/containers"
+	configGuestContainerdDir  = "/var/lib/containerd"
+	configGuestRootDevice     = "/dev/vda"
+	configGuestDataDevice     = "/dev/vdb"
+	configGuestImagesDevice   = "/dev/vdc"
+	configBridgeName          = "stead0"
+	configBridgeSubnet        = "172.18.0.0/16"
+	configBridgeGateway       = "172.18.0.1"
+	configGuestIP             = "10.0.2.15"
+	configGuestDNS            = "10.0.2.3"
+	configDockerListen        = "0.0.0.0:2375"
+	configControlListen       = "0.0.0.0:2376"
+	configGuestDockerPort     = 2375
+	configGuestControlPort    = 2376
+	configContainerPrefix     = "stead-"
+	configAgentBinary         = "stead-agent"
+	configRestoreWorkers      = 4
+	configContainersAutoStart = false
 )

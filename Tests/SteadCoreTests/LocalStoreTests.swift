@@ -343,10 +343,95 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(rows[0].localID, "local-1")
         XCTAssertEqual(rows[0].dockerID, "cid1")
         XCTAssertFalse(rows[0].isPending)
+        XCTAssertTrue(rows[0].isRunning)
         XCTAssertEqual(rows[0].stateLabel, "running")
         XCTAssertEqual(rows[1].localID, "local-2")
         XCTAssertNil(rows[1].dockerID)
         XCTAssertTrue(rows[1].isPending)
+        XCTAssertFalse(rows[1].isRunning)
         XCTAssertEqual(rows[1].stateLabel, "ждёт Docker")
+    }
+
+    func testMarkRunningContainersStoppedNormalizesOnlyRunning() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        let running = LocalContainer(
+            id: "running", name: "web", imageReference: "nginx:alpine",
+            dockerID: "docker-1", state: .running
+        )
+        let created = LocalContainer(
+            id: "created", name: "new", imageReference: "redis:7",
+            dockerID: "docker-2", state: .created
+        )
+        let exited = LocalContainer(
+            id: "exited", name: "old", imageReference: "alpine:3",
+            dockerID: "docker-3", state: .exited
+        )
+        let pending = LocalContainer(
+            id: "pending", name: "offline", imageReference: "nginx:alpine",
+            state: .pending
+        )
+        try store.saveContainers([running, created, exited, pending])
+
+        let first = try store.markRunningContainersStopped()
+        XCTAssertTrue(first.changed)
+        let byID = Dictionary(uniqueKeysWithValues: first.containers.map { ($0.id, $0) })
+        XCTAssertEqual(byID["running"]?.state, .exited)
+        XCTAssertEqual(byID["running"]?.dockerID, "docker-1")
+        XCTAssertEqual(byID["created"]?.state, .created)
+        XCTAssertEqual(byID["exited"]?.state, .exited)
+        XCTAssertEqual(byID["pending"]?.state, .pending)
+        XCTAssertEqual(try store.containers(), first.containers)
+
+        // Повторный вызов ничего не меняет и не перезаписывает файл.
+        let second = try store.markRunningContainersStopped()
+        XCTAssertFalse(second.changed)
+        XCTAssertEqual(second.containers, first.containers)
+    }
+
+    func testCreatedStateRoundTripsAndUnknownDockerIsIgnored() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        let local = LocalContainer(
+            id: "local-1",
+            name: "web",
+            imageReference: "nginx:alpine",
+            dockerID: "cid1",
+            state: .created
+        )
+        try store.saveContainers([local])
+        XCTAssertEqual(try store.containers().first?.state, .created)
+
+        let dockerContainer = DockerContainer(
+            id: "cid1",
+            names: ["/web"],
+            image: "nginx:alpine",
+            state: "running",
+            status: "Up 1 minute",
+            ports: []
+        )
+        // Docker выключен (список неизвестен): строка берёт локальное состояние,
+        // поэтому остановленный контейнер не выглядит запущенным.
+        let offlineRows = CatalogMerge.containers(
+            local: [local],
+            docker: [dockerContainer],
+            dockerKnown: false
+        )
+        XCTAssertEqual(offlineRows.count, 1)
+        XCTAssertEqual(offlineRows[0].stateLabel, "created")
+        XCTAssertFalse(offlineRows[0].isRunning)
+
+        let liveRows = CatalogMerge.containers(
+            local: [local],
+            docker: [dockerContainer],
+            dockerKnown: true
+        )
+        XCTAssertEqual(liveRows.count, 1)
+        XCTAssertEqual(liveRows[0].stateLabel, "running")
+        XCTAssertTrue(liveRows[0].isRunning)
+    }
+
+    func testAutoStartIsOffByDefault() {
+        XCTAssertFalse(SteadConfig.Containers.autoStart)
     }
 }

@@ -820,6 +820,9 @@ final class EngineController: ObservableObject {
     private var monitorTask: Task<Void, Never>?
     /// Порты, которые приложение уже пробросило с телефона в гостя через QEMU.
     private var forwardedPorts: Set<Int> = []
+    /// Локальный id контейнера, который владелец попросил запустить при
+    /// выключенной ВМ: запуск выполнится после готовности Docker и синхронизации.
+    private var pendingStartContainerID: String?
 
     init() {
         let manager = FileManager.default
@@ -1006,6 +1009,19 @@ final class EngineController: ObservableObject {
         return true
     }
 
+    /// Кнопка запуска контейнера. Доступна и при выключенной ВМ: нажатие
+    /// сначала включает движок, затем запускает выбранный контейнер.
+    func canStartContainer(_ row: ContainerRow) -> Bool {
+        canLocalOperate && !busy && !dockerSyncing && !row.isRunning
+    }
+
+    /// Кнопка остановки контейнера. Доступна только у запущенного контейнера
+    /// при готовом Docker API.
+    func canStopContainer(_ row: ContainerRow) -> Bool {
+        canLocalOperate && !busy && !dockerSyncing
+            && status.isReady && handle.current != nil && row.isRunning
+    }
+
     private func loadLocalState() {
         do {
             localImages = try localStore.images()
@@ -1013,9 +1029,28 @@ final class EngineController: ObservableObject {
             log.warn("store", "образы на iPhone не прочитались: \(error)")
         }
         do {
-            localContainers = try localStore.containers()
+            let engineLive = status.isReady && handle.current != nil
+            if engineLive {
+                localContainers = try localStore.containers()
+            } else {
+                localContainers = try localStore.markRunningContainersStopped().containers
+            }
         } catch {
             log.warn("store", "контейнеры на iPhone не прочитались: \(error)")
+        }
+    }
+
+    /// Пометить локальные запущенные записи остановленными после выключения ВМ.
+    private func markRunningContainersStoppedLocally() {
+        do {
+            localContainers = try localStore.markRunningContainersStopped().containers
+        } catch {
+            log.warn("store", "не удалось обновить состояния контейнеров: \(error)")
+            localContainers = localContainers.map { container in
+                var copy = container
+                if copy.state == .running { copy.state = .exited }
+                return copy
+            }
         }
     }
 
@@ -1028,60 +1063,89 @@ final class EngineController: ObservableObject {
     func toggleVM() {
         guard !busy, !operationBusy else { return }
         if status.isReady, let instance = handle.current, QEMU.isAlive(instance) {
-            operationBusy = true
-            operationError = nil
-            operationStage = "выключаю ВМ"
-            let log = self.log
-            let ports = forwardedPorts
-            forwardedPorts = []
-            // Указатель на C-объект QEMU неизменяем; доступ к нему сериализует
-            // сам QEMUKit, поэтому его можно передать фоновой задаче.
-            nonisolated(unsafe) let engine = instance
-            log.info("engine", "выключение ВМ по кнопке")
-            Task.detached(priority: .userInitiated) { [weak self] in
-                for port in ports.sorted() {
-                    _ = QEMU.removeForward(engine, rule: "tcp:0.0.0.0:\(port)")
-                }
-                let failure = await EngineRunner.suspendGuest(instance: engine, log: log)
-                await MainActor.run {
-                    guard let self else { return }
-                    self.operationBusy = false
-                    self.operationStage = ""
-                    if let failure {
-                        self.operationError = failure
-                        log.error("engine", "выключение ВМ не удалось: \(failure)")
-                        self.refreshLog()
-                        return
-                    }
-                    self.busy = false
-                    self.readySeconds = nil
-                    self.dockerImagesKnown = false
-                    self.dockerContainersKnown = false
-                    var idle = EngineStatus()
-                    idle.detail = "ВМ выключена — образы и контейнеры можно готовить на iPhone"
-                    self.status = idle
-                    log.info("engine", "ВМ выключена: Docker остановлен, диски сохранены")
-                    self.refreshLog()
-                }
-            }
+            stopEngine(reason: "по кнопке")
             return
         }
+        startEngineIfNeeded()
+    }
+
+    /// Включить ВМ, если она ещё не запущена: восстановить golden в живом
+    /// движке или выполнить холодный запуск. Контейнеры при этом не запускаются
+    /// (если `containers.autoStart` выключен).
+    private func startEngineIfNeeded() {
+        guard !busy, !operationBusy else { return }
+        if status.isReady, handle.current != nil { return }
         // Включение при живом движке (ВМ выключена на паузе): ранний golden
         // поднимается в том же QEMU через snapshot-load.
         if let instance = handle.current, QEMU.isAlive(instance) {
             guard let templates else {
-                status.fail("в сборке нет гостевых файлов")
+                let message = "в сборке нет гостевых файлов"
+                status.fail(message)
+                failPendingStart(message)
                 return
             }
             let identity = assets.guestIdentity(templates: templates)
             guard store.isUsable(guestIdentity: identity, memoryMB: EngineRunner.memoryMB, cpus: EngineRunner.cpuCount) else {
-                status.fail("золотой снапшот не готов — перезапустите приложение")
+                let message = "золотой снапшот не готов — перезапустите приложение"
+                status.fail(message)
+                failPendingStart(message)
                 return
             }
             resumeSuspendedVM(instance: instance)
             return
         }
         launch()
+    }
+
+    /// Выключить ВМ: остановить контейнеры в госте (quiesce), сохранить диски
+    /// и поставить QEMU на паузу. Используется кнопкой и остановкой последнего
+    /// запущенного контейнера.
+    private func stopEngine(reason: String) {
+        guard !busy, !operationBusy else { return }
+        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else { return }
+        operationBusy = true
+        operationError = nil
+        operationStage = "выключаю ВМ"
+        let log = self.log
+        let ports = forwardedPorts
+        forwardedPorts = []
+        pendingStartContainerID = nil
+        // Указатель на C-объект QEMU неизменяем; доступ к нему сериализует
+        // сам QEMUKit, поэтому его можно передать фоновой задаче.
+        nonisolated(unsafe) let engine = instance
+        log.info("engine", "выключение ВМ: \(reason)")
+        refreshLog()
+        Task.detached(priority: .userInitiated) { [weak self] in
+            for port in ports.sorted() {
+                _ = QEMU.removeForward(engine, rule: "tcp:0.0.0.0:\(port)")
+            }
+            let failure = await EngineRunner.suspendGuest(instance: engine, log: log)
+            await MainActor.run {
+                guard let self else { return }
+                self.operationBusy = false
+                self.operationStage = ""
+                if let failure {
+                    self.operationError = failure
+                    log.error("engine", "выключение ВМ не удалось: \(failure)")
+                    self.refreshLog()
+                    return
+                }
+                self.busy = false
+                self.readySeconds = nil
+                self.dockerImages = []
+                self.dockerImagesKnown = false
+                self.dockerContainers = []
+                self.dockerContainersKnown = false
+                self.markRunningContainersStoppedLocally()
+                var idle = EngineStatus()
+                idle.detail = reason == "остановлен последний контейнер"
+                    ? "ВМ выключена — контейнеры остановлены, нажмите ▶ у контейнера, чтобы включить ВМ"
+                    : "ВМ выключена — образы и контейнеры можно готовить на iPhone"
+                self.status = idle
+                log.info("engine", "ВМ выключена: Docker остановлен, диски сохранены")
+                self.refreshLog()
+            }
+        }
     }
 
     /// Включить ВМ в уже работающем движке: `snapshot-load` раннего golden,
@@ -1133,6 +1197,15 @@ final class EngineController: ObservableObject {
                     self.refreshDocker(reason: "после запуска")
                     self.syncWithDocker(reason: "после запуска")
                     self.startRestoreRefresh()
+                } else if self.pendingStartContainerID != nil {
+                    if self.status.phase == .idle,
+                       let instance = self.handle.current, QEMU.isAlive(instance) {
+                        // Первый холодный запуск снял golden и выключил ВМ —
+                        // продолжаем включение, чтобы выполнить запуск контейнера.
+                        self.startEngineIfNeeded()
+                    } else if self.status.phase == .failed {
+                        self.failPendingStart(self.status.detail.isEmpty ? "ВМ не запустилась" : self.status.detail)
+                    }
                 }
             }
         }
@@ -1380,9 +1453,10 @@ final class EngineController: ObservableObject {
         operationError = nil
     }
 
-    /// Создать и сразу запустить контейнер из локального образа с пробросом
-    /// порта на телефон (порт телефона = порт, опубликованный Docker в госте).
-    func createAndRunContainer(
+    /// Создать контейнер из локального образа с пробросом порта на телефон
+    /// (порт телефона = порт, опубликованный Docker в госте). Контейнер не
+    /// запускается: запуск — отдельной кнопкой ▶ у строки контейнера.
+    func createContainer(
         image rawImage: String,
         name rawName: String,
         containerPort rawContainerPort: String,
@@ -1488,8 +1562,221 @@ final class EngineController: ObservableObject {
         if status.isReady, handle.current != nil {
             syncWithDocker(reason: "после создания контейнера")
         } else {
-            log.info("контейнеры", "ВМ выключена — контейнер \(displayName) создастся и запустится при включении ВМ")
+            log.info("контейнеры", "ВМ выключена — контейнер \(displayName) создастся в Docker при включении ВМ и останется остановленным")
         }
+    }
+
+    /// Запустить контейнер. Если движок выключен, сначала включить ВМ, затем
+    /// создать недостающие контейнеры и запустить выбранный.
+    func startContainer(_ row: ContainerRow) {
+        guard canStartContainer(row) else { return }
+        operationError = nil
+        if status.isReady, handle.current != nil {
+            if let dockerID = row.dockerID {
+                performStartContainer(row: row, dockerID: dockerID)
+            } else if let localID = row.localID {
+                pendingStartContainerID = localID
+                log.info("контейнеры", "запуск контейнера \(row.displayName): контейнер ещё не создан в Docker — синхронизирую")
+                refreshLog()
+                syncWithDocker(reason: "перед запуском контейнера")
+            } else {
+                let message = "у контейнера \(row.displayName) нет идентификатора в Docker"
+                operationError = message
+                log.error("контейнеры", message)
+                refreshLog()
+            }
+            return
+        }
+        guard let key = row.localID ?? row.dockerID else {
+            let message = "у контейнера \(row.displayName) нет локальной записи — включите ВМ вручную"
+            operationError = message
+            log.error("контейнеры", message)
+            refreshLog()
+            return
+        }
+        pendingStartContainerID = key
+        log.info("контейнеры", "запуск контейнера \(row.displayName): движок выключен — сначала включаю ВМ")
+        refreshLog()
+        startEngineIfNeeded()
+    }
+
+    /// Остановить контейнер; если после этого не осталось запущенных
+    /// контейнеров — выключить ВМ.
+    func stopContainer(_ row: ContainerRow) {
+        guard canStopContainer(row) else { return }
+        operationError = nil
+        guard let dockerID = row.dockerID else {
+            operationError = "у контейнера \(row.displayName) нет идентификатора в Docker"
+            return
+        }
+        operationBusy = true
+        operationStage = "останавливаю контейнер \(row.displayName)"
+        let client = dockerClient
+        let log = self.log
+        let store = localStore
+        let localID = row.localID
+        log.info("контейнеры", "остановка контейнера \(row.displayName)")
+        refreshLog()
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try await client.stopContainer(id: dockerID, timeoutSeconds: 5)
+                // Свежий список нужен, чтобы понять, остался ли хоть один
+                // запущенный контейнер; ошибка чтения не выключает ВМ.
+                let anyRunning: Bool?
+                do {
+                    let list = try await client.listContainers(all: true)
+                    anyRunning = list.contains { $0.isRunning }
+                } catch {
+                    anyRunning = nil
+                    log.warn("контейнеры", "список Docker после остановки \(row.displayName) не прочитался: \(error)")
+                }
+                if let localID {
+                    Self.updateLocalContainer(localID, in: store) { container in
+                        container.state = .exited
+                        container.error = nil
+                        if container.dockerID == nil { container.dockerID = dockerID }
+                    }
+                }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.operationBusy = false
+                    self.operationStage = ""
+                    self.loadLocalState()
+                    log.info("контейнеры", "контейнер \(row.displayName) остановлен")
+                    self.refreshLog()
+                    if anyRunning == false {
+                        log.info("engine", "остановлен последний контейнер — выключаю ВМ")
+                        self.refreshLog()
+                        self.stopEngine(reason: "остановлен последний контейнер")
+                    } else {
+                        self.refreshDocker(reason: "после остановки контейнера")
+                    }
+                }
+            } catch {
+                let message = String(describing: error)
+                if let localID {
+                    Self.updateLocalContainer(localID, in: store) { container in
+                        container.error = message
+                    }
+                }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.operationBusy = false
+                    self.operationStage = ""
+                    self.operationError = message
+                    self.loadLocalState()
+                    log.error("контейнеры", "контейнер \(row.displayName) не остановился: \(message)")
+                    self.refreshLog()
+                }
+            }
+        }
+    }
+
+    private func performStartContainer(row: ContainerRow, dockerID: String) {
+        guard !operationBusy else { return }
+        operationBusy = true
+        operationStage = "запускаю контейнер \(row.displayName)"
+        let client = dockerClient
+        let log = self.log
+        let store = localStore
+        let localID = row.localID
+        log.info("контейнеры", "запуск контейнера \(row.displayName) в Docker")
+        refreshLog()
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try await client.startContainer(id: dockerID)
+                if let localID {
+                    Self.updateLocalContainer(localID, in: store) { container in
+                        container.dockerID = dockerID
+                        container.state = .running
+                        container.error = nil
+                    }
+                }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.operationBusy = false
+                    self.operationStage = ""
+                    self.loadLocalState()
+                    log.info("контейнеры", "контейнер \(row.displayName) запущен")
+                    self.refreshLog()
+                    self.refreshDocker(reason: "после запуска контейнера")
+                }
+            } catch {
+                let message = String(describing: error)
+                if let localID {
+                    var missing = false
+                    if case DockerClientError.unexpectedStatus(let code, _) = error, code == 404 {
+                        missing = true
+                    }
+                    Self.updateLocalContainer(localID, in: store) { container in
+                        container.error = message
+                        if missing {
+                            container.state = .pending
+                            container.dockerID = nil
+                        }
+                    }
+                }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.operationBusy = false
+                    self.operationStage = ""
+                    self.operationError = message
+                    self.loadLocalState()
+                    log.error("контейнеры", "контейнер \(row.displayName) не запустился: \(message)")
+                    self.refreshLog()
+                }
+            }
+        }
+    }
+
+    /// Отложенный запуск контейнера после синхронизации с Docker.
+    private func continuePendingStartIfNeeded() {
+        guard let key = pendingStartContainerID else { return }
+        guard status.isReady, handle.current != nil else { return }
+        guard !busy, !dockerSyncing, !operationBusy else { return }
+        pendingStartContainerID = nil
+        guard let row = containerRows.first(where: {
+            $0.localID == key || $0.dockerID == key || $0.id == key
+        }) else {
+            let message = "контейнер для отложенного запуска не найден"
+            operationError = message
+            log.error("контейнеры", message)
+            refreshLog()
+            return
+        }
+        guard !row.isRunning else {
+            log.info("контейнеры", "контейнер \(row.displayName) уже запущен")
+            refreshLog()
+            return
+        }
+        guard let dockerID = row.dockerID else {
+            let message = row.error ?? "контейнер \(row.displayName) не создан в Docker"
+            operationError = message
+            log.error("контейнеры", "запуск контейнера \(row.displayName) не выполнен: \(message)")
+            refreshLog()
+            return
+        }
+        performStartContainer(row: row, dockerID: dockerID)
+    }
+
+    private func failPendingStart(_ reason: String) {
+        guard let key = pendingStartContainerID else { return }
+        pendingStartContainerID = nil
+        operationError = reason
+        let name = localContainers.first { $0.id == key || $0.dockerID == key }?.displayName ?? key
+        log.error("контейнеры", "запуск контейнера \(name) не выполнен: \(reason)")
+        refreshLog()
+    }
+
+    private nonisolated static func updateLocalContainer(
+        _ localID: String,
+        in store: LocalStore,
+        _ body: (inout LocalContainer) -> Void
+    ) {
+        guard var list = try? store.containers(),
+              let index = list.firstIndex(where: { $0.id == localID }) else { return }
+        body(&list[index])
+        try? store.saveContainers(list)
     }
 
     /// Удалить образ: из хранилища iPhone и/или из Docker. Если Docker
@@ -1756,7 +2043,7 @@ final class EngineController: ObservableObject {
             // Записи iPhone — источник правды для контейнеров, созданных в
             // приложении. После восстановления снимка старше этих записей
             // (или потери контейнера Docker) запись возвращается в pending,
-            // чтобы контейнер был создан и запущен заново.
+            // чтобы контейнер был создан в Docker заново.
             if let dockerContainers = try? await client.listContainers(all: true) {
                 let ids = Set(dockerContainers.map(\.id))
                 if let reconciled = try? store.reconcileContainers(withDockerIDs: ids),
@@ -1785,20 +2072,29 @@ final class EngineController: ObservableObject {
                         )
                         container.dockerID = id
                     }
-                    try await client.startContainer(id: id)
-                    if let hostPort = container.hostPort, let instance = handleRef.current {
-                        let rule = "tcp:0.0.0.0:\(hostPort)-:\(hostPort)"
-                        if QEMU.addForward(instance, rule: rule) == 0 {
-                            await MainActor.run { [weak self] in _ = self?.forwardedPorts.insert(hostPort) }
-                            log.info("порты", "проброс порта \(hostPort) с телефона в гостя добавлен")
-                        } else {
-                            log.warn("порты", "проброс порта \(hostPort) не добавлен: \(QEMU.lastError)")
+                    let createdID = id
+                    let autoStart = SteadConfig.Containers.autoStart
+                    if autoStart {
+                        try await client.startContainer(id: id)
+                        if let hostPort = container.hostPort, let instance = handleRef.current {
+                            let rule = "tcp:0.0.0.0:\(hostPort)-:\(hostPort)"
+                            if QEMU.addForward(instance, rule: rule) == 0 {
+                                await MainActor.run { [weak self] in _ = self?.forwardedPorts.insert(hostPort) }
+                                log.info("порты", "проброс порта \(hostPort) с телефона в гостя добавлен")
+                            } else {
+                                log.warn("порты", "проброс порта \(hostPort) не добавлен: \(QEMU.lastError)")
+                            }
                         }
+                        container.state = .running
+                        container.error = nil
+                        try Self.updateContainer(container, in: store)
+                        log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker (\(createdID.prefix(12))): containers.autoStart=true")
+                    } else {
+                        container.state = .created
+                        container.error = nil
+                        try Self.updateContainer(container, in: store)
+                        log.info("контейнеры", "контейнер \(container.displayName) создан в Docker (\(createdID.prefix(12))) и остановлен: containers.autoStart=false")
                     }
-                    container.state = .running
-                    container.error = nil
-                    try Self.updateContainer(container, in: store)
-                    log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker: \(id.prefix(12))")
                 } catch {
                     container.state = .failed
                     container.error = String(describing: error)
@@ -1816,6 +2112,7 @@ final class EngineController: ObservableObject {
                 self.loadLocalState()
                 self.refreshLog()
                 self.refreshDocker(reason: reason)
+                self.continuePendingStartIfNeeded()
             }
         }
     }
@@ -2013,6 +2310,15 @@ final class EngineController: ObservableObject {
                     self.refreshDocker(reason: "после запуска")
                     self.syncWithDocker(reason: "после запуска")
                     self.startRestoreRefresh()
+                } else if self.pendingStartContainerID != nil {
+                    if self.status.phase == .idle,
+                       let instance = self.handle.current, QEMU.isAlive(instance) {
+                        // Первый холодный запуск снял golden и выключил ВМ —
+                        // продолжаем включение, чтобы выполнить запуск контейнера.
+                        self.startEngineIfNeeded()
+                    } else if self.status.phase == .failed {
+                        self.failPendingStart(self.status.detail.isEmpty ? "ВМ не запустилась" : self.status.detail)
+                    }
                 }
             }
         }
@@ -2049,7 +2355,14 @@ final class EngineController: ObservableObject {
                     self.log.error("engine", "движок QEMU завершился — для запуска перезапустите приложение")
                     self.handle.set(nil)
                     self.handle.stopConsole()
+                    self.dockerImages = []
+                    self.dockerImagesKnown = false
+                    self.dockerContainers = []
+                    self.dockerContainersKnown = false
+                    self.pendingStartContainerID = nil
+                    self.markRunningContainersStoppedLocally()
                     self.status.fail("движок QEMU завершился — перезапустите приложение")
+                    self.refreshLog()
                     return
                 }
             }

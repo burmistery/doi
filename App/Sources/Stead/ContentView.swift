@@ -350,7 +350,7 @@ struct ContentView: View {
             .disabled(!controller.canLocalOperate)
 
             Button {
-                controller.createAndRunContainer(
+                controller.createContainer(
                     image: containerImage,
                     name: containerName,
                     containerPort: containerPort,
@@ -367,7 +367,7 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .disabled(!controller.canLocalOperate || containerImage.trimmingCharacters(in: .whitespaces).isEmpty)
 
-            Text("Создание работает при выключенной ВМ: контейнер сохраняется на iPhone, а в Docker создаётся и запускается при включении. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>. Если приложение внутри слушает TLS (например, kasmweb/doom 1.18+) — открывайте https://<IP-телефона>:<порт>; на http браузер будет ждать ответа до таймаута.")
+            Text("Создание работает при выключенной ВМ: контейнер сохраняется на iPhone, при включении ВМ создаётся в Docker и остаётся остановленным — запустите его кнопкой ▶. Кнопка ▶ у выключенной ВМ сначала включает её; остановка последнего запущенного контейнера выключает ВМ. Порт телефона откроется на 0.0.0.0 — http://<IP-телефона>:<порт>. Если приложение внутри слушает TLS (например, kasmweb/doom 1.18+) — открывайте https://<IP-телефона>:<порт>; на http браузер будет ждать ответа до таймаута.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -396,6 +396,24 @@ struct ContentView: View {
                                 }
                             }
                             Spacer()
+                            Button {
+                                controller.startContainer(row)
+                            } label: {
+                                Image(systemName: "play.fill")
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.green)
+                            .disabled(!controller.canStartContainer(row))
+                            .accessibilityLabel("Запустить контейнер \(row.displayName)")
+                            Button {
+                                controller.stopContainer(row)
+                            } label: {
+                                Image(systemName: "stop.fill")
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.orange)
+                            .disabled(!controller.canStopContainer(row))
+                            .accessibilityLabel("Остановить контейнер \(row.displayName)")
                             Button {
                                 controller.showContainerLogs(row)
                             } label: {
