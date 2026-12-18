@@ -46,7 +46,7 @@ struct AppItem: Identifiable, Equatable {
 
     var hostPorts: [Int] {
         guard let local else { return [] }
-        return local.effectivePorts.compactMap { $0.hostPort }
+        return local.ports.compactMap { $0.hostPort }
     }
 
     var webPort: Int? {

@@ -372,7 +372,7 @@ struct AppDetailScreen: View {
             VStack(spacing: 0) {
                 KeyValueRow(key: "Образ", value: item.image, mono: true)
                 if let local = item.local {
-                    if let mapping = local.effectivePorts.first(where: { $0.hostPort != nil }) {
+                    if let mapping = local.ports.first(where: { $0.hostPort != nil }) {
                         ListDivider()
                         KeyValueRow(
                             key: "Порт",

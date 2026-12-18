@@ -364,7 +364,7 @@ struct ContainerFormScreen: View {
             self.lanAccess = draft.lanAccess
             self.restartMode = draft.restartPolicy.mode
             self.groupName = draft.groupID
-            if let mapping = draft.effectivePorts.first(where: { $0.hostPort != nil }) ?? draft.effectivePorts.first {
+            if let mapping = draft.ports.first(where: { $0.hostPort != nil }) ?? draft.ports.first {
                 self.containerPort = "\(mapping.containerPort)"
                 self.hostPort = mapping.hostPort.map(String.init) ?? ""
             }
@@ -372,7 +372,7 @@ struct ContainerFormScreen: View {
     }
 
     private func nextFreeHostPort() -> Int {
-        let used = Set(controller.localContainers.flatMap { $0.effectivePorts.compactMap { $0.hostPort } })
+        let used = Set(controller.localContainers.flatMap { $0.ports.compactMap { $0.hostPort } })
         let reserved = EngineController.reservedHostPorts()
         for port in 8000...8999 where !used.contains(port) && !reserved.contains(port) {
             return port

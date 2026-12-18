@@ -15,7 +15,7 @@ enum RecipeText {
         var parts: [String] = [item.image]
         guard let local = item.local else { return parts.joined(separator: " · ") }
 
-        for mapping in local.effectivePorts {
+        for mapping in local.ports {
             if let host = mapping.hostPort {
                 parts.append("порт \(host) → \(mapping.containerPort)")
             } else {
