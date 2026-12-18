@@ -860,6 +860,179 @@ def main() -> int:
     wait_http(host_port, WEB_MARKER)
     log("образ скачан гостем, контейнер снова запущен и отвечает по порту")
 
+    log("проверяю сеансы журнала, stats, follow, события и очистку (1B)")
+    # Сеансы журнала запущенного контейнера.
+    status, body = docker_request(dport2, "GET", f"/containers/{cid}/logs/sessions", timeout=60)
+    if status != 200:
+        die(f"logs/sessions: HTTP {status}: {body[:300]!r}")
+    sessions_payload = json.loads(body)
+    sessions = sessions_payload.get("sessions", [])
+    if not sessions:
+        die("logs/sessions: нет ни одного сеанса")
+    if not any(item.get("running") for item in sessions):
+        die(f"logs/sessions: активный сеанс не помечен running: {sessions!r}")
+    if not sessions[0].get("startedAt"):
+        die(f"logs/sessions: у сеанса нет startedAt: {sessions[0]!r}")
+    session_id = sessions[0]["id"]
+
+    # tail=all без видимого лимита 5000 строк и инкрементальное смещение.
+    status, full_logs = docker_request(
+        dport2, "GET", f"/containers/{cid}/logs?stdout=1&stderr=1&tail=all", timeout=60
+    )
+    if status != 200 or not full_logs.strip():
+        die(f"logs tail=all: HTTP {status}: {full_logs[:200]!r}")
+    status, session_logs = docker_request(
+        dport2, "GET", f"/containers/{cid}/logs?stdout=1&stderr=1&tail=all&session={session_id}", timeout=60
+    )
+    if status != 200 or not session_logs.strip():
+        die(f"logs session={session_id}: HTTP {status}: {session_logs[:200]!r}")
+    status, from_zero = docker_request(
+        dport2, "GET", f"/containers/{cid}/logs?stdout=1&stderr=1&offset=0", timeout=60
+    )
+    if status != 200 or not from_zero:
+        die(f"logs offset=0: HTTP {status}: {from_zero[:200]!r}")
+    if len(from_zero) > 10:
+        status, from_offset = docker_request(
+            dport2, "GET", f"/containers/{cid}/logs?stdout=1&stderr=1&offset=10", timeout=60
+        )
+        if status != 200 or from_offset != from_zero[10:]:
+            die(f"logs offset=10 не совпал с хвостом offset=0: {from_offset[:100]!r} vs {from_zero[:100]!r}")
+    log("журнал: tail=all, выбор сеанса и смещение offset работают")
+
+    # Stats запущенного контейнера: память, CPU, сеть, uptime, pid.
+    status, body = docker_request(dport2, "GET", f"/containers/{cid}/stats?stream=0", timeout=60)
+    if status != 200:
+        die(f"stats: HTTP {status}: {body[:300]!r}")
+    stats = json.loads(body)
+    if stats.get("state") != "running":
+        die(f"stats: state не running: {stats.get('state')!r}")
+    if (stats.get("memory_usage_bytes") or 0) <= 0:
+        die(f"stats: memory_usage_bytes <= 0: {stats.get('memory_usage_bytes')!r}")
+    if (stats.get("memory_limit_bytes") or 0) <= 0:
+        die(f"stats: memory_limit_bytes <= 0: {stats.get('memory_limit_bytes')!r}")
+    if (stats.get("uptime_seconds") or 0) <= 0:
+        die(f"stats: uptime_seconds <= 0: {stats.get('uptime_seconds')!r}")
+    if "cpu_percent" not in stats or (stats.get("pids_stats", {}).get("current") or 0) <= 0:
+        die(f"stats: нет cpu_percent/pids_stats: {stats!r}")
+    if not isinstance(stats.get("networks"), dict) or not stats["networks"]:
+        die(f"stats: нет networks: {stats.get('networks')!r}")
+    log(f"stats: память {stats['memory_usage_bytes']} Б, CPU {stats['cpu_percent']:.1f}%, uptime {stats['uptime_seconds']:.1f} с")
+
+    # Follow журнала и завершение сеанса с кодом выхода.
+    follow_body = {
+        "Image": REF_IMAGE,
+        "Cmd": ["sh", "-c", "echo follow-one; sleep 1; echo follow-two; sleep 1"],
+        "AutoStart": False,
+    }
+    status, response = docker_request(
+        dport2, "POST", "/containers/create?name=stead-follow", follow_body, timeout=120
+    )
+    if status not in (200, 201):
+        die(f"create stead-follow: HTTP {status}: {response[:300]!r}")
+    follow_id = json.loads(response)["Id"]
+    status, response = docker_request(dport2, "POST", f"/containers/{follow_id}/start", timeout=300)
+    if status not in (204, 304):
+        die(f"start stead-follow: HTTP {status}: {response[:300]!r}")
+    conn = http.client.HTTPConnection("127.0.0.1", dport2, timeout=30)
+    try:
+        conn.request("GET", f"/containers/{follow_id}/logs?follow=1&tail=all", headers={"Host": "docker"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            die(f"logs follow: HTTP {resp.status}")
+        followed = resp.read()
+    finally:
+        conn.close()
+    if b"follow-one" not in followed or b"follow-two" not in followed:
+        die(f"logs follow: не пришли обе строки: {followed[:300]!r}")
+    deadline = time.time() + 20
+    follow_session = None
+    while time.time() < deadline:
+        status, body = docker_request(dport2, "GET", f"/containers/{follow_id}/logs/sessions", timeout=60)
+        if status == 200:
+            items = json.loads(body).get("sessions", [])
+            if items and items[0].get("endedAt") and items[0].get("exitCode") == 0 and not items[0].get("running"):
+                follow_session = items[0]
+                if (follow_session.get("durationMs") or 0) >= 1500:
+                    break
+        time.sleep(0.5)
+    if not follow_session or (follow_session.get("durationMs") or 0) < 1500:
+        die(f"logs follow: метаданные сеанса не завершены/неверны: {follow_session!r}")
+    log(f"follow: строки получены, сеанс завершён с кодом 0 за {follow_session['durationMs']} мс")
+    # Очистка одного сеанса и удаление контейнера.
+    status, response = docker_request(
+        dport2, "DELETE", f"/containers/{follow_id}/logs?session={follow_session['id']}", timeout=60
+    )
+    if status not in (200, 204):
+        die(f"clear session: HTTP {status}: {response[:200]!r}")
+    status, body = docker_request(dport2, "GET", f"/containers/{follow_id}/logs/sessions", timeout=60)
+    if status != 200 or json.loads(body).get("sessions"):
+        die(f"clear session: сеансы не удалены: {body[:200]!r}")
+    docker_request(dport2, "DELETE", f"/containers/{follow_id}?force=1", timeout=60)
+
+    # События: поток /events и история /_stead/events.
+    status, body = docker_request(dport2, "GET", "/_stead/events?limit=100", timeout=60)
+    if status != 200:
+        die(f"/_stead/events: HTTP {status}: {body[:200]!r}")
+    events = json.loads(body).get("events", [])
+    actions = {item.get("Action") for item in events}
+    if "create" not in actions or "start" not in actions:
+        die(f"/_stead/events: нет create/start в журнале: {actions!r}")
+    now = time.time()
+    since_q = quote(f"{now - 3600:.3f}", safe="")
+    until_q = quote(f"{now + 1:.3f}", safe="")
+    status, body = docker_request(
+        dport2, "GET", f"/events?since={since_q}&until={until_q}", timeout=60
+    )
+    if status != 200 or b'"Action":"create"' not in body or b'"Action":"start"' not in body:
+        die(f"/events: HTTP {status}: {body[:300]!r}")
+    filters_q = quote('{"event":["start"]}', safe="")
+    status, body = docker_request(
+        dport2, "GET", f"/events?since={since_q}&until={until_q}&filters={filters_q}", timeout=60
+    )
+    lines = [json.loads(line) for line in body.splitlines() if line.strip()]
+    if not lines or any(item.get("Action") != "start" for item in lines):
+        die(f"/events filters event=start: {lines[:3]!r}")
+    log(f"события: история {len(events)} шт., поток и фильтр работают")
+
+    # Настройки хранения журналов и очистка всех журналов.
+    status, body = docker_request(dport2, "GET", "/_stead/logs", timeout=60)
+    if status != 200:
+        die(f"GET /_stead/logs: HTTP {status}: {body[:200]!r}")
+    storage = json.loads(body)
+    if storage.get("retentionDays") != 7 or storage.get("maxTotalBytes") != 200 * 1024 * 1024:
+        die(f"/_stead/logs: значения по умолчанию не 7 дней/200 МБ: {storage!r}")
+    status, body = docker_request(
+        dport2, "POST", "/_stead/logs",
+        {"retentionDays": 30, "maxTotalBytes": 500 * 1024 * 1024}, timeout=60,
+    )
+    if status != 200 or json.loads(body).get("retentionDays") != 30:
+        die(f"POST /_stead/logs: HTTP {status}: {body[:200]!r}")
+    status, body = docker_request(
+        dport2, "POST", "/_stead/logs", {"retentionDays": -1}, timeout=60
+    )
+    if status != 400:
+        die(f"POST /_stead/logs с -1: ожидали 400, получили {status}")
+    status, body = docker_request(
+        dport2, "POST", "/_stead/logs",
+        {"retentionDays": 7, "maxTotalBytes": 200 * 1024 * 1024}, timeout=60,
+    )
+    if status != 200:
+        die(f"POST /_stead/logs возврат умолчаний: HTTP {status}: {body[:200]!r}")
+    status, body = docker_request(dport2, "DELETE", "/_stead/logs", timeout=60)
+    if status != 200:
+        die(f"DELETE /_stead/logs: HTTP {status}: {body[:200]!r}")
+    if (json.loads(body).get("freedBytes") or 0) <= 0:
+        die(f"DELETE /_stead/logs: freedBytes <= 0: {body[:200]!r}")
+    status, body = docker_request(dport2, "GET", "/_stead/logs", timeout=60)
+    if status != 200 or (json.loads(body).get("totalBytes") or 0) != 0:
+        die(f"после очистки журналы не пусты: {body[:200]!r}")
+    # После очистки JournalPath/контейнер не сломан: запрос к серверу пишет новый лог.
+    wait_http(host_port, WEB_MARKER)
+    status, body = docker_request(dport2, "GET", f"/containers/{cid}/logs?tail=all", timeout=60)
+    if status != 200 or not body.strip():
+        die(f"logs после очистки не пишутся заново: HTTP {status}: {body[:200]!r}")
+    log("хранение журналов: настройки 7д/200МБ меняются, автоочистка и очистка всех журналов работают")
+
     # 6. Удаление контейнера и образа через Docker API + снятие hostfwd.
     log("удаляю контейнер")
     status, body = docker_request(dport2, "DELETE", f"/containers/{cid}?force=1", timeout=120)
@@ -884,7 +1057,7 @@ def main() -> int:
     log("образ удалён")
 
     log("E2E OK: подготовка образа на iPhone, контейнер с портом, снимок с работающим контейнером, "
-        "сброс, удаление образов и контейнеров проверены")
+        "сброс, журналы по сеансам/stats/события, удаление образов и контейнеров проверены")
     return 0
 
 

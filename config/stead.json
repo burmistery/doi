@@ -31,6 +31,10 @@
     "temporaryContainerPrefix": "stead-",
     "registryTempPrefix": "stead-registry-"
   },
+  "logs": {
+    "retentionDays": 7,
+    "maxTotalMB": 200
+  },
   "guest": {
     "hostname": "stead",
     "stateDir": "/var/lib/stead",

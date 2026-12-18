@@ -19,6 +19,7 @@ def main() -> int:
     vm = config["vm"]
     ports = config["ports"]
     naming = config["naming"]
+    logs = config["logs"]
     guest = config["guest"]
 
     # --- Swift: AppConfig.swift -------------------------------------------
@@ -60,6 +61,11 @@ public enum SteadConfig {{
         public static let containerPrefix = {swift_string(naming["containerPrefix"])}
         public static let temporaryContainerPrefix = {swift_string(naming["temporaryContainerPrefix"])}
         public static let registryTempPrefix = {swift_string(naming["registryTempPrefix"])}
+    }}
+
+    public enum Logs {{
+        public static let retentionDays = {to_int(logs["retentionDays"])}
+        public static let maxTotalMB = {to_int(logs["maxTotalMB"])}
     }}
 
     public enum Guest {{
@@ -104,6 +110,8 @@ public enum SteadConfig {{
         ("configGuestDockerPort", str(to_int(ports["guestDocker"]))),
         ("configGuestControlPort", str(to_int(ports["guestControl"]))),
         ("configContainerPrefix", json.dumps(naming["containerPrefix"])),
+        ("configLogRetentionDays", to_int(logs["retentionDays"])),
+        ("configLogMaxTotalMB", to_int(logs["maxTotalMB"])),
         ("configAgentBinary", json.dumps(guest["agentBinary"])),
         ("configRestoreWorkers", str(to_int(guest["restoreWorkers"]))),
     ]

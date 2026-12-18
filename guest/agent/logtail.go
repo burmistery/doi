@@ -7,10 +7,7 @@ import (
 )
 
 const (
-	defaultLogTailLines = 400
-	maxLogTailLines     = 5000
-	maxLogTailBytes     = 4 << 20
-	logTailChunk        = 32 << 10
+	maxLogTailBytes = 4 << 20
 )
 
 // readLogTail читает с конца файла только последние maxLines строк и не

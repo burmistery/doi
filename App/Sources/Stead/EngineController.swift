@@ -958,6 +958,131 @@ final class EngineController: ObservableObject {
         log.warn("memory", "iOS предупредил о нехватке памяти: память приложения \(Self.footprintMB()) МБ")
     }
 
+    /// Docker-идентификатор контейнера; если контейнер ещё не создан в
+    /// Docker, API наблюдаемости недоступно.
+    private func observabilityContainerID(_ row: ContainerRow) throws -> String {
+        guard let id = row.dockerID, !id.isEmpty else {
+            throw DockerClientError.unexpectedStatus(
+                code: 409,
+                message: "Контейнер ещё не создан в Docker — включите ВМ"
+            )
+        }
+        return id
+    }
+
+    /// Сеансы журнала контейнера: время начала/конца, длительность, код
+    /// выхода, размер, активность. Для экрана журнала/селектора сеансов.
+    func containerLogSessions(_ row: ContainerRow) async throws -> DockerLogSessionsResponse {
+        try await dockerClient.containerLogSessions(id: observabilityContainerID(row))
+    }
+
+    /// Текст журнала: `session` — номер сеанса (nil = последний), `tail` —
+    /// число последних строк (0 — пусто, при `all=true` — весь журнал),
+    /// `offset` — байтовое смещение для инкрементальной догрузки.
+    func containerLogText(
+        _ row: ContainerRow,
+        session: Int? = nil,
+        tail: Int = 400,
+        offset: Int? = nil,
+        all: Bool = false
+    ) async throws -> String {
+        try await dockerClient.containerLogs(
+            id: observabilityContainerID(row),
+            tail: tail,
+            session: session,
+            offset: offset,
+            tailAll: all
+        )
+    }
+
+    /// Потоковый follow журнала (`follow=1`). Отмена задачи прекращает поток.
+    func streamContainerLogs(
+        _ row: ContainerRow,
+        session: Int? = nil,
+        tail: Int = 400,
+        offset: Int? = nil,
+        all: Bool = false,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) async throws {
+        try await dockerClient.streamContainerLogs(
+            id: observabilityContainerID(row),
+            tail: tail,
+            session: session,
+            offset: offset,
+            tailAll: all,
+            onChunk: onChunk
+        )
+    }
+
+    /// Очистить журнал контейнера: `session == nil` — все сеансы (активный
+    /// обнуляется), иначе указанный сеанс.
+    func clearContainerLogs(_ row: ContainerRow, session: Int? = nil) async throws {
+        try await dockerClient.clearContainerLogs(
+            id: observabilityContainerID(row),
+            session: session
+        )
+    }
+
+    /// Очистить журналы всех контейнеров в госте; возвращает занятый объём.
+    func clearAllContainerLogs() async throws -> DockerLogStorage {
+        try await dockerClient.clearAllLogs()
+    }
+
+    /// Статистика контейнера: память, CPU, сеть, uptime, число процессов.
+    func containerStats(_ row: ContainerRow) async throws -> DockerContainerStats {
+        try await dockerClient.containerStats(id: observabilityContainerID(row))
+    }
+
+    /// Потоковая статистика (`stream=1`), замер примерно раз в секунду.
+    func streamContainerStats(
+        _ row: ContainerRow,
+        onSample: @escaping @Sendable (DockerContainerStats) -> Void
+    ) async throws {
+        try await dockerClient.streamContainerStats(
+            id: observabilityContainerID(row),
+            onSample: onSample
+        )
+    }
+
+    /// Последние события движка (журнал событий приложения).
+    func recentEvents(limit: Int = 200) async throws -> [DockerEvent] {
+        try await dockerClient.recentEvents(limit: limit)
+    }
+
+    /// Поток событий `/events`; без `since` — только новые.
+    func streamEvents(
+        since: Date? = nil,
+        until: Date? = nil,
+        filters: [String: [String]] = [:],
+        onEvent: @escaping @Sendable (DockerEvent) -> Void
+    ) async throws {
+        try await dockerClient.streamEvents(
+            since: since,
+            until: until,
+            filters: filters,
+            onEvent: onEvent
+        )
+    }
+
+    /// Занятый журналами объём и настройки автоочистки.
+    func logStorage() async throws -> DockerLogStorage {
+        try await dockerClient.logStorage()
+    }
+
+    /// Сменить срок хранения и общий лимит журналов (0 — без ограничения);
+    /// агент сразу применяет очистку.
+    func updateLogRetention(retentionDays: Int, maxTotalBytes: Int64) async throws -> DockerLogStorage {
+        try await dockerClient.updateLogSettings(
+            retentionDays: retentionDays,
+            maxTotalBytes: maxTotalBytes
+        )
+    }
+
+    /// Принудительная очистка по текущим настройкам.
+    func pruneLogsNow() async throws -> DockerLogStorage {
+        try await dockerClient.pruneLogs()
+    }
+
     private var dockerClient: DockerClient {
         DockerClient(transport: LoopbackDockerTransport(port: EngineStatus.defaultDockerPort))
     }

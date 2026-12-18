@@ -38,6 +38,11 @@ public enum SteadConfig {
         public static let registryTempPrefix = "stead-registry-"
     }
 
+    public enum Logs {
+        public static let retentionDays = 7
+        public static let maxTotalMB = 200
+    }
+
     public enum Guest {
         public static let hostname = "stead"
         public static let stateDir = "/var/lib/stead"

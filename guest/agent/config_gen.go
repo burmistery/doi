@@ -23,6 +23,8 @@ const (
 	configGuestDockerPort    = 2375
 	configGuestControlPort   = 2376
 	configContainerPrefix    = "stead-"
+	configLogRetentionDays   = 7
+	configLogMaxTotalMB      = 200
 	configAgentBinary        = "stead-agent"
 	configRestoreWorkers     = 4
 )

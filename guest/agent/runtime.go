@@ -515,32 +515,41 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false, err
 	}
-	logFile, err := os.OpenFile(filepath.Join(dir, "log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logWriter, err := newSessionLogWriter(stateDir, mc.ID, loadLogSettingsFile(stateDir))
 	if err != nil {
 		return false, fmt.Errorf("лог контейнера: %w", err)
 	}
+	sessionID := logWriter.sessionID
+	removeFailedSession := func() {
+		_ = logWriter.Close()
+		sdir := sessionsDir(stateDir, mc.ID)
+		for _, path := range append(sessionLogFiles(sdir, sessionID), sessionJSONPath(sdir, sessionID)) {
+			_ = os.Remove(path)
+		}
+	}
 	var taskIO cio.IO
 	creator := func(cid string) (cio.IO, error) {
-		ioCreate := cio.NewCreator(cio.WithStreams(nil, logFile, logFile), cio.WithFIFODir("/run/containerd/fifo"))
+		ioCreate := cio.NewCreator(cio.WithStreams(nil, logWriter, logWriter), cio.WithFIFODir("/run/containerd/fifo"))
 		var ioErr error
 		taskIO, ioErr = ioCreate(cid)
 		return taskIO, ioErr
 	}
 	task, err := container.NewTask(a.ctx, creator)
 	if err != nil {
-		logFile.Close()
+		removeFailedSession()
 		return false, fmt.Errorf("создание задачи: %w", err)
 	}
 	statusC, err := task.Wait(a.ctx)
 	if err != nil {
 		_, _ = task.Delete(a.ctx, containerd.WithProcessKill)
-		logFile.Close()
+		removeFailedSession()
 		return false, fmt.Errorf("ожидание задачи: %w", err)
 	}
 	a.mu.Lock()
 	mc.Task = task
 	mc.IO = taskIO
-	mc.Log = logFile
+	mc.Log = logWriter
+	mc.SessionID = sessionID
 	mc.State = "created"
 	mc.ExitCode = 0
 	mc.Restarting = false
@@ -551,10 +560,11 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 		mc.Task = nil
 		mc.IO = nil
 		mc.Log = nil
+		mc.SessionID = 0
 		mc.State = "exited"
 		a.mu.Unlock()
 		_, _ = task.Delete(a.ctx, containerd.WithProcessKill)
-		logFile.Close()
+		removeFailedSession()
 		return false, fmt.Errorf("запуск задачи: %w", err)
 	}
 	a.mu.Lock()
@@ -564,9 +574,13 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 	mc.FinishedAt = ""
 	startedAt := mc.StartedAt
 	a.mu.Unlock()
+	if err := writeSessionStart(stateDir, mc.ID, sessionID, startedAt); err != nil {
+		log.Printf("сеанс %d %s: %v", sessionID, mc.Name, err)
+	}
 	if err := a.startProxies(mc); err != nil {
+		// Задачу убиваем; waitTask/finishTask закроет писатель и зафиксирует
+		// код выхода и конец сеанса.
 		_ = task.Kill(a.ctx, syscall.SIGKILL)
-		logFile.Close()
 		return false, err
 	}
 	_, _ = container.SetLabels(a.ctx, map[string]string{
@@ -575,6 +589,9 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 		"stead.finished_at": "",
 	})
 	mc.Desired = "running"
+	a.recordEvent("container", "start", mc.ID,
+		map[string]string{"name": mc.Name, "image": mc.ImageRef, "session": strconv.Itoa(sessionID)},
+		fmt.Sprintf("запущен контейнер %s (сеанс %d)", mc.Name, sessionID))
 
 	go a.waitTask(mc, task, statusC)
 	return false, nil
@@ -634,6 +651,7 @@ func (a *Agent) finishTask(mc *managedContainer, task containerd.Task, code *int
 		mc.State = "exited"
 	}
 	newCount := mc.RestartCount
+	sessionID := mc.SessionID
 	logFile := mc.Log
 	mc.Log = nil
 	taskIO := mc.IO
@@ -647,10 +665,29 @@ func (a *Agent) finishTask(mc *managedContainer, task containerd.Task, code *int
 	if logFile != nil {
 		_ = logFile.Close()
 	}
+	if sessionID > 0 {
+		if err := finishLogSessionAt(stateDir, mc.ID, sessionID, finishedAt, exitCode); err != nil {
+			log.Printf("сеанс %d %s: %v", sessionID, mc.Name, err)
+		}
+	}
 	a.closeProxies(mc.ID)
 	a.updateContainerLabel(mc, "stead.finished_at", finishedAt)
 	a.updateContainerLabel(mc, "stead.exit_code", strconv.Itoa(exitCode))
 	a.updateContainerLabel(mc, "stead.restart_count", strconv.Itoa(newCount))
+	attrs := map[string]string{
+		"name":     mc.Name,
+		"image":    mc.ImageRef,
+		"exitCode": strconv.Itoa(exitCode),
+	}
+	if sessionID > 0 {
+		attrs["session"] = strconv.Itoa(sessionID)
+	}
+	if restart {
+		attrs["restarting"] = "1"
+	}
+	a.recordEvent("container", "die", mc.ID, attrs,
+		fmt.Sprintf("контейнер %s завершился с кодом %d%s", mc.Name, exitCode, map[bool]string{true: " — перезапуск", false: ""}[restart]))
+	go a.pruneLogsNow()
 	if restart {
 		say("контейнер %s завершился с кодом %d — перезапуск %d/%s (%s)", mc.Name, exitCode, newCount, restartLimitText(mc.RestartPolicy, mc.RestartMaxRetries), mc.RestartPolicy)
 		a.scheduleRestart(mc, newCount)

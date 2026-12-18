@@ -163,12 +163,13 @@ type managedContainer struct {
 	AttachStdout      bool
 	AttachStderr      bool
 
-	Task   containerd.Task
-	IO     cio.IO
-	Log    *os.File
-	IP     string
-	Veth   string
-	closed bool
+	Task      containerd.Task
+	IO        cio.IO
+	Log       *sessionLogWriter
+	SessionID int
+	IP        string
+	Veth      string
+	closed    bool
 }
 
 func (mc *managedContainer) toConfig() ContainerConfig {
@@ -251,6 +252,9 @@ type Agent struct {
 	usedIPs    map[string]string // container ID -> IP
 	proxyLocks sync.Mutex
 	proxies    map[string][]net.Listener
+
+	logsMu sync.Mutex
+	events *eventStore
 }
 
 func main() {
@@ -272,6 +276,9 @@ func main() {
 		usedIPs:         make(map[string]string),
 		proxies:         make(map[string][]net.Listener),
 	}
+	a.events = newEventStore(stateDir)
+	finalizeInterruptedSessions(stateDir)
+	go a.runLogMaintenance()
 	a.initNetwork()
 
 	// Docker API начинает отвечать сразу, не дожидаясь автозапуска
@@ -422,6 +429,14 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/images/load" && r.Method == http.MethodPost:
 		dockerError(w, http.StatusNotImplemented,
 			"импорт образа выполняется на iPhone (OCI) и раскладывается в images.img без Dockerd")
+	case path == "/events":
+		a.handleEvents(w, r)
+	case path == "/_stead/events":
+		a.handleSteadEvents(w, r)
+	case path == "/_stead/logs":
+		a.handleSteadLogs(w, r)
+	case path == "/_stead/logs/prune":
+		a.handleSteadLogsPrune(w, r)
 	case strings.HasPrefix(path, "/images/") && r.Method == http.MethodDelete:
 		id := strings.TrimPrefix(path, "/images/")
 		a.handleRemoveImage(w, id)
@@ -827,8 +842,12 @@ func (a *Agent) handleContainerAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	case action == "logs" && r.Method == http.MethodGet:
+	case action == "logs" && (r.Method == http.MethodGet || r.Method == http.MethodDelete):
 		a.handleContainerLogs(w, r, id)
+	case action == "logs/sessions" && r.Method == http.MethodGet:
+		a.handleContainerLogSessions(w, r, id)
+	case action == "stats" && r.Method == http.MethodGet:
+		a.handleContainerStats(w, r, id)
 	case action == "json" && r.Method == http.MethodGet:
 		a.handleInspectContainer(w, id)
 	case action == "rename" && r.Method == http.MethodPost:
@@ -963,7 +982,8 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		"ResolvConfPath":  filepath.Join(stateDir, "resolv.conf"),
 		"HostnamePath":    filepath.Join(stateDir, "containers", mc.ID, "hostname"),
 		"HostsPath":       filepath.Join(stateDir, "containers", mc.ID, "hosts"),
-		"LogPath":         filepath.Join(stateDir, "containers", mc.ID, "log"),
+		"LogPath":         latestLogPath(stateDir, mc.ID),
+		"SessionID":       mc.SessionID,
 		"Config":          config,
 		"HostConfig":      hostConfig,
 		"Mounts":          inspectMounts(mc.Mounts),
@@ -1005,33 +1025,16 @@ func (a *Agent) handleRenameContainer(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	a.mu.Lock()
+	oldName := mc.Name
 	mc.Name = name
 	mc.Hostname = shortHostname(name)
 	ip, mode, extra := mc.IP, mc.NetMode, append([]string{}, mc.ExtraHosts...)
 	a.mu.Unlock()
 	a.writeContainerFiles(mc.ID, name, mode, ip, extra)
+	a.recordEvent("container", "rename", mc.ID,
+		map[string]string{"name": name, "oldName": oldName},
+		fmt.Sprintf("контейнер переименован: %s → %s", oldName, name))
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id string) {
-	mc, err := a.resolveContainer(id)
-	if err != nil {
-		dockerError(w, dockerStatusForError(err), err.Error())
-		return
-	}
-	tail := defaultLogTailLines
-	if raw := strings.TrimSpace(r.URL.Query().Get("tail")); raw != "" {
-		if parsed, perr := strconv.Atoi(raw); perr == nil && parsed >= 0 {
-			tail = parsed
-		}
-	}
-	if tail > maxLogTailLines {
-		tail = maxLogTailLines
-	}
-	data, _ := readLogTail(filepath.Join(stateDir, "containers", mc.ID, "log"), tail)
-	w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
 }
 
 func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
@@ -1340,6 +1343,9 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.containers[id] = mc
 	a.mu.Unlock()
+	a.recordEvent("container", "create", id,
+		map[string]string{"name": name, "image": req.Image, "autoStart": boolToLabel(req.AutoStart)},
+		fmt.Sprintf("создан контейнер %s (%s)", name, req.Image))
 	writeJSON(w, http.StatusCreated, map[string]any{"Id": id, "Warnings": []string{}})
 }
 
@@ -1354,9 +1360,15 @@ func (a *Agent) handleStartContainer(w http.ResponseWriter, id string) {
 	if err != nil {
 		var conflict *portConflictError
 		if errors.As(err, &conflict) {
+			a.recordEvent("container", "error", mc.ID,
+				map[string]string{"name": mc.Name, "image": mc.ImageRef},
+				fmt.Sprintf("ошибка запуска %s: %s", mc.Name, conflict.Error()))
 			dockerError(w, http.StatusConflict, conflict.Error())
 			return
 		}
+		a.recordEvent("container", "error", mc.ID,
+			map[string]string{"name": mc.Name, "image": mc.ImageRef},
+			fmt.Sprintf("ошибка запуска %s: %v", mc.Name, err))
 		dockerError(w, http.StatusInternalServerError, fmt.Sprintf("запуск контейнера: %v", err))
 		return
 	}
@@ -1380,9 +1392,15 @@ func (a *Agent) handleStopContainer(w http.ResponseWriter, id string, r *http.Re
 		}
 	}
 	if err := a.stopContainer(mc, time.Duration(timeout)*time.Second, setDesired); err != nil {
+		a.recordEvent("container", "error", mc.ID,
+			map[string]string{"name": mc.Name, "image": mc.ImageRef},
+			fmt.Sprintf("ошибка остановки %s: %v", mc.Name, err))
 		dockerError(w, http.StatusInternalServerError, fmt.Sprintf("остановка контейнера: %v", err))
 		return
 	}
+	a.recordEvent("container", "stop", mc.ID,
+		map[string]string{"name": mc.Name, "image": mc.ImageRef},
+		fmt.Sprintf("остановлен контейнер %s", mc.Name))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1411,6 +1429,9 @@ func (a *Agent) handleRemoveContainer(w http.ResponseWriter, id string, r *http.
 			a.mu.Lock()
 			delete(a.containers, mc.ID)
 			a.mu.Unlock()
+			a.recordEvent("container", "destroy", mc.ID,
+				map[string]string{"name": mc.Name, "image": mc.ImageRef, "volumes": boolToLabel(removeVolumes)},
+				fmt.Sprintf("удалён контейнер %s", mc.Name))
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -1432,6 +1453,9 @@ func (a *Agent) handleRemoveContainer(w http.ResponseWriter, id string, r *http.
 		a.removeContainerVolumes(mc)
 	}
 	_ = os.RemoveAll(filepath.Join(stateDir, "containers", mc.ID))
+	a.recordEvent("container", "destroy", mc.ID,
+		map[string]string{"name": mc.Name, "image": mc.ImageRef, "volumes": boolToLabel(removeVolumes)},
+		fmt.Sprintf("удалён контейнер %s", mc.Name))
 	w.WriteHeader(http.StatusNoContent)
 }
 
