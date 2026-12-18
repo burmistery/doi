@@ -1317,6 +1317,244 @@ final class EngineController: ObservableObject {
         localContainers.filter { $0.groupID == name }
     }
 
+    /// Перевести контейнер в группу или снять привязку (`nil` — без группы).
+    /// Меняет `groupID`; если контейнер уже создан в Docker при работающей ВМ,
+    /// пересоздаёт его в сети группы (тома сохраняются, запущенный ранее
+    /// контейнер запускается снова после синхронизации). При выключенной ВМ
+    /// новая сеть применится при следующем включении. `nil` — успех, иначе
+    /// текст ошибки.
+    @discardableResult
+    func setContainerGroup(_ row: ContainerRow, to group: String?) async -> String? {
+        guard canLocalOperate, !busy else { return "Дождитесь завершения текущей операции" }
+        guard let localID = row.localID,
+              let original = localContainers.first(where: { $0.id == localID }) else {
+            return "перевести в группу можно только контейнер, созданный в приложении"
+        }
+        let target: String?
+        if let raw = group?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let localGroups = (try? localStore.groups()) ?? containerGroups
+            guard localGroups.contains(where: { $0.name == raw })
+                    || containerGroups.contains(where: { $0.name == raw }) else {
+                return "Группа «\(raw)» не найдена"
+            }
+            target = raw
+        } else {
+            target = nil
+        }
+        guard original.groupID != target else { return nil }
+        operationError = nil
+        var updated = original
+        updated.groupID = target
+        updated.error = nil
+        updated.state = .pending
+        let displayName = updated.displayName
+        let oldDockerID = original.dockerID
+        let dockerReady = status.isReady && handle.current != nil
+        let wasRunning = original.state == .running || row.isRunning
+        if let oldDockerID, dockerReady {
+            operationBusy = true
+            operationStage = "переношу контейнер \(displayName)"
+            let client = dockerClient
+            let log = self.log
+            log.info("контейнеры", "смена группы контейнера \(displayName): \(original.groupID ?? "без группы") → \(target ?? "без группы")")
+            refreshLog()
+            do {
+                try await client.removeContainer(id: oldDockerID, force: true, volumes: false)
+            } catch let error as DockerClientError {
+                if case .unexpectedStatus(let code, _) = error, code == 404 {
+                    // уже нет — не мешает
+                } else {
+                    operationBusy = false
+                    operationStage = ""
+                    let message = error.description
+                    operationError = message
+                    log.error("контейнеры", "контейнер \(displayName) не перенесён: \(message)")
+                    refreshLog()
+                    return message
+                }
+            } catch {
+                operationBusy = false
+                operationStage = ""
+                let message = String(describing: error)
+                operationError = message
+                log.error("контейнеры", "контейнер \(displayName) не перенесён: \(message)")
+                refreshLog()
+                return message
+            }
+            updated.dockerID = nil
+            do {
+                try Self.updateContainer(updated, in: localStore)
+            } catch {
+                operationBusy = false
+                operationStage = ""
+                let message = String(describing: error)
+                operationError = message
+                log.error("контейнеры", "контейнер \(displayName) не сохранился: \(message)")
+                refreshLog()
+                return message
+            }
+            operationBusy = false
+            operationStage = ""
+            loadLocalState()
+            if wasRunning { pendingStartContainerID = localID }
+            log.info("контейнеры", "контейнер \(displayName) перенесён в группу \(target ?? "без группы"); создаю его заново в Docker")
+            refreshLog()
+            syncWithDocker(reason: "перенос контейнера в группу", onlyContainerID: localID)
+            return nil
+        }
+        updated.dockerID = nil
+        do {
+            try Self.updateContainer(updated, in: localStore)
+        } catch {
+            let message = String(describing: error)
+            operationError = message
+            return message
+        }
+        if let oldDockerID {
+            enqueuePendingDelete(containerID: oldDockerID, removeVolumes: false)
+            log.info("контейнеры", "Docker выключен — контейнер \(displayName) перенесён в группу \(target ?? "без группы") на iPhone; пересоздание при включении ВМ, тома сохранятся")
+        } else {
+            log.info("контейнеры", "контейнер \(displayName) перенесён в группу \(target ?? "без группы") на iPhone")
+        }
+        loadLocalState()
+        refreshLog()
+        return nil
+    }
+
+    /// Запустить контейнеры группы. Если ВМ выключена — сначала включает её,
+    /// затем последовательно создаёт недостающие контейнеры группы и запускает
+    /// их (остальные контейнеры не трогает и не пересоздаёт). Возвращает `nil`
+    /// или текст ошибок по контейнерам.
+    @discardableResult
+    func startGroup(_ group: LocalGroup) async -> String? {
+        guard !busy, !operationBusy, !dockerSyncing else {
+            return "Дождитесь завершения текущей операции"
+        }
+        let members = containers(inGroup: group.name)
+        guard !members.isEmpty else { return "В группе «\(group.name)» нет контейнеров" }
+        let memberIDs = Set(members.map(\.id))
+        let runningCount = containerRows.filter { row in
+            row.localID.map(memberIDs.contains) == true && row.isRunning
+        }.count
+        if runningCount == members.count { return nil }
+        if !(status.isReady && handle.current != nil) {
+            log.info("контейнеры", "запуск группы \(group.name): движок выключен — сначала включаю ВМ")
+            refreshLog()
+            startEngineIfNeeded()
+            await waitForEngineIdle(timeout: EngineRunner.coldTimeout + 180)
+            if status.phase == .failed { return "ВМ не запустилась: \(status.detail)" }
+            guard status.isReady, handle.current != nil else { return "ВМ не готова — попробуйте ещё раз" }
+            await waitForEngineIdle(timeout: 60)
+        }
+        var failures: [String] = []
+        for member in members {
+            var row = containerRows.first(where: { $0.localID == member.id })
+            if row?.isRunning == true { continue }
+            if row?.dockerID == nil {
+                if !operationBusy && !dockerSyncing {
+                    syncWithDocker(reason: "запуск группы \(group.name)", onlyContainerID: member.id)
+                }
+                await waitForEngineIdle(timeout: 120)
+                row = containerRows.first(where: { $0.localID == member.id })
+            }
+            guard let row, let dockerID = row.dockerID else {
+                let message = localContainers.first(where: { $0.id == member.id })?.error
+                    ?? "контейнер не создан в Docker"
+                failures.append("\(member.displayName): \(message)")
+                continue
+            }
+            if row.isRunning { continue }
+            guard canStartContainer(row) else {
+                failures.append("\(member.displayName): запуск сейчас недоступен")
+                continue
+            }
+            operationError = nil
+            performStartContainer(row: row, dockerID: dockerID)
+            await waitForEngineIdle(timeout: 120)
+            if let error = operationError {
+                failures.append("\(member.displayName): \(error)")
+            }
+        }
+        return failures.isEmpty ? nil : failures.joined(separator: "; ")
+    }
+
+    /// Остановить контейнеры группы. Если после остановки не осталось
+    /// запущенных контейнеров — выключает ВМ штатно. Возвращает `nil` или
+    /// текст ошибок по контейнерам.
+    @discardableResult
+    func stopGroup(_ group: LocalGroup) async -> String? {
+        guard !busy, !operationBusy, !dockerSyncing else {
+            return "Дождитесь завершения текущей операции"
+        }
+        let memberIDs = Set(containers(inGroup: group.name).map(\.id))
+        guard !memberIDs.isEmpty else { return "В группе «\(group.name)» нет контейнеров" }
+        let running = containerRows.filter { row in
+            row.localID.map(memberIDs.contains) == true && row.isRunning
+        }
+        guard !running.isEmpty else { return nil }
+        guard status.isReady, handle.current != nil else {
+            markRunningContainersStoppedLocally()
+            return nil
+        }
+        operationBusy = true
+        operationStage = "останавливаю группу \(group.name)"
+        operationError = nil
+        let client = dockerClient
+        let log = self.log
+        let store = localStore
+        log.info("контейнеры", "остановка группы \(group.name): \(running.map(\.displayName).joined(separator: ", "))")
+        refreshLog()
+        var failures: [String] = []
+        for row in running {
+            guard let dockerID = row.dockerID else {
+                failures.append("\(row.displayName): нет идентификатора в Docker")
+                continue
+            }
+            do {
+                try await client.stopContainer(id: dockerID, timeoutSeconds: 5)
+                if let localID = row.localID {
+                    Self.updateLocalContainer(localID, in: store) { container in
+                        container.state = .exited
+                        container.error = nil
+                        if container.dockerID == nil { container.dockerID = dockerID }
+                    }
+                }
+                log.info("контейнеры", "контейнер \(row.displayName) остановлен")
+            } catch {
+                let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+                if let localID = row.localID {
+                    Self.updateLocalContainer(localID, in: store) { container in
+                        container.error = message
+                    }
+                }
+                failures.append("\(row.displayName): \(message)")
+                log.error("контейнеры", "контейнер \(row.displayName) не остановился: \(message)")
+            }
+        }
+        let anyRunning: Bool?
+        do {
+            let list = try await client.listContainers(all: true)
+            anyRunning = list.contains { $0.isRunning }
+        } catch {
+            anyRunning = nil
+            log.warn("контейнеры", "список Docker после остановки группы \(group.name) не прочитался: \(error)")
+        }
+        operationBusy = false
+        operationStage = ""
+        loadLocalState()
+        refreshLog()
+        let failureText = failures.isEmpty ? nil : failures.joined(separator: "; ")
+        if let failureText { operationError = failureText }
+        if anyRunning == false {
+            log.info("engine", "остановлена группа \(group.name) — запущенных контейнеров не осталось, выключаю ВМ")
+            refreshLog()
+            stopEngine(reason: "остановлен последний контейнер")
+        } else {
+            refreshDocker(reason: "после остановки группы")
+        }
+        return failureText
+    }
+
     /// Перечитать список групп: при работающем Docker — из `/networks`,
     /// иначе из локального хранилища iPhone.
     func refreshGroups() {
@@ -1742,6 +1980,38 @@ final class EngineController: ObservableObject {
             return
         }
         startEngineIfNeeded()
+    }
+
+    /// Выключить ядро (кнопку «Остановить ядро»): штатная остановка, как
+    /// кнопкой «Выключить ВМ». Если ВМ уже выключена — ничего не делает.
+    func stopEngineNow() {
+        guard !busy, !operationBusy else { return }
+        guard status.isReady, let instance = handle.current, QEMU.isAlive(instance) else { return }
+        stopEngine(reason: "по кнопке")
+    }
+
+    /// Перезапустить ядро: выключить ВМ и дождаться остановки, затем включить
+    /// её снова (восстановление golden в том же движке). При уже выключенной
+    /// ВМ просто включает её. `nil` — успех, иначе текст ошибки.
+    @discardableResult
+    func restartEngine() async -> String? {
+        guard !busy, !operationBusy else { return "Дождитесь завершения текущей операции" }
+        if status.isReady, let instance = handle.current, QEMU.isAlive(instance) {
+            operationError = nil
+            stopEngine(reason: "перезапуск ядра")
+            await waitForEngineIdle(timeout: 120)
+            if let error = operationError, status.isReady {
+                return "Не удалось выключить ВМ: \(error)"
+            }
+        }
+        guard !busy, !operationBusy else { return "Дождитесь завершения текущей операции" }
+        if !(status.isReady && handle.current != nil) {
+            startEngineIfNeeded()
+            await waitForEngineIdle(timeout: EngineRunner.coldTimeout + 180)
+            if status.phase == .failed { return "ВМ не запустилась: \(status.detail)" }
+            guard status.isReady else { return "ВМ не готова — попробуйте ещё раз" }
+        }
+        return nil
     }
 
     /// Включить ВМ, если она ещё не запущена: восстановить golden в живом
@@ -2816,8 +3086,40 @@ final class EngineController: ObservableObject {
     /// включении ВМ. Контейнер, созданный из образа, не мешает удалению: если
     /// он запущен, он останавливается, его запись и снапшот остаются в
     /// containerd, а при следующем запуске недостающий образ скачается заново.
+    /// Удалить образ по имени (обёртка для UI и кнопки «Удалить выбранное»):
+    /// ищет строку образа и вызывает то же удаление, что и у строки. `nil` —
+    /// успех, иначе текст ошибки.
+    @discardableResult
+    func removeImage(reference raw: String) async -> String? {
+        let reference = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reference.isEmpty else { return "не указан образ" }
+        guard !operationBusy else { return "Дождитесь завершения текущей операции" }
+        guard let row = imageRows.first(where: { image in
+            ImageName.same(image.reference, reference)
+                || image.reference == reference
+                || image.id == reference
+        }) else {
+            return "Образ «\(reference)» не найден"
+        }
+        return await removeImageRow(row)
+    }
+
+    /// Удалить образ: из хранилища iPhone и/или из Docker. Если Docker
+    /// выключен, удаление из Docker ставится в очередь и выполняется при
+    /// включении ВМ. Контейнер, созданный из образа, не мешает удалению: если
+    /// он запущен, он останавливается, его запись и снапшот остаются в
+    /// containerd, а при следующем запуске недостающий образ скачается заново.
     func deleteImageRow(_ row: ImageRow) {
         guard !operationBusy else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            _ = await self.removeImageRow(row)
+        }
+    }
+
+    @discardableResult
+    private func removeImageRow(_ row: ImageRow) async -> String? {
+        guard !operationBusy else { return "Дождитесь завершения текущей операции" }
         operationError = nil
         let name = row.reference
         let dockerReady = status.isReady && handle.current != nil
@@ -2829,53 +3131,47 @@ final class EngineController: ObservableObject {
             let store = localStore
             let knownDockerID = row.dockerID
             log.info("образы", "удаляю образ (iPhone и Docker): \(name)")
-            Task.detached(priority: .userInitiated) { [weak self] in
-                do {
-                    // Если список Docker устарел или образа не было в нём,
-                    // всё равно проверяем Docker по имени: удаление должно
-                    // убрать образ из обоих мест.
-                    var dockerID = knownDockerID
-                    if dockerID == nil {
-                        dockerID = try await client.findImage(reference: name)?.id
-                    }
-                    // Запущенные контейнеры из удаляемого образа сначала
-                    // останавливаются: контейнер остаётся в списке, но не
-                    // работает с образом, которого больше не будет.
-                    let containers = try await client.listContainers(all: true)
-                    for container in containers where container.isRunning
-                        && Self.containerUsesImage(container, reference: name, dockerID: dockerID) {
-                        log.info("образы", "останавливаю контейнер \(container.displayName) перед удалением образа \(name)")
-                        try await client.stopContainer(id: container.id, timeoutSeconds: 5)
-                        Self.markLocalContainerStopped(dockerID: container.id, in: store)
-                    }
-                    if let dockerID {
-                        try await client.removeImage(id: dockerID)
-                    }
-                    // iPhone всегда убирает образ у себя: при включённой ВМ
-                    // образ удаляют и ВМ, и локальное хранилище iPhone.
-                    try store.removeImage(reference: name)
-                    await MainActor.run {
-                        guard let self else { return }
-                        self.loadLocalState()
-                        self.operationBusy = false
-                        self.operationStage = ""
-                        self.log.info("образы", "образ удалён: \(name)")
-                        self.refreshLog()
-                        self.refreshDocker(reason: "после удаления образа")
-                        self.syncWithDocker(reason: "после удаления образа")
-                    }
-                } catch {
-                    await MainActor.run {
-                        guard let self else { return }
-                        let message = String(describing: error)
-                        self.operationBusy = false
-                        self.operationStage = ""
-                        self.operationError = message
-                        self.log.error("образы", "удаление \(name) не удалось: \(message)")
-                    }
+            do {
+                // Если список Docker устарел или образа не было в нём,
+                // всё равно проверяем Docker по имени: удаление должно
+                // убрать образ из обоих мест.
+                var dockerID = knownDockerID
+                if dockerID == nil {
+                    dockerID = try await client.findImage(reference: name)?.id
                 }
+                // Запущенные контейнеры из удаляемого образа сначала
+                // останавливаются: контейнер остаётся в списке, но не
+                // работает с образом, которого больше не будет.
+                let containers = try await client.listContainers(all: true)
+                for container in containers where container.isRunning
+                    && Self.containerUsesImage(container, reference: name, dockerID: dockerID) {
+                    log.info("образы", "останавливаю контейнер \(container.displayName) перед удалением образа \(name)")
+                    try await client.stopContainer(id: container.id, timeoutSeconds: 5)
+                    Self.markLocalContainerStopped(dockerID: container.id, in: store)
+                }
+                if let dockerID {
+                    try await client.removeImage(id: dockerID)
+                }
+                // iPhone всегда убирает образ у себя: при включённой ВМ
+                // образ удаляют и ВМ, и локальное хранилище iPhone.
+                try store.removeImage(reference: name)
+                operationBusy = false
+                operationStage = ""
+                loadLocalState()
+                log.info("образы", "образ удалён: \(name)")
+                refreshLog()
+                refreshDocker(reason: "после удаления образа")
+                syncWithDocker(reason: "после удаления образа")
+                return nil
+            } catch {
+                let message = String(describing: error)
+                operationBusy = false
+                operationStage = ""
+                operationError = message
+                log.error("образы", "удаление \(name) не удалось: \(message)")
+                refreshLog()
+                return message
             }
-            return
         }
         if row.inStore {
             do {
@@ -2885,7 +3181,7 @@ final class EngineController: ObservableObject {
                 let message = String(describing: error)
                 operationError = message
                 log.error("образы", "удаление \(name) не удалось: \(message)")
-                return
+                return message
             }
         }
         enqueuePendingDelete(imageReference: name)
@@ -2900,39 +3196,37 @@ final class EngineController: ObservableObject {
         let paths = self.paths
         let vmOffline = !dockerReady
         let logRef = log
-        Task.detached(priority: .userInitiated) { [weak self] in
-            var failure: String?
-            if vmOffline {
-                do {
-                    let syncReport = try ContainerdStore.sync(
+        var failure: String?
+        if vmOffline {
+            do {
+                let syncReport = try await Task.detached(priority: .userInitiated) {
+                    try ContainerdStore.sync(
                         imagesDisk: paths.imagesDisk,
                         layout: layout,
                         removing: pendingRemovals,
                         log: { message in logRef.info("образы", message) }
                     )
-                    logRef.info("образы", "образ убран и из containerd на images.img: удалено образов \(syncReport.removedImages.count), блобов \(syncReport.removedContent.count), снапшотов \(syncReport.removedSnapshots.count)")
-                } catch {
-                    failure = String(describing: error)
-                }
-            }
-            await MainActor.run {
-                guard let self else { return }
-                self.operationBusy = false
-                self.operationStage = ""
-                if let failure {
-                    self.operationError = failure
-                    self.log.error("образы", "удаление \(name) с диска iPhone не удалось: \(failure)")
-                }
-                if let dockerID = row.dockerID {
-                    self.dockerImages.removeAll { $0.id == dockerID }
-                }
-                self.dockerImages.removeAll { image in
-                    image.references.contains { ImageName.same($0, row.reference) }
-                }
-                self.loadLocalState()
-                self.refreshLog()
+                }.value
+                logRef.info("образы", "образ убран и из containerd на images.img: удалено образов \(syncReport.removedImages.count), блобов \(syncReport.removedContent.count), снапшотов \(syncReport.removedSnapshots.count)")
+            } catch {
+                failure = String(describing: error)
             }
         }
+        operationBusy = false
+        operationStage = ""
+        if let failure {
+            operationError = failure
+            log.error("образы", "удаление \(name) с диска iPhone не удалось: \(failure)")
+        }
+        if let dockerID = row.dockerID {
+            dockerImages.removeAll { $0.id == dockerID }
+        }
+        dockerImages.removeAll { image in
+            image.references.contains { ImageName.same($0, row.reference) }
+        }
+        loadLocalState()
+        refreshLog()
+        return failure
     }
 
     /// Удалить контейнер: локальную запись и/или контейнер Docker. Без Docker
@@ -4179,6 +4473,12 @@ extension EngineController {
         terminalSession = nil
         terminalActive = false
         terminalRunning = false
+    }
+
+    /// Очистить текст терминала (кнопка «Очистить»); сессия не прерывается.
+    func clearTerminal() {
+        terminalOutput = ""
+        terminalError = nil
     }
 
     /// Дождаться завершения контейнера и записать код возврата в
