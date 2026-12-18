@@ -114,6 +114,8 @@ struct LibraryScreen: View {
                     EngineSettingsScreen(path: $path)
                 case .engineLog:
                     EngineLogScreen()
+                case .appIcon:
+                    AppIconScreen()
                 case .about:
                     AboutScreen()
                 }
