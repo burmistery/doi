@@ -280,7 +280,7 @@ struct ContainerFormScreen: View {
             }
             ListDivider()
             Toggle(isOn: $autoStart) {
-                Text("Запускать вместе с ядром")
+                Text("Запускать вместе с Docker")
                     .font(SteadFont.body)
                     .foregroundStyle(SteadColors.label)
             }

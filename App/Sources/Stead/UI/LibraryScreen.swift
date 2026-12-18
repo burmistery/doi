@@ -3,10 +3,10 @@ import SteadCore
 import DockerAPIKit
 
 // Вкладка «Библиотека» (макет `s-library`): поиск по настоящему каталогу
-// Docker Hub, «Реестры и входы», выпадающий список установленных образов
-// и «+» — сборка образа из Dockerfile. Никаких «готовых приложений» из
-// макета: карточки каталога приходят из Docker Hub, установленные образы —
-// из хранилища iPhone и гостевого Docker.
+// Docker Hub, «Реестры и входы» и выпадающий список установленных образов.
+// Сборка из Dockerfile убрана из v1 (вернём в v2) — «+» здесь нет.
+// Никаких «готовых приложений» из макета: карточки каталога приходят из
+// Docker Hub, установленные образы — из хранилища iPhone и гостевого Docker.
 
 struct LibraryScreen: View {
     @EnvironmentObject private var controller: EngineController
@@ -15,7 +15,6 @@ struct LibraryScreen: View {
     @State private var query = ""
     @State private var categoryID = "popular"
     @State private var showInstalled = false
-    @State private var showBuildMenu = false
     @State private var busyLocal = false
     @State private var confirmPrune = false
     @State private var actionNote: String?
@@ -106,18 +105,6 @@ struct LibraryScreen: View {
             }
             .scrollIndicators(.hidden)
             .safeAreaPadding(.top, 8)
-            .overlay(alignment: .topTrailing) {
-                if showBuildMenu {
-                    buildMenu
-                }
-            }
-            .overlay {
-                if showBuildMenu {
-                    Color.black.opacity(0.001)
-                        .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { showBuildMenu = false } }
-                }
-            }
             .navigationDestination(for: AppRoute.self) { route in
                 switch route {
                 case .create(let image, let name):
@@ -146,8 +133,6 @@ struct LibraryScreen: View {
                     CloneGroupScreen(groupName: name, path: $path)
                 case .cloneItem(let id):
                     CloneContainerScreen(itemID: id, path: $path)
-                case .buildImage:
-                    BuildImageScreen(path: $path)
                 case .volumes:
                     VolumesScreen(path: $path)
                 case .volumeFiles(let volume, let directory):
@@ -184,46 +169,8 @@ struct LibraryScreen: View {
 
     private var header: some View {
         LargeHeader(title: "Библиотека", compact: true, subtitle: "Образы — из них вы создаёте свои приложения") {
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    showBuildMenu.toggle()
-                }
-            } label: {
-                Image(systemName: Glyph.plus.systemName)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(SteadColors.label)
-                    .frame(width: 40, height: 40)
-                    .glassPill(radius: 20)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Новый образ")
+            EmptyView()
         }
-    }
-
-    private var buildMenu: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Новый образ")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(SteadColors.label2)
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-            MenuRow(glyph: .layers, tint: .indigo, title: "Из Dockerfile") {
-                showBuildMenu = false
-                path.append(.buildImage)
-            }
-        }
-        .padding(5)
-        .frame(width: 228, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
-        .padding(.top, 50)
-        .padding(.trailing, 4)
-        .transition(.scale(scale: 0.85, anchor: .topTrailing).combined(with: .opacity))
     }
 
     private var operationBanner: some View {

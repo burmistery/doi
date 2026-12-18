@@ -336,53 +336,159 @@ struct SharePayload: Identifiable {
     var id: String { title + text }
 }
 
-// MARK: - Плитка группы на главном экране (папка макета 5.11)
+// MARK: - Плитка группы на главном экране (папка макета `s-apps`)
 
+/// Блок группы в сетке приложений: квадрат 1:1, папка из четырёх мини-плиток
+/// (до трёх приложений + счётчик), точка состояния, снизу питание группы и
+/// неактивный прочерк, подпись под блоком.
 struct GroupBlockView: View {
     let group: LocalGroup
     let members: [AppItem]
     let onOpen: () -> Void
+    let onToggle: () -> Void
+
+    @EnvironmentObject private var controller: EngineController
 
     private var runningCount: Int { members.filter { $0.isRunning }.count }
+    private var anyRunning: Bool { runningCount > 0 }
+    private var allRunning: Bool { !members.isEmpty && runningCount == members.count }
 
-    private var summary: String {
-        guard !members.isEmpty else { return "0 приложений" }
-        return "\(members.count) · работают \(runningCount)"
+    private var dotState: StatusDot.State {
+        if allRunning { return .ok }
+        if anyRunning { return .busy }
+        return .off
+    }
+
+    private var canToggle: Bool {
+        !members.isEmpty && controller.canLocalOperate && !controller.busy && !controller.dockerSyncing
     }
 
     var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    GlyphTile(glyph: .folder, tint: .pink, size: .sm)
-                    Spacer(minLength: 0)
-                    if members.isEmpty {
-                        StatusDot(state: .off, size: 9)
-                    } else if runningCount == members.count {
-                        StatusDot(state: .ok, size: 9)
-                    } else if runningCount > 0 {
-                        StatusDot(state: .busy, size: 9)
-                    } else {
-                        StatusDot(state: .off, size: 9)
+        GeometryReader { geo in
+            let s = geo.size.width
+            VStack(spacing: 0) {
+                ZStack(alignment: .topLeading) {
+                    Button(action: onOpen) {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button(action: onOpen) {
+                        folderIcon(s)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(group.name)
+                    Button(action: onOpen) {
+                        StatusDot(state: dotState, size: 11)
+                    }
+                    .buttonStyle(.plain)
+                    .position(x: s * 0.86, y: s * 0.145 + 5.5)
+                }
+                .frame(width: s, height: s * 0.6)
+
+                HStack(spacing: 0) {
+                    Button(action: onToggle) {
+                        ZStack {
+                            Rectangle().fill(Color.black.opacity(canToggle ? 0.5 : 0.42))
+                            Image(systemName: anyRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+                                .font(.system(size: s * 0.4 * 0.56, weight: .bold))
+                                .foregroundStyle(canToggle ? Color.white : Color.white.opacity(0.25))
+                        }
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(Color.white.opacity(0.16)).frame(height: 0.5)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canToggle)
+                    .accessibilityLabel(anyRunning ? "Остановить группу" : "Запустить группу")
+
+                    ZStack {
+                        Rectangle().fill(Color.black.opacity(0.42))
+                        Image(systemName: Glyph.dash.systemName)
+                            .font(.system(size: s * 0.4 * 0.5, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.25))
+                    }
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(Color.white.opacity(0.16)).frame(height: 0.5)
+                    }
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.14))
+                            .frame(width: 0.5)
+                            .padding(.vertical, s * 0.4 * 0.2)
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(group.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(SteadColors.label)
-                        .lineLimit(1)
-                    Text(summary)
-                        .font(.system(size: 12))
-                        .foregroundStyle(SteadColors.label2)
-                        .lineLimit(1)
-                }
+                .frame(width: s, height: s * 0.4)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .steadCard()
-            .contentShape(Rectangle())
+            .frame(width: s, height: s)
         }
-        .buttonStyle(.plain)
+        .aspectRatio(1, contentMode: .fit)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.white.opacity(0.05))
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: 0xFF375F).opacity(0.26), Color(hex: 0xBF5AF2).opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color(hex: 0xFF375F).opacity(0.5), lineWidth: 1)
+        )
+    }
+
+    /// Папка: сетка 2×2 из мини-плиток участников и счётчика.
+    private func folderIcon(_ s: CGFloat) -> some View {
+        let side = s * 0.6
+        let gap: CGFloat = 5
+        let cell = (side - gap * 3) / 2
+        let icons = Array(members.prefix(3))
+        return ZStack {
+            LazyVGrid(
+                columns: [
+                    GridItem(.fixed(cell), spacing: gap),
+                    GridItem(.fixed(cell), spacing: gap)
+                ],
+                spacing: gap
+            ) {
+                ForEach(Array(icons.enumerated()), id: \.offset) { _, member in
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(member.tint.gradient)
+                        .frame(width: cell, height: cell)
+                        .overlay(
+                            Image(systemName: member.glyph.systemName)
+                                .font(.system(size: cell * 0.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                        )
+                }
+                if icons.count < 3 {
+                    ForEach(icons.count..<3, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+                            .frame(width: cell, height: cell)
+                    }
+                }
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(white: 0.08).opacity(0.82))
+                    .frame(width: cell, height: cell)
+                    .overlay(
+                        Text("\(members.count)")
+                            .font(.system(size: cell * 0.62, weight: .bold))
+                            .foregroundStyle(.white)
+                    )
+            }
+            .frame(width: side, height: side)
+        }
     }
 }
 

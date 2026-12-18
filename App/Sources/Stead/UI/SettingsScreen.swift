@@ -58,8 +58,6 @@ struct SettingsScreen: View {
                     CloneGroupScreen(groupName: name, path: $path)
                 case .cloneItem(let id):
                     CloneContainerScreen(itemID: id, path: $path)
-                case .buildImage:
-                    BuildImageScreen(path: $path)
                 case .volumes:
                     VolumesScreen(path: $path)
                 case .volumeFiles(let volume, let directory):
@@ -113,12 +111,14 @@ struct SettingsScreen: View {
             HStack(spacing: 12) {
                 StatusDot(state: engineDot, size: 10)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(engineTitle)
+                    Text("Docker")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(SteadColors.label)
-                    Text(engineSubtitle)
-                        .font(SteadFont.small)
-                        .foregroundStyle(SteadColors.label2)
+                    if !engineSubtitle.isEmpty {
+                        Text(engineSubtitle)
+                            .font(SteadFont.small)
+                            .foregroundStyle(SteadColors.label2)
+                    }
                 }
                 Spacer(minLength: 8)
                 Image(systemName: Glyph.chev.systemName)
@@ -256,21 +256,20 @@ struct SettingsScreen: View {
         }
     }
 
-    private var engineTitle: String {
-        switch controller.status.phase {
-        case .ready: return "Ядро работает"
-        case .idle: return "Ядро выключено"
-        case .failed: return "Ядро не запустилось"
-        default: return "Ядро запускается"
-        }
-    }
-
+    /// Состояние Docker показываем индикатором (StatusDot), без слова
+    /// «выключено»: при выключенном Docker подписи нет.
     private var engineSubtitle: String {
-        if case .ready = controller.status.phase {
+        switch controller.status.phase {
+        case .ready:
             let active = controller.containerRows.filter { $0.isRunning }.count
             return active == 0 ? "приложений не запущено" : "работает приложений: \(active)"
+        case .failed:
+            return "не запустился — подробности в журнале"
+        case .idle:
+            return ""
+        default:
+            return controller.operationStage.isEmpty ? "запускается…" : controller.operationStage
         }
-        return "настройки и журнал"
     }
 }
 

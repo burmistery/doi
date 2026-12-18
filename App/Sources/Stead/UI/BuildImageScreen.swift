@@ -3,6 +3,8 @@ import SteadCore
 
 // Сборка образа из Dockerfile (макет `s-build`): имя образа, текст Dockerfile,
 // журнал сборки и переход к созданию приложения из готового образа.
+// В v1 экран не подключён к интерфейсу (решение владельца: сборка из
+// Dockerfile — в v2), файл оставлен под v2.
 
 struct BuildImageScreen: View {
     @EnvironmentObject private var controller: EngineController

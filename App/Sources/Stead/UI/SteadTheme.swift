@@ -138,6 +138,17 @@ enum Glyph: String {
     }
 }
 
+enum AppInfo {
+    /// Версия приложения из Info.plist: «0.5 (412)».
+    static var version: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? short : "\(short) (\(build))"
+    }
+
+    static let guestOS = "Alpine Linux 3.20"
+}
+
 enum SteadMetrics {
     static let screenPadding: CGFloat = 16
     static let cardRadius: CGFloat = 18

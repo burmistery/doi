@@ -2,8 +2,12 @@ import SwiftUI
 import UIKit
 import SteadCore
 
-// Вкладка «Приложения» (макет 5.2): сетка блоков в две колонки, секции
-// «Работают» и «Остановлены», поиск, «+» и строка состояния ядра.
+// Вкладка «Приложения» (макет `s-apps`): сетка блоков в ТРИ колонки, секции
+// «Работают» и «Остановлены», поиск, «+» и капсула Docker. Блок — квадрат
+// как в макете: крупная иконка 60% слева сверху, точка состояния справа
+// сверху, нижняя полоса 40% — питание слева и «открыть в браузере» справа,
+// подпись под блоком. Долгое нажатие открывает меню действий (нативное
+// контекстное меню), «Выбрать несколько» включает режим выбора.
 
 enum AppRoute: Hashable {
     case detail(String)
@@ -19,7 +23,6 @@ enum AppRoute: Hashable {
     case group(String)
     case cloneGroup(String)
     case cloneItem(String)
-    case buildImage
     case volumes
     case volumeFiles(volume: String, path: String)
     case volumeEdit(volume: String, path: String)
@@ -93,6 +96,8 @@ struct AppsScreen: View {
     @State private var showScanner = false
     @State private var browser: BrowserTarget?
     @State private var toast: String?
+    @State private var selection: Set<String>?
+    @State private var sharePayload: SharePayload?
 
     private var groups: [LocalGroup] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -200,7 +205,7 @@ struct AppsScreen: View {
                     }
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
-                .padding(.bottom, 112)
+                .padding(.bottom, selection == nil ? 112 : 170)
             }
             .scrollIndicators(.hidden)
             .safeAreaPadding(.top, 8)
@@ -211,6 +216,11 @@ struct AppsScreen: View {
             }
             .overlay(alignment: .bottom) {
                 if let toast { ToastView(text: toast) }
+            }
+            .overlay(alignment: .bottom) {
+                if let selection {
+                    multiBar(selection)
+                }
             }
             .overlay {
                 if showPlus {
@@ -225,6 +235,10 @@ struct AppsScreen: View {
             .sheet(item: $browser) { target in
                 SafariSheet(url: target.url)
                     .ignoresSafeArea()
+            }
+            .sheet(item: $sharePayload) { payload in
+                QRShareSheet(title: payload.title, text: payload.text)
+                    .environmentObject(controller)
             }
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { text in
@@ -304,8 +318,6 @@ struct AppsScreen: View {
             CloneGroupScreen(groupName: name, path: $path)
         case .cloneItem(let id):
             CloneContainerScreen(itemID: id, path: $path)
-        case .buildImage:
-            BuildImageScreen(path: $path)
         case .volumes:
             VolumesScreen(path: $path)
         case .volumeFiles(let volume, let directory):
@@ -353,7 +365,7 @@ struct AppsScreen: View {
         .padding(.horizontal, 14)
         .frame(height: 40)
         .glassPill(radius: 20)
-        .accessibilityLabel("Параметры ядра")
+        .accessibilityLabel("Параметры Docker")
     }
 
     private var engineDotState: StatusDot.State {
@@ -370,44 +382,300 @@ struct AppsScreen: View {
             .padding(.top, 12)
     }
 
+    // MARK: - Сетка блоков (3 колонки, как в макете)
+
     private func grid(_ cells: [GridCell]) -> some View {
         LazyVGrid(
-            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-            spacing: 22
+            columns: [
+                GridItem(.flexible(), spacing: 10, alignment: .top),
+                GridItem(.flexible(), spacing: 10, alignment: .top),
+                GridItem(.flexible(), spacing: 10, alignment: .top)
+            ],
+            spacing: 24
         ) {
             ForEach(cells) { cell in
                 switch cell {
                 case .group(let group, let members):
-                    GroupBlockView(
-                        group: group,
-                        members: members,
-                        onOpen: { path.append(.group(group.name)) }
-                    )
+                    groupCell(group, members: members)
                 case .app(let item):
-                    VStack(spacing: 7) {
-                        AppBlockView(
-                            item: item,
-                            onOpenDetail: { path.append(.detail(item.id)) },
-                            onToggle: { toggle(item) },
-                            onOpenBrowser: { openBrowser(item) }
-                        )
-                        Button {
-                            path.append(.detail(item.id))
-                        } label: {
-                            Text(item.displayName)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(SteadColors.label)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    appCell(item)
                 }
             }
         }
         .padding(.top, 2)
     }
+
+    @ViewBuilder
+    private func appCell(_ item: AppItem) -> some View {
+        let selected = selection?.contains(item.id) ?? false
+        if let selection {
+            VStack(spacing: 7) {
+                AppBlockView(
+                    item: item,
+                    onOpenDetail: {},
+                    onToggle: {},
+                    onOpenBrowser: {},
+                    selectionMode: true
+                )
+                .overlay(alignment: .topTrailing) {
+                    selectionBadge(selected: selected).padding(4)
+                }
+                Text(item.displayName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SteadColors.label)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                var next = selection
+                if next.contains(item.id) { next.remove(item.id) } else { next.insert(item.id) }
+                self.selection = next
+                Haptics.tap()
+            }
+        } else {
+            VStack(spacing: 7) {
+                AppBlockView(
+                    item: item,
+                    onOpenDetail: { path.append(.detail(item.id)) },
+                    onToggle: { toggle(item) },
+                    onOpenBrowser: { openBrowser(item) }
+                )
+                Button {
+                    path.append(.detail(item.id))
+                } label: {
+                    Text(item.displayName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SteadColors.label)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+            }
+            .contentShape(Rectangle())
+            .contextMenu { appMenu(item) }
+        }
+    }
+
+    @ViewBuilder
+    private func groupCell(_ group: LocalGroup, members: [AppItem]) -> some View {
+        let content = VStack(spacing: 7) {
+            GroupBlockView(
+                group: group,
+                members: members,
+                onOpen: { if selection == nil { path.append(.group(group.name)) } },
+                onToggle: { toggleGroup(group, members: members) }
+            )
+            Button {
+                if selection == nil { path.append(.group(group.name)) }
+            } label: {
+                Text(group.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SteadColors.label)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.plain)
+        }
+        if selection == nil {
+            content.contextMenu { groupMenu(group, members: members) }
+        } else {
+            content.opacity(0.55)
+        }
+    }
+
+    private func selectionBadge(selected: Bool) -> some View {
+        ZStack {
+            Circle().fill(selected ? SteadColors.blue : Color.black.opacity(0.35))
+            Circle().strokeBorder(Color.white, lineWidth: 2)
+            if selected {
+                Image(systemName: Glyph.check.systemName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    // MARK: - Меню долгого нажатия
+
+    @ViewBuilder
+    private func appMenu(_ item: AppItem) -> some View {
+        if item.isRunning, item.webPort != nil {
+            Button {
+                openBrowser(item)
+            } label: {
+                Label("Открыть в браузере", systemImage: Glyph.arrowNE.systemName)
+            }
+        }
+        Button {
+            toggle(item)
+        } label: {
+            Label(item.isRunning ? "Остановить" : "Запустить",
+                  systemImage: item.isRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+        }
+        .disabled(item.isRunning ? !controller.canStopContainer(item.row) : !controller.canStartContainer(item.row))
+        Button {
+            path.append(.terminal(item.id))
+        } label: {
+            Label("Открыть терминал", systemImage: Glyph.term.systemName)
+        }
+        .disabled(!item.isRunning)
+        if let mount = item.local?.mounts.first {
+            Button {
+                path.append(.volumeFiles(volume: mount.volumeName, path: "/"))
+            } label: {
+                Label("Файлы", systemImage: Glyph.folder.systemName)
+            }
+        }
+        if let local = item.local {
+            Button {
+                path.append(.edit(local.id))
+            } label: {
+                Label("Настройки контейнера", systemImage: Glyph.pencil.systemName)
+            }
+            Button {
+                path.append(.cloneItem(item.id))
+            } label: {
+                Label("Клонировать", systemImage: "doc.on.doc")
+            }
+        }
+        Button {
+            share(item)
+        } label: {
+            Label("Поделиться", systemImage: Glyph.share.systemName)
+        }
+        Button {
+            selection = [item.id]
+            Haptics.tap()
+        } label: {
+            Label("Выбрать несколько", systemImage: Glyph.check.systemName)
+        }
+        Button(role: .destructive) {
+            controller.deleteContainerRow(item.row)
+            showToast("Удалено")
+        } label: {
+            Label("Удалить", systemImage: Glyph.trash.systemName)
+        }
+    }
+
+    @ViewBuilder
+    private func groupMenu(_ group: LocalGroup, members: [AppItem]) -> some View {
+        let anyRunning = members.contains { $0.isRunning }
+        Button {
+            path.append(.group(group.name))
+        } label: {
+            Label("Открыть папку", systemImage: Glyph.chev.systemName)
+        }
+        Button {
+            toggleGroup(group, members: members)
+        } label: {
+            Label(anyRunning ? "Остановить группу" : "Запустить группу",
+                  systemImage: anyRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+        }
+        .disabled(members.isEmpty || !controller.canLocalOperate)
+        Button {
+            path.append(.group(group.name))
+        } label: {
+            Label("Настройки группы", systemImage: Glyph.pencil.systemName)
+        }
+        Button {
+            path.append(.cloneGroup(group.name))
+        } label: {
+            Label("Клонировать группу", systemImage: "doc.on.doc")
+        }
+        Button {
+            shareGroup(group)
+        } label: {
+            Label("Поделиться группой", systemImage: Glyph.share.systemName)
+        }
+        Button {
+            path.append(.group(group.name))
+        } label: {
+            Label("Изменить состав", systemImage: Glyph.grid.systemName)
+        }
+        Button(role: .destructive) {
+            deleteGroup(group)
+        } label: {
+            Label("Удалить группу", systemImage: Glyph.trash.systemName)
+        }
+    }
+
+    // MARK: - Панель выбора нескольких
+
+    private func multiBar(_ selected: Set<String>) -> some View {
+        HStack(spacing: 8) {
+            Text("Выбрано: \(selected.count)")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+            Spacer(minLength: 4)
+            Button(allSelected ? "Снять выбор" : "Выбрать все") {
+                if allSelected {
+                    selection = []
+                } else {
+                    selection = Set(items.map(\.id))
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(SteadColors.label)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.12), in: Capsule())
+
+            Button("Удалить (\(selected.count))") {
+                deleteSelected()
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(SteadColors.red.opacity(selected.isEmpty ? 0.45 : 1), in: Capsule())
+            .disabled(selected.isEmpty)
+
+            Button("Отмена") {
+                selection = nil
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(SteadColors.label)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.12), in: Capsule())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .glassPill(radius: 22)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 96)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private var allSelected: Bool {
+        guard let selection, !items.isEmpty else { return false }
+        return items.allSatisfy { selection.contains($0.id) }
+    }
+
+    private func deleteSelected() {
+        guard let selection, !selection.isEmpty else { return }
+        let ids = selection
+        let rows = controller.containerRows.filter { ids.contains($0.id) }
+        Task { @MainActor in
+            for row in rows {
+                var tries = 0
+                while controller.operationBusy && tries < 300 {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    tries += 1
+                }
+                controller.deleteContainerRow(row)
+            }
+            self.selection = nil
+            showToast("Удалено: \(rows.count)")
+        }
+    }
+
+    // MARK: - Пустое состояние и «+»
 
     private var emptyState: some View {
         VStack(spacing: 0) {
@@ -461,12 +729,49 @@ struct AppsScreen: View {
         .transition(.scale(scale: 0.85, anchor: .topTrailing).combined(with: .opacity))
     }
 
+    // MARK: - Действия
+
     private func toggle(_ item: AppItem) {
         if item.isRunning {
             controller.stopContainer(item.row)
         } else {
             controller.startContainer(item.row)
         }
+    }
+
+    private func toggleGroup(_ group: LocalGroup, members: [AppItem]) {
+        Task { @MainActor in
+            let anyRunning = members.contains { $0.isRunning }
+            let error: String?
+            if anyRunning {
+                error = await controller.stopGroup(group)
+            } else {
+                error = await controller.startGroup(group)
+            }
+            if let error, !error.isEmpty { showToast(error) }
+        }
+    }
+
+    private func deleteGroup(_ group: LocalGroup) {
+        Task { @MainActor in
+            if let error = await controller.deleteGroup(name: group.name), !error.isEmpty {
+                showToast(error)
+            } else {
+                showToast("Группа удалена")
+            }
+        }
+    }
+
+    private func share(_ item: AppItem) {
+        sharePayload = SharePayload(title: item.displayName, text: RecipeText.make(for: item))
+    }
+
+    private func shareGroup(_ group: LocalGroup) {
+        guard let text = controller.exportRecipe(for: group), !text.isEmpty else {
+            showToast(controller.recipeError ?? "Не удалось собрать рецепт группы")
+            return
+        }
+        sharePayload = SharePayload(title: group.name, text: text)
     }
 
     private func openBrowser(_ item: AppItem) {
@@ -505,118 +810,129 @@ struct MenuRow: View {
     }
 }
 
-// MARK: - Блок приложения
+// MARK: - Блок приложения (макет `s-apps`: квадрат, иконка 60%, полоса 40%)
 
 struct AppBlockView: View {
     let item: AppItem
     let onOpenDetail: () -> Void
     let onToggle: () -> Void
     let onOpenBrowser: () -> Void
+    var selectionMode = false
 
     @EnvironmentObject private var controller: EngineController
 
-    private var tintColor: Color {
-        let c = item.tint.rgb
-        return Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: 1)
-    }
+    private var tintColor: Color { item.tint.blockColor }
 
     var body: some View {
         GeometryReader { geo in
-            let side = geo.size.width
+            let s = geo.size.width
             VStack(spacing: 0) {
-                // Верх: иконка слева, порт/состояние справа.
-                HStack(alignment: .top, spacing: 4) {
-                    Button(action: onOpenDetail) {
-                        GlyphTile(glyph: item.glyph, tint: item.tint, size: .lg)
-                            .frame(width: side * 0.33, height: side * 0.33)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.displayName)
-                    Spacer(minLength: 0)
-                    Button(action: onOpenDetail) {
-                        VStack(spacing: 3) {
-                            StatusDot(state: item.isRunning ? .ok : .off, size: 10)
-                            if let port = item.webPort {
-                                Text("\(port)")
-                                    .font(.system(size: 14.5, weight: .bold))
-                                    .foregroundStyle(SteadColors.label)
-                            }
-                            Text(item.shortNote)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(SteadColors.label2)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
+                // Верхние 60%: крупная иконка слева сверху + точка состояния справа сверху.
+                ZStack(alignment: .topLeading) {
+                    if selectionMode {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Button(action: onOpenDetail) {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: side * 0.3)
+                        .buttonStyle(.plain)
+                        Button(action: onOpenDetail) {
+                            UnevenRoundedRectangle(bottomTrailingRadius: 20, style: .continuous)
+                                .fill(item.tint.gradient)
+                                .frame(width: s * 0.6, height: s * 0.6)
+                                .overlay(
+                                    Image(systemName: item.glyph.systemName)
+                                        .font(.system(size: s * 0.29, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.displayName)
+                        Button(action: onOpenDetail) {
+                            StatusDot(state: item.isRunning ? .ok : .off, size: 11)
+                        }
+                        .buttonStyle(.plain)
+                        .position(x: s * 0.86, y: s * 0.145 + 5.5)
                     }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, side * 0.055)
-                .padding(.top, side * 0.055)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .frame(height: side * 0.6, alignment: .top)
+                .frame(width: s, height: s * 0.6)
 
-                // Низ: питание и «открыть в браузере».
+                // Нижние 40%: питание слева, «открыть в браузере» справа.
                 HStack(spacing: 0) {
-                    blockButton(glyph: item.isRunning ? .stop : .play, isOn: item.isRunning, enabled: canToggle,
-                                label: item.isRunning ? "Остановить" : "Запустить", action: onToggle)
-                    blockButton(glyph: .arrowNE, isOn: canOpenBrowser, enabled: canOpenBrowser,
-                                label: "Открыть в браузере", action: onOpenBrowser, dimIcon: !canOpenBrowser)
+                    blockButton(
+                        glyph: item.isRunning ? .stop : .play,
+                        enabled: canToggle,
+                        size: s,
+                        label: item.isRunning ? "Остановить" : "Запустить",
+                        action: onToggle
+                    )
+                    blockButton(
+                        glyph: .arrowNE,
+                        enabled: canOpenBrowser,
+                        size: s,
+                        label: "Открыть в браузере",
+                        action: onOpenBrowser,
+                        divider: true
+                    )
                 }
-                .frame(height: side * 0.4)
+                .frame(width: s, height: s * 0.4)
             }
+            .frame(width: s, height: s)
         }
         .aspectRatio(1, contentMode: .fit)
         .background(
-            RoundedRectangle(cornerRadius: SteadMetrics.blockRadius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [tintColor.opacity(0.62), tintColor.opacity(0.22)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.white.opacity(0.05))
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [tintColor.opacity(0.28), tintColor.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
-                )
+            }
         )
-        .background(
-            RoundedRectangle(cornerRadius: SteadMetrics.blockRadius, style: .continuous)
-                .fill(.ultraThinMaterial.opacity(0.4))
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: SteadMetrics.blockRadius, style: .continuous)
-                .strokeBorder(tintColor.opacity(0.65), lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(tintColor.opacity(0.5), lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: SteadMetrics.blockRadius, style: .continuous))
     }
 
     private var canToggle: Bool {
+        if selectionMode { return false }
         if item.isRunning { return controller.canStopContainer(item.row) }
         return controller.canStartContainer(item.row)
     }
 
     private var canOpenBrowser: Bool {
-        item.isRunning && item.webPort != nil
+        !selectionMode && item.isRunning && item.webPort != nil
     }
 
     @ViewBuilder
-    private func blockButton(glyph: Glyph, isOn: Bool, enabled: Bool, label: String, action: @escaping () -> Void, dimIcon: Bool = false) -> some View {
+    private func blockButton(glyph: Glyph, enabled: Bool, size s: CGFloat, label: String, action: @escaping () -> Void, divider: Bool = false) -> some View {
         Button(action: action) {
             ZStack {
                 Rectangle()
-                    .fill(Color.black.opacity(0.5))
+                    .fill(Color.black.opacity(enabled ? 0.5 : 0.42))
                 Image(systemName: glyph.systemName)
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(
-                        !enabled && dimIcon
-                            ? Color.white.opacity(0.25)
-                            : (glyph == .play ? SteadColors.green : Color.white)
-                    )
+                    .font(.system(size: s * 0.4 * 0.56, weight: .bold))
+                    .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.25))
             }
             .overlay(alignment: .top) {
-                Rectangle().fill(Color.white.opacity(0.14)).frame(height: 0.7)
+                Rectangle().fill(Color.white.opacity(0.16)).frame(height: 0.5)
             }
             .overlay(alignment: .leading) {
-                if glyph == .arrowNE {
-                    Rectangle().fill(Color.white.opacity(0.14)).frame(width: 0.7)
+                if divider {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.14))
+                        .frame(width: 0.5)
+                        .padding(.vertical, s * 0.4 * 0.2)
                 }
             }
             .contentShape(Rectangle())

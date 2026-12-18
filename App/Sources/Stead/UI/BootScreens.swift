@@ -20,7 +20,7 @@ struct BootView: View {
         [
             Step(title: "Проверил окружение", matches: { $0 != .preparing && $0 != .idle }),
             Step(title: "Запустил Linux", matches: { $0 == .waitingDocker || $0 == .booting || $0 == .savingGolden }),
-            Step(title: restoring ? "Восстанавливаю ядро" : "Запускаю Docker", matches: { $0 == .waitingDocker || $0 == .savingGolden }),
+            Step(title: restoring ? "Восстанавливаю Docker" : "Запускаю Docker", matches: { $0 == .waitingDocker || $0 == .savingGolden }),
             Step(title: "Проверяю готовность", matches: { _ in false })
         ]
     }
@@ -42,7 +42,7 @@ struct BootView: View {
             GlyphTile(glyph: .box, tint: .blue, size: .lg)
                 .scaleEffect(1.25)
                 .padding(.bottom, 18)
-            Text(restoring ? "Восстанавливаю ядро" : "Запускаю ядро")
+            Text(restoring ? "Восстанавливаю Docker" : "Запускаю Docker")
                 .font(SteadFont.headline)
                 .foregroundStyle(SteadColors.label)
             Text(restoring ? "Из сохранённого снимка" : "Обычно это занимает пару секунд")
@@ -62,7 +62,7 @@ struct BootView: View {
                             .foregroundStyle(index <= current ? SteadColors.label : SteadColors.label2)
                         Spacer()
                         if index <= current, controller.status.phase == .savingGolden, index == 3 {
-                            Text("Готовлю снимок ядра")
+                            Text("Готовлю снимок Docker")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(SteadColors.label2)
                         }
@@ -93,7 +93,7 @@ struct BootView: View {
         .padding(.horizontal, 26)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showLog) {
-            EngineLogScreen()
+            EngineLogScreen(inSheet: true)
                 .environmentObject(controller)
         }
     }
@@ -131,9 +131,7 @@ struct EngineErrorView: View {
         if detail.contains("memory") || detail.contains("памят") || detail.contains("mem") {
             return "Не хватило памяти: системе не удалось запустить виртуальную машину. Закройте другие приложения и попробуйте снова."
         }
-        return controller.status.detail.isEmpty
-            ? "Ядро не удалось запустить. Попробуйте ещё раз — подробности в журнале."
-            : "Ядро не удалось запустить. Попробуйте ещё раз — подробности в журнале."
+        return "Docker не удалось запустить. Попробуйте ещё раз — подробности в журнале."
     }
 
     private var codeLine: String {
@@ -152,7 +150,7 @@ struct EngineErrorView: View {
                     .foregroundStyle(SteadColors.red)
             }
             .padding(.bottom, 18)
-            Text("Ядро не запустилось")
+            Text("Docker не запустился")
                 .font(SteadFont.headline)
                 .foregroundStyle(SteadColors.label)
             Text(humanMessage)
@@ -185,66 +183,110 @@ struct EngineErrorView: View {
         .padding(.horizontal, 26)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showLog) {
-            EngineLogScreen()
+            EngineLogScreen(inSheet: true)
                 .environmentObject(controller)
         }
     }
 }
 
-/// Журнал ядра (5.22): текущий запуск и прошлые сеансы.
+/// Журнал Docker (5.22): текущий запуск и прошлые сеансы. Открывается и
+/// пушем в навигации (без вложенного NavigationStack), и листом (`inSheet`).
+/// Показываем последние строки ленивым списком: один огромный Text со всем
+/// журналом съедал память и приложение вылетало при открытии.
 struct EngineLogScreen: View {
     @EnvironmentObject private var controller: EngineController
     @Environment(\.dismiss) private var dismiss
+    var inSheet = false
+
+    private static let maxLines = 600
+
+    private var logSource: String {
+        controller.viewedText.isEmpty ? controller.logText : controller.viewedText
+    }
+
+    private var lines: [String] {
+        let all = logSource.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if all.count <= Self.maxLines { return all }
+        return Array(all.suffix(Self.maxLines))
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    let text = controller.viewedText.isEmpty ? controller.logText : controller.viewedText
-                    if text.isEmpty {
-                        Text("Журнал пуст — ядро ещё не запускалось")
-                            .font(SteadFont.sub)
-                            .foregroundStyle(SteadColors.label2)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 60)
-                    } else {
-                        Text(text)
-                            .font(SteadFont.monoSmall)
-                            .foregroundStyle(SteadColors.label2)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
+        if inSheet {
+            NavigationStack {
+                content
+            }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                if logSource.isEmpty {
+                    Text("Журнал пуст — Docker ещё не запускался")
+                        .font(SteadFont.sub)
+                        .foregroundStyle(SteadColors.label2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 60)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        if logSource.split(separator: "\n", omittingEmptySubsequences: false).count > Self.maxLines {
+                            Text("…показаны последние \(Self.maxLines) строк, «Копировать» сохраняет журнал целиком")
+                                .font(SteadFont.small)
+                                .foregroundStyle(SteadColors.label3)
+                                .padding(.bottom, 4)
+                        }
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            Text(line.isEmpty ? " " : line)
+                                .font(SteadFont.monoSmall)
+                                .foregroundStyle(SteadColors.label2)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         Color.clear.frame(height: 1).id("engine-log-bottom")
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
-                .background(SteadColors.bg)
-                .onChange(of: controller.viewedText) { _, _ in
+            }
+            .background(SteadColors.bg)
+            .onChange(of: controller.viewedText) { _, _ in
+                if !lines.isEmpty {
                     proxy.scrollTo("engine-log-bottom", anchor: .bottom)
                 }
             }
-            .navigationTitle("Журнал ядра")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+            .onAppear {
+                if !lines.isEmpty {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("engine-log-bottom", anchor: .bottom)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Журнал Docker")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if inSheet {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Закрыть") { dismiss() }
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Текущий запуск") { controller.viewSession(nil) }
-                        ForEach(controller.sessions) { session in
-                            Button(Self.sessionTitle(session)) { controller.viewSession(session.url) }
-                        }
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Button("Текущий запуск") { controller.viewSession(nil) }
+                    ForEach(controller.sessions) { session in
+                        Button(Self.sessionTitle(session)) { controller.viewSession(session.url) }
                     }
-                    Button {
-                        controller.copyViewed()
-                    } label: {
-                        Image(systemName: controller.copied ? "checkmark" : "doc.on.doc")
-                    }
-                    .accessibilityLabel("Копировать журнал")
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
                 }
+                Button {
+                    controller.copyViewed()
+                } label: {
+                    Image(systemName: controller.copied ? "checkmark" : "doc.on.doc")
+                }
+                .accessibilityLabel("Копировать журнал")
             }
         }
     }
