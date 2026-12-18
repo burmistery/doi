@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stead — варианты названия движка</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;color:var(--foreground,#e9e9ee);font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+  .v{border:1px solid var(--border,rgba(255,255,255,.12));border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+  .lbl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-foreground,#9a9aa2);font-weight:700}
+  .name{font-size:18px;font-weight:700;letter-spacing:-.02em}
+  .pill{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;padding:9px 14px;border-radius:20px;background:rgba(255,255,255,.06);border:1px solid var(--border,rgba(255,255,255,.12));font-weight:600;font-size:14px}
+  .dot{width:10px;height:10px;border-radius:50%;background:#30d158}
+  .row{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:7px 0;border-bottom:1px solid var(--border,rgba(255,255,255,.08))}
+  .row:last-child{border-bottom:0}
+  .row span:first-child{color:var(--muted-foreground,#9a9aa2)}
+  .red{color:#ff453a}
+  .why{font-size:12px;line-height:1.45;color:var(--muted-foreground,#9a9aa2)}
+  .rec{font-size:10.5px;font-weight:700;color:#30d158;border:1px solid rgba(48,209,88,.4);border-radius:8px;padding:2px 6px;margin-left:6px;vertical-align:middle}
+</style>
+</head>
+<body>
+  <div class="grid">
+    <div class="v">
+      <div class="lbl">Вариант А <span class="rec">рекомендую</span></div>
+      <div class="name">Ядро</div>
+      <div class="pill"><span class="dot"></span>Ядро работает</div>
+      <div>
+        <div class="row"><span>Параметры ядра</span><span>3 CPU · 2 ГБ</span></div>
+        <div class="row"><span>Журнал ядра</span><span></span></div>
+        <div class="row"><span>Запускать вместе с ядром</span><span></span></div>
+        <div class="row"><span class="red">Сбросить ядро</span><span></span></div>
+      </div>
+      <div class="why">Коротко и понятно: внутренняя основа, на которой работают приложения. Не путается с приложениями и «Веб-сервером».</div>
+    </div>
+    <div class="v">
+      <div class="lbl">Вариант Б</div>
+      <div class="name">Служба</div>
+      <div class="pill"><span class="dot"></span>Служба работает</div>
+      <div>
+        <div class="row"><span>Параметры службы</span><span>3 CPU · 2 ГБ</span></div>
+        <div class="row"><span>Журнал службы</span><span></span></div>
+        <div class="row"><span>Запускать вместе со службой</span><span></span></div>
+        <div class="row"><span class="red">Сбросить службу</span><span></span></div>
+      </div>
+      <div class="why">Привычно любому пользователю iPhone: «служба» — то, что работает в фоне. Немного длиннее в кнопках.</div>
+    </div>
+    <div class="v">
+      <div class="lbl">Вариант В</div>
+      <div class="name">Сервер</div>
+      <div class="pill"><span class="dot"></span>Сервер работает</div>
+      <div>
+        <div class="row"><span>Параметры сервера</span><span>3 CPU · 2 ГБ</span></div>
+        <div class="row"><span>Журнал сервера</span><span></span></div>
+        <div class="row"><span>Запускать вместе с сервером</span><span></span></div>
+        <div class="row"><span class="red">Сбросить сервер</span><span></span></div>
+      </div>
+      <div class="why">Самое понятное обычному человеку слово. Минус: рядом есть «Веб-сервер» и «сервер приложения», легко перепутать.</div>
+    </div>
+    <div class="v">
+      <div class="lbl">Вариант Г</div>
+      <div class="name">Среда</div>
+      <div class="pill"><span class="dot"></span>Среда работает</div>
+      <div>
+        <div class="row"><span>Параметры среды</span><span>3 CPU · 2 ГБ</span></div>
+        <div class="row"><span>Журнал среды</span><span></span></div>
+        <div class="row"><span>Запускать вместе со средой</span><span></span></div>
+        <div class="row"><span class="red">Сбросить среду</span><span></span></div>
+      </div>
+      <div class="why">Точнее по смыслу: среда, в которой работают приложения. Минус: «среда» — ещё и день недели.</div>
+    </div>
+    <div class="v">
+      <div class="lbl">Вариант Д</div>
+      <div class="name">Мотор</div>
+      <div class="pill"><span class="dot"></span>Мотор работает</div>
+      <div>
+        <div class="row"><span>Параметры мотора</span><span>3 CPU · 2 ГБ</span></div>
+        <div class="row"><span>Журнал мотора</span><span></span></div>
+        <div class="row"><span>Запускать вместе с мотором</span><span></span></div>
+        <div class="row"><span class="red">Сбросить мотор</span><span></span></div>
+      </div>
+      <div class="why">Дружелюбная метафора вместо «движка». Слово «мотор» звучит менее технично.</div>
+    </div>
+    <div class="v">
+      <div class="lbl">Вариант Е</div>
+      <div class="name">Хост</div>
+      <div class="pill"><span class="dot"></span>Хост работает</div>
+      <div>
+        <div class="row"><span>Параметры хоста</span><span>3 CPU · 2 ГБ</span></div>
+        <div class="row"><span>Журнал хоста</span><span></span></div>
+        <div class="row"><span>Запускать вместе с хостом</span><span></span></div>
+        <div class="row"><span class="red">Сбросить хост</span><span></span></div>
+      </div>
+      <div class="why">Коротко, но жаргон: обычному человеку «хост» ничего не говорит без пояснения.</div>
+    </div>
+  </div>
+</body>
+</html>

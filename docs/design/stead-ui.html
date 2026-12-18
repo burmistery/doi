@@ -771,6 +771,7 @@ body.light .vf-pastebar{background:rgba(255,255,255,.96);color:#111;box-shadow:0
 .vf-item .tile{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;background:rgba(255,255,255,.08)}
 body.light .vf-item .tile{background:rgba(0,0,0,.06)}
 .vf-item .tile svg{width:18px;height:18px;color:var(--label2)}
+.dot.err{background:var(--red);box-shadow:0 0 0 3px rgba(255,69,58,.22),0 0 8px rgba(255,69,58,.7)}
 .pbadge{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:8px;margin-left:6px;background:rgba(255,255,255,.1);color:var(--label2);vertical-align:middle;white-space:nowrap}
 .pbadge.ok{background:rgba(48,209,88,.18);color:#30d158}
 .pbadge.bad{background:rgba(255,69,58,.18);color:#ff453a}
@@ -973,11 +974,11 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
     </div>
 
     <div class="navwrap">
-      <div class="navlabel">Платформа</div>
+      <div class="navlabel">Ядро</div>
       <button class="navitem" data-target="boot">Запуск</button>
       <button class="navitem" data-target="error">Ошибка запуска</button>
-      <button class="navitem" data-target="enginelog">Журнал платформы</button>
-      <button class="navitem" data-target="enginesettings">Параметры платформы</button>
+      <button class="navitem" data-target="enginelog">Журнал ядра</button>
+      <button class="navitem" data-target="enginesettings">Параметры ядра</button>
 
       <div class="navlabel">Приложения</div>
       <button class="navitem" data-target="apps">Приложения</button>
@@ -1061,15 +1062,15 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
           <section class="screen" id="s-boot">
             <div class="scroll center-col">
               <div class="bootmark"><svg class="ic"><use href="#i-box"/></svg></div>
-              <h1 class="h-big">Запускаю платформу</h1>
+              <h1 class="h-big">Запускаю ядро</h1>
               <p class="h-sub">Обычно это занимает пару секунд</p>
               <div class="list steps">
                 <div class="row"><span class="step done"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Проверил окружение</span><span class="time">0,1 с</span></div>
                 <div class="row"><span class="step done"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Запустил Linux</span><span class="time">0,4 с</span></div>
-                <div class="row"><span class="step active"><span class="spin"></span></span><span class="t">Запускаю платформу</span><span class="time">1,6 с</span></div>
+                <div class="row"><span class="step active"><span class="spin"></span></span><span class="t">Запускаю ядро</span><span class="time">1,6 с</span></div>
                 <div class="row dim"><span class="step todo"></span><span class="t">Проверяю готовность</span></div>
               </div>
-              <p class="footnote">Первый запуск дольше обычного: готовлю снимок платформы. В следующий раз он поднимется быстрее.</p>
+              <p class="footnote">Первый запуск дольше обычного: готовлю снимок ядра. В следующий раз он поднимется быстрее.</p>
               <button class="btn ghost" style="margin-top:14px" data-goto="enginelog">Показать журнал</button>
             </div>
           </section>
@@ -1081,7 +1082,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                 <div class="head-row">
                   <h1 class="lt">Приложения</h1>
                   <div class="head-actions">
-                    <div class="estrip" data-goto="enginesettings" title="Платформа работает — параметры" role="button" aria-label="Платформа работает, параметры">
+                    <div class="estrip" data-goto="enginesettings" title="Ядро работает — параметры" role="button" aria-label="Ядро работает, параметры">
                       <span class="dot ok"></span>
                       <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                     </div>
@@ -1187,14 +1188,6 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               </div>
 
               <div class="secl">Остановлены</div>
-              <div class="card flat" style="margin-bottom:12px;box-shadow:inset 0 0 0 1px rgba(255,69,58,.35)">
-                <div class="t" style="font-size:15px;font-weight:700;color:var(--red)">Приложение остановлено: телефону не хватило памяти</div>
-                <div class="sub" style="white-space:normal;margin-top:4px">Платформа была остановлена системой — посмотрите, что можно сделать, или отправьте отчёт об ошибке</div>
-                <div class="btnrow" style="margin-top:10px">
-                  <button class="btn soft small" data-goto="crash">Что можно сделать</button>
-                  <button class="btn secondary small" id="crashReportInline">Отправить отчёт</button>
-                </div>
-              </div>
               <div class="bgrid">
                 <div class="bcell">
                   <div class="block" style="--bc:255,126,165">
@@ -1285,9 +1278,9 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
             <div class="scroll with-tabbar">
               <header class="large-head">
                 <h1 class="lt">Приложения</h1>
-                <div class="estrip" data-goto="enginesettings" title="Параметры платформы">
+                <div class="estrip" data-goto="enginesettings" title="Параметры ядра">
                   <span class="dot ok"></span>
-                  <span>Платформа работает</span>
+                  <span>Ядро работает</span>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
               </header>
@@ -1310,12 +1303,12 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
           <section class="screen" id="s-error">
             <div class="scroll center-col">
               <div class="emptyill errill"><svg class="ic"><use href="#i-warn"/></svg></div>
-              <h1 class="h-big">Платформа не запустилась</h1>
+              <h1 class="h-big">Ядро не запустилось</h1>
               <p class="h-sub">Не хватило памяти: системе не удалось запустить виртуальную машину. Закройте другие приложения и попробуйте снова.</p>
               <span class="codechip">Код E_MEM · подробности в журнале</span>
               <button class="btn primary">Повторить</button>
               <button class="btn secondary" style="margin-top:10px" data-goto="enginelog">Показать журнал</button>
-              <button class="btn ghost" style="margin-top:6px">Сбросить снимок платформы</button>
+              <button class="btn ghost" style="margin-top:6px">Сбросить снимок ядра</button>
             </div>
           </section>
 
@@ -1855,7 +1848,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <span class="switch on" id="createLanSwitch"></span>
                   </div>
                   <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с платформой</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда платформа запустится</div></div>
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с ядром</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда ядро запустится</div></div>
                     <span class="switch"></span>
                   </div>
                   <div class="row plain"><span class="k">Команда</span><span class="v mono">/bin/sh</span></div>
@@ -2056,7 +2049,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 <button class="navdone on">Сохранить</button>
               </div>
 
-              <div class="card flat" style="display:flex;align-items:center;gap:13px">
+              <div class="card flat" style="margin-top:10px;display:flex;align-items:center;gap:13px">
                 <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
                 <div class="grow">
                   <div class="t">Веб-сервер</div>
@@ -2111,7 +2104,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <span class="switch on" id="editLanSwitch"></span>
                   </div>
                   <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с платформой</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда платформа запустится</div></div>
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с ядром</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда ядро запустится</div></div>
                     <span class="switch"></span>
                   </div>
                   <div class="row plain"><span class="k">Команда <button class="qhelp" data-help="command">?</button></span><span class="v mono">nginx -g 'daemon off;'</span></div>
@@ -2635,7 +2628,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
             <div class="scroll">
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
-                <span class="navtitle">Журнал платформы</span>
+                <span class="navtitle">Журнал ядра</span>
                 <div class="navacts">
                   <button class="iconbtn ghost" title="Сеансы"><svg class="ic"><use href="#i-rotate"/></svg></button>
                   <button class="iconbtn ghost" title="Копировать"><svg class="ic"><use href="#i-copy"/></svg></button>
@@ -2647,13 +2640,13 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               </div>
               <div class="chips" style="margin-top:0;margin-bottom:10px">
                 <button class="chip on">Всё</button>
-                <button class="chip">Платформа</button>
+                <button class="chip">Ядро</button>
                 <button class="chip">Linux</button>
                 <button class="chip">Снимок</button>
                 <button class="chip">Гость</button>
               </div>
 
-              <div class="logbox"><div class="ln"><span class="ts">14:20:01.014</span><span class="hl">платформа</span> · Stead 0.5 (412), iOS 18.2</div><div class="ln"><span class="ts">14:20:01.120</span><span class="hl">гость</span> · проверяю образ: vmlinuz и guest.img на месте</div><div class="ln"><span class="ts">14:20:01.480</span><span class="hl">снимок</span> · восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</div><div class="ln ok"><span class="ts">14:20:02.210</span><span class="hl">снимок</span> · восстановление 0,73 с, ВМ возобновлена</div><div class="ln"><span class="ts">14:20:02.240</span><span class="hl">платформа</span> · жду ответа платформы на 127.0.0.1:23750</div><div class="ln"><span class="ts">14:20:02.402</span><span class="hl">linux</span> · alpine 3.20, порт 23750 слушает</div><div class="ln ok"><span class="ts">14:20:03.410</span><span class="hl">платформа</span> · платформа ответила за 1,2 с (из снимка), снимать снапшот не нужно</div><div class="ln"><span class="ts">14:21:10.008</span><span class="hl">платформа</span> · приложение «Веб-сервер» запущено</div><div class="ln warn"><span class="ts">14:21:53.771</span><span class="hl">linux</span> · медленный ответ guest-api: 340 мс</div><div class="ln"><span class="ts">14:23:02.515</span><span class="hl">платформа</span> · применена настройка «DNS по умолчанию»</div></div>
+              <div class="logbox"><div class="ln"><span class="ts">14:20:01.014</span><span class="hl">ядро</span> · Stead 0.5 (412), iOS 18.2</div><div class="ln"><span class="ts">14:20:01.120</span><span class="hl">гость</span> · проверяю образ: vmlinuz и guest.img на месте</div><div class="ln"><span class="ts">14:20:01.480</span><span class="hl">снимок</span> · восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</div><div class="ln ok"><span class="ts">14:20:02.210</span><span class="hl">снимок</span> · восстановление 0,73 с, ВМ возобновлена</div><div class="ln"><span class="ts">14:20:02.240</span><span class="hl">ядро</span> · жду ответа ядра на 127.0.0.1:23750</div><div class="ln"><span class="ts">14:20:02.402</span><span class="hl">linux</span> · alpine 3.20, порт 23750 слушает</div><div class="ln ok"><span class="ts">14:20:03.410</span><span class="hl">ядро</span> · ответило за 1,2 с (из снимка), снимать снапшот не нужно</div><div class="ln"><span class="ts">14:21:10.008</span><span class="hl">ядро</span> · приложение «Веб-сервер» запущено</div><div class="ln warn"><span class="ts">14:21:53.771</span><span class="hl">linux</span> · медленный ответ guest-api: 340 мс</div><div class="ln"><span class="ts">14:23:02.515</span><span class="hl">ядро</span> · применена настройка «DNS по умолчанию»</div></div>
 
               <div class="btnrow" style="margin-top:12px">
                 <button class="btn secondary"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
@@ -2668,31 +2661,42 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
             <div class="scroll">
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
-                <span class="navtitle">Платформа</span>
+                <span class="navtitle">Ядро</span>
                 <span style="width:36px"></span>
               </div>
 
-              <div class="card flat">
+              <div class="chips" id="engineDemoChips" style="margin-top:10px">
+                <button class="chip on" data-engine-state="ok">Обычное состояние</button>
+                <button class="chip" data-engine-state="err">Ошибка памяти</button>
+              </div>
+              <div class="card flat" style="margin-top:10px">
                 <div style="display:flex;align-items:center;gap:12px">
                   <span class="tile g-green"><svg class="ic"><use href="#i-box"/></svg></span>
                   <div class="grow">
-                    <div class="t">Работает</div>
-                    <div class="sub">Из снимка · 1,2 с · запущен 14:20</div>
+                    <div class="t" id="engineStatusTitle">Работает</div>
+                    <div class="sub" id="engineStatusSub">Из снимка · 1,2 с · запущен 14:20</div>
                   </div>
-                  <span class="dot ok"></span>
+                  <span class="dot ok" id="engineStatusDot"></span>
                 </div>
                 <div class="btnrow" style="margin-top:12px">
                   <button class="btn secondary" style="padding:10px 8px;font-size:14px" data-goto="started"><svg class="ic"><use href="#i-rotate"/></svg>Перезапустить</button>
                   <button class="btn secondary" style="padding:10px 8px;font-size:14px" data-goto="enginelog"><svg class="ic"><use href="#i-doc"/></svg>Журнал</button>
                 </div>
               </div>
-              <p class="caption-line" data-goto="crash" style="cursor:pointer;color:var(--orange);font-weight:600">Состояние «Платформа остановлена системой» — что можно сделать и отчёт об ошибке →</p>
+              <div class="warnbox" id="engineErrorBox" hidden style="background:rgba(255,69,58,.1);box-shadow:inset 0 0 0 1px rgba(255,69,58,.35)">
+                <div class="wt" style="color:var(--red)">Последний запуск завершился ошибкой</div>
+                <div class="ws">Телефону не хватило памяти — ядро было остановлено системой. Данные и настройки приложений сохранены. Закройте другие приложения на iPhone, чтобы освободить память, затем запустите ядро снова. Stead сам подбирает память ядра под возможности телефона и использует файл подкачки.</div>
+                <div class="wbrow">
+                  <button class="btn primary small" id="engineRestart">Запустить снова</button>
+                  <button class="btn secondary small" id="engineErrReport">Отправить отчёт об ошибке</button>
+                </div>
+              </div>
 
               <div class="secl">Ресурсы</div>
               <div class="list">
                 <div class="row plain"><span class="k">Память</span><span class="v">Автоматически · 2 ГБ</span></div>
               </div>
-              <p class="caption-line">Stead сам даёт платформе столько памяти, сколько может выделить телефон, чтобы приложение не закрылось системой. Если памяти не хватит, платформа использует файл подкачки (swap) на диске.</p>
+              <p class="caption-line">Stead сам даёт ядру столько памяти, сколько может выделить телефон, чтобы приложение не закрылось системой. Если памяти не хватит, ядро использует файл подкачки (swap) на диске.</p>
               <div class="list" style="margin-top:12px">
                 <div class="row plain"><span class="k">Процессоры</span><span class="v">3</span></div>
               </div>
@@ -2702,12 +2706,12 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <button class="on">3</button>
                 <button>4</button>
               </div>
-              <p class="caption-line">Процессоры применяются после пересоздания снимка платформы. Если Stead пересчитает память (например, телефону стало свободнее), снимок пересоздастся сам.</p>
+              <p class="caption-line">Процессоры применяются после пересоздания снимка ядра. Если Stead пересчитает память (например, телефону стало свободнее), снимок пересоздастся сам.</p>
               <div class="list" style="margin-top:12px">
                 <div class="row plain"><span class="k">Диск данных</span><span class="v">24 ГБ · занято 340 МБ</span></div>
                 <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Расширить до 32 ГБ…</span></div>
               </div>
-              <p class="caption-line">Расширение диска идёт с пересозданием снимка и перезапуском платформы.</p>
+              <p class="caption-line">Расширение диска идёт с пересозданием снимка и перезапуском ядра.</p>
               <div class="list" style="margin-top:12px">
                 <div class="row plain"><span class="k">Хранить журналы</span><span class="v">7 дней · не больше 200 МБ</span></div>
               </div>
@@ -2715,15 +2719,15 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
 
               <div class="secl">Сеть и доступ</div>
               <div class="list">
-                <div class="row plain"><span class="k">API платформы</span><span class="v mono">127.0.0.1:23750</span></div>
+                <div class="row plain"><span class="k">API ядра</span><span class="v mono">127.0.0.1:23750</span></div>
                 <div class="row plain"><span class="k">DNS по умолчанию</span><span class="v">как у устройства</span></div>
                 <div class="row plain"><span class="k">Доступ из локальной сети</span><span class="v" style="color:var(--green)">порты приложений</span></div>
               </div>
-              <p class="caption-line">Порты приложений доступны из локальной сети. Пока Stead открыт на экране, приложения видны другим устройствам в этой же сети по адресу телефона. API платформы и управление платформой — только с этого устройства (127.0.0.1).</p>
+              <p class="caption-line">Порты приложений доступны из локальной сети. Пока Stead открыт на экране, приложения видны другим устройствам в этой же сети по адресу телефона. API ядра и управление ядром — только с этого устройства (127.0.0.1).</p>
               <p class="caption-line">Приложения работают, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, они останавливаются до возврата.</p>
               <p class="caption-line">Stead использует локальную сеть, чтобы приложения были доступны другим устройствам.</p>
 
-              <div class="secl">Снимок платформы</div>
+              <div class="secl">Снимок ядра</div>
               <div class="list">
                 <div class="row plain"><span class="k">Состояние</span><span class="v">готов · 180 МБ · 12 дек</span></div>
                 <div class="row plain tap" id="snapRecreate"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Пересоздать</span></div>
@@ -2733,7 +2737,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               <div class="list" style="margin-top:14px">
                 <div class="row tiled tap" id="resetEngineRow">
                   <span class="tile sm g-red"><svg class="ic"><use href="#i-trash"/></svg></span>
-                  <div class="grow"><div class="t" style="font-size:15.5px;color:var(--red)">Сбросить платформу</div><div class="sub">Сбросит состояние ВМ и пересоздаст снимок — приложения, образы и данные пропадут</div></div>
+                  <div class="grow"><div class="t" style="font-size:15.5px;color:var(--red)">Сбросить ядро</div><div class="sub">Сбросит состояние ВМ и пересоздаст снимок — приложения, образы и данные пропадут</div></div>
                 </div>
               </div>
               <p class="footnote">Stead 0.5 (412) · Alpine Linux 3.20</p>
@@ -2915,13 +2919,13 @@ CMD ["python3", "app.py"]</textarea>
               </div>
               <div class="list" style="margin-top:12px">
                 <div class="row plain"><span class="k">Версия</span><span class="v">0.5 (412)</span></div>
-                <div class="row plain"><span class="k">Платформа контейнеров</span><span class="v">Docker Engine 27</span></div>
+                <div class="row plain"><span class="k">Ядро контейнеров</span><span class="v">Docker Engine 27</span></div>
                 <div class="row plain"><span class="k">Гостевая система</span><span class="v">Alpine Linux 3.20</span></div>
                 <div class="row plain"><span class="k">Устройство</span><span class="v">iPhone</span></div>
                 <div class="row plain"><span class="k">Доступ из локальной сети</span><span class="v" style="color:var(--green)">порты приложений</span></div>
               </div>
-              <p class="caption-line">Порты приложений доступны из локальной сети, пока Stead открыт на экране. API платформы — только с этого устройства (127.0.0.1).</p>
-              <p class="caption-line">Локальный API платформы 127.0.0.1:23750 · поддерживается подмножество команд Docker API</p>
+              <p class="caption-line">Порты приложений доступны из локальной сети, пока Stead открыт на экране. API ядра — только с этого устройства (127.0.0.1).</p>
+              <p class="caption-line">Локальный API ядра 127.0.0.1:23750 · поддерживается подмножество команд Docker API</p>
               <p class="footnote">Stead запускает контейнеры в локальной виртуальной машине на устройстве. Docker Engine и Docker — товарные знаки Docker, Inc. Полная техническая информация находится только здесь.</p>
             </div>
           </section>
@@ -3093,11 +3097,11 @@ CMD ["python3", "app.py"]</textarea>
             <div class="scroll">
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
-                <span class="navtitle">Платформа запущена</span>
+                <span class="navtitle">Ядро запущено</span>
                 <span style="width:36px"></span>
               </div>
               <div class="card flat" style="margin-top:12px">
-                <div class="t" style="font-size:19px;font-weight:700">Платформа запущена</div>
+                <div class="t" style="font-size:19px;font-weight:700">Ядро запущено</div>
                 <p class="herodesc" style="margin-top:8px">Приложения с включённым автостартом поднялись сами. Остальные ждут команды — «Открыть Stead» не значит, что всё уже работает.</p>
               </div>
               <div class="secl">Остановлены</div>
@@ -3113,7 +3117,7 @@ CMD ["python3", "app.py"]</textarea>
                   <span class="state off">Остановлено</span>
                 </div>
               </div>
-              <p class="caption-line">Включить «Запускать вместе с платформой» можно в расширенных настройках приложения.</p>
+              <p class="caption-line">Включить «Запускать вместе с ядром» можно в расширенных настройках приложения.</p>
               <button class="btn primary" id="startAllBtn" style="margin-top:14px">Запустить все</button>
             </div>
           </section>
@@ -3152,29 +3156,6 @@ CMD ["python3", "app.py"]</textarea>
               </div>
               <button class="btn primary" data-goto="volumes" style="margin-top:14px">Открыть Хранилище</button>
               <button class="btn secondary" data-back style="margin-top:8px">Назад</button>
-            </div>
-          </section>
-
-          <!-- ============ CRASH / EMERGENCY STOP ============ -->
-          <section class="screen" id="s-crash">
-            <div class="scroll">
-              <div class="navbar">
-                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
-                <span class="navtitle">Приложение остановлено</span>
-                <span style="width:36px"></span>
-              </div>
-              <div class="card flat" style="margin-top:12px">
-                <div class="t" style="font-size:18px;font-weight:700;color:var(--red)">Приложение остановлено: телефону не хватило памяти</div>
-                <p class="herodesc" style="margin-top:8px">Платформа была остановлена системой. Данные и настройки приложения сохранены.</p>
-              </div>
-              <div class="secl">Что можно сделать</div>
-              <button class="btn primary" id="crashRestart">Запустить снова</button>
-              <div class="note" style="margin-top:10px">
-                <svg class="ic"><use href="#i-warn"/></svg>
-                <span>Закройте другие приложения на iPhone, чтобы освободить память, затем запустите приложение снова. Stead сам подбирает память платформы под возможности телефона и использует файл подкачки.</span>
-              </div>
-              <button class="btn secondary" id="crashReport" style="margin-top:12px">Отправить отчёт об ошибке</button>
-              <p class="footnote">Отчёт собирает журнал платформы и сеансы контейнеров; состав можно посмотреть до отправки.</p>
             </div>
           </section>
 
@@ -3232,10 +3213,10 @@ CMD ["python3", "app.py"]</textarea>
                 </div>
               </div>
 
-              <div class="secl" style="padding-top:12px">Платформа</div>
-              <div class="estrip" data-goto="enginesettings" role="button" aria-label="Платформа работает — параметры" style="margin-top:4px;padding:13px 16px;font-size:15px;gap:10px">
+              <div class="secl" style="padding-top:12px">Ядро</div>
+              <div class="estrip" data-goto="enginesettings" role="button" aria-label="Ядро работает — параметры" style="margin-top:4px;padding:13px 16px;font-size:15px;gap:10px">
                 <span class="dot ok"></span>
-                <span style="flex:1">Платформа работает</span>
+                <span style="flex:1">Ядро работает</span>
                 <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </div>
 
@@ -3249,7 +3230,7 @@ CMD ["python3", "app.py"]</textarea>
                 </div>
                 <div class="lg-row"><span><i class="lgd" style="background:var(--blue)"></i>Образы</span><span class="lgv">1,9 ГБ</span></div>
                 <div class="lg-row"><span><i class="lgd" style="background:var(--green)"></i>Данные приложений</span><span class="lgv">340 МБ</span></div>
-                <div class="lg-row"><span><i class="lgd" style="background:var(--purple)"></i>Снимок платформы</span><span class="lgv">180 МБ</span></div>
+                <div class="lg-row"><span><i class="lgd" style="background:var(--purple)"></i>Снимок ядра</span><span class="lgv">180 МБ</span></div>
                 <div class="lg-row"><span><i class="lgd" style="background:#8e8e93"></i>Журналы</span><span class="lgv">12 МБ</span></div>
               </div>
 
@@ -3263,12 +3244,12 @@ CMD ["python3", "app.py"]</textarea>
 
               <button class="toggle" data-toggle="adv-settings">
                 <span class="ticon"><svg class="ic"><use href="#i-sliders"/></svg></span>
-                <span class="grow">Расширенные настройки<span class="tsub">DNS, платформа, API, реестры, события</span></span>
+                <span class="grow">Расширенные настройки<span class="tsub">DNS, ядро, API, реестры, события</span></span>
                 <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </button>
               <div class="advbody" id="adv-settings" hidden>
                 <div class="list">
-                  <div class="row plain tap" data-goto="enginesettings"><span class="k" style="color:var(--blue)">Параметры платформы</span><span class="v" style="font-size:13px;color:var(--label2)">3 CPU · 2 ГБ</span></div>
+                  <div class="row plain tap" data-goto="enginesettings"><span class="k" style="color:var(--blue)">Параметры ядра</span><span class="v" style="font-size:13px;color:var(--label2)">3 CPU · 2 ГБ</span></div>
                   <div class="row plain tap"><span class="k">DNS</span><span class="v" style="font-size:13px;color:var(--label2)">по умолчанию</span></div>
                   <div class="row plain tap"><span class="k" style="color:var(--blue)">Реестры и учётные записи</span></div>
                   <div class="row plain tap"><span class="k" style="color:var(--blue)">События</span></div>
@@ -3295,7 +3276,7 @@ CMD ["python3", "app.py"]</textarea>
 
           <div class="modalback" id="resetEngineModal">
             <div class="modalcard">
-              <h3>Сбросить платформу?</h3>
+              <h3>Сбросить ядро?</h3>
               <div>Состояние ВМ и снимок будут удалены и созданы заново: приложения, образы и данные пропадут</div>
               <div class="mrow">
                 <button data-modal-close>Отмена</button>
@@ -3317,7 +3298,7 @@ CMD ["python3", "app.py"]</textarea>
             <div class="modalcard">
               <h3>Отчёт об ошибке</h3>
               <div>В отчёт войдут:</div>
-              <div style="font-size:13px;color:var(--label2);line-height:1.6">• версия Stead 0.5 (412) и модель iPhone<br>• журнал платформы · 12 МБ<br>• журналы сеансов контейнеров · 6 сеансов<br>• состояние ВМ и последние ошибки</div>
+              <div style="font-size:13px;color:var(--label2);line-height:1.6">• версия Stead 0.5 (412) и модель iPhone<br>• журнал ядра · 12 МБ<br>• журналы сеансов контейнеров · 6 сеансов<br>• состояние ВМ и последние ошибки</div>
               <div class="mrow">
                 <button data-modal-close>Отмена</button>
                 <button id="reportSend">Отправить</button>
@@ -3344,7 +3325,7 @@ CMD ["python3", "app.py"]</textarea>
               <div class="ip-navitem"><svg class="ic"><use href="#i-term"/></svg>Сборки</div>
               <div class="ip-navspacer"></div>
               <div class="ip-engine">
-                <div class="row1"><span class="dot ok"></span>Платформа работает</div>
+                <div class="row1"><span class="dot ok"></span>Ядро работает</div>
                 <div class="sub" style="margin-top:2px">1,2 с · 127.0.0.1:23750</div>
               </div>
               <div class="ip-navitem"><svg class="ic"><use href="#i-sliders"/></svg>Настройки</div>
@@ -3418,8 +3399,8 @@ CMD ["python3", "app.py"]</textarea>
 (function(){
   "use strict";
   var META = {
-    enginelog: ["", "Журнал платформы", "Отдельный экран: фильтры «Всё / Платформа / Linux / Снимок / Гость», живая лента с миллисекундами, «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
-    enginesettings: ["", "Параметры платформы", "Ресурсы (память автоматически под возможности телефона + swap, процессоры 1–4, диск данных), сеть и доступ (локальный API только на устройстве, DNS по умолчанию, доступ извне выключен), снимок платформы (пересоздать/сбросить) и «Сбросить платформу» с предупреждением. Процессоры применяются после пересоздания снимка; при пересчёте памяти снимок пересоздаётся сам."],
+    enginelog: ["", "Журнал ядра", "Отдельный экран: фильтры «Всё / Ядро / Linux / Снимок / Гость», живая лента с миллисекундами, «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
+    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + swap, процессоры 1–4, диск данных), сеть и доступ (локальный API только на устройстве, DNS по умолчанию, доступ извне выключен), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением. Процессоры применяются после пересоздания снимка; при пересчёте памяти снимок пересоздаётся сам."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
     ttyapp: ["", "Терминал · сессия", "Полноэкранная сессия, подключённая к самому приложению: живая плашка «Сеанс подключён», вывод, добавочные клавиши (Esc, Ctrl, Tab, стрелки), строка ввода. «Приложения» — отсоединиться, приложение продолжает работать; красная кнопка — остановить."],
@@ -3427,8 +3408,8 @@ CMD ["python3", "app.py"]</textarea>
     groupmenu: ["", "Меню действий группы", "Открывается долгим нажатием на блок группы: открыть папку, запустить/остановить группу целиком, настройки группы, клонировать, поделиться, изменить состав (перетаскиванием), удалить."],
     clone: ["", "Клонировать приложение", "Копия приложения: имя, автоматически свободный порт, данные — копия или общие с оригиналом, «запустить сразу». Образ не скачивается заново. Копия — отдельная строка со своими настройками."],
     clonegroup: ["", "Клонировать группу", "Копия всей группы: новое имя, автоматически свободные порты, данные — копия или общие, «запустить сразу». Сеть у группы одна общая, её имя пользователю не показывается. Оригинал не затрагивается."],
-    boot: ["1", "Запуск платформы", "Первый запуск — четыре понятных шага вместо процентов. Кнопка «Показать журнал» всегда рядом и отвечает на вопрос «что оно так долго». Восстановление из снимка показывается теми же шагами: «Восстанавливаю платформу»."],
-    error: ["2", "Ошибка платформы", "Человеческое объяснение, что случилось и что сделать дальше. Машинный код — компактной строкой, подробности — в журнале, а не на экране."],
+    boot: ["1", "Запуск ядра", "Первый запуск — четыре понятных шага вместо процентов. Кнопка «Показать журнал» всегда рядом и отвечает на вопрос «что оно так долго». Восстановление из снимка показывается теми же шагами: «Восстанавливаю ядро»."],
+    error: ["2", "Ошибка ядра", "Человеческое объяснение, что случилось и что сделать дальше. Машинный код — компактной строкой, подробности — в журнале, а не на экране."],
     apps: ["3", "Приложения · блоки", "Квадратные виджеты в стиле iOS, название — под блоком, цветной фон в тон иконки у каждого. Иконочная зона единообразна: у приложения цветная плитка 68 pt, у группы — сетка 2×2 мини-иконок ≈28 pt с полем 4 pt = зазором 4 pt (не больше трёх), четвёртая ячейка справа снизу — утопленный счётчик. Группа отличается толстой цветной рамкой 2 pt со свечением и только точкой состояния по центру (без порта); её ↗ неактивна. Кнопки-четверти ~73 pt, глифы 42–44 pt; поле блока 9 pt = зазор 9 pt. ↗ у приложений открывает системный Safari. Долгое нажатие — быстрое меню, с движением — перетаскивание."],
     empty: ["4", "Приложения · пусто", "Первое, что видит человек. Два пути крупными кнопками: установить готовое из библиотеки или добавить то, чем поделились (QR, буфер, вручную)."],
     detail: ["5", "Приложение · обзор", "Пример — «Веб-сервер»: что это, работает ли, что можно сделать. Главная кнопка — «Открыть в браузере» (открывает встроенный браузер), ниже три равные: «Остановить», «Изменить», «Поделиться». Подсказка про группу и перетаскивание. ID, переменные, перезапуск, платформа и DNS — под кнопкой «Расширенные настройки»."],
@@ -3452,20 +3433,19 @@ CMD ["python3", "app.py"]</textarea>
     images: ["21", "Расширенное · образы, тома, сети, сборки", "Экран открывается из «Настроек» → «Расширенные настройки». Сегменты «Образы · Тома · Сети · Сборки», размеры, число слоёв, digest. Групповые сети видны в «Сетях». Массовый выбор долгим нажатием, «Очистить» с оценкой освобождаемого места."],
     data: ["", "Образы и данные", "Управление хранилищем: отметка вручную, «Выбрать все», удаление выбранного и отдельно «Удалить неиспользуемые» образы и тома."],
     build: ["", "Новый образ", "Сборка образа из Dockerfile или Compose: название, редактор, «Собрать». Образ попадает в библиотеку и используется для создания приложений."],
-    about: ["", "О программе", "Скрытый раздел с техническими подробностями: версия, платформа контейнеров, гостевая система."],
+    about: ["", "О программе", "Скрытый раздел с техническими подробностями: версия, ядро контейнеров, гостевая система."],
     ai: ["", "ИИ-помощник", "Чат, через который помощник управляет приложением: поиск образов по описанию, создание приложений, сборка образов из Dockerfile и Compose. Подсказки-действия и кнопки подтверждения."],
-    settings: ["22", "Профиль", "Профиль владельца и настройки: платформа, хранилище с наглядной диаграммой и очисткой, оформление. Всё продвинутое — образы и данные, параметры платформы, DNS, реестры, события, API-адрес, о программе — под кнопкой «Расширенные настройки»."],
+    settings: ["22", "Профиль", "Профиль владельца и настройки: ядро, хранилище с наглядной диаграммой и очисткой, оформление. Всё продвинутое — образы и данные, параметры ядра, DNS, реестры, события, API-адрес, о программе — под кнопкой «Расширенные настройки»."],
     volumes: ["23", "Хранилище · тома", "Список томов данных: занятое место, к какому приложению подключён. Тап по тому открывает файлы тома. Долгое нажатие — выбрать несколько и удалить. «+» создаёт новый том."],
     volfiles: ["", "Том · файлы", "Просмотр файлов тома: хождение по папкам, чтение и правка файлов, создание папок и текстовых файлов, загрузка из iPhone и скачивание."],
     voledit: ["", "Том · файл", "Чтение и редактирование текстового файла с сохранением в том и кнопкой «Скачать в iPhone»."],
     image: ["", "Образ · описание", "Страница образа как в каталоге: описание, теги с возможностью вписать свой, размер, слои, загрузки, платформа, ссылка на страницу. Кнопка «Создать приложение» переносит выбранный образ и тег в форму создания."],
-    started: ["", "Платформа запущена · автостарт", "Состояние после включения платформы: приложения без автостарта остановлены, кнопка «Запустить все»."],
+    started: ["", "Ядро запущено · автостарт", "Состояние после включения ядра: приложения без автостарта остановлены, кнопка «Запустить все»."],
     portbusy: ["", "Ошибка запуска · порт занят", "Ошибка запуска при занятом порте с кнопкой «Изменить порт»."],
     nospace: ["", "Недостаточно места", "Блокирующая ошибка до старта скачивания при нехватке места на iPhone, переход в «Хранилище»."],
-    crash: ["", "Аварийная остановка", "Приложение остановлено из-за нехватки памяти: «Запустить снова», подсказка закрыть другие приложения (Stead сам подбирает память платформы и использует подкачку) и «Отправить отчёт об ошибке»."],
     ingerror: ["", "Импорт · образ не найден", "Ошибка импорта, когда образа нет локально и скачать его нельзя: переход в Библиотеку или ввод другого образа."],
     aisettings: ["", "Помощник · настройка", "Провайдер и ключ модели; без ключа помощник недоступен. Запросы только по кнопке, данные не передаются без согласия."],
-    ipad: ["23", "iPad · боковая панель", "Та же модель, адаптивная: сайдбар (платформа всегда внизу), список с группой в цветной рамке и детали рядом. Ложится на iPadOS 18 (sidebarAdaptable)."]
+    ipad: ["23", "iPad · боковая панель", "Та же модель, адаптивная: сайдбар (ядро всегда внизу), список с группой в цветной рамке и детали рядом. Ложится на iPadOS 18 (sidebarAdaptable)."]
   };
 
   var state = { screen: null, hist: [] };
@@ -4393,7 +4373,7 @@ CMD ["python3", "app.py"]</textarea>
       {k:'volumes-from', label:'Тома из контейнера', val:'нет', desc:'Подключить тома из другого контейнера.', doc:'#volumes-from'},
       {k:'mount', label:'Монтирование', val:'нет', desc:'Подключить том или папку.', doc:'#mount'},
       {k:'gpus', label:'Графические ускорители', val:'нет', desc:'Доступ к GPU на хосте.', doc:'#gpus'},
-      {k:'runtime', label:'Среда выполнения', val:'по умолчанию', desc:'Какая платформа исполняет контейнер.', doc:'#runtime'},
+      {k:'runtime', label:'Среда выполнения', val:'по умолчанию', desc:'Какое ядро исполняет контейнер.', doc:'#runtime'},
       {k:'isolation', label:'Изоляция', val:'по умолчанию', desc:'Технология изоляции контейнера.', doc:'#isolation'},
       {k:'link', label:'Связь с контейнером', val:'нет', desc:'Старый способ связать контейнеры по имени.', doc:'#link'},
       {k:'cidfile', label:'Файл ID контейнера', val:'нет', desc:'Сохранить идентификатор контейнера в файл.', doc:'#cidfile'},
@@ -4548,7 +4528,7 @@ CMD ["python3", "app.py"]</textarea>
   var resetConfirm = document.getElementById('resetConfirm');
   if (resetConfirm) resetConfirm.addEventListener('click', function(){
     var m = document.getElementById('resetEngineModal'); if (m) m.style.display = 'none';
-    showToast('Платформа сброшена, снимок пересоздаётся');
+    showToast('Ядро сброшено, снимок пересоздаётся');
     setTimeout(function(){ go('apps'); }, 450);
   });
   var snapRecreate = document.getElementById('snapRecreate');
@@ -4630,6 +4610,38 @@ CMD ["python3", "app.py"]</textarea>
         }
       }
     });
+  });
+  // демо-состояние настроек ядра: ошибка памяти / обычное
+  function applyEngineState(err){
+    var dot = document.getElementById('engineStatusDot');
+    var title = document.getElementById('engineStatusTitle');
+    var sub = document.getElementById('engineStatusSub');
+    var box = document.getElementById('engineErrorBox');
+    if (dot){ dot.className = err ? 'dot err' : 'dot ok'; }
+    if (title) title.textContent = err ? 'Ядро остановлено системой' : 'Работает';
+    if (sub) sub.textContent = err ? 'Телефону не хватило памяти · 14:32' : 'Из снимка · 1,2 с · запущен 14:20';
+    if (box) box.hidden = !err;
+  }
+  document.querySelectorAll('#engineDemoChips .chip').forEach(function(ch){
+    ch.addEventListener('click', function(){
+      document.querySelectorAll('#engineDemoChips .chip').forEach(function(c){ c.classList.remove('on'); });
+      ch.classList.add('on');
+      applyEngineState(ch.getAttribute('data-engine-state') === 'err');
+    });
+  });
+  var engineErrReport = document.getElementById('engineErrReport');
+  if (engineErrReport) engineErrReport.addEventListener('click', function(){
+    var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
+  });
+  var engineRestart = document.getElementById('engineRestart');
+  if (engineRestart) engineRestart.addEventListener('click', function(){
+    applyEngineState(false);
+    document.querySelectorAll('#engineDemoChips .chip').forEach(function(c, i){ c.classList.toggle('on', i === 0); });
+    showToast('Ядро запускается');
+  });
+  var editErrorReport = document.getElementById('editErrorReport');
+  if (editErrorReport) editErrorReport.addEventListener('click', function(){
+    var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
   });
   var crashReportInline = document.getElementById('crashReportInline');
   if (crashReportInline) crashReportInline.addEventListener('click', function(){
