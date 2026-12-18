@@ -832,6 +832,11 @@ final class EngineController: ObservableObject {
     @Published var copied = false
     @Published var busy = false
     @Published var readySeconds: Double?
+    /// Отметка «был на первой версии»: по ней s-appicon показывает подарочную
+    /// иконку SteadFirst. Ставится один раз при первом запуске в окне v1 и
+    /// хранится локально и в iCloud key-value (ключ FirstVersionBadge.iCloudKey).
+    @Published var hasFirstVersion = false
+    private var firstVersionObserver: NSObjectProtocol?
 
     /// Живой ответ `docker image list` (Docker API `/images/json`).
     @Published var dockerImages: [DockerImage] = []
@@ -1017,6 +1022,61 @@ final class EngineController: ObservableObject {
         loadLocalState()
         refreshRegistryAccounts()
         refreshLog()
+        markFirstVersionIfNeeded()
+        // Если отметку поставили на другом устройстве того же Apple ID,
+        // iCloud key-value пришлёт уведомление — обновим UI.
+        firstVersionObserver = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: NSUbiquitousKeyValueStore.default,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.pullFirstVersionFromCloud() }
+        }
+    }
+
+    /// Ставит отметку «был на первой версии» при первом запуске в окне v1
+    /// (`SteadConfig.App.firstVersionWindowEnd`) и поднимает уже сохранённую
+    /// отметку из локального хранилища или iCloud key-value. Повторный вызов
+    /// безопасен; отметка никогда не снимается. UI может вызывать в `.task`.
+    func markFirstVersionIfNeeded(now: Date = Date()) {
+        let defaults = UserDefaults.standard
+        let cloud = NSUbiquitousKeyValueStore.default
+        let localMark = defaults.bool(forKey: FirstVersionBadge.localDefaultsKey)
+        let cloudMark = cloud.bool(forKey: FirstVersionBadge.iCloudKey)
+        if localMark || cloudMark {
+            if !localMark {
+                defaults.set(true, forKey: FirstVersionBadge.localDefaultsKey)
+            }
+            if !cloudMark {
+                cloud.set(true, forKey: FirstVersionBadge.iCloudKey)
+                cloud.synchronize()
+            }
+            hasFirstVersion = true
+            return
+        }
+        guard FirstVersionBadge.shouldMark(
+            now: now,
+            windowEndRaw: SteadConfig.App.firstVersionWindowEnd,
+            alreadyMarked: false
+        ) else {
+            hasFirstVersion = false
+            return
+        }
+        defaults.set(true, forKey: FirstVersionBadge.localDefaultsKey)
+        cloud.set(true, forKey: FirstVersionBadge.iCloudKey)
+        cloud.synchronize()
+        hasFirstVersion = true
+        log.info("app", "отметка первой версии поставлена: иконка SteadFirst доступна")
+    }
+
+    /// Отметка пришла из iCloud key-value с другого устройства того же Apple ID.
+    private func pullFirstVersionFromCloud() {
+        guard NSUbiquitousKeyValueStore.default.bool(forKey: FirstVersionBadge.iCloudKey) else { return }
+        UserDefaults.standard.set(true, forKey: FirstVersionBadge.localDefaultsKey)
+        if !hasFirstVersion {
+            hasFirstVersion = true
+            log.info("app", "отметка первой версии получена из iCloud key-value")
+        }
     }
 
     /// Приложение открылось: ВМ сама не стартует — только по кнопке.

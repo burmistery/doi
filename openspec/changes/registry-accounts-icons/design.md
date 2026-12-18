@@ -48,3 +48,21 @@
 перечисляет 4 PNG варианта; так как `App/Resources/*` в `.gitignore`,
 `scripts/make-appicon.sh` рендерит 8 иконок (4 основных и 4 `SteadFirst`), а
 `scripts/ios.sh` запускает его при отсутствии любого файла.
+
+## Отметка «был на первой версии» (иконка SteadFirst)
+
+Правило маркетинга 19.12: отметка ставится один раз при первом запуске, если
+дата запуска ≤ `SteadConfig.App.firstVersionWindowEnd` (строка `YYYY-MM-DD`,
+пустая/неверная — окно закрыто, fail closed; значение проставляется в
+`config/stead.json` при отправке сборки в App Store = дата публикации +
+календарный месяц). Логика окна — `FirstVersionBadge` в `SteadCore`
+(`windowEndDate`, `isWindowOpen`, `shouldMark`, тесты
+`FirstVersionBadgeTests`). Хранение — локально `UserDefaults` и в iCloud
+key-value, ключ `stead.firstVersion` (`FirstVersionBadge.localDefaultsKey` /
+`iCloudKey`); `EngineController.hasFirstVersion` (published) и
+`markFirstVersionIfNeeded()` (вызывается в `init`, безопасен для `.task` из
+UI). Entitlement `com.apple.developer.ubiquity-kvstore-identifier` лежит в
+`App/Support/Stead.entitlements`; `scripts/sign-ipa.sh` подписывает
+entitlements из профиля Apple и предупреждает, если профиль не содержит
+iCloud key-value (тогда отметка только локальная; нужен профиль с включённым
+iCloud Key-value storage у App ID).

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- iCloud key-value для отметки «был на первой версии» (иконка SteadFirst).
+         Значение должно совпадать с App ID dev.stead.app в профиле Apple:
+         для подписи через scripts/sign-ipa.sh нужен профиль, в котором есть
+         этот entitlement (iCloud Key-value storage включён у App ID); иначе
+         отметка хранится только локально. -->
+    <key>com.apple.developer.ubiquity-kvstore-identifier</key>
+    <string>$(TeamIdentifierPrefix)dev.stead.app</string>
+</dict>
+</plist>

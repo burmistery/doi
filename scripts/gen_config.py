@@ -36,6 +36,10 @@ public enum SteadConfig {{
         public static let bundleID = {swift_string(app["bundleID"])}
         public static let supportDirectoryName = {swift_string(app["supportDirectoryName"])}
         public static let logsDirectoryName = {swift_string(app["logsDirectoryName"])}
+        /// Конец окна «первой версии» (YYYY-MM-DD); пусто — окно закрыто
+        /// (fail closed, иконка SteadFirst никому не выдаётся). Проставляется
+        /// при отправке сборки в App Store = дата публикации + календарный месяц.
+        public static let firstVersionWindowEnd = {swift_string(app.get("firstVersionWindowEnd", ""))}
     }}
 
     public enum VM {{

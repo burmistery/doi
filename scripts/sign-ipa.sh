@@ -162,6 +162,21 @@ if app_id.startswith(prefix):
         info['CFBundleIdentifier'] = bundle
 pathlib.Path(info_path).write_bytes(plistlib.dumps(info))
 PY
+# Отметка первой версии просит iCloud key-value; если профиль Apple не даёт
+# этот entitlement, подпись всё равно соберётся, но iCloud-синхронизации не
+# будет (локальная отметка работает) — предупреждаем явно.
+python3 - "$ROOT/App/Support/Stead.entitlements" "$TMP/entitlements.plist" <<'PY'
+import pathlib, plistlib, sys
+want_path, profile_path = sys.argv[1], sys.argv[2]
+if pathlib.Path(want_path).exists():
+    want = plistlib.loads(pathlib.Path(want_path).read_bytes())
+    have = plistlib.loads(pathlib.Path(profile_path).read_bytes())
+    missing = [key for key in want if key not in have]
+    if missing:
+        print("ПРЕДУПРЕЖДЕНИЕ: профиль не содержит " + ", ".join(missing)
+              + " — iCloud key-value недоступен, отметка первой версии только локально; "
+              + "включите iCloud Key-value storage у App ID и обновите профиль", file=sys.stderr)
+PY
 
 $RCODESIGN sign --pem-file "$TMP/identity.pem" \
     -e "$TMP/entitlements.plist" \

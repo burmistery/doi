@@ -4,7 +4,8 @@
     "bundleID": "dev.stead.app",
     "supportDirectoryName": "Stead",
     "logsDirectoryName": "SteadLogs",
-    "localNetworkUsageDescription": "{name} запускает Docker-контейнеры на телефоне и открывает их порты для доступа из локальной сети."
+    "localNetworkUsageDescription": "{name} запускает Docker-контейнеры на телефоне и открывает их порты для доступа из локальной сети.",
+    "firstVersionWindowEnd": ""
   },
   "vm": {
     "memoryMB": 1536,

@@ -30,14 +30,9 @@ prepare() {
     "$ROOT/scripts/prepare-guest.sh"
     "$ROOT/scripts/fetch-engine.sh" "$APP"
     "$ROOT/scripts/gen-build-info.sh"
-    local icon missing=0
-    for icon in AppIcon60x60@2x.png AppIcon60x60@3x.png \
-        AppIcon76x76@2x.png AppIcon83.5x83.5@2x.png \
-        SteadFirst60x60@2x.png SteadFirst60x60@3x.png \
-        SteadFirst76x76@2x.png SteadFirst83.5x83.5@2x.png; do
-        [ -f "$ROOT/App/Resources/$icon" ] || missing=1
-    done
-    [ "$missing" = 0 ] || "$ROOT/scripts/make-appicon.sh"
+    # Иконки перегенерируются перед каждой сборкой: App/Resources в .gitignore,
+    # иначе в рабочей копии остаются старые PNG от прошлых версий.
+    "$ROOT/scripts/make-appicon.sh" >/dev/null
     bash "$ROOT/scripts/check-engine.sh" "$APP"
 }
 
