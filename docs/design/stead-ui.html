@@ -5297,6 +5297,7 @@ CMD ["python3", "app.py"]</textarea>
           var t = r.querySelector('.t');
           return '«' + (m ? m[1] : (t ? t.textContent.trim() : 'приложение')) + '»';
         }).join(', ');
+        setText('imageDelTitle', 'Удалить образ?');
         setText('imageDelText', 'На этом образе: ' + names + '. Они будут остановлены и удалены');
         var cb = document.getElementById('imageDelConfirm'); if (cb) cb.textContent = 'Удалить образ и приложения';
         var dm = document.getElementById('imageDelModal'); if (dm) dm.style.display = 'flex';
@@ -5312,6 +5313,7 @@ CMD ["python3", "app.py"]</textarea>
       var un = dataRows().filter(function(r){ return r.getAttribute('data-used') === '0'; });
       if (!un.length){ showToast('Неиспользуемых нет'); return; }
       pendingImgDel = un; pendingImgCtx = 'unused';
+      setText('imageDelTitle', 'Удалить неиспользуемые образы?');
       setText('imageDelText', 'Будут удалены неиспользуемые образы и тома. Занятые приложениями образы не затрагиваются.');
       var cb = document.getElementById('imageDelConfirm'); if (cb) cb.textContent = 'Удалить неиспользуемые';
       var dm = document.getElementById('imageDelModal'); if (dm) dm.style.display = 'flex';
