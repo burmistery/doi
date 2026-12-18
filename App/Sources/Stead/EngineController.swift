@@ -1173,8 +1173,11 @@ final class EngineController: ObservableObject {
                 }
                 self.busy = false
                 self.readySeconds = nil
-                self.dockerImages = []
-                self.dockerImagesKnown = false
+                // Образы, скачанные гостем из реестра, лежат в containerd на
+                // images.img, но не в OCI-раскладе iPhone. Оставляем их в
+                // списке (в Docker) до следующего включения ВМ, чтобы они не
+                // пропадали с экрана сразу после выключения; при запуске ВМ
+                // список обновится из Docker заново.
                 self.dockerContainers = []
                 self.dockerContainersKnown = false
                 self.markRunningContainersStoppedLocally()
