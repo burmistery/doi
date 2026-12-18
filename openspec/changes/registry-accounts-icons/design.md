@@ -37,11 +37,14 @@
 ## Альтернативные иконки
 
 `App/Support/Info.template.plist` содержит `CFBundleAlternateIcons` в
-`CFBundleIcons` и `CFBundleIcons~ipad` с вариантами `SteadDark`, `SteadLight`,
-`SteadNeon` и их `CFBundleIconFiles` (`<Name>60x60`, `<Name>76x76`,
-`<Name>83.5x83.5`); ATS разрешает открытый http (`NSAllowsArbitraryLoads`),
+`CFBundleIcons` и `CFBundleIcons~ipad` с единственным вариантом `SteadFirst`
+и его `CFBundleIconFiles` (`SteadFirst60x60`, `SteadFirst76x76`,
+`SteadFirst83.5x83.5`); ATS разрешает открытый http (`NSAllowsArbitraryLoads`),
 потому что клиент сам ограничивает http локальными адресами и явным
-переключателем. `App/xtool.yml` перечисляет 12 PNG вариантов; так как
-`App/Resources/*` в `.gitignore`, `scripts/make-appicon.sh` рендерит все 16
-иконок из `scripts/appicon.svg` и `docs/design/app-icons/*.svg`, а
+переключателем. Основная иконка — `AppIcon` из финального SVG
+`docs/design/app-icons/final/icon-a-cosmos-gold.svg` (копия в
+`scripts/appicon.svg`); старые `SteadDark`, `SteadLight`, `SteadNeon` в
+первую версию не входят (решение владельца 18–19.12). `App/xtool.yml`
+перечисляет 4 PNG варианта; так как `App/Resources/*` в `.gitignore`,
+`scripts/make-appicon.sh` рендерит 8 иконок (4 основных и 4 `SteadFirst`), а
 `scripts/ios.sh` запускает его при отсутствии любого файла.

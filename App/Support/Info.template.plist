@@ -24,33 +24,6 @@
              ресурсы приложения (App/xtool.yml). -->
         <key>CFBundleAlternateIcons</key>
         <dict>
-            <key>SteadDark</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadDark60x60</string>
-                    <string>SteadDark76x76</string>
-                    <string>SteadDark83.5x83.5</string>
-                </array>
-            </dict>
-            <key>SteadLight</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadLight60x60</string>
-                    <string>SteadLight76x76</string>
-                    <string>SteadLight83.5x83.5</string>
-                </array>
-            </dict>
-            <key>SteadNeon</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadNeon60x60</string>
-                    <string>SteadNeon76x76</string>
-                    <string>SteadNeon83.5x83.5</string>
-                </array>
-            </dict>
             <key>SteadFirst</key>
             <dict>
                 <key>CFBundleIconFiles</key>
@@ -79,33 +52,6 @@
              и для iPhone. -->
         <key>CFBundleAlternateIcons</key>
         <dict>
-            <key>SteadDark</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadDark60x60</string>
-                    <string>SteadDark76x76</string>
-                    <string>SteadDark83.5x83.5</string>
-                </array>
-            </dict>
-            <key>SteadLight</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadLight60x60</string>
-                    <string>SteadLight76x76</string>
-                    <string>SteadLight83.5x83.5</string>
-                </array>
-            </dict>
-            <key>SteadNeon</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadNeon60x60</string>
-                    <string>SteadNeon76x76</string>
-                    <string>SteadNeon83.5x83.5</string>
-                </array>
-            </dict>
             <key>SteadFirst</key>
             <dict>
                 <key>CFBundleIconFiles</key>

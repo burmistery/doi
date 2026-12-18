@@ -58,14 +58,17 @@
 
 ### Requirement: Альтернативные иконки приложения
 `Info.template.plist` MUST содержать `CFBundleAlternateIcons` в `CFBundleIcons`
-и `CFBundleIcons~ipad` с вариантами `SteadDark`, `SteadLight`, `SteadNeon`, а
-`xtool.yml` MUST включать 12 их PNG-файлов.
+и `CFBundleIcons~ipad` с единственным вариантом `SteadFirst`, а `xtool.yml`
+MUST включать 4 его PNG-файла; основная иконка `AppIcon` MUST собираться из
+финального SVG `docs/design/app-icons/final/icon-a-cosmos-gold.svg`, старые
+варианты `SteadDark`, `SteadLight`, `SteadNeon` в первую версию не входят.
 
-#### Scenario: Варианты в plist и ресурсах
+#### Scenario: Вариант в plist и ресурсах
 - **WHEN** приложение собрано
-- **THEN** в Info.plist обеих платформ есть три варианта с `CFBundleIconFiles`
-  (`<Name>60x60`, `<Name>76x76`, `<Name>83.5x83.5`), а в `.app` лежат все 12
-  PNG; стандартная иконка `AppIcon` не меняется.
+- **THEN** в Info.plist обеих платформ есть вариант `SteadFirst` с
+  `CFBundleIconFiles` (`SteadFirst60x60`, `SteadFirst76x76`,
+  `SteadFirst83.5x83.5`), в `.app` лежат 4 PNG основной иконки и 4 PNG
+  `SteadFirst`, а старых ключей нет.
 
 #### Scenario: Чистая копия без PNG
 - **WHEN** в `App/Resources` нет PNG вариантов

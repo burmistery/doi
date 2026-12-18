@@ -21,18 +21,6 @@ resources:
 # Альтернативные иконки (s-appicon): CFBundleAlternateIcons в
 # Support/Info.template.plist. Генерируются scripts/make-appicon.sh из
 # docs/design/app-icons/*.svg, если их нет (App/Resources в .gitignore).
-- Resources/SteadDark60x60@2x.png
-- Resources/SteadDark60x60@3x.png
-- Resources/SteadDark76x76@2x.png
-- Resources/SteadDark83.5x83.5@2x.png
-- Resources/SteadLight60x60@2x.png
-- Resources/SteadLight60x60@3x.png
-- Resources/SteadLight76x76@2x.png
-- Resources/SteadLight83.5x83.5@2x.png
-- Resources/SteadNeon60x60@2x.png
-- Resources/SteadNeon60x60@3x.png
-- Resources/SteadNeon76x76@2x.png
-- Resources/SteadNeon83.5x83.5@2x.png
 - Resources/SteadFirst60x60@2x.png
 - Resources/SteadFirst60x60@3x.png
 - Resources/SteadFirst76x76@2x.png

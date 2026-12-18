@@ -95,6 +95,9 @@ func (a *Agent) initNetwork() {
 	}
 	a.netMode = "bridge"
 	a.bridgeUp = true
+	if err := ensureDockerAPIGuardLocked(); err != nil {
+		log.Printf("защита Docker API от контейнеров без группы: %v", err)
+	}
 	say("сеть контейнеров: bridge %s %s, NAT через eth0", bridgeName, bridgeSubnet)
 }
 
@@ -205,6 +208,21 @@ func (a *Agent) setupBridgeLocked() error {
 		}
 	}
 	return nil
+}
+
+// dockerAPIInputRule — правило INPUT, закрывающее Docker API движка (порт
+// агента) для контейнеров без группы. Они подключены изолированными портами
+// к мосту встроенной сети, а участники групп — к отдельным мостам групп,
+// поэтому DROP по интерфейсу встроенного моста пропускает API только
+// участникам групп (через их мост) и приложению (hostfwd 127.0.0.1 телефона
+// приходит на eth0 гостя). Из LAN и с других устройств порт недоступен.
+func dockerAPIInputRule() []string {
+	return []string{"INPUT", "-i", configBridgeName, "-p", "tcp", "-m", "tcp",
+		"--dport", strconv.Itoa(configGuestDockerPort), "-j", "DROP"}
+}
+
+func ensureDockerAPIGuardLocked() error {
+	return insertRule("", dockerAPIInputRule()...)
 }
 
 func ensureRule(table string, args ...string) error {
@@ -444,6 +462,11 @@ func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
 			}
 			a.bridgeUp = true
 		}
+		// Без правила, закрывающего API со встроенного моста, контейнер без
+		// группы увидел бы Docker API движка — контейнер не запускаем.
+		if err := ensureDockerAPIGuardLocked(); err != nil {
+			return fmt.Errorf("защита Docker API от контейнеров без группы: %w", err)
+		}
 	} else if err := a.setupBridgeForLocked(spec); err != nil {
 		return fmt.Errorf("сеть %s: %w", spec.Name, err)
 	}
@@ -530,6 +553,9 @@ func (a *Agent) allocateIPLocked(id string) string {
 
 // ---------- /etc/hosts участников сети ----------
 
+// apiHostAlias — имя Docker API движка в /etc/hosts участника группы.
+const apiHostAlias = "stead-api"
+
 type hostPeer struct {
 	Name string
 	IP   string
@@ -589,6 +615,12 @@ func (a *Agent) refreshNetworkHosts(network string) {
 				continue
 			}
 			peers = append(peers, hostPeer{Name: shortHostname(mc.Name), IP: ip})
+		}
+		// Участник группы видит Docker API движка по постоянному имени
+		// stead-api — это шлюз его моста. Безгрупповым имя не добавляем: с
+		// моста встроенной сети API закрыт правилом INPUT.
+		if spec := a.networks[network]; spec != nil && spec.Driver == "bridge" && spec.Gateway != "" {
+			peers = append(peers, hostPeer{Name: apiHostAlias, IP: spec.Gateway})
 		}
 		return peers
 	}()

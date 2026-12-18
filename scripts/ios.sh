@@ -33,12 +33,6 @@ prepare() {
     local icon missing=0
     for icon in AppIcon60x60@2x.png AppIcon60x60@3x.png \
         AppIcon76x76@2x.png AppIcon83.5x83.5@2x.png \
-        SteadDark60x60@2x.png SteadDark60x60@3x.png \
-        SteadDark76x76@2x.png SteadDark83.5x83.5@2x.png \
-        SteadLight60x60@2x.png SteadLight60x60@3x.png \
-        SteadLight76x76@2x.png SteadLight83.5x83.5@2x.png \
-        SteadNeon60x60@2x.png SteadNeon60x60@3x.png \
-        SteadNeon76x76@2x.png SteadNeon83.5x83.5@2x.png \
         SteadFirst60x60@2x.png SteadFirst60x60@3x.png \
         SteadFirst76x76@2x.png SteadFirst83.5x83.5@2x.png; do
         [ -f "$ROOT/App/Resources/$icon" ] || missing=1

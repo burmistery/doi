@@ -1,23 +1,58 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0EA5E9"/>
-      <stop offset="0.55" stop-color="#2563EB"/>
-      <stop offset="1" stop-color="#1E1B4B"/>
+      <stop offset="0" stop-color="#0B0714"/><stop offset="0.55" stop-color="#241A3D"/><stop offset="1" stop-color="#0B0714"/>
     </linearGradient>
-    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#DBEAFE"/>
+    <radialGradient id="glow1" cx="18%" cy="18%" r="62%">
+      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0.55"/><stop offset="1" stop-color="#7C5CFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="86%" cy="86%" r="62%">
+      <stop offset="0" stop-color="#40C8E0" stop-opacity="0.38"/><stop offset="1" stop-color="#40C8E0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#FFD66B" stop-opacity="0.22"/><stop offset="1" stop-color="#FFD66B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="body" gradientUnits="userSpaceOnUse" x1="325" y1="287" x2="675" y2="737">
+      <stop offset="0" stop-color="#FFE9A6"/><stop offset="0.5" stop-color="#FFC94D"/><stop offset="1" stop-color="#D9941E"/>
     </linearGradient>
+    <linearGradient id="fin" x1="0.15" y1="0.05" x2="0.85" y2="0.95"><stop offset="0" stop-color="#E6C26F"/><stop offset="0.5" stop-color="#DDA422"/><stop offset="1" stop-color="#B37212"/></linearGradient>
+    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="-400" y1="-90" x2="400" y2="90">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#EAF4FF"/><stop offset="1" stop-color="#BFD9FF"/>
+    </linearGradient>
+    <mask id="circle-cut">
+      <rect width="1024" height="1024" fill="#FFFFFF"/>
+      <g transform="translate(500 512) rotate(-9)"><path d="M-400 0 A400 112 0 0 0 400 0 L 300 0 A300 84 0 0 1 -300 0 L -400 0 Z" fill="#000000" stroke="#000000" stroke-width="22" stroke-linejoin="round"/></g>
+      <path d="M363 407 L374 442 L409 453 L374 464 L363 499 L352 464 L317 453 L352 442 Z" fill="#000000"/>
+      <path d="M516.4 465.9 A60 60 0 0 1 516.4 558.1 A8 8 0 0 1 504.9 547.1 A57 57 0 0 0 504.9 476.9 A8 8 0 0 1 516.4 465.9 Z" fill="#000000"/>
+    </mask>
+    <mask id="back-eye-cut">
+      <rect width="1024" height="1024" fill="#FFFFFF"/>
+      <circle cx="493.5" cy="512" r="278.5" fill="#000000"/>
+      <path d="M363 407 L374 442 L409 453 L374 464 L363 499 L352 464 L317 453 L352 442 Z" fill="#000000"/>
+    </mask>
   </defs>
+  <clipPath id="body-clip"><circle cx="500" cy="512" r="250"/></clipPath>
+  <radialGradient id="shine" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+  <clipPath id="front-clip"><rect x="-460" y="-4" width="920" height="200"/></clipPath>
   <rect width="1024" height="1024" fill="url(#bg)"/>
-  <circle cx="512" cy="470" r="360" fill="#FFFFFF" fill-opacity="0.08"/>
-  <polygon points="512,250 760,394 512,538 264,394" fill="url(#top)"/>
-  <polygon points="264,394 512,538 512,604 264,460" fill="#93C5FD"/>
-  <polygon points="760,394 512,538 512,604 760,460" fill="#60A5FA"/>
-  <polygon points="512,420 716,538 512,656 308,538" fill="#FFFFFF" fill-opacity="0.92"/>
-  <polygon points="308,538 512,656 512,704 308,586" fill="#BFDBFE"/>
-  <polygon points="716,538 512,656 512,704 716,586" fill="#93C5FD"/>
-  <circle cx="754" cy="726" r="64" fill="#10B981"/>
-  <polyline points="724,726 746,748 786,704" fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="1024" height="1024" fill="url(#glow1)"/>
+  <rect width="1024" height="1024" fill="url(#glow2)"/>
+  <g transform="translate(512 512) scale(1.11) translate(-500 -512)">
+  <circle cx="500" cy="512" r="340" fill="url(#halo)"/>
+  <g mask="url(#back-eye-cut)"><g transform="translate(500 512) rotate(-9)"><path d="M-400 0 A400 112 0 0 1 400 0 L 300 0 A300 84 0 0 0 -300 0 L -400 0 Z" fill="url(#ring)"/></g></g>
+  <path d="M546 360 C562 282 576 190 590 122 C594 100 618 98 626 120 C655 180 688 270 700 380 Z" fill="url(#fin)"/>
+  <path d="M546 664 C562 742 576 834 590 902 C594 924 618 926 626 904 C655 844 688 754 700 644 Z" fill="url(#fin)"/>
+  <circle cx="256" cy="503" r="24" fill="url(#body)"/>
+  <circle cx="252" cy="529" r="22" fill="url(#body)"/>
+  <circle cx="500" cy="512" r="250" fill="url(#body)" mask="url(#circle-cut)"/>
+  <ellipse cx="565" cy="390" rx="120" ry="56" transform="rotate(-24 565 390)" fill="url(#shine)" clip-path="url(#body-clip)" mask="url(#circle-cut)"/>
+  <g transform="translate(500 512) rotate(-9)" clip-path="url(#front-clip)"><path fill-rule="evenodd" d="M-400 0 A400 112 0 1 1 400 0 A400 112 0 1 1 -400 0 Z M-300 0 A300 84 0 1 0 300 0 A300 84 0 1 0 -300 0 Z" fill="url(#ring)"/></g>
+  <g fill="#FFF3D0">
+    <path d="M235 263 L247 283 L267 295 L247 307 L235 327 L223 307 L203 295 L223 283 Z"/>
+    <path d="M790 112 L820 160 L868 190 L820 220 L790 268 L760 220 L712 190 L760 160 Z"/>
+    <path d="M270 702 L292 738 L328 760 L292 782 L270 818 L248 782 L212 760 L248 738 Z"/>
+    <path d="M165 130 L184 161 L215 180 L184 199 L165 230 L146 199 L115 180 L146 161 Z"/>
+    <path d="M840 776 L864 816 L904 840 L864 864 L840 904 L816 864 L776 840 L816 816 Z"/>
+  </g>
+  </g>
 </svg>

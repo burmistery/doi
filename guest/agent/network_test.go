@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -303,5 +304,45 @@ func TestContainerNetworkStepsIsolateBridgeOnly(t *testing.T) {
 	groupSteps := containerNetworkSteps(mc, group, "172.21.1.2", "tcc12345", "24")
 	if hasIsolated(groupSteps) {
 		t.Fatalf("участник группы не должен быть изолирован: %v", groupSteps)
+	}
+}
+
+func TestDockerAPIInputRuleDropsGroupWithoutBridge(t *testing.T) {
+	rule := strings.Join(dockerAPIInputRule(), " ")
+	want := "INPUT -i " + configBridgeName + " -p tcp -m tcp --dport " + strconv.Itoa(configGuestDockerPort) + " -j DROP"
+	if rule != want {
+		t.Fatalf("правило INPUT = %q, ждали %q", rule, want)
+	}
+}
+
+func TestGroupHostsExposeAPIOnlyForGroups(t *testing.T) {
+	a := testNetworkAgent(t)
+	spec := &NetworkSpec{
+		ID: "net-1", Name: "backend", Driver: "bridge",
+		Subnet: "172.21.1.0/24", Gateway: "172.21.1.1", Bridge: "stg1",
+	}
+	a.networks[spec.Name] = spec
+	a.networkOrder = append(a.networkOrder, spec.Name)
+	a.containers["c1"] = &managedContainer{ID: "c1", Name: "one", NetMode: "bridge", IP: "172.18.0.2"}
+	a.containers["c3"] = &managedContainer{ID: "c3", Name: "api", NetMode: "backend", IP: "172.21.1.2"}
+	a.networkIPs["bridge"] = map[string]string{"c1": "172.18.0.2"}
+	a.networkIPs["backend"] = map[string]string{"c3": "172.21.1.2"}
+
+	a.refreshNetworkHosts("backend")
+	hosts, err := os.ReadFile(filepath.Join(stateDir, "containers", "c3", "hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(hosts), "172.21.1.1\t"+apiHostAlias+"\n") {
+		t.Errorf("в hosts участника группы нет %s:\n%s", apiHostAlias, hosts)
+	}
+
+	a.refreshNetworkHosts("bridge")
+	hosts, err = os.ReadFile(filepath.Join(stateDir, "containers", "c1", "hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(hosts), apiHostAlias) || strings.Contains(string(hosts), "172.21.1.1") {
+		t.Errorf("в hosts контейнера без группы попал API движка:\n%s", hosts)
 	}
 }
