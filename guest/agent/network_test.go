@@ -164,7 +164,7 @@ func TestNetworkJSONAndList(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	a.handleListNetworks(rec)
+	a.handleListNetworks(rec, httptest.NewRequest(http.MethodGet, "/networks", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list status = %d", rec.Code)
 	}

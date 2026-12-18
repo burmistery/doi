@@ -423,6 +423,15 @@ func handleControl(conn net.Conn) {
 // ---------- Docker Engine API ----------
 
 func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	scope := a.callerScopeFor(r)
+	r = scopeContext(r, scope)
+	if scope.denied {
+		forbidAPI(w, r, scope, scope.reason)
+		return
+	}
+	if !scope.admin && !a.authorizeAPIRequest(w, r, scope) {
+		return
+	}
 	path := r.URL.Path
 	switch {
 	case path == "/_ping":
@@ -777,10 +786,15 @@ func (a *Agent) handleListContainers(w http.ResponseWriter, r *http.Request) {
 	if value := r.URL.Query().Get("all"); value == "0" || strings.EqualFold(value, "false") {
 		all = false
 	}
+	scope := scopeFromContext(r)
 	a.mu.Lock()
 	list := make([]*managedContainer, 0, len(a.containers))
 	for _, mc := range a.containers {
 		if !all && mc.State != "running" {
+			continue
+		}
+		// Контейнеру группы список отдаётся отфильтрованным по своей группе.
+		if !scope.admin && !mcInGroup(mc, scope.group) {
 			continue
 		}
 		list = append(list, mc)
@@ -1121,6 +1135,13 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	if hostCfg == nil {
 		hostCfg = &CreateHostConfig{}
 	}
+	scope := scopeFromContext(r)
+	if !scope.admin {
+		if err := a.authorizeGroupCreate(&req, hostCfg, scope); err != nil {
+			forbidAPI(w, r, scope, err.Error())
+			return
+		}
+	}
 	if hostCfg.ShmSize < 0 {
 		dockerError(w, http.StatusBadRequest, "ShmSize не может быть отрицательным")
 		return
@@ -1145,6 +1166,15 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		dockerError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if !scope.admin {
+		if err := authorizeGroupMounts(mounts); err != nil {
+			forbidAPI(w, r, scope, err.Error())
+			return
+		}
+		// Сеть задаёт группа вызывающего: только своя сеть, без host/none/bridge.
+		hostCfg.NetworkMode = scope.group
+		req.NetworkingConfig = nil
 	}
 	if err := ensureMountDirs(mounts); err != nil {
 		dockerError(w, http.StatusInternalServerError, err.Error())

@@ -671,7 +671,7 @@ func (a *Agent) handleNetworks(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/networks" && r.Method == http.MethodGet:
-		a.handleListNetworks(w)
+		a.handleListNetworks(w, r)
 	case path == "/networks/create" && r.Method == http.MethodPost:
 		a.handleCreateNetwork(w, r)
 	case strings.HasPrefix(path, "/networks/"):
@@ -737,9 +737,19 @@ func (a *Agent) networkJSONLocked(spec *NetworkSpec) map[string]any {
 	return out
 }
 
-func (a *Agent) handleListNetworks(w http.ResponseWriter) {
+func (a *Agent) handleListNetworks(w http.ResponseWriter, r *http.Request) {
+	scope := scopeFromContext(r)
 	a.netMu.Lock()
 	a.ensureNetworkMapsLocked()
+	if !scope.admin {
+		out := make([]map[string]any, 0, 1)
+		if spec := a.networks[scope.group]; spec != nil {
+			out = append(out, a.networkJSONLocked(spec))
+		}
+		a.netMu.Unlock()
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	out := make([]map[string]any, 0, len(a.networks))
 	seen := map[string]bool{}
 	for _, name := range []string{"bridge", "host", "none"} {
@@ -1060,6 +1070,10 @@ func (a *Agent) handleConnectNetwork(w http.ResponseWriter, r *http.Request, spe
 		dockerError(w, dockerStatusForError(err), err.Error())
 		return
 	}
+	if scope := scopeFromContext(r); !scope.admin && !mcInGroup(mc, scope.group) {
+		forbidAPI(w, r, scope, fmt.Sprintf("контейнер %s принадлежит другой группе", mc.Name))
+		return
+	}
 	a.mu.Lock()
 	running := mc.State == "running"
 	previous := canonicalNetworkName(mc.NetMode)
@@ -1106,6 +1120,10 @@ func (a *Agent) handleDisconnectNetwork(w http.ResponseWriter, r *http.Request, 
 	mc, err := a.resolveContainer(req.Container)
 	if err != nil {
 		dockerError(w, dockerStatusForError(err), err.Error())
+		return
+	}
+	if scope := scopeFromContext(r); !scope.admin && !mcInGroup(mc, scope.group) {
+		forbidAPI(w, r, scope, fmt.Sprintf("контейнер %s принадлежит другой группе", mc.Name))
 		return
 	}
 	a.mu.Lock()

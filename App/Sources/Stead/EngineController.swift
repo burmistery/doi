@@ -2275,11 +2275,15 @@ final class EngineController: ObservableObject {
     /// нужны, а лишние слушающие порты на телефоне только мешают.
     private func syncHostForwards(for containers: [DockerContainer]) {
         guard let instance = handle.current, QEMU.isAlive(instance) else { return }
-        let reserved: Set<Int> = Set([
+        var reserved: Set<Int> = Set([
             Int(SteadConfig.Ports.hostDocker),
             Int(SteadConfig.Ports.hostMonitor),
             Int(SteadConfig.Ports.hostControl),
         ])
+        // Зарезервированные порты гостя (Docker API 2375, управление 2376 и 2377)
+        // не пробрасываем никогда, даже если контейнер создан в обход приложения:
+        // hostfwd на этот порт открыл бы API движка снаружи.
+        reserved.formUnion(SteadConfig.Ports.reserved.map(Int.init))
         // Порт -> адрес привязки на телефоне. Если контейнер есть в локальных
         // записях, адрес берётся из его `lanAccess`; иначе — из `IP`, который
         // вернул Docker API.
