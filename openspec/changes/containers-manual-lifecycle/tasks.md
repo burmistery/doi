@@ -12,4 +12,5 @@
 ## 3. Кнопки и сценарии
 - [x] 3.1 `EngineController.startContainer`/`stopContainer`, отложенный запуск при выключенном движке, выключение ВМ после остановки последнего запущенного контейнера
 - [x] 3.2 `ContentView`: кнопки запуска/остановки у каждого контейнера, те же `canStartContainer`/`canStopContainer` для `.disabled`, обновлённая подсказка
-- [ ] 3.3 Проверки: `./scripts/test.sh`, `guest/agent go test ./...`, `sh -n`, `./scripts/ios.sh build`, `openspec validate containers-manual-lifecycle --strict`; на устройстве не проверено
+- [x] 3.3 Проверки: `./scripts/test.sh`, `guest/agent go test ./...`, `sh -n`, `./scripts/ios.sh build`, `openspec validate containers-manual-lifecycle --strict`
+- [ ] 3.4 Проверка на устройстве: запуск ВМ оставляет контейнеры остановленными, ▶ при выключенной ВМ включает движок, остановка последнего контейнера выключает ВМ (код и сборка готовы, на устройстве не проверено)
