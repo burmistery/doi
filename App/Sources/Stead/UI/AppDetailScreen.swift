@@ -80,6 +80,7 @@ struct AppDetailScreen: View {
                         }
                     }
                     Button {
+                        Haptics.tap()
                         if item.isRunning {
                             controller.stopContainer(item.row)
                         } else {
@@ -195,6 +196,7 @@ struct AppDetailScreen: View {
 
             HStack(spacing: 8) {
                 Button {
+                    Haptics.tap()
                     if item.isRunning {
                         controller.stopContainer(item.row)
                     } else {

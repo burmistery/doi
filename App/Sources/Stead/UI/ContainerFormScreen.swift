@@ -379,6 +379,7 @@ struct ContainerFormScreen: View {
         let cleanHuman = humanName.trimmingCharacters(in: .whitespacesAndNewlines)
         labels[AppCatalog.humanNameLabel] = cleanHuman.isEmpty ? (look?.name ?? "") : cleanHuman
         let restartPolicy = ContainerRestartPolicy(mode: restartMode)
+        Haptics.success()
         controller.createContainer(
             image: trimmedImage,
             name: dockerName,
