@@ -50,6 +50,8 @@
     </array>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
+    <key>NSCameraUsageDescription</key>
+    <string>Stead сканирует QR-коды, которыми с вами поделились рецептами приложений.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Stead запускает Docker-контейнеры на телефоне и открывает их порты для доступа из локальной сети.</string>
     <!-- Открытый http к реестрам (локальные адреса и явный переключатель
