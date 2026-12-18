@@ -6,51 +6,40 @@ import XCTest
 @testable import SteadCore
 
 final class FirstVersionBadgeTests: XCTestCase {
-    private func calendar() -> Calendar {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC")!
-        return cal
+    func testMajorVersionParsing() {
+        XCTAssertEqual(FirstVersionBadge.majorVersion("1"), 1)
+        XCTAssertEqual(FirstVersionBadge.majorVersion("1.0"), 1)
+        XCTAssertEqual(FirstVersionBadge.majorVersion("1.9.3"), 1)
+        XCTAssertEqual(FirstVersionBadge.majorVersion("2.0"), 2)
+        XCTAssertEqual(FirstVersionBadge.majorVersion("0.5"), 0)
+        XCTAssertNil(FirstVersionBadge.majorVersion(""))
+        XCTAssertNil(FirstVersionBadge.majorVersion("  "))
+        XCTAssertNil(FirstVersionBadge.majorVersion("x.y"))
+        XCTAssertNil(FirstVersionBadge.majorVersion(".1"))
     }
 
-    private func date(_ year: Int, _ month: Int, _ day: Int, hour: Int = 12) -> Date {
-        var components = DateComponents()
-        components.year = year
-        components.month = month
-        components.day = day
-        components.hour = hour
-        return calendar().date(from: components)!
+    func testAppStoreReceiptDetection() {
+        let appStore = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/abc/StoreKit/receipt")
+        let sandbox = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/abc/StoreKit/sandboxReceipt")
+        XCTAssertTrue(FirstVersionBadge.isAppStoreBuild(receiptURL: appStore, fileExists: { _ in true }))
+        XCTAssertFalse(FirstVersionBadge.isAppStoreBuild(receiptURL: appStore, fileExists: { _ in false }))
+        XCTAssertFalse(FirstVersionBadge.isAppStoreBuild(receiptURL: sandbox, fileExists: { _ in true }))
+        XCTAssertFalse(FirstVersionBadge.isAppStoreBuild(receiptURL: nil, fileExists: { _ in true }))
     }
 
-    func testEmptyOrInvalidWindowEndFailsClosed() {
-        let windowEnds = ["", "   ", "2027-13-01", "2026-02-30", "not-a-date", "2027-01", "2027-01-31x"]
-        for raw in windowEnds {
-            XCTAssertNil(FirstVersionBadge.windowEndDate(raw, calendar: calendar()), raw)
-            XCTAssertFalse(
-                FirstVersionBadge.shouldMark(now: date(2026, 12, 20), windowEndRaw: raw, calendar: calendar()),
-                "пустая/неверная константа должна закрывать окно: \(raw)"
-            )
-        }
-    }
-
-    func testWindowOpenInsideInclusiveRange() {
-        let raw = "2027-01-31"
-        XCTAssertEqual(
-            FirstVersionBadge.windowEndDate(raw, calendar: calendar()),
-            calendar().startOfDay(for: date(2027, 1, 31))
-        )
-        XCTAssertTrue(FirstVersionBadge.shouldMark(now: date(2026, 12, 20), windowEndRaw: raw, calendar: calendar()))
-        XCTAssertTrue(FirstVersionBadge.shouldMark(now: date(2027, 1, 31, hour: 23), windowEndRaw: raw, calendar: calendar()))
-        XCTAssertFalse(FirstVersionBadge.shouldMark(now: date(2027, 2, 1, hour: 0), windowEndRaw: raw, calendar: calendar()))
-        XCTAssertFalse(FirstVersionBadge.shouldMark(now: date(2026, 12, 20), windowEndRaw: raw, alreadyMarked: true, calendar: calendar()))
-    }
-
-    func testAlreadyMarkedNeverRecomputed() {
-        // Отметка остаётся навсегда: даже после конца окна shouldMark не ставит новую.
-        XCTAssertFalse(
-            FirstVersionBadge.shouldMark(now: date(2030, 1, 1), windowEndRaw: "2027-01-31", calendar: calendar())
-        )
-        XCTAssertFalse(
-            FirstVersionBadge.shouldMark(now: date(2026, 12, 20), windowEndRaw: "2027-01-31", alreadyMarked: true, calendar: calendar())
-        )
+    func testOnlyAppStoreBuildOfMajorOneMarks() {
+        XCTAssertTrue(FirstVersionBadge.shouldMark(appStoreBuild: true, marketingVersion: "1.0"))
+        XCTAssertTrue(FirstVersionBadge.shouldMark(appStoreBuild: true, marketingVersion: "1.9.3"))
+        // Установившие сразу 2.x иконку не получают.
+        XCTAssertFalse(FirstVersionBadge.shouldMark(appStoreBuild: true, marketingVersion: "2.0"))
+        // До v1 (текущая 0.x) — не ставим.
+        XCTAssertFalse(FirstVersionBadge.shouldMark(appStoreBuild: true, marketingVersion: "0.5"))
+        // Тестовые сборки (TestFlight/песочница/сборка из xtool) отметку не ставят.
+        XCTAssertFalse(FirstVersionBadge.shouldMark(appStoreBuild: false, marketingVersion: "1.0"))
+        // Уже поставленная отметка не пересчитывается.
+        XCTAssertFalse(FirstVersionBadge.shouldMark(appStoreBuild: true, marketingVersion: "1.0", alreadyMarked: true))
+        // Нечитаемая версия — fail closed.
+        XCTAssertFalse(FirstVersionBadge.shouldMark(appStoreBuild: true, marketingVersion: ""))
+        XCTAssertFalse(FirstVersionBadge.shouldMark(appStoreBuild: true, marketingVersion: "1.x"))
     }
 }

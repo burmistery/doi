@@ -194,7 +194,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         createdAt: Date = Date(),
         mounts: [ContainerMount] = [],
         ports: [PortMapping] = [],
-        lanAccess: Bool = true,
+        lanAccess: Bool = false,
         autoStart: Bool = false,
         restartPolicy: ContainerRestartPolicy = ContainerRestartPolicy(),
         memoryLimitMB: Int? = nil,
@@ -278,7 +278,8 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
             ?? Date(timeIntervalSince1970: 0)
         mounts = try container.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
         ports = try container.decodeIfPresent([PortMapping].self, forKey: .ports) ?? []
-        lanAccess = try container.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? true
+        // Старые записи без поля — доступ из локальной сети выключен.
+        lanAccess = try container.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? false
         autoStart = try container.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
         restartPolicy = try container.decodeIfPresent(ContainerRestartPolicy.self, forKey: .restartPolicy)
             ?? ContainerRestartPolicy()

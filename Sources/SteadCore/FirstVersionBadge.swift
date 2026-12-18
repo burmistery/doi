@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 Stead contributors
-//
-// Отметка «был на первой версии»: даёт право на подарочную иконку SteadFirst.
-// Правило маркетинга 19.12: отметка ставится один раз при первом запуске, если
-// дата запуска не позже `firstVersionWindowEnd` (константа в SteadConfig,
-// проставляется при отправке сборки в App Store = дата публикации + календарный
-// месяц). Fail closed: константа пустая или неверная — отметка не ставится.
 
 import Foundation
 
+/// Отметка «был на первой версии» (иконка SteadFirst).
+/// Правило владельца 19.12: отметка ставится один раз при первом запуске
+/// сборки из App Store с мажорной версией 1.x и сохраняется навсегда; после
+/// обновления на 2.x она остаётся, а установившие сразу 2.x иконку не
+/// получают. Тестовые сборки (sandboxReceipt, отладка без чека) отметку не
+/// ставят. Fail closed: если сборка не опознана как App Store или версия не
+/// читается — отметка не ставится.
 public enum FirstVersionBadge {
     /// Ключ в UserDefaults (локальная копия отметки).
     public static let localDefaultsKey = "stead.firstVersion"
@@ -16,43 +17,39 @@ public enum FirstVersionBadge {
     /// пережила удаление приложения и перешла на другое устройство Apple ID.
     public static let iCloudKey = "stead.firstVersion"
 
-    /// Конец окна из строки «YYYY-MM-DD» (начало дня по локальному календарю).
-    /// Пустая или неверная строка — nil (fail closed).
-    public static func windowEndDate(_ raw: String, calendar: Calendar = .current) -> Date? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Мажорная версия из строки `CFBundleShortVersionString` («1.2.3» → 1).
+    /// Пустая или нечисловая строка — nil (fail closed).
+    public static func majorVersion(_ marketingVersion: String) -> Int? {
+        let trimmed = marketingVersion.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let parts = trimmed.split(separator: "-")
-        guard parts.count == 3,
-              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
-              (1...12).contains(month), (1...31).contains(day) else { return nil }
-        var components = DateComponents()
-        components.year = year
-        components.month = month
-        components.day = day
-        components.hour = 12 // полдень, чтобы не зависеть от перехода на летнее время
-        let cal = calendar
-        guard let date = cal.date(from: components) else { return nil }
-        let check = cal.dateComponents([.year, .month, .day], from: date)
-        guard check.year == year, check.month == month, check.day == day else { return nil }
-        return cal.startOfDay(for: date)
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { Int($0) }
+        guard numbers.count == parts.count, let major = numbers.first, major >= 0 else { return nil }
+        return major
     }
 
-    /// Открыто ли окно первой версии на дату `now`. Пустая/неверная константа
-    /// или дата запуска позже конца окна — false.
-    public static func isWindowOpen(now: Date = Date(), windowEndRaw: String, calendar: Calendar = .current) -> Bool {
-        guard let end = windowEndDate(windowEndRaw, calendar: calendar) else { return false }
-        return calendar.startOfDay(for: now) <= end
+    /// Сборка из App Store: `appStoreReceiptURL` указывает на файл `receipt`
+    /// (у TestFlight/песочницы — `sandboxReceipt`, у сборки из Xcode/xtool
+    /// чека нет) и файл реально существует.
+    public static func isAppStoreBuild(
+        receiptURL: URL?,
+        fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> Bool {
+        guard let url = receiptURL,
+              url.lastPathComponent == "receipt",
+              fileExists(url) else { return false }
+        return true
     }
 
-    /// Нужно ли поставить отметку при запуске. Уже поставленная отметка не
-    /// снимается никогда; fail closed при отсутствии/ошибке константы.
+    /// Нужно ли поставить отметку при первом запуске: сборка из App Store,
+    /// мажорная версия ровно 1.x, отметки ещё нет.
     public static func shouldMark(
-        now: Date = Date(),
-        windowEndRaw: String,
-        alreadyMarked: Bool = false,
-        calendar: Calendar = .current
+        appStoreBuild: Bool,
+        marketingVersion: String,
+        alreadyMarked: Bool = false
     ) -> Bool {
         if alreadyMarked { return false }
-        return isWindowOpen(now: now, windowEndRaw: windowEndRaw, calendar: calendar)
+        guard appStoreBuild, majorVersion(marketingVersion) == 1 else { return false }
+        return true
     }
 }

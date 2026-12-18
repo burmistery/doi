@@ -72,7 +72,7 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         environment: [String] = [],
         ports: [PortMapping] = [],
         mounts: [ContainerMount] = [],
-        lanAccess: Bool = true,
+        lanAccess: Bool = false,
         autoStart: Bool = false,
         restartPolicy: ContainerRestartPolicy = ContainerRestartPolicy(),
         memoryLimitMB: Int? = nil,
@@ -111,7 +111,8 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         environment = try c.decodeIfPresent([String].self, forKey: .environment) ?? []
         ports = try c.decodeIfPresent([PortMapping].self, forKey: .ports) ?? []
         mounts = try c.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
-        lanAccess = try c.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? true
+        // Старые рецепты без поля — доступ из локальной сети выключен.
+        lanAccess = try c.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? false
         autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
         restartPolicy = try c.decodeIfPresent(ContainerRestartPolicy.self, forKey: .restartPolicy) ?? ContainerRestartPolicy()
         memoryLimitMB = try c.decodeIfPresent(Int.self, forKey: .memoryLimitMB)

@@ -961,6 +961,12 @@ final class EngineController: ObservableObject {
     /// тем же адресом, с которым оно добавлялось, и переоформить при смене
     /// `lanAccess` у контейнера.
     private var forwardedBindAddresses: [Int: String] = [:]
+    /// Переключатель «Доступ из локальной сети» для контейнеров, созданных
+    /// через Docker API или в группе (у них нет локальной записи): ключ
+    /// `id:<dockerID>` или `name:<имя>` → включён ли LAN. По умолчанию
+    /// выключен: проброс только на 127.0.0.1.
+    private var lanAccessOverrides: [String: Bool] = [:]
+    private static let lanAccessOverridesDefaultsKey = "stead.lanAccessOverrides"
     /// Последние подписи списков Docker: неизменившийся список не пишется в
     /// журнал повторно (опрос раз в 2 с иначе засыпал бы лог строками).
     private var lastLoggedImagesSignature: String?
@@ -1020,6 +1026,7 @@ final class EngineController: ObservableObject {
         }
         sessions = SessionLog.sessions(in: paths.logsDir)
         loadLocalState()
+        loadLanAccessOverrides()
         refreshRegistryAccounts()
         refreshLog()
         markFirstVersionIfNeeded()
@@ -1034,11 +1041,12 @@ final class EngineController: ObservableObject {
         }
     }
 
-    /// Ставит отметку «был на первой версии» при первом запуске в окне v1
-    /// (`SteadConfig.App.firstVersionWindowEnd`) и поднимает уже сохранённую
-    /// отметку из локального хранилища или iCloud key-value. Повторный вызов
-    /// безопасен; отметка никогда не снимается. UI может вызывать в `.task`.
-    func markFirstVersionIfNeeded(now: Date = Date()) {
+    /// Ставит отметку «был на первой версии» при первом запуске сборки из
+    /// App Store с версией 1.x и поднимает уже сохранённую отметку из
+    /// локального хранилища или iCloud key-value. Тестовые сборки (без чека
+    /// App Store / sandboxReceipt) отметку не ставят; повторный вызов
+    /// безопасен, отметка никогда не снимается. UI может вызывать в `.task`.
+    func markFirstVersionIfNeeded() {
         let defaults = UserDefaults.standard
         let cloud = NSUbiquitousKeyValueStore.default
         let localMark = defaults.bool(forKey: FirstVersionBadge.localDefaultsKey)
@@ -1054,9 +1062,11 @@ final class EngineController: ObservableObject {
             hasFirstVersion = true
             return
         }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let appStoreBuild = FirstVersionBadge.isAppStoreBuild(receiptURL: Self.appStoreReceiptURL())
         guard FirstVersionBadge.shouldMark(
-            now: now,
-            windowEndRaw: SteadConfig.App.firstVersionWindowEnd,
+            appStoreBuild: appStoreBuild,
+            marketingVersion: version,
             alreadyMarked: false
         ) else {
             hasFirstVersion = false
@@ -1066,7 +1076,20 @@ final class EngineController: ObservableObject {
         cloud.set(true, forKey: FirstVersionBadge.iCloudKey)
         cloud.synchronize()
         hasFirstVersion = true
-        log.info("app", "отметка первой версии поставлена: иконка SteadFirst доступна")
+        log.info("app", "отметка первой версии поставлена: сборка App Store \(version), иконка SteadFirst доступна")
+    }
+
+    /// URL чека App Store. `Bundle.appStoreReceiptURL` в SDK iOS 18 помечен
+    /// deprecated в пользу StoreKit 2, но сам чек по-прежнему отдаёт
+    /// Foundation; берём его через ObjC-селектор, чтобы сборка оставалась без
+    /// предупреждений. Селектора нет или значение не URL — nil (fail closed).
+    private static func appStoreReceiptURL() -> URL? {
+        let selector = Selector(("appStoreReceiptURL"))
+        guard Bundle.main.responds(to: selector),
+              let value = Bundle.main.perform(selector)?.takeUnretainedValue() else { return nil }
+        if let url = value as? URL { return url }
+        if let url = value as? NSURL { return url as URL }
+        return nil
     }
 
     /// Отметка пришла из iCloud key-value с другого устройства того же Apple ID.
@@ -2345,24 +2368,23 @@ final class EngineController: ObservableObject {
         // hostfwd на этот порт открыл бы API движка снаружи.
         reserved.formUnion(SteadConfig.Ports.reserved.map(Int.init))
         // Порт -> адрес привязки на телефоне. Если контейнер есть в локальных
-        // записях, адрес берётся из его `lanAccess`; иначе — из `IP`, который
-        // вернул Docker API.
+        // записях, адрес берётся из его `lanAccess`; у контейнеров из Docker
+        // API/группы — из переключателя (по умолчанию выключен, только
+        // 127.0.0.1). `HostIP` из ответа Docker на телефон не влияет: наружу
+        // публикуется только при явно включённом `lanAccess`.
         var wanted: [Int: String] = [:]
         for container in containers where container.isRunning {
             let local = localContainers.first { item in
                 item.dockerID == container.id
                     || (item.name == container.displayName && !item.name.isEmpty)
             }
+            let lan = local?.lanAccess
+                ?? storedLanAccessOverride(dockerID: container.id, name: container.displayName)
+                ?? false
             for port in container.ports {
                 guard let publicPort = port.publicPort, !reserved.contains(publicPort) else { continue }
                 guard port.type.lowercased() == "tcp" else { continue }
-                if local != nil {
-                    wanted[publicPort] = local?.lanAccess == false ? "127.0.0.1" : "0.0.0.0"
-                } else if port.hostIP == "127.0.0.1" || port.hostIP == "::1" {
-                    wanted[publicPort] = "127.0.0.1"
-                } else {
-                    wanted[publicPort] = "0.0.0.0"
-                }
+                wanted[publicPort] = lan ? "0.0.0.0" : "127.0.0.1"
             }
         }
         var added: [String] = []
@@ -2657,7 +2679,7 @@ final class EngineController: ObservableObject {
         shmSizeMB rawShmSizeMB: String = "",
         mounts: [ContainerMount] = [],
         ports rawPorts: [PortMapping] = [],
-        lanAccess: Bool = true,
+        lanAccess: Bool = false,
         autoStart: Bool = false,
         restartPolicy: ContainerRestartPolicy = ContainerRestartPolicy(),
         memoryLimitMB: Int? = nil,
@@ -3618,17 +3640,57 @@ final class EngineController: ObservableObject {
         editContainer(row, updated: draft)
     }
 
-    /// Доступ к контейнеру из локальной сети: `false` — слушать только
-    /// 127.0.0.1 (проброс hostfwd на iPhone), `true` — 0.0.0.0 (LAN и iPhone).
-    /// При смене правило hostfwd переоформляется, при выключенной ВМ — при
-    /// следующем запуске.
+    /// Доступ к контейнеру из локальной сети: `false` (по умолчанию) —
+    /// слушать только 127.0.0.1 (проброс hostfwd на iPhone), `true` — 0.0.0.0
+    /// (LAN и iPhone). Работает и для контейнеров из Docker API/групп: для
+    /// них значение хранится отдельно по Id/имени. При смене правило hostfwd
+    /// переоформляется, при выключенной ВМ — при следующем запуске.
     func setContainerLanAccess(_ row: ContainerRow, enabled: Bool) {
-        guard var draft = containerDraft(for: row) else {
+        if var draft = containerDraft(for: row) {
+            draft.lanAccess = enabled
+            editContainer(row, updated: draft)
+            return
+        }
+        guard row.localID == nil, !row.displayName.isEmpty else {
             operationError = "контейнер создан не в приложении — изменить доступ из сети нельзя"
             return
         }
-        draft.lanAccess = enabled
-        editContainer(row, updated: draft)
+        if let dockerID = row.dockerID, !dockerID.isEmpty {
+            lanAccessOverrides["id:\(dockerID)"] = enabled
+        }
+        lanAccessOverrides["name:\(row.displayName)"] = enabled
+        saveLanAccessOverrides()
+        syncHostForwards(for: dockerContainers)
+        log.info("порты", "доступ из локальной сети для \(row.displayName): \(enabled ? "включён (LAN и iPhone)" : "выключен (только iPhone)")")
+        refreshLog()
+    }
+
+    /// Текущее значение переключателя «Доступ из локальной сети» для строки,
+    /// включая контейнеры, созданные через Docker API или в группе.
+    func containerLanAccess(for row: ContainerRow) -> Bool {
+        if let local = containerDraft(for: row) { return local.lanAccess }
+        return storedLanAccessOverride(dockerID: row.dockerID, name: row.displayName) ?? false
+    }
+
+    private func storedLanAccessOverride(dockerID: String?, name: String) -> Bool? {
+        if let dockerID, !dockerID.isEmpty, let value = lanAccessOverrides["id:\(dockerID)"] {
+            return value
+        }
+        if !name.isEmpty, let value = lanAccessOverrides["name:\(name)"] {
+            return value
+        }
+        return nil
+    }
+
+    private func loadLanAccessOverrides() {
+        guard let data = UserDefaults.standard.data(forKey: Self.lanAccessOverridesDefaultsKey),
+              let decoded = try? JSONDecoder().decode([String: Bool].self, from: data) else { return }
+        lanAccessOverrides = decoded
+    }
+
+    private func saveLanAccessOverrides() {
+        guard let data = try? JSONEncoder().encode(lanAccessOverrides) else { return }
+        UserDefaults.standard.set(data, forKey: Self.lanAccessOverridesDefaultsKey)
     }
 
     /// Переименовать контейнер: локальная запись обновляется сразу, Docker —

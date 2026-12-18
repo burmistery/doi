@@ -11,10 +11,6 @@ public enum SteadConfig {
         public static let bundleID = "dev.stead.app"
         public static let supportDirectoryName = "Stead"
         public static let logsDirectoryName = "SteadLogs"
-        /// Конец окна «первой версии» (YYYY-MM-DD); пусто — окно закрыто
-        /// (fail closed, иконка SteadFirst никому не выдаётся). Проставляется
-        /// при отправке сборки в App Store = дата публикации + календарный месяц.
-        public static let firstVersionWindowEnd = ""
     }
 
     public enum VM {

@@ -512,7 +512,7 @@ final class LocalStoreTests: XCTestCase {
     func testLocalContainerDefaults() {
         let container = LocalContainer(name: "demo", imageReference: "alpine")
         XCTAssertFalse(container.autoStart)
-        XCTAssertTrue(container.lanAccess)
+        XCTAssertFalse(container.lanAccess, "доступ из локальной сети по умолчанию выключен")
         XCTAssertEqual(container.restartPolicy.mode, .no)
         XCTAssertEqual(container.ports, [])
         XCTAssertEqual(container.mounts, [])

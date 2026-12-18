@@ -3,7 +3,7 @@
 ## Модель и хранение
 
 `LocalContainer` сериализуется в `containers.json` на iPhone; новые поля
-декодируются с умолчаниями для старых записей (`lanAccess = true`,
+декодируются с умолчаниями для старых записей (`lanAccess = false`,
 `autoStart = false`, `restartPolicy = no`, `logConfig = json-file`).
 `effectivePorts` возвращает `ports`, а для старых записей собирает порт из
 `containerPort`/`hostPort`. `ContainerPortRules` проверяет диапазоны,
@@ -34,8 +34,11 @@ API/контроля), протокол `tcp` и конфликты между �
 
 ## LAN и hostfwd
 
-`lanAccess=true` — контейнер публикует порт на `0.0.0.0` (LAN и iPhone),
-`lanAccess=false` — на `127.0.0.1` (только iPhone). `EngineController`
+`lanAccess=false` по умолчанию (в новых записях, старых без поля, рецептах и
+контейнерах из Docker API/групп) — порт на `127.0.0.1` (только iPhone);
+`lanAccess=true` — на `0.0.0.0` (LAN и iPhone). Для контейнеров из API/групп
+значение хранится в `lanAccessOverrides` (`id:<dockerID>`/`name:<имя>`),
+`HostIP` из ответа Docker на телефон не влияет. `EngineController`
 запоминает адрес привязки каждого проброшенного порта в
 `forwardedBindAddresses`; при смене `lanAccess` старое правило
 `tcp:<old>:<port>` снимается, новое `tcp:<new>:<port>-:<port>` добавляется, а

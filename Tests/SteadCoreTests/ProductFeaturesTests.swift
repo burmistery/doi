@@ -54,6 +54,14 @@ final class ContainerRecipeTests: XCTestCase {
         }
     }
 
+    func testRecipeWithoutLanAccessDefaultsToOff() throws {
+        let legacy = #"{"version":1,"containers":[{"name":"a","image":"b"}]}"#
+        let parsed = try ContainerRecipe.parse(from: legacy)
+        XCTAssertEqual(parsed.containers.count, 1)
+        XCTAssertFalse(parsed.containers[0].lanAccess, "старый рецепт без lanAccess — доступ из сети выключен")
+        XCTAssertFalse(RecipeContainer(name: "a", image: "b").lanAccess)
+    }
+
     func testRecipeImportCreatesPendingContainers() throws {
         let recipe = ContainerRecipe(container: makeContainer(), includeSecrets: true)
         let data = try JSONEncoder().encode(recipe)

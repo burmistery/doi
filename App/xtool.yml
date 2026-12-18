@@ -1,4 +1,8 @@
 # Конфигурация xtool: сборка iOS-приложения из SwiftPM на Linux или macOS.
+# Entitlements (iCloud key-value для отметки первой версии) — Support/Stead.entitlements:
+# xtool entitlement-файл сам не читает, поэтому фактически подпись берёт
+# entitlements из профиля Apple в scripts/sign-ipa.sh (там же предупреждение,
+# если в профиле нет com.apple.developer.ubiquity-kvstore-identifier).
 version: 1
 bundleID: dev.stead.app
 

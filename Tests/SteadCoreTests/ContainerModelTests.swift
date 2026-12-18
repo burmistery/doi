@@ -12,7 +12,8 @@ final class ContainerModelTests: XCTestCase {
         let container = try JSONDecoder().decode(LocalContainer.self, from: Data(json.utf8))
         XCTAssertEqual(container.name, "legacy")
         XCTAssertEqual(container.effectivePorts, [PortMapping(hostPort: 8080, containerPort: 80, protocol: "tcp")])
-        XCTAssertTrue(container.lanAccess)
+        // Старая запись без lanAccess мигрирует в выключенный доступ из сети.
+        XCTAssertFalse(container.lanAccess)
         XCTAssertFalse(container.autoStart)
         XCTAssertEqual(container.restartPolicy, ContainerRestartPolicy(mode: .no, maxRetries: 0))
         XCTAssertEqual(container.mounts, [])
