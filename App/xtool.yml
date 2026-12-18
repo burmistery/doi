@@ -19,18 +19,20 @@ resources:
 - Resources/AppIcon76x76@2x.png
 - Resources/AppIcon83.5x83.5@2x.png
 # Альтернативные иконки (s-appicon): CFBundleAlternateIcons в
-# Support/Info.template.plist. Для каждого варианта <Name> (например,
-# SteadDark) frontend кладёт в App/Resources четыре PNG:
-#   AppIcon<Name>60x60@2x.png     (120×120)
-#   AppIcon<Name>60x60@3x.png     (180×180)
-#   AppIcon<Name>76x76@2x.png     (152×152)
-#   AppIcon<Name>83.5x83.5@2x.png (167×167)
-# и dev добавляет их сюда в resources: по одной строке на файл, например:
-# - Resources/AppIconSteadDark60x60@2x.png
-# - Resources/AppIconSteadDark60x60@3x.png
-# - Resources/AppIconSteadDark76x76@2x.png
-# - Resources/AppIconSteadDark83.5x83.5@2x.png
-# Пока PNG нет, строки закомментированы, чтобы сборка оставалась зелёной.
+# Support/Info.template.plist. Генерируются scripts/make-appicon.sh из
+# docs/design/app-icons/*.svg, если их нет (App/Resources в .gitignore).
+- Resources/SteadDark60x60@2x.png
+- Resources/SteadDark60x60@3x.png
+- Resources/SteadDark76x76@2x.png
+- Resources/SteadDark83.5x83.5@2x.png
+- Resources/SteadLight60x60@2x.png
+- Resources/SteadLight60x60@3x.png
+- Resources/SteadLight76x76@2x.png
+- Resources/SteadLight83.5x83.5@2x.png
+- Resources/SteadNeon60x60@2x.png
+- Resources/SteadNeon60x60@3x.png
+- Resources/SteadNeon76x76@2x.png
+- Resources/SteadNeon83.5x83.5@2x.png
 # Сведения о сборке: генерируются перед сборкой (scripts/gen-build-info.sh),
 # в git лежит только шаблон Info.template.plist.
 - Resources/build-info.json

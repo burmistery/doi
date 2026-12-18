@@ -10,10 +10,13 @@
 - [x] 4. `EngineController`: `registryAccounts`, `registrySignIn`,
       `saveRegistryCredential`, `removeRegistryCredential`,
       `refreshRegistryAccounts`, передача Keychain в `downloadImage`
-- [x] 5. `Info.template.plist`: пустые `CFBundleAlternateIcons` (iPhone/iPad),
-      `NSAppTransportSecurity` для http; `App/xtool.yml`: шаблон ресурсов иконок
+- [x] 5. `Info.template.plist`: `CFBundleAlternateIcons` с `SteadDark`,
+      `SteadLight`, `SteadNeon` (iPhone/iPad) и `NSAppTransportSecurity` для
+      http; `App/xtool.yml`: 12 PNG вариантов; `make-appicon.sh` и `ios.sh`
+      рендерят/проверяют все 16 иконок
 - [x] 6. Сборка `./scripts/ios.sh build` и юнит-тесты `./scripts/test.sh`
 - [ ] 7. Проверка Keychain, входа и http-реестра на iPhone — код и сборка
       готовы, на устройстве не проверено (владелец проверит позже)
-- [ ] 8. Финальные имена и PNG вариантов иконок от frontend/designer —
-      добавить записи в `CFBundleAlternateIcons` и строки в `xtool.yml`
+- [x] 8. Варианты `SteadDark`/`SteadLight`/`SteadNeon` (PNG от frontend)
+      внесены в `CFBundleAlternateIcons` и `xtool.yml`; сборка зелёная,
+      в `.app` 12 PNG и plist обеих платформ

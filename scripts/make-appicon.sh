@@ -1,29 +1,35 @@
 #!/usr/bin/env bash
-# Сборка иконки приложения Stead из scripts/appicon.svg.
+# Сборка иконок приложения Stead из SVG.
 #
-# Пишет PNG без альфы (iOS скругляет углы сам) в App/Resources:
+# Основная — scripts/appicon.svg; альтернативные — docs/design/app-icons/
+# SteadDark.svg, SteadLight.svg, SteadNeon.svg. Пишет непрозрачные PNG
+# (8-bit RGB, без альфы — iOS скругляет углы сам) в App/Resources:
 #   AppIcon60x60@2x.png, AppIcon60x60@3x.png,
 #   AppIcon76x76@2x.png, AppIcon83.5x83.5@2x.png
+# и для каждого варианта <Name>:
+#   <Name>60x60@2x.png, <Name>60x60@3x.png,
+#   <Name>76x76@2x.png, <Name>83.5x83.5@2x.png
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SVG="$ROOT/scripts/appicon.svg"
-RES="$ROOT/App/Resources"
+ALT_DIR="$ROOT/docs/design/app-icons"
+RES="${STEAD_APPICON_OUT:-$ROOT/App/Resources}"
 TMP="$(mktemp -d -t stead-appicon-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
 render_svg() {
-    local out="$1"
+    local svg="$1" bg="$2" out="$3"
     if command -v rsvg-convert >/dev/null 2>&1; then
-        rsvg-convert -w 1024 -h 1024 -a -b "#0EA5E9" "$SVG" -o "$out"
+        rsvg-convert -w 1024 -h 1024 -a -b "$bg" "$svg" -o "$out"
     elif command -v inkscape >/dev/null 2>&1; then
-        inkscape "$SVG" --export-type=png --export-filename="$out" \
+        inkscape "$svg" --export-type=png --export-filename="$out" \
             --export-width=1024 --export-height=1024 >/dev/null 2>&1
     elif command -v magick >/dev/null 2>&1; then
-        magick -background "#0EA5E9" -density 96 "$SVG" -resize 1024x1024! \
+        magick -background "$bg" -density 96 "$svg" -resize 1024x1024! \
             -alpha off "PNG24:$out"
     elif command -v convert >/dev/null 2>&1; then
-        convert -background "#0EA5E9" -density 96 "$SVG" -resize 1024x1024! \
+        convert -background "$bg" -density 96 "$svg" -resize 1024x1024! \
             -alpha off "PNG24:$out"
     else
         echo "нужен rsvg-convert, inkscape или ImageMagick (magick/convert)" >&2
@@ -40,11 +46,20 @@ resize_to() {
     fi
 }
 
-mkdir -p "$RES"
-render_svg "$TMP/master.png"
-resize_to 120 "$RES/AppIcon60x60@2x.png"
-resize_to 180 "$RES/AppIcon60x60@3x.png"
-resize_to 152 "$RES/AppIcon76x76@2x.png"
-resize_to 167 "$RES/AppIcon83.5x83.5@2x.png"
+emit_icon() {
+    local prefix="$1" svg="$2" bg="$3"
+    [ -f "$svg" ] || { echo "нет SVG для иконки: $svg" >&2; exit 1; }
+    render_svg "$svg" "$bg" "$TMP/master.png"
+    resize_to 120 "$RES/${prefix}60x60@2x.png"
+    resize_to 180 "$RES/${prefix}60x60@3x.png"
+    resize_to 152 "$RES/${prefix}76x76@2x.png"
+    resize_to 167 "$RES/${prefix}83.5x83.5@2x.png"
+}
 
-echo "иконка собрана: $RES"
+mkdir -p "$RES"
+emit_icon "AppIcon" "$SVG" "#0EA5E9"
+emit_icon "SteadDark" "$ALT_DIR/SteadDark.svg" "#111827"
+emit_icon "SteadLight" "$ALT_DIR/SteadLight.svg" "#FFFFFF"
+emit_icon "SteadNeon" "$ALT_DIR/SteadNeon.svg" "#1B0338"
+
+echo "иконки собраны: $RES"

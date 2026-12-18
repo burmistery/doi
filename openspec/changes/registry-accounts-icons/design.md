@@ -36,9 +36,12 @@
 
 ## Альтернативные иконки
 
-`App/Support/Info.template.plist` содержит пустые словари
-`CFBundleAlternateIcons` в `CFBundleIcons` и `CFBundleIcons~ipad`; ATS
-разрешает открытый http (`NSAllowsArbitraryLoads`), потому что клиент сам
-ограничивает http локальными адресами и явным переключателем. В
-`App/xtool.yml` закомментирован блок ресурсов для вариантов; активные строки
-добавляются вместе с PNG.
+`App/Support/Info.template.plist` содержит `CFBundleAlternateIcons` в
+`CFBundleIcons` и `CFBundleIcons~ipad` с вариантами `SteadDark`, `SteadLight`,
+`SteadNeon` и их `CFBundleIconFiles` (`<Name>60x60`, `<Name>76x76`,
+`<Name>83.5x83.5`); ATS разрешает открытый http (`NSAllowsArbitraryLoads`),
+потому что клиент сам ограничивает http локальными адресами и явным
+переключателем. `App/xtool.yml` перечисляет 12 PNG вариантов; так как
+`App/Resources/*` в `.gitignore`, `scripts/make-appicon.sh` рендерит все 16
+иконок из `scripts/appicon.svg` и `docs/design/app-icons/*.svg`, а
+`scripts/ios.sh` запускает его при отсутствии любого файла.

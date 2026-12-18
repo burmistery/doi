@@ -56,11 +56,18 @@
 - **THEN** `RegistryReference.parse` выделяет хост, репозиторий и тег и образ
   скачивается.
 
-### Requirement: Место под альтернативные иконки
+### Requirement: Альтернативные иконки приложения
 `Info.template.plist` MUST содержать `CFBundleAlternateIcons` в `CFBundleIcons`
-и `CFBundleIcons~ipad`, а `xtool.yml` — описание требуемых PNG для вариантов.
+и `CFBundleIcons~ipad` с вариантами `SteadDark`, `SteadLight`, `SteadNeon`, а
+`xtool.yml` MUST включать 12 их PNG-файлов.
 
-#### Scenario: Заготовка без вариантов
-- **WHEN** PNG вариантов ещё не добавлены
-- **THEN** словари `CFBundleAlternateIcons` пусты, сборка приложения зелёная,
-  а стандартная иконка `AppIcon` не меняется.
+#### Scenario: Варианты в plist и ресурсах
+- **WHEN** приложение собрано
+- **THEN** в Info.plist обеих платформ есть три варианта с `CFBundleIconFiles`
+  (`<Name>60x60`, `<Name>76x76`, `<Name>83.5x83.5`), а в `.app` лежат все 12
+  PNG; стандартная иконка `AppIcon` не меняется.
+
+#### Scenario: Чистая копия без PNG
+- **WHEN** в `App/Resources` нет PNG вариантов
+- **THEN** сборка сама рендерит их `scripts/make-appicon.sh` из
+  `docs/design/app-icons/*.svg` без ошибок.
