@@ -2,8 +2,39 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 )
+
+func TestListContainersWaitsForMetadataLoad(t *testing.T) {
+	agent := &Agent{
+		containers:      map[string]*managedContainer{},
+		containersReady: make(chan struct{}),
+	}
+	request := httptest.NewRequest(http.MethodGet, "/containers/json?all=1", nil)
+	recorder := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		agent.ServeHTTP(recorder, request)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("список контейнеров отдан до загрузки метаданных")
+	case <-time.After(60 * time.Millisecond):
+	}
+	agent.markContainersLoaded()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("список контейнеров не дождался загрузки метаданных")
+	}
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("код ответа %d, ожидали 200", recorder.Code)
+	}
+}
 
 func TestNormalizeAndDisplayImageRef(t *testing.T) {
 	cases := []struct {

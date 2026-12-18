@@ -118,6 +118,13 @@ type Agent struct {
 
 	mu         sync.Mutex
 	containers map[string]*managedContainer
+	// containersReady закрывается после первичного чтения метаданных
+	// контейнеров из containerd. Автозапуск контейнеров может продолжаться в
+	// фоне, но список контейнеров до этого момента не отдаётся: иначе хост
+	// видит пустой список, решает, что его контейнеры потеряны, и пытается
+	// создать их заново (409 «имя уже занято»).
+	containersReady chan struct{}
+	readyOnce       sync.Once
 
 	netMu      sync.Mutex
 	netMode    string
@@ -139,11 +146,12 @@ func main() {
 	ctx := namespaces.WithNamespace(context.Background(), namespace)
 	client := waitContainerd(ctx)
 	a := &Agent{
-		ctx:        ctx,
-		client:     client,
-		containers: make(map[string]*managedContainer),
-		usedIPs:    make(map[string]string),
-		proxies:    make(map[string][]net.Listener),
+		ctx:             ctx,
+		client:          client,
+		containers:      make(map[string]*managedContainer),
+		containersReady: make(chan struct{}),
+		usedIPs:         make(map[string]string),
+		proxies:         make(map[string][]net.Listener),
 	}
 	a.initNetwork()
 
@@ -453,6 +461,15 @@ type apiContainer struct {
 }
 
 func (a *Agent) handleListContainers(w http.ResponseWriter, r *http.Request) {
+	// До завершения первичной загрузки метаданных список пуст; ждём её, чтобы
+	// хост не принял это за исчезновение контейнеров. Автозапуск при этом не
+	// блокируется: метаданные загружаются быстрее старта контейнеров.
+	if a.containersReady != nil {
+		select {
+		case <-a.containersReady:
+		case <-time.After(10 * time.Second):
+		}
+	}
 	all := true
 	if value := r.URL.Query().Get("all"); value == "0" || strings.EqualFold(value, "false") {
 		all = false

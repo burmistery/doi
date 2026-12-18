@@ -114,6 +114,16 @@ enum EngineRunner {
     static let coldTimeout: TimeInterval = SteadConfig.VM.coldTimeout
     static let restoreTimeout: TimeInterval = SteadConfig.VM.restoreTimeout
 
+    /// QEMUKit пишет в qemu.log и штатные вехи запуска/остановки движка, и
+    /// ошибки. Вехи не должны выглядеть предупреждениями в журнале сеанса.
+    nonisolated static func qemuLogLineIsWarning(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        if lower.contains("движок qemu инициализирован") || lower.contains("главный цикл qemu завершён") {
+            return false
+        }
+        return true
+    }
+
     static func run(
         paths: SteadPaths,
         assets: GuestAssets,
@@ -243,7 +253,13 @@ enum EngineRunner {
         let qemuLog = ConsoleTailer(
             url: paths.qemuLog,
             pollInterval: 0.25,
-            onLine: { line in log.warn("qemu", line) },
+            onLine: { line in
+                if EngineRunner.qemuLogLineIsWarning(line) {
+                    log.warn("qemu", line)
+                } else {
+                    log.info("qemu", line)
+                }
+            },
             onError: { reason in log.warn("qemu", "чтение qemu.log: \(reason)") }
         )
         qemuLog.start()
@@ -892,8 +908,9 @@ final class EngineController: ObservableObject {
         started = true
         log.info("app", "ВМ сама не запускается: подготовка образов и контейнеров идёт на iPhone, запуск — по кнопке")
         let previousQEMU = LogTail.lastLines(at: paths.qemuLog, maxLines: 10)
-        if !previousQEMU.isEmpty {
-            log.warn("qemu", "хвост qemu.log прошлого запуска (до аварийного выхода): " + previousQEMU.joined(separator: " | "))
+        let previousWarnings = previousQEMU.filter { EngineRunner.qemuLogLineIsWarning($0) }
+        if !previousWarnings.isEmpty {
+            log.warn("qemu", "хвост qemu.log прошлого запуска (до аварийного выхода): " + previousWarnings.joined(separator: " | "))
         }
         try? FileManager.default.removeItem(at: paths.qemuLog)
         log.info("memory", "память приложения при запуске: \(Self.footprintMB()) МБ")

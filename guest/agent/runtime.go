@@ -313,7 +313,16 @@ func restoreState(desired, restartPolicy string, autoStart bool) (state string, 
 	}
 }
 
+func (a *Agent) markContainersLoaded() {
+	a.readyOnce.Do(func() {
+		if a.containersReady != nil {
+			close(a.containersReady)
+		}
+	})
+}
+
 func (a *Agent) restoreContainers() {
+	defer a.markContainersLoaded()
 	list, err := a.client.Containers(a.ctx)
 	if err != nil {
 		say("ошибка: список контейнеров containerd: %v", err)
@@ -375,6 +384,9 @@ func (a *Agent) restoreContainers() {
 		}
 		items = append(items, pending{mc: mc, desired: mc.Desired, restart: mc.RestartPolicy, created: created})
 	}
+	// Метаданные всех контейнеров загружены — список Docker API теперь честный.
+	// Автозапуск ниже может идти десятки секунд и список не блокирует.
+	a.markContainersLoaded()
 	if !configContainersAutoStart {
 		say("автозапуск контейнеров выключен (containers.autoStart=false): загружено %d, запущено 0", loaded)
 		return
