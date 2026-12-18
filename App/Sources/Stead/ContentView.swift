@@ -1,9 +1,10 @@
 import SwiftUI
 import SteadCore
 
-// Корневой экран приложения Stead: экран запуска ядра, экран ошибки и три
-// вкладки макета (`docs/design/stead-ui.html`): Приложения, Библиотека,
-// Настройки. Панель вкладок — плавающая стеклянная капсула внизу.
+// Корневой экран приложения Stead: экран запуска ядра, экран ошибки и
+// вкладки макета (`docs/design/stead-ui.html`). Канон дизайнера — 5 вкладок
+// без подписей: Приложения, Библиотека, Помощник (центральная), Хранилище,
+// Профиль. Помощник и Хранилище ждут бэкенд (этапы 2 и 8), пока 3 вкладки.
 
 enum SteadTab: Hashable, CaseIterable {
     case apps, library, settings
@@ -20,7 +21,7 @@ enum SteadTab: Hashable, CaseIterable {
         switch self {
         case .apps: return "Приложения"
         case .library: return "Библиотека"
-        case .settings: return "Настройки"
+        case .settings: return "Профиль"
         }
     }
 }

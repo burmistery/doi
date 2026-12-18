@@ -14,7 +14,7 @@ struct SettingsScreen: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 0) {
-                    LargeHeader(title: "Настройки", compact: true)
+                    LargeHeader(title: "Профиль", compact: true)
 
                     profileCard
                     engineCard
