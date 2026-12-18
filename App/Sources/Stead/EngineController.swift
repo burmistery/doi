@@ -149,14 +149,9 @@ enum EngineRunner {
 
         let identity = assets.guestIdentity(templates: templates)
 
-        // Все изменения образов — только силами iPhone прямо в images.img,
-        // пока ВМ выключена. Гость не запускается ради подготовки.
-        //
         // Второй `qemu_init` в том же процессе QEMU не переживает (на iOS
-        // образ библиотеки из памяти не выгружается), поэтому здесь не
-        // останавливаем прошлый движок ради нового: живой движок
-        // восстанавливается из golden в EngineRunner.resumeSuspended, а
-        // завершившийся в этом процессе честно требует перезапуска приложения.
+        // образ библиотеки из памяти не выгружается), поэтому не запускаем
+        // новый движок поверх живого/завершившегося в этом процессе.
         if let previous = handle.current {
             let alive = QEMU.isAlive(previous)
             handle.set(nil)
@@ -168,32 +163,40 @@ enum EngineRunner {
             return await failed("движок QEMU завершился в этом процессе — перезапустите приложение")
         }
 
-        status.phase = .preparing
-        status.detail = "готовлю образы на диске iPhone"
-        await report(status)
-        log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
-        do {
-            let report = try ContainerdStore.sync(
-                imagesDisk: paths.imagesDisk,
-                layout: layout,
-                log: { message in log.info("образы", message) }
-            )
-            log.info(
-                "образы",
-                "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
-            )
-        } catch {
-            return await failed("подготовка образов на images.img: \(error)")
-        }
-
+        // Все изменения образов — только силами iPhone прямо в images.img,
+        // пока ВМ выключена. Гость не запускается ради подготовки. На первом
+        // запуске (без golden) images.img не трогаем: его цель — только снять
+        // ранний golden, а образы готовятся при включении ВМ.
         let golden = store.isUsable(guestIdentity: identity, memoryMB: memoryMB, cpus: cpuCount)
         if golden {
+            status.phase = .preparing
+            status.detail = "готовлю образы на диске iPhone"
+            await report(status)
+            log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
+            do {
+                let report = try ContainerdStore.sync(
+                    imagesDisk: paths.imagesDisk,
+                    layout: layout,
+                    log: { message in log.info("образы", message) }
+                )
+                log.info(
+                    "образы",
+                    "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
+                )
+            } catch {
+                return await failed("подготовка образов на images.img: \(error)")
+            }
+
             status.phase = .restoring
             status.detail = "восстанавливаю золотой снапшот"
             await report(status)
             log.info("golden", "золотой снапшот на месте — восстанавливаю раннее состояние ВМ (диски остаются рабочими)")
         } else {
-            log.info("golden", "золотого снапшота нет — холодная загрузка; сниму ранний снапшот до монтирования дисков")
+            // Первый запуск: только холодная загрузка до раннего шлагбаума и
+            // съёмка golden. Рабочие диски не монтируются, образы на images.img
+            // не трогаем, containerd и контейнеры не запускаются — гость не
+            // получает `go`. Подготовка образов и Docker будут при включении ВМ.
+            log.info("golden", "золотого снапшота нет — холодная загрузка; снимаю ранний снапшот до монтирования дисков, без запуска Docker и контейнеров")
         }
         if golden {
             QEMU.restore(fromStateFile: paths.goldenVMState.path)
@@ -323,6 +326,25 @@ enum EngineRunner {
             }
         }
 
+        if !golden {
+            // Первый запуск: golden уже снят на раннем шлагбауме. Гостю НЕ
+            // шлём `go` — рабочие диски не монтируются, containerd, Docker и
+            // контейнеры не запускаются. Просто замораживаем ВМ на паузе до
+            // нажатия «Включить ВМ» (там будет и подготовка образов).
+            let elapsed = clock.activeElapsed(since: startedAt)
+            let seconds = String(format: "%.1f", elapsed)
+            log.info("engine", "первый запуск завершён за \(seconds) с; выключаю ВМ до нажатия «Включить ВМ»")
+            if let error = await freezeEarlyGuest(instance: instance, log: log) {
+                return await failed(error)
+            }
+            status.phase = .idle
+            status.source = nil
+            status.detail = "золотой снапшот готов; ВМ выключена — нажмите «Включить ВМ»"
+            await report(status)
+            log.info("engine", "золотой снапшот снят, ВМ выключена; диски не монтировались, контейнеры не запускались")
+            return EngineRunResult(status: status, readySeconds: elapsed)
+        }
+
         log.info("engine", "отправляю гостю go: продолжаю загрузку дисков и Docker")
         if let goError = await sendGo(instance: instance, log: log, clock: clock) {
             return await failed(goError)
@@ -332,11 +354,10 @@ enum EngineRunner {
         status.detail = "жду ответа Docker API"
         await report(status)
 
-        let timeout = golden ? restoreTimeout : coldTimeout
         switch await waitForDocker(
             instance: instance,
             port: EngineStatus.defaultDockerPort,
-            timeout: timeout,
+            timeout: restoreTimeout,
             log: log,
             console: paths.consoleLog,
             clock: clock
@@ -349,22 +370,6 @@ enum EngineRunner {
 
         let elapsed = clock.activeElapsed(since: startedAt)
         let seconds = String(format: "%.1f", elapsed)
-
-        if !golden {
-            // Первый запуск: ВМ поднялась, сняла золотой снапшот и
-            // выключается (гость остановлен, движок заморожен на паузе).
-            // Дальше ВМ сама не стартует — только по кнопке.
-            log.info("engine", "Docker готов за \(seconds) с; первый запуск завершён — выключаю ВМ")
-            if let error = await suspendGuest(instance: instance, log: log) {
-                return await failed(error)
-            }
-            status.phase = .idle
-            status.source = nil
-            status.detail = "золотой снапшот готов; ВМ выключена — нажмите «Включить ВМ»"
-            await report(status)
-            log.info("engine", "золотой снапшот снят, ВМ выключена; образы уже в containerd на images.img")
-            return EngineRunResult(status: status, readySeconds: elapsed)
-        }
 
         status.markReady(.golden)
         status.detail = "готово за \(seconds) с"
@@ -528,6 +533,20 @@ enum EngineRunner {
             return "возобновление: \(QEMU.lastError)"
         }
         log.info("golden", "золотой снапшот снят за \(elapsed(since: totalStart)) с (только состояние ВМ)")
+        return nil
+    }
+
+    /// Заморозить ВМ на раннем шлагбауме после съёмки golden на первом запуске.
+    /// Гость не получал `go`: рабочие диски не смонтированы, containerd и
+    /// контейнеры не запущены, поэтому `quiesce` не нужен — достаточно паузы
+    /// QEMU и сброса кэша корневого диска.
+    static func freezeEarlyGuest(instance: OpaquePointer, log: EngineLog) async -> String? {
+        let started = Date()
+        guard QEMU.pause(instance) == 0 else {
+            return "не удалось поставить ВМ на паузу: \(QEMU.lastError)"
+        }
+        _ = QEMU.flushDisk(instance, id: "root")
+        log.info("engine", "ВМ выключена за \(elapsed(since: started)) с (ранний шлагбаум, диски не монтировались)")
         return nil
     }
 
