@@ -223,7 +223,7 @@ def main() -> int:
             "-drive", f"file={guest / 'guest.img'},if=virtio,format=raw,cache=writeback,id=root",
             "-drive", f"file={guest / 'data.img'},if=virtio,format=raw,cache=writeback,id=data",
             "-drive", f"file={guest / 'images.img'},if=virtio,format=raw,cache=writeback,id=images",
-            "-drive", f"file={work_state},if=virtio,format=qcow2,cache=writeback,node-name=steadstate",
+            "-drive", f"file={work_state},if=virtio,format=qcow2,cache=writeback,node-name=qemukitstate",
             "-netdev",
             f"user,id=net0,hostfwd=tcp:127.0.0.1:{dport}-:2375,hostfwd=tcp:127.0.0.1:{cport}-:2376",
             "-device", "virtio-net-pci,netdev=net0",
@@ -241,7 +241,7 @@ def main() -> int:
         q.raw("stop")
         q.raw("snapshot-save", {
             "job-id": "save-golden", "tag": "golden",
-            "vmstate": "steadstate", "devices": ["steadstate"],
+            "vmstate": "qemukitstate", "devices": ["qemukitstate"],
         })
         q.wait_job("save-golden")
         shutil.copyfile(work_state, golden_state)
@@ -284,7 +284,7 @@ def main() -> int:
                 )
             q.raw("snapshot-load", {
                 "job-id": f"load-{cycle}", "tag": "golden",
-                "vmstate": "steadstate", "devices": ["steadstate"],
+                "vmstate": "qemukitstate", "devices": ["qemukitstate"],
             })
             q.wait_job(f"load-{cycle}")
             state = q.raw("query-status").get("status")

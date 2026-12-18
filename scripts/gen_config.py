@@ -41,6 +41,7 @@ public enum SteadConfig {{
         public static let memoryMB = {to_int(vm["memoryMB"])}
         public static let cpus = {to_int(vm["cpus"])}
         public static let tbSizeMB = {to_int(vm["tbSizeMB"])}
+        public static let stateNode = {swift_string(vm["stateNode"])}
         public static let coldTimeout: TimeInterval = {to_float(vm["coldTimeoutSeconds"])}
         public static let restoreTimeout: TimeInterval = {to_float(vm["restoreTimeoutSeconds"])}
     }}

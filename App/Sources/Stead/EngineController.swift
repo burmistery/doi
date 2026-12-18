@@ -251,10 +251,15 @@ enum EngineRunner {
                 dataDisk: paths.dataDisk.path,
                 imagesDisk: paths.imagesDisk.path,
                 stateDisk: paths.stateWork.path,
+                stateNode: SteadConfig.VM.stateNode,
                 consolePath: paths.consoleLog.path,
                 memoryMB: memoryMB,
                 cpus: cpuCount,
-                dockerPort: Int(EngineStatus.defaultDockerPort),
+                servicePort: Int(EngineStatus.defaultDockerPort),
+                controlPort: Int(SteadConfig.Ports.hostControl),
+                monitorPort: Int(SteadConfig.Ports.hostMonitor),
+                guestServicePort: Int(SteadConfig.Ports.guestDocker),
+                guestControlPort: Int(SteadConfig.Ports.guestControl),
                 tbSizeMB: SteadConfig.VM.tbSizeMB
             )
         ) else {

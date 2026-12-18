@@ -10,6 +10,7 @@
     "memoryMB": 1536,
     "cpus": 4,
     "tbSizeMB": 256,
+    "stateNode": "qemukitstate",
     "coldTimeoutSeconds": 480,
     "restoreTimeoutSeconds": 480
   },

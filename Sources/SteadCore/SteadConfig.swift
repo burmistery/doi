@@ -17,6 +17,7 @@ public enum SteadConfig {
         public static let memoryMB = 1536
         public static let cpus = 4
         public static let tbSizeMB = 256
+        public static let stateNode = "qemukitstate"
         public static let coldTimeout: TimeInterval = 480
         public static let restoreTimeout: TimeInterval = 480
     }
