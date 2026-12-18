@@ -2038,6 +2038,11 @@ final class EngineController: ObservableObject {
     }
 
     func copyViewed() {
+        if let url = viewedSession {
+            viewedText = SessionLog.readText(at: url)
+        } else {
+            refreshLog()
+        }
         UIPasteboard.general.string = viewedText
         copied = true
         Task { [weak self] in

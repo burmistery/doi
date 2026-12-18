@@ -119,8 +119,12 @@ public final class SessionLog: @unchecked Sendable {
     }
 
     /// Текст текущей сессии (то, что копирует кнопка «Скопировать логи»).
+    /// Чтение под тем же замком, что и запись: иначе копирование во время
+    /// записи длинной строки может застать файл недописанным по середине.
     public func text() -> String {
-        SessionLog.readText(at: fileURL)
+        lock.lock()
+        defer { lock.unlock() }
+        return SessionLog.readText(at: fileURL)
     }
 
     public static func readText(at url: URL) -> String {
