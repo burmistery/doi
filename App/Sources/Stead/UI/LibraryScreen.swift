@@ -1,54 +1,62 @@
 import SwiftUI
 import SteadCore
-import UniformTypeIdentifiers
+import DockerAPIKit
 
-// Вкладка «Библиотека» (макет 5.5): готовые приложения и установленные образы.
-// Скачивание — реальное (движок тянет образ OCI и переносит в containerd),
-// создание — через общую форму.
+// Вкладка «Библиотека» (макет `s-library`): поиск по настоящему каталогу
+// Docker Hub, «Реестры и входы», выпадающий список установленных образов
+// и «+» — сборка образа из Dockerfile. Никаких «готовых приложений» из
+// макета: карточки каталога приходят из Docker Hub, установленные образы —
+// из хранилища iPhone и гостевого Docker.
 
 struct LibraryScreen: View {
     @EnvironmentObject private var controller: EngineController
     @Binding var tab: SteadTab
     @State private var path: [AppRoute] = []
     @State private var query = ""
-    @State private var installing: Set<String> = []
+    @State private var categoryID = "popular"
+    @State private var showInstalled = false
+    @State private var showBuildMenu = false
+    @State private var busyLocal = false
     @State private var confirmPrune = false
-    @State private var showImporter = false
     @State private var actionNote: String?
     @State private var actionError: String?
 
     private var installed: [ImageRow] {
-        controller.imageRows.filter { $0.inStore }
+        controller.imageRows.filter { $0.inStore || $0.inDocker }
     }
 
     private var needle: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    private var catalog: [AppCatalog.CatalogEntry] {
-        AppCatalog.catalog.filter { entry in
-            guard !needle.isEmpty else { return true }
-            return entry.look.name.lowercased().contains(needle)
-                || entry.image.lowercased().contains(needle)
-                || entry.look.tagline.lowercased().contains(needle)
+    private var filteredInstalled: [ImageRow] {
+        guard !needle.isEmpty else { return installed }
+        return installed.filter { $0.reference.lowercased().contains(needle) }
+    }
+
+    private var repositories: [CatalogRepository] {
+        let list = controller.catalogRepositories[categoryID] ?? []
+        guard !needle.isEmpty else { return list }
+        return list.filter {
+            $0.reference.lowercased().contains(needle)
+                || $0.shortDescription.lowercased().contains(needle)
         }
     }
 
-    private var otherInstalled: [ImageRow] {
-        let catalogImages = AppCatalog.catalog.map { $0.image }
-        return installed.filter { row in
-            guard !catalogImages.contains(where: { ImageNameMatch.same($0, row.reference) }) else { return false }
-            guard !needle.isEmpty else { return true }
-            return row.reference.lowercased().contains(needle)
-        }
+    private var installedBytes: Int64 {
+        installed.reduce(0) { $0 + max(0, $1.sizeBytes) }
+    }
+
+    private var busy: Bool {
+        controller.operationBusy || controller.catalogLoading || busyLocal
     }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 0) {
-                    LargeHeader(title: "Библиотека", compact: true)
-                    SearchField(placeholder: "Поиск по библиотеке", text: $query)
+                    header
+                    SearchField(placeholder: "Поиск в библиотеке", text: $query)
                         .padding(.top, 10)
 
                     if controller.operationBusy {
@@ -67,119 +75,11 @@ struct LibraryScreen: View {
                                 .buttonStyle(SoftSmallButtonStyle())
                             }
                         }
-                        .padding(.horizontal, 4)
                         .padding(.top, 10)
                     }
 
-                    SectionLabel(text: "Готовые приложения")
-                    if catalog.isEmpty {
-                        Text("Ничего не найдено")
-                            .font(SteadFont.sub)
-                            .foregroundStyle(SteadColors.label2)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
-                    } else {
-                        VStack(spacing: 10) {
-                            ForEach(catalog) { entry in
-                                catalogCard(entry)
-                            }
-                        }
-                    }
-
-                    SectionLabel(text: "Реестры")
-                    Button {
-                        path.append(.registries)
-                    } label: {
-                        TiledRow(
-                            glyph: .cloud,
-                            tint: .blue,
-                            title: "Реестры и входы",
-                            subtitle: registriesSubtitle,
-                            chevron: true
-                        ) { EmptyView() }
-                    }
-                    .buttonStyle(.plain)
-                    .steadCard()
-
-                    if !otherInstalled.isEmpty || !installed.isEmpty {
-                        SectionLabel(text: "Образы на iPhone", second: true)
-                        VStack(spacing: 0) {
-                            ForEach(Array(otherInstalled.enumerated()), id: \.element.id) { index, row in
-                                if index > 0 { ListDivider() }
-                                Button {
-                                    path.append(.imageDetail(row.reference))
-                                } label: {
-                                    TiledRow(
-                                        glyph: AppCatalog.glyph(for: row.reference),
-                                        tint: AppCatalog.tint(for: row.reference),
-                                        title: row.reference,
-                                        subtitle: SteadFormat.bytes(row.sizeBytes),
-                                        chevron: true
-                                    ) { EmptyView() }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .steadCard()
-                    }
-
-                    SectionLabel(text: "Образы", second: true)
-                    VStack(spacing: 0) {
-                        Button {
-                            path.append(.volumes)
-                        } label: {
-                            TiledRow(
-                                glyph: .db,
-                                tint: .orange,
-                                title: "Тома и файлы",
-                                subtitle: controller.volumes.isEmpty ? "данные приложений" : "томов: \(controller.volumes.count)",
-                                chevron: true
-                            ) { EmptyView() }
-                        }
-                        .buttonStyle(.plain)
-                        ListDivider()
-                        Button {
-                            path.append(.buildImage)
-                        } label: {
-                            TiledRow(
-                                glyph: .layers,
-                                tint: .indigo,
-                                title: "Собрать образ",
-                                subtitle: "из Dockerfile",
-                                chevron: true
-                            ) { EmptyView() }
-                        }
-                        .buttonStyle(.plain)
-                        ListDivider()
-                        Button {
-                            showImporter = true
-                        } label: {
-                            TiledRow(
-                                glyph: .cloud,
-                                tint: .blue,
-                                title: "Загрузить образ из файла",
-                                subtitle: "архив OCI",
-                                chevron: false
-                            ) { EmptyView() }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!controller.canOperate || controller.operationBusy)
-                        ListDivider()
-                        Button {
-                            confirmPrune = true
-                        } label: {
-                            TiledRow(
-                                glyph: .trash,
-                                tint: .red,
-                                title: "Очистить неиспользуемые образы",
-                                subtitle: controller.lastPrunedBytes > 0 ? "освобождено \(SteadFormat.bytes(controller.lastPrunedBytes))" : "",
-                                chevron: false
-                            ) { EmptyView() }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!controller.canOperate || controller.operationBusy)
-                    }
-                    .steadCard()
+                    registriesRow
+                    installedSection
 
                     if let actionNote, !actionNote.isEmpty {
                         InfoNote(text: actionNote).padding(.top, 10)
@@ -198,12 +98,26 @@ struct LibraryScreen: View {
                         .steadCard()
                         .padding(.top, 10)
                     }
+
+                    catalogSection
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
-                .padding(.bottom, 110)
+                .padding(.bottom, 112)
             }
             .scrollIndicators(.hidden)
             .safeAreaPadding(.top, 8)
+            .overlay(alignment: .topTrailing) {
+                if showBuildMenu {
+                    buildMenu
+                }
+            }
+            .overlay {
+                if showBuildMenu {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { showBuildMenu = false } }
+                }
+            }
             .navigationDestination(for: AppRoute.self) { route in
                 switch route {
                 case .create(let image, let name):
@@ -249,46 +163,67 @@ struct LibraryScreen: View {
             }) {
                 ContainerLogsSheet().environmentObject(controller)
             }
-            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .archive]) { result in
-                handleImport(result)
-            }
             .confirmationDialog("Очистить неиспользуемые образы?", isPresented: $confirmPrune, titleVisibility: .visible) {
                 Button("Очистить", role: .destructive) {
-                    Task {
-                        actionError = nil
-                        actionNote = nil
-                        if let error = await controller.pruneImages(), !error.isEmpty {
-                            actionError = error
-                        } else {
-                            actionNote = "Освобождено \(SteadFormat.bytes(controller.lastPrunedBytes))"
-                        }
-                    }
+                    Task { await pruneUnused() }
                 }
                 Button("Отмена", role: .cancel) {}
             } message: {
-                Text("Образы, на которых есть приложения, останутся.")
+                Text("Образы, на которых основаны приложения, останутся.")
+            }
+            .task {
+                await controller.loadCachedCatalog()
+                if (controller.catalogRepositories[categoryID] ?? []).isEmpty {
+                    await controller.loadCatalog(categoryID: categoryID)
+                }
             }
         }
     }
 
-    private func handleImport(_ result: Result<URL, Error>) {
-        actionError = nil
-        actionNote = nil
-        switch result {
-        case .failure(let error):
-            actionError = error.localizedDescription
-        case .success(let url):
-            Task {
-                let scoped = url.startAccessingSecurityScopedResource()
-                let error = await controller.loadImage(fileAt: url)
-                if scoped { url.stopAccessingSecurityScopedResource() }
-                if let error, !error.isEmpty {
-                    actionError = error
-                } else {
-                    actionNote = "Образ загружен"
+    // MARK: Шапка
+
+    private var header: some View {
+        LargeHeader(title: "Библиотека", compact: true, subtitle: "Образы — из них вы создаёте свои приложения") {
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    showBuildMenu.toggle()
                 }
+            } label: {
+                Image(systemName: Glyph.plus.systemName)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(SteadColors.label)
+                    .frame(width: 40, height: 40)
+                    .glassPill(radius: 20)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Новый образ")
+        }
+    }
+
+    private var buildMenu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Новый образ")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(SteadColors.label2)
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+            MenuRow(glyph: .layers, tint: .indigo, title: "Из Dockerfile") {
+                showBuildMenu = false
+                path.append(.buildImage)
             }
         }
+        .padding(5)
+        .frame(width: 228, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
+        .padding(.top, 50)
+        .padding(.trailing, 4)
+        .transition(.scale(scale: 0.85, anchor: .topTrailing).combined(with: .opacity))
     }
 
     private var operationBanner: some View {
@@ -313,6 +248,25 @@ struct LibraryScreen: View {
         .padding(.top, 10)
     }
 
+    // MARK: Реестры и установленные образы
+
+    private var registriesRow: some View {
+        Button {
+            path.append(.registries)
+        } label: {
+            TiledRow(
+                glyph: .lock,
+                tint: .gray,
+                title: "Реестры и входы",
+                subtitle: registriesSubtitle,
+                chevron: true
+            ) { EmptyView() }
+            .steadCard()
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+    }
+
     private var registriesSubtitle: String {
         if let hub = controller.registryAccounts.first(where: { $0.isDockerHub }) {
             let others = controller.registryAccounts.count - 1
@@ -321,113 +275,355 @@ struct LibraryScreen: View {
         return controller.registryAccounts.isEmpty ? "Docker Hub и свои реестры" : "Своих реестров: \(controller.registryAccounts.count)"
     }
 
-    private func isInstalled(_ entry: AppCatalog.CatalogEntry) -> Bool {
-        installed.contains { ImageNameMatch.same($0.reference, entry.image) }
+    private var installedSection: some View {
+        VStack(spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { showInstalled.toggle() }
+            } label: {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(SteadColors.bg3)
+                            .frame(width: 30, height: 30)
+                        Image(systemName: Glyph.layers.systemName)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(SteadColors.label2)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Установленные образы")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(SteadColors.label)
+                        Text(installedSummary)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(SteadColors.label2)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: Glyph.chev.systemName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SteadColors.label3)
+                        .rotationEffect(.degrees(showInstalled ? 90 : 0))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .background(SteadColors.bg2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 14)
+
+            if showInstalled {
+                if filteredInstalled.isEmpty {
+                    Text(installed.isEmpty ? "На iPhone пока нет скачанных образов" : "Ничего не найдено")
+                        .font(SteadFont.sub)
+                        .foregroundStyle(SteadColors.label2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 18)
+                        .steadCard()
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(filteredInstalled) { row in
+                            installedCard(row)
+                        }
+                    }
+                }
+                pruneRow
+            }
+        }
     }
 
-    private func catalogCard(_ entry: AppCatalog.CatalogEntry) -> some View {
-        let have = isInstalled(entry)
-        let busy = installing.contains(entry.image) && controller.operationBusy
-        return HStack(spacing: 12) {
-            GlyphTile(glyph: entry.look.glyph, tint: entry.look.tint)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.look.name)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SteadColors.label)
-                Text(entry.look.tagline)
-                    .font(.system(size: 13))
-                    .foregroundStyle(SteadColors.label2)
-                    .lineLimit(2)
-                Text(sizeLine(entry))
-                    .font(SteadFont.small)
+    private var installedSummary: String {
+        let count = installed.count
+        guard count > 0 else { return "Образов пока нет" }
+        let noun: String
+        let mod100 = count % 100
+        let mod10 = count % 10
+        if mod100 >= 11 && mod100 <= 14 {
+            noun = "образов"
+        } else if mod10 == 1 {
+            noun = "образ"
+        } else if mod10 >= 2 && mod10 <= 4 {
+            noun = "образа"
+        } else {
+            noun = "образов"
+        }
+        return "\(count) \(noun) · \(SteadFormat.bytes(installedBytes))"
+    }
+
+    private func installedCard(_ row: ImageRow) -> some View {
+        Button {
+            path.append(.imageDetail(row.reference))
+        } label: {
+            HStack(spacing: 12) {
+                GlyphTile(glyph: AppCatalog.glyph(for: row.reference), tint: AppCatalog.tint(for: row.reference))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.reference)
+                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(SteadColors.label)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text("Установлен · \(SteadFormat.bytes(row.sizeBytes))")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(SteadColors.label2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: Glyph.chev.systemName)
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(SteadColors.label3)
             }
-            Spacer(minLength: 8)
-            if have {
-                Button("Создать") {
-                    path.append(.create(image: entry.image, name: entry.look.name))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .steadCard()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pruneRow: some View {
+        Button {
+            confirmPrune = true
+        } label: {
+            HStack(spacing: 12) {
+                GlyphTile(glyph: .trash, tint: .red, size: .sm)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Очистить неиспользуемые")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(SteadColors.label)
+                    if controller.lastPrunedBytes > 0 {
+                        Text("освобождено \(SteadFormat.bytes(controller.lastPrunedBytes))")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(SteadColors.label2)
+                    }
                 }
-                .buttonStyle(SoftSmallButtonStyle())
-                .disabled(!controller.canLocalOperate)
-            } else if busy {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Скачать") {
-                    installing.insert(entry.image)
-                    controller.downloadImage(reference: entry.image)
+                Spacer(minLength: 8)
+                if busy {
+                    ProgressView().controlSize(.small)
                 }
-                .buttonStyle(SoftSmallButtonStyle())
-                .disabled(!controller.canLocalOperate || controller.operationBusy)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .steadCard()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .padding(.top, 2)
+    }
+
+    // MARK: Каталог Docker Hub
+
+    private var catalogSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(DockerHubCatalog.categories) { category in
+                        Button {
+                            selectCategory(category.id)
+                        } label: {
+                            Text(category.title)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(categoryID == category.id ? SteadColors.label : SteadColors.label2)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .background(
+                                    categoryID == category.id ? Color.white.opacity(0.14) : SteadColors.bg2,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .padding(.top, 16)
+
+            if controller.catalogOffline && repositories.isEmpty {
+                offlineBanner
+            } else if repositories.isEmpty && controller.catalogLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Загружаю каталог…")
+                        .font(SteadFont.sub)
+                        .foregroundStyle(SteadColors.label2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 26)
+            } else if repositories.isEmpty {
+                Text(needle.isEmpty ? "Каталог пуст" : "Ничего не найдено")
+                    .font(SteadFont.sub)
+                    .foregroundStyle(SteadColors.label2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 26)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(repositories) { repo in
+                        catalogCard(repo)
+                    }
+                }
+                .padding(.top, 12)
+            }
+        }
+    }
+
+    private var offlineBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 11) {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(SteadColors.orange)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Нет подключения к интернету")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(SteadColors.label)
+                    Text("Каталог образов недоступен. Ваши приложения работают.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(SteadColors.label2)
+                }
+                Spacer(minLength: 0)
+            }
+            Button("Повторить") {
+                Task { await controller.loadCatalog(categoryID: categoryID, refresh: true) }
+            }
+            .buttonStyle(SoftSmallButtonStyle())
+        }
+        .padding(14)
+        .steadCard()
+        .padding(.top, 12)
+    }
+
+    private func catalogCard(_ repo: CatalogRepository) -> some View {
+        let have = installed.contains { ImageNameMatch.same($0.reference, repo.reference) }
+        return HStack(spacing: 12) {
+            GlyphTile(glyph: AppCatalog.glyph(for: repo.reference), tint: AppCatalog.tint(for: repo.reference))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(repo.reference)
+                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(SteadColors.label)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if !repo.shortDescription.isEmpty {
+                    Text(repo.shortDescription)
+                        .font(.system(size: 13))
+                        .foregroundStyle(SteadColors.label2)
+                        .lineLimit(2)
+                }
+                Text(repoMeta(repo, installed: have))
+                    .font(SteadFont.small)
+                    .foregroundStyle(SteadColors.label3)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button("Создать") {
+                path.append(.create(image: repo.reference, name: ""))
+            }
+            .buttonStyle(SoftSmallButtonStyle())
+            .disabled(!controller.canLocalOperate || controller.operationBusy)
         }
         .padding(14)
         .steadCard()
     }
 
-    private func sizeLine(_ entry: AppCatalog.CatalogEntry) -> String {
-        if let row = installed.first(where: { ImageNameMatch.same($0.reference, entry.image) }) {
-            return SteadFormat.bytes(row.sizeBytes)
+    private func repoMeta(_ repo: CatalogRepository, installed: Bool) -> String {
+        var parts: [String] = []
+        if installed { parts.append("установлен") }
+        if repo.isOfficial { parts.append("official") }
+        if repo.pullCount > 0 { parts.append(pulls(repo.pullCount)) }
+        if repo.starCount > 0 { parts.append("★ \(repo.starCount)") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func pulls(_ count: Int64) -> String {
+        if count >= 1_000_000_000 { return String(format: "%.1fB pulls", Double(count) / 1_000_000_000) }
+        if count >= 1_000_000 { return String(format: "%.1fM pulls", Double(count) / 1_000_000) }
+        if count >= 1_000 { return String(format: "%.1fK pulls", Double(count) / 1_000) }
+        return "\(count) pulls"
+    }
+
+    private func selectCategory(_ id: String) {
+        guard categoryID != id else { return }
+        categoryID = id
+        Task { await controller.loadCatalog(categoryID: id) }
+    }
+
+    // MARK: Очистка
+
+    private func pruneUnused() async {
+        actionError = nil
+        actionNote = nil
+        busyLocal = true
+        defer { busyLocal = false }
+
+        let usedImages = controller.containerRows.map(\.image).filter { !$0.isEmpty }
+            + controller.localContainers.map(\.imageReference)
+        let unused = installed.filter { row in
+            !usedImages.contains { ImageNameMatch.same($0, row.reference) }
         }
-        if let size = entry.look.approximateSizeBytes {
-            return "≈ \(SteadFormat.bytes(size))"
+        var removed = 0
+        var freed: Int64 = 0
+        for row in unused {
+            let error = await controller.removeImage(reference: row.reference)
+            if let error, !error.isEmpty {
+                actionError = error
+            } else {
+                removed += 1
+                freed += max(0, row.sizeBytes)
+            }
         }
-        return entry.image
+        // Гостевой Docker: удаляем неиспользуемые образы и там.
+        if controller.canOperate {
+            if let error = await controller.pruneImages(), !error.isEmpty, actionError == nil {
+                actionError = error
+            }
+            freed += controller.lastPrunedBytes
+        }
+        if actionError == nil {
+            actionNote = removed == 0 && freed == 0
+                ? "Нечего очищать: все образы используются приложениями"
+                : "Освобождено \(SteadFormat.bytes(freed))"
+        }
     }
 }
 
-/// Подробнее об образе: размер, отпечаток, создание приложения и удаление.
+/// Подробнее об образе: размер, отпечаток, платформа, создание приложения
+/// и удаление (макет `s-image`). Никакого «Сохранить образ в файл» нет.
 struct ImageDetailScreen: View {
     @EnvironmentObject private var controller: EngineController
     let reference: String
     @Binding var path: [AppRoute]
     @State private var confirmDelete = false
-    @State private var savingArchive = false
-    @State private var archiveURL: URL?
     @State private var actionError: String?
 
     private var row: ImageRow? {
         controller.imageRows.first { ImageNameMatch.same($0.reference, reference) }
     }
 
-    private var look: AppLook? { AppCatalog.look(for: reference) }
-
-    private func saveArchive() {
-        savingArchive = true
-        actionError = nil
-        Task {
-            let safe = reference.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe).tar")
-            let error = await controller.saveImages(names: [reference], to: url)
-            if let error, !error.isEmpty {
-                actionError = error
-            } else {
-                archiveURL = url
-            }
-            savingArchive = false
-        }
+    private var inspect: DockerImageInspect? {
+        controller.imageInspectDetails[reference]
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
-                        GlyphTile(glyph: look?.glyph ?? .box, tint: look?.tint ?? .indigo, size: .lg)
+                        GlyphTile(glyph: AppCatalog.glyph(for: reference), tint: AppCatalog.tint(for: reference), size: .lg)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(look?.name ?? reference)
-                                .font(.system(size: 20, weight: .bold))
-                                .foregroundStyle(SteadColors.label)
                             Text(reference)
-                                .font(SteadFont.mono)
-                                .foregroundStyle(SteadColors.label2)
+                                .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SteadColors.label)
                                 .lineLimit(2)
+                                .minimumScaleFactor(0.7)
+                            if let row {
+                                Text("Образ · \(SteadFormat.bytes(row.sizeBytes))")
+                                    .font(SteadFont.sub)
+                                    .foregroundStyle(SteadColors.label2)
+                            }
                         }
                         Spacer(minLength: 0)
-                    }
-                    if let look, !look.tagline.isEmpty {
-                        Text(look.tagline)
-                            .font(SteadFont.sub)
-                            .foregroundStyle(SteadColors.label2)
                     }
                 }
                 .padding(16)
@@ -435,17 +631,23 @@ struct ImageDetailScreen: View {
                 .steadCard()
                 .padding(.top, 12)
 
-                PlainSectionLabel(text: "Образ")
+                PlainSectionLabel(text: "О образе")
                 VStack(spacing: 0) {
                     if let row {
                         KeyValueRow(key: "Размер", value: SteadFormat.bytes(row.sizeBytes))
                         ListDivider()
-                        KeyValueRow(key: "Отпечаток", value: "sha256:\(row.digest.prefix(12))…", mono: true)
-                        ListDivider()
-                        KeyValueRow(key: "На iPhone", value: row.inStore ? "да" : "нет")
-                        if row.inDocker {
+                        if let inspect, !inspect.architecture.isEmpty {
+                            KeyValueRow(key: "Платформа", value: "\(inspect.os.isEmpty ? "linux" : inspect.os)/\(inspect.architecture)")
                             ListDivider()
-                            KeyValueRow(key: "В Docker", value: "да")
+                        }
+                        if let inspect, !inspect.diffIDs.isEmpty {
+                            KeyValueRow(key: "Слоёв", value: "\(inspect.diffIDs.count)")
+                            ListDivider()
+                        }
+                        KeyValueRow(key: "Отпечаток", value: "sha256:\(row.digest.prefix(12))…", mono: true)
+                        if !row.inStore {
+                            ListDivider()
+                            KeyValueRow(key: "На iPhone", value: "нет")
                         }
                     } else {
                         KeyValueRow(key: "Образ", value: "не установлен")
@@ -453,48 +655,27 @@ struct ImageDetailScreen: View {
                 }
                 .steadCard()
 
+                if let error = controller.imageInspectError, !error.isEmpty, inspect == nil {
+                    Text(error)
+                        .font(SteadFont.caption)
+                        .foregroundStyle(SteadColors.label2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 8)
+                }
+
                 Button("Создать приложение") {
-                    path.append(.create(image: reference, name: look?.name ?? ""))
+                    path.append(.create(image: reference, name: ""))
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!controller.canLocalOperate || row == nil)
                 .padding(.top, 18)
 
-                if row != nil {
-                    Button {
-                        saveArchive()
-                    } label: {
-                        HStack(spacing: 8) {
-                            if savingArchive { ProgressView().controlSize(.small) }
-                            Text("Сохранить образ в файл")
-                        }
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(savingArchive || !controller.canOperate)
-                    .padding(.top, 10)
-                    if let archiveURL {
-                        ShareLink(item: archiveURL) {
-                            HStack(spacing: 8) {
-                                Image(systemName: Glyph.share.systemName)
-                                Text("Отправить файл…")
-                            }
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                        }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .padding(.top, 10)
-                    }
-                    if let actionError, !actionError.isEmpty {
-                        Text(actionError)
-                            .font(SteadFont.caption)
-                            .foregroundStyle(SteadColors.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 8)
-                    }
+                if let actionError, !actionError.isEmpty {
+                    Text(actionError)
+                        .font(SteadFont.caption)
+                        .foregroundStyle(SteadColors.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 8)
                 }
 
                 if row != nil {
@@ -518,11 +699,18 @@ struct ImageDetailScreen: View {
         .scrollIndicators(.hidden)
         .navigationTitle("Образ")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard inspect == nil, controller.canOperate else { return }
+            await controller.inspectImage(reference)
+        }
         .confirmationDialog("Удалить образ?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Удалить", role: .destructive) {
-                if let row {
-                    controller.deleteImageRow(row)
-                    if !path.isEmpty { path.removeLast() }
+                Task {
+                    if let error = await controller.removeImage(reference: reference), !error.isEmpty {
+                        actionError = error
+                    } else if !path.isEmpty {
+                        path.removeLast()
+                    }
                 }
             }
             Button("Отмена", role: .cancel) {}

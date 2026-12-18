@@ -16,8 +16,6 @@ struct AppLook: Equatable, Sendable {
     var webPort: Int?
     /// Интерактивное приложение (терминал, TTY).
     var interactive: Bool = false
-    /// Ожидаемый размер образа в байтах (для каталога библиотеки).
-    var approximateSizeBytes: Int64?
 }
 
 enum AppCatalog {
@@ -34,24 +32,21 @@ enum AppCatalog {
             tagline: "Хранилище файлов",
             glyph: .cloud,
             tint: .blue,
-            webPort: 80,
-            approximateSizeBytes: 1_180_000_000
+            webPort: 80
         )),
         Entry(prefixes: ["nginx"], look: AppLook(
             name: "Веб-сервер",
             tagline: "Отдаёт веб-страницы",
             glyph: .globe,
             tint: .indigo,
-            webPort: 80,
-            approximateSizeBytes: 61_000_000
+            webPort: 80
         )),
         Entry(prefixes: ["postgres"], look: AppLook(
             name: "База данных",
             tagline: "Хранит данные для других приложений",
             glyph: .db,
             tint: .green,
-            webPort: nil,
-            approximateSizeBytes: 428_000_000
+            webPort: nil
         )),
         Entry(prefixes: ["alpine", "busybox", "debian", "ubuntu"], look: AppLook(
             name: "Терминал",
@@ -59,24 +54,21 @@ enum AppCatalog {
             glyph: .term,
             tint: .dark,
             webPort: nil,
-            interactive: true,
-            approximateSizeBytes: 8_000_000
+            interactive: true
         )),
         Entry(prefixes: ["minio"], look: AppLook(
             name: "Архив",
             tagline: "S3-совместимое хранилище",
             glyph: .folder,
             tint: .teal,
-            webPort: 9000,
-            approximateSizeBytes: 112_000_000
+            webPort: 9000
         )),
         Entry(prefixes: ["portainer"], look: AppLook(
             name: "Панель управления",
             tagline: "Управление контейнерами",
             glyph: .box,
             tint: .purple,
-            webPort: 9000,
-            approximateSizeBytes: 85_000_000
+            webPort: 9000
         )),
         Entry(prefixes: ["grafana"], look: AppLook(
             name: "Графики",
@@ -111,8 +103,7 @@ enum AppCatalog {
             tagline: "Python для задач и разработки",
             glyph: .term,
             tint: .orange,
-            webPort: nil,
-            approximateSizeBytes: 349_000_000
+            webPort: nil
         )),
         Entry(prefixes: ["valkey", "redis"], look: AppLook(
             name: "Кэш",
@@ -121,46 +112,6 @@ enum AppCatalog {
             tint: .pink,
             webPort: nil
         ))
-    ]
-
-    /// Каталог «Библиотеки» из макета: готовые приложения с образом и портом.
-    struct CatalogEntry: Identifiable, Equatable, Sendable {
-        var id: String { image }
-        let image: String
-        let look: AppLook
-    }
-
-    static let catalog: [CatalogEntry] = [
-        CatalogEntry(image: "nextcloud:29", look: AppLook(
-            name: "Домашнее облако", tagline: "Хранилище файлов",
-            glyph: .cloud, tint: .blue, webPort: 80, approximateSizeBytes: 1_180_000_000)),
-        CatalogEntry(image: "nginx:1.27", look: AppLook(
-            name: "Веб-сервер", tagline: "Отдаёт веб-страницы",
-            glyph: .globe, tint: .indigo, webPort: 80, approximateSizeBytes: 61_000_000)),
-        CatalogEntry(image: "postgres:16", look: AppLook(
-            name: "База данных", tagline: "Хранит данные для других приложений",
-            glyph: .db, tint: .green, webPort: nil, approximateSizeBytes: 428_000_000)),
-        CatalogEntry(image: "minio/minio:latest", look: AppLook(
-            name: "Архив", tagline: "S3-совместимое хранилище",
-            glyph: .folder, tint: .teal, webPort: 9000, approximateSizeBytes: 112_000_000)),
-        CatalogEntry(image: "portainer/portainer-ce:latest", look: AppLook(
-            name: "Панель управления", tagline: "Управление контейнерами",
-            glyph: .box, tint: .purple, webPort: 9000, approximateSizeBytes: 85_000_000)),
-        CatalogEntry(image: "grafana/grafana:latest", look: AppLook(
-            name: "Графики", tagline: "Мониторинг и графики",
-            glyph: .grid, tint: .orange, webPort: 3000, approximateSizeBytes: 418_000_000)),
-        CatalogEntry(image: "ghost:5", look: AppLook(
-            name: "Блог", tagline: "Публикации и сайт",
-            glyph: .globe, tint: .pink, webPort: 2368, approximateSizeBytes: 512_000_000)),
-        CatalogEntry(image: "alpine:3.20", look: AppLook(
-            name: "Терминал", tagline: "Alpine Linux · консоль",
-            glyph: .term, tint: .dark, webPort: nil, interactive: true, approximateSizeBytes: 8_000_000)),
-        CatalogEntry(image: "python:3.12-alpine", look: AppLook(
-            name: "Скрипты", tagline: "Python для задач и разработки",
-            glyph: .term, tint: .orange, webPort: nil, approximateSizeBytes: 49_000_000)),
-        CatalogEntry(image: "valkey/valkey:8", look: AppLook(
-            name: "Кэш", tagline: "Быстрое хранилище в памяти",
-            glyph: .layers, tint: .pink, webPort: nil, approximateSizeBytes: 34_000_000))
     ]
 
     static func look(for image: String) -> AppLook? {

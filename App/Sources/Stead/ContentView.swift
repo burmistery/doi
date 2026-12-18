@@ -4,7 +4,7 @@ import SteadCore
 // Корневой экран приложения Stead: экран запуска ядра, экран ошибки и
 // вкладки макета (`docs/design/stead-ui.html`). Канон дизайнера — 5 вкладок
 // без подписей: Приложения, Библиотека, Помощник (центральная), Хранилище,
-// Профиль. Помощник (LLM) ждёт бэкенд, пока 4 вкладки.
+// Профиль. Помощник (LLM) ждёт API `dev` (§1.15), пока 4 вкладки.
 
 enum SteadTab: Hashable, CaseIterable {
     case apps, library, storage, settings
@@ -13,8 +13,8 @@ enum SteadTab: Hashable, CaseIterable {
         switch self {
         case .apps: return .box
         case .library: return .grid
-        case .storage: return .db
-        case .settings: return .sliders
+        case .storage: return .drive
+        case .settings: return .user
         }
     }
 
@@ -76,23 +76,9 @@ struct ContentView: View {
 
 struct SteadBackground: View {
     var body: some View {
-        ZStack {
-            SteadColors.bg
-            RadialGradient(
-                colors: [Color(hex: 0x0ea5e9, alpha: 0.18), .clear],
-                center: .topTrailing,
-                startRadius: 10,
-                endRadius: 460
-            )
-            RadialGradient(
-                colors: [Color(hex: 0x2563eb, alpha: 0.15), .clear],
-                center: .bottomLeading,
-                startRadius: 10,
-                endRadius: 460
-            )
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+        SteadColors.bg
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
 
@@ -114,7 +100,14 @@ struct MainTabs: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            SteadTabBar(tab: $tab)
+
+            VStack {
+                Spacer(minLength: 0)
+                SteadTabBar(tab: $tab)
+                    .padding(.horizontal, 26)
+                    .padding(.bottom, 20)
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
         }
     }
 }
@@ -149,16 +142,24 @@ struct SteadTabBar: View {
             ForEach(SteadTab.allCases, id: \.self) { item in
                 Button {
                     guard tab != item else { return }
+                    Haptics.tap()
                     tab = item
                 } label: {
                     Image(systemName: item.glyph.systemName)
-                        .font(.system(size: 21, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(tab == item ? SteadColors.label : SteadColors.label2)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                         .background(
                             tab == item ? Color.white.opacity(0.14) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                                .strokeBorder(
+                                    tab == item ? Color.white.opacity(0.28) : Color.clear,
+                                    lineWidth: 0.5
+                                )
                         )
                 }
                 .buttonStyle(.plain)
@@ -168,7 +169,5 @@ struct SteadTabBar: View {
         .padding(.horizontal, 8)
         .frame(height: 62)
         .glassPill(radius: 31)
-        .padding(.horizontal, 26)
-        .padding(.bottom, 20)
     }
 }

@@ -90,15 +90,17 @@ struct AppsScreen: View {
     @State private var path: [AppRoute] = []
     @State private var query = ""
     @State private var showPlus = false
-    @State private var showNewGroup = false
-    @State private var newGroupName = ""
+    @State private var showScanner = false
     @State private var browser: BrowserTarget?
     @State private var toast: String?
 
     private var groups: [LocalGroup] {
-        controller.containerGroups.sorted { lhs, rhs in
-            lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return controller.containerGroups
+            .filter { needle.isEmpty || $0.name.lowercased().contains(needle) }
+            .sorted { lhs, rhs in
+                lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
     }
 
     private var items: [AppItem] {
@@ -117,40 +119,88 @@ struct AppsScreen: View {
         }
     }
 
+    private var isEmpty: Bool {
+        controller.containerRows.isEmpty && controller.containerGroups.isEmpty
+    }
+
     private var running: [AppItem] { items.filter { $0.isRunning || $0.isBusyPending } }
     private var stopped: [AppItem] { items.filter { !$0.isRunning && !$0.isBusyPending } }
+
+    private func members(of group: LocalGroup) -> [AppItem] {
+        controller.containerRows.compactMap { row in
+            guard let local = row.localID.flatMap({ id in controller.localContainers.first { $0.id == id } }),
+                  local.groupID == group.name else { return nil }
+            return items.first { $0.id == row.id }
+        }
+    }
+
+    private var runningCells: [GridCell] {
+        let memberIDs = Set(running.map(\.id))
+        let cells = groups.compactMap { group -> GridCell? in
+            let list = members(of: group)
+            guard list.contains(where: { memberIDs.contains($0.id) || $0.isBusyPending }) else { return nil }
+            return .group(group, list)
+        }
+        return cells + running.map { GridCell.app($0) }
+    }
+
+    private var stoppedCells: [GridCell] {
+        let activeGroupNames = Set(groups.filter { group in
+            members(of: group).contains { $0.isRunning || $0.isBusyPending }
+        }.map(\.name))
+        let cells = groups.compactMap { group -> GridCell? in
+            guard !activeGroupNames.contains(group.name) else { return nil }
+            return .group(group, members(of: group))
+        }
+        return cells + stopped.map { GridCell.app($0) }
+    }
+
+    private enum GridCell: Identifiable {
+        case group(LocalGroup, [AppItem])
+        case app(AppItem)
+
+        var id: String {
+            switch self {
+            case .group(let group, _): return "group-\(group.name)"
+            case .app(let item): return "app-\(item.id)"
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 0) {
                     header
-                    if !groups.isEmpty {
-                        SectionLabel(text: "Группы")
-                        groupGrid
-                    }
-                    if items.isEmpty && groups.isEmpty {
+                    if isEmpty {
                         emptyState
                     } else {
                         search
-                        if !running.isEmpty {
+                        if !runningCells.isEmpty {
                             SectionLabel(text: "Работают")
-                            grid(running)
+                            grid(runningCells)
                         }
-                        if !stopped.isEmpty {
-                            SectionLabel(text: "Остановлены", second: !running.isEmpty)
-                            if !running.isEmpty {
+                        if !stoppedCells.isEmpty {
+                            SectionLabel(text: "Остановлены", second: !runningCells.isEmpty)
+                            if !runningCells.isEmpty {
                                 Rectangle()
                                     .fill(Color.primary.opacity(0.08))
                                     .frame(height: 0.5)
                                     .padding(.bottom, 2)
                             }
-                            grid(stopped)
+                            grid(stoppedCells)
+                        }
+                        if runningCells.isEmpty && stoppedCells.isEmpty {
+                            Text("Ничего не найдено")
+                                .font(SteadFont.sub)
+                                .foregroundStyle(SteadColors.label2)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 48)
                         }
                     }
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
-                .padding(.bottom, 110)
+                .padding(.bottom, 112)
             }
             .scrollIndicators(.hidden)
             .safeAreaPadding(.top, 8)
@@ -176,18 +226,17 @@ struct AppsScreen: View {
                 SafariSheet(url: target.url)
                     .ignoresSafeArea()
             }
+            .sheet(isPresented: $showScanner) {
+                QRScannerSheet { text in
+                    importScanned(text)
+                }
+                .environmentObject(controller)
+            }
             .sheet(isPresented: $controller.containerLogsVisible, onDismiss: {
                 controller.stopContainerLogs()
             }) {
                 ContainerLogsSheet()
                     .environmentObject(controller)
-            }
-            .alert("Новая группа", isPresented: $showNewGroup) {
-                TextField("Имя группы", text: $newGroupName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Создать") { createGroup() }
-                Button("Отмена", role: .cancel) {}
             }
             .task {
                 controller.refreshGroups()
@@ -195,27 +244,13 @@ struct AppsScreen: View {
         }
     }
 
-    private var groupGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-            spacing: 14
-        ) {
-            ForEach(groups) { group in
-                GroupBlockView(
-                    group: group,
-                    members: items.filter { $0.local?.groupID == group.name },
-                    onOpen: { path.append(.group(group.name)) }
-                )
-            }
-        }
-    }
-
-    private func createGroup() {
-        let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func importScanned(_ text: String) {
         Task {
-            let error = await controller.createGroup(name: name)
+            let error = await controller.importRecipe(text)
             if let error, !error.isEmpty {
                 showToast(error)
+            } else {
+                showToast("Приложение добавлено")
             }
         }
     }
@@ -284,7 +319,7 @@ struct AppsScreen: View {
 
     private var header: some View {
         LargeHeader(title: "Приложения", compact: true) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Button {
                     path.append(.engineSettings)
                 } label: {
@@ -297,7 +332,7 @@ struct AppsScreen: View {
                     }
                 } label: {
                     Image(systemName: Glyph.plus.systemName)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(SteadColors.label)
                         .frame(width: 40, height: 40)
                         .glassPill(radius: 20)
@@ -311,18 +346,14 @@ struct AppsScreen: View {
     private var engineStrip: some View {
         HStack(spacing: 8) {
             StatusDot(state: engineDotState, size: 10)
-            if case .idle = controller.status.phase {
-                Text("Ядро выключено")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(SteadColors.label)
-            }
             Image(systemName: Glyph.chev.systemName)
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(SteadColors.label2)
+                .foregroundStyle(SteadColors.label2.opacity(0.85))
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
         .glassPill(radius: 20)
+        .accessibilityLabel("Параметры ядра")
     }
 
     private var engineDotState: StatusDot.State {
@@ -339,30 +370,39 @@ struct AppsScreen: View {
             .padding(.top, 12)
     }
 
-    private func grid(_ list: [AppItem]) -> some View {
+    private func grid(_ cells: [GridCell]) -> some View {
         LazyVGrid(
             columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
             spacing: 22
         ) {
-            ForEach(list) { item in
-                VStack(spacing: 7) {
-                    AppBlockView(
-                        item: item,
-                        onOpenDetail: { path.append(.detail(item.id)) },
-                        onToggle: { toggle(item) },
-                        onOpenBrowser: { openBrowser(item) }
+            ForEach(cells) { cell in
+                switch cell {
+                case .group(let group, let members):
+                    GroupBlockView(
+                        group: group,
+                        members: members,
+                        onOpen: { path.append(.group(group.name)) }
                     )
-                    Button {
-                        path.append(.detail(item.id))
-                    } label: {
-                        Text(item.displayName)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(SteadColors.label)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
+                case .app(let item):
+                    VStack(spacing: 7) {
+                        AppBlockView(
+                            item: item,
+                            onOpenDetail: { path.append(.detail(item.id)) },
+                            onToggle: { toggle(item) },
+                            onOpenBrowser: { openBrowser(item) }
+                        )
+                        Button {
+                            path.append(.detail(item.id))
+                        } label: {
+                            Text(item.displayName)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(SteadColors.label)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -379,7 +419,7 @@ struct AppsScreen: View {
                     .font(.system(size: 40, weight: .semibold))
                     .foregroundStyle(SteadColors.label2)
             }
-            .padding(.top, 70)
+            .padding(.top, 84)
             Text("Пока пусто")
                 .font(SteadFont.headline)
                 .foregroundStyle(SteadColors.label)
@@ -389,20 +429,17 @@ struct AppsScreen: View {
                 .foregroundStyle(SteadColors.label2)
                 .multilineTextAlignment(.center)
                 .padding(.top, 8)
-                .padding(.bottom, 20)
-            Button("Открыть библиотеку") { tab = .library }
-                .buttonStyle(PrimaryButtonStyle())
-            Button("Добавить по QR или из буфера") {
-                withAnimation(.easeOut(duration: 0.15)) { showPlus = true }
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .padding(.top, 10)
+                .padding(.bottom, 8)
         }
         .padding(.horizontal, 6)
     }
 
     private var plusMenu: some View {
         VStack(alignment: .leading, spacing: 0) {
+            MenuRow(glyph: .qr, tint: .purple, title: "Сканировать QR") {
+                showPlus = false
+                showScanner = true
+            }
             MenuRow(glyph: .clip, tint: .blue, title: "Из буфера") {
                 importFromClipboard()
             }
@@ -410,22 +447,13 @@ struct AppsScreen: View {
                 showPlus = false
                 path.append(.create(image: "", name: ""))
             }
-            MenuRow(glyph: .folder, tint: .pink, title: "Новая группа") {
-                showPlus = false
-                newGroupName = ""
-                showNewGroup = true
-            }
-            MenuRow(glyph: .layers, tint: .indigo, title: "Собрать образ") {
-                showPlus = false
-                path.append(.buildImage)
-            }
         }
-        .padding(6)
+        .padding(5)
         .frame(width: 228, alignment: .leading)
-        .background(Color(hex: 0x2c2c30, alpha: 0.97), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
         )
         .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
         .padding(.top, 50)

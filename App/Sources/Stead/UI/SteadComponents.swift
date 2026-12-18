@@ -80,17 +80,63 @@ extension View {
     }
 }
 
-/// Стеклянная подложка навигационных элементов.
+/// Liquid glass навигационных элементов (таб-бар, капсула ядра, «+»):
+/// матовое стекло с бликом сверху, светлой кромкой и мягкой тенью — как
+/// `.tabbar`/`.iconbtn.accent` макета.
 struct GlassBackground: ViewModifier {
     var radius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var dark: Bool { colorScheme == .dark }
 
     func body(content: Content) -> some View {
         content
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(dark ? 0.16 : 0.55),
+                                    Color.white.opacity(dark ? 0.04 : 0.22),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    Color.white.opacity(dark ? 0.22 : 0.6),
+                                    Color.clear,
+                                ],
+                                center: .topLeading,
+                                startRadius: 0,
+                                endRadius: radius * 4.5
+                            )
+                        )
+                }
+            }
+            .overlay {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-            )
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(dark ? 0.5 : 0.85),
+                                Color.white.opacity(dark ? 0.1 : 0.35),
+                                Color.white.opacity(dark ? 0.22 : 0.5),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.7
+                    )
+            }
+            .shadow(color: .black.opacity(dark ? 0.55 : 0.18), radius: 22, y: 13)
+            .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 6, y: 3)
     }
 }
 
@@ -335,15 +381,24 @@ struct ToastView: View {
 struct LargeHeader<Trailing: View>: View {
     let title: String
     var compact = false
+    var subtitle: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(title)
-                .font(compact ? SteadFont.appsTitle : SteadFont.largeTitle)
-                .tracking(-0.6)
-                .foregroundStyle(SteadColors.label)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(compact ? SteadFont.appsTitle : SteadFont.largeTitle)
+                    .tracking(-0.6)
+                    .foregroundStyle(SteadColors.label)
+                    .lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(SteadColors.label2)
+                        .lineLimit(2)
+                }
+            }
             Spacer(minLength: 8)
             trailing()
         }
@@ -355,7 +410,7 @@ struct LargeHeader<Trailing: View>: View {
 
 extension LargeHeader where Trailing == EmptyView {
     init(title: String, compact: Bool = false) {
-        self.init(title: title, compact: compact) { EmptyView() }
+        self.init(title: title, compact: compact, subtitle: nil) { EmptyView() }
     }
 }
 
@@ -367,18 +422,15 @@ struct IconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: glyph.systemName)
+            let shape = Image(systemName: glyph.systemName)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(accent ? SteadColors.label : SteadColors.label2)
                 .frame(width: accent ? 40 : 36, height: accent ? 40 : 36)
-                .background(
-                    accent ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.clear),
-                    in: RoundedRectangle(cornerRadius: accent ? 20 : 18, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: accent ? 20 : 18, style: .continuous)
-                        .strokeBorder(accent ? Color.white.opacity(0.14) : Color.clear, lineWidth: 0.5)
-                )
+            if accent {
+                shape.glassPill(radius: 20)
+            } else {
+                shape
+            }
         }
         .buttonStyle(.plain)
     }

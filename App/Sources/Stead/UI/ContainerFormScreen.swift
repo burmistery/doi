@@ -439,6 +439,7 @@ struct ContainerFormScreen: View {
         let cleanHuman = humanName.trimmingCharacters(in: .whitespacesAndNewlines)
         labels[AppCatalog.humanNameLabel] = cleanHuman.isEmpty ? (look?.name ?? "") : cleanHuman
         let restartPolicy = ContainerRestartPolicy(mode: restartMode)
+        let wasReady = controller.canOperate
         Haptics.success()
         controller.createContainer(
             image: trimmedImage,
@@ -456,11 +457,38 @@ struct ContainerFormScreen: View {
         )
         if controller.operationError != nil { return }
         pendingAfterDownload = false
-        if openAfterRun, let created = controller.localContainers.first(where: { $0.name == dockerName }),
-           let row = controller.containerRows.first(where: { $0.localID == created.id }) {
-            controller.startContainer(row)
+        if openAfterRun, let created = controller.localContainers.first(where: { $0.name == dockerName }) {
+            if wasReady {
+                // createContainer сразу запускает синхронизацию с Docker, поэтому
+                // startContainer в этот момент отклоняется гейтом — запускаем,
+                // как только синхронизация закончится.
+                startWhenReady(localID: created.id)
+            } else if let row = controller.containerRows.first(where: { $0.localID == created.id }) {
+                controller.startContainer(row)
+            }
         }
         path.removeAll()
+    }
+
+    private func startWhenReady(localID: String) {
+        Task { @MainActor in
+            for _ in 0..<1800 {
+                if controller.operationError != nil { return }
+                guard let row = controller.containerRows.first(where: { $0.localID == localID }) else {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    continue
+                }
+                if row.isRunning { return }
+                if let local = controller.localContainers.first(where: { $0.id == localID }) {
+                    if local.state == .failed { return }
+                    if row.dockerID != nil, !controller.operationBusy, !controller.dockerSyncing {
+                        controller.startContainer(row)
+                        return
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
     }
 
     private func finishPending() {
