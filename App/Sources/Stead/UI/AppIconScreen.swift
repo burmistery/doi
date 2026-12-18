@@ -11,10 +11,11 @@ struct AppIconOption: Identifiable, Equatable {
     let alternateName: String?
     let title: String
     let previewBase: String
+    var requiresFirstEdition: Bool = false
 
     static let all: [AppIconOption] = [
         AppIconOption(id: "standard", alternateName: nil, title: "Основная", previewBase: "AppIcon60x60"),
-        AppIconOption(id: "first", alternateName: "SteadFirst", title: "первая версия", previewBase: "SteadFirst60x60"),
+        AppIconOption(id: "first", alternateName: "SteadFirst", title: "первая версия", previewBase: "SteadFirst60x60", requiresFirstEdition: true),
     ]
 
     static func image(base: String) -> UIImage? {
@@ -38,9 +39,14 @@ struct AppIconOption: Identifiable, Equatable {
 }
 
 struct AppIconScreen: View {
+    @EnvironmentObject private var controller: EngineController
     @State private var selectedID: String = AppIconOption.option(forAlternate: AppIconOption.currentAlternateName).id
     @State private var errorText: String?
     @State private var busy = false
+
+    private var options: [AppIconOption] {
+        AppIconOption.all.filter { !$0.requiresFirstEdition || controller.hasFirstVersion }
+    }
 
     private let columns = [
         GridItem(.flexible(), spacing: 14),
@@ -53,7 +59,7 @@ struct AppIconScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     LazyVGrid(columns: columns, spacing: 16) {
-                        ForEach(AppIconOption.all) { option in
+                        ForEach(options) { option in
                             Button {
                                 select(option)
                             } label: {
