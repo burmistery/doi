@@ -268,7 +268,7 @@ struct ImageDetailScreen: View {
                 .disabled(!controller.canLocalOperate || row == nil)
                 .padding(.top, 18)
 
-                if let row {
+                if row != nil {
                     Button(role: .destructive) {
                         confirmDelete = true
                     } label: {

@@ -510,7 +510,8 @@ enum DeviceNetwork {
                   (flags & IFF_LOOPBACK) == 0 else { continue }
             var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(item.pointee.ifa_addr, socklen_t(item.pointee.ifa_addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
-                let value = String(cString: hostname)
+                let bytes = hostname.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                let value = String(decoding: bytes, as: UTF8.self)
                 if !value.isEmpty {
                     address = value
                     if value.hasPrefix("192.168.") || value.hasPrefix("10.") || value.hasPrefix("172.") { break }
