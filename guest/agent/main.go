@@ -437,11 +437,41 @@ func (a *Agent) handleRemoveImage(w http.ResponseWriter, rawID string) {
 		dockerError(w, dockerStatusForError(err), err.Error())
 		return
 	}
+	// Работающий контейнер из удаляемого образа останавливаем (с пометкой
+	// stopped, чтобы он не поднялся сам при следующем старте): контейнер
+	// остаётся в списке, но не работает с образом, которого больше нет.
+	a.mu.Lock()
+	var running []*managedContainer
+	for _, mc := range a.containers {
+		if mc.State == "running" && imageRefMatches(mc.ImageRef, name) {
+			running = append(running, mc)
+		}
+	}
+	a.mu.Unlock()
+	for _, mc := range running {
+		say("останавливаю контейнер %s перед удалением образа %s", mc.Name, name)
+		if stopErr := a.stopContainer(mc, 5*time.Second, true); stopErr != nil {
+			dockerError(w, http.StatusInternalServerError, fmt.Sprintf("остановка контейнера %s перед удалением образа %s: %v", mc.Name, name, stopErr))
+			return
+		}
+	}
 	if err := a.client.ImageService().Delete(a.ctx, name); err != nil {
 		dockerError(w, dockerStatusForError(err), fmt.Sprintf("удаление образа %s: %v", name, err))
 		return
 	}
 	writeJSON(w, http.StatusOK, []map[string]string{{"Deleted": name}})
+}
+
+// imageRefMatches сравнивает ссылку контейнера с каноническим именем образа:
+// `nginx:alpine` и `docker.io/library/nginx:alpine` — один образ.
+func imageRefMatches(containerRef, imageName string) bool {
+	if containerRef == "" || imageName == "" {
+		return false
+	}
+	if containerRef == imageName || strings.EqualFold(containerRef, imageName) {
+		return true
+	}
+	return normalizeImageRef(containerRef) == normalizeImageRef(imageName)
 }
 
 // pullReference собирает каноническое имя образа из параметров Docker API

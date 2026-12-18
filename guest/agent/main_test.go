@@ -100,6 +100,27 @@ func TestNormalizeAndDisplayImageRef(t *testing.T) {
 	}
 }
 
+func TestImageRefMatches(t *testing.T) {
+	cases := []struct {
+		containerRef string
+		imageName    string
+		want         bool
+	}{
+		{"nginx:alpine", "docker.io/library/nginx:alpine", true},
+		{"docker.io/library/nginx:alpine", "docker.io/library/nginx:alpine", true},
+		{"nginx", "docker.io/library/nginx:latest", true},
+		{"codercom/code-server:latest", "docker.io/library/nginx:alpine", false},
+		{"", "docker.io/library/nginx:alpine", false},
+		{"nginx:alpine", "", false},
+		{"alpine", "docker.io/library/nginx:alpine", false},
+	}
+	for _, tc := range cases {
+		if got := imageRefMatches(tc.containerRef, tc.imageName); got != tc.want {
+			t.Errorf("imageRefMatches(%q, %q) = %v, want %v", tc.containerRef, tc.imageName, got, tc.want)
+		}
+	}
+}
+
 func TestBuildPortSpecs(t *testing.T) {
 	var req CreateRequest
 	raw := `{

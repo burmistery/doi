@@ -1880,11 +1880,33 @@ final class EngineController: ObservableObject {
         try? store.saveContainers(list)
     }
 
+    private nonisolated static func containerUsesImage(
+        _ container: DockerContainer,
+        reference: String,
+        dockerID: String?
+    ) -> Bool {
+        if let dockerID, !dockerID.isEmpty, container.image == dockerID { return true }
+        return ImageName.same(container.image, reference)
+    }
+
+    private nonisolated static func markLocalContainerStopped(dockerID: String, in store: LocalStore) {
+        guard var list = try? store.containers() else { return }
+        var changed = false
+        for index in list.indices where list[index].dockerID == dockerID {
+            if list[index].state == .running {
+                list[index].state = .exited
+                changed = true
+            }
+            list[index].error = nil
+        }
+        if changed { try? store.saveContainers(list) }
+    }
+
     /// Удалить образ: из хранилища iPhone и/или из Docker. Если Docker
     /// выключен, удаление из Docker ставится в очередь и выполняется при
-    /// включении ВМ. Контейнер, созданный из образа, не мешает удалению: его
-    /// снапшот остаётся в containerd, а при следующем запуске контейнера
-    /// недостающий образ скачается заново.
+    /// включении ВМ. Контейнер, созданный из образа, не мешает удалению: если
+    /// он запущен, он останавливается, его запись и снапшот остаются в
+    /// containerd, а при следующем запуске недостающий образ скачается заново.
     func deleteImageRow(_ row: ImageRow) {
         guard !operationBusy else { return }
         operationError = nil
@@ -1896,7 +1918,6 @@ final class EngineController: ObservableObject {
             let client = dockerClient
             let log = self.log
             let store = localStore
-            let hadLocal = row.inStore
             let knownDockerID = row.dockerID
             log.info("образы", "удаляю образ (iPhone и Docker): \(name)")
             Task.detached(priority: .userInitiated) { [weak self] in
@@ -1908,10 +1929,22 @@ final class EngineController: ObservableObject {
                     if dockerID == nil {
                         dockerID = try await client.findImage(reference: name)?.id
                     }
+                    // Запущенные контейнеры из удаляемого образа сначала
+                    // останавливаются: контейнер остаётся в списке, но не
+                    // работает с образом, которого больше не будет.
+                    let containers = try await client.listContainers(all: true)
+                    for container in containers where container.isRunning
+                        && Self.containerUsesImage(container, reference: name, dockerID: dockerID) {
+                        log.info("образы", "останавливаю контейнер \(container.displayName) перед удалением образа \(name)")
+                        try await client.stopContainer(id: container.id, timeoutSeconds: 5)
+                        Self.markLocalContainerStopped(dockerID: container.id, in: store)
+                    }
                     if let dockerID {
                         try await client.removeImage(id: dockerID)
                     }
-                    if hadLocal { try? store.removeImage(reference: name) }
+                    // iPhone всегда убирает образ у себя: при включённой ВМ
+                    // образ удаляют и ВМ, и локальное хранилище iPhone.
+                    try store.removeImage(reference: name)
                     await MainActor.run {
                         guard let self else { return }
                         self.loadLocalState()

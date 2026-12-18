@@ -622,16 +622,18 @@ def main() -> int:
         die(f"delete image при контейнере: HTTP {status}: {body[:300]!r}")
     if any(image_id == item.get("Id") for item in list_images(dport2)):
         die("образ остался в списке после удаления при работающем контейнере")
-    assert_container(dport2, cid, "running", "после удаления образа")
-    wait_http(host_port, WEB_MARKER)
-    log("образ удалён, контейнер продолжает работать и отвечать по порту")
+    assert_container(dport2, cid, "exited", "после удаления образа")
+    log("образ удалён, контейнер остановлен и остался в списке")
 
     log(f"скачиваю образ в guest из реестра: {REF_IMAGE}")
     pull_image(dport2, REF_IMAGE)
     assert_image_present(dport2, "после скачивания гостем")
-    assert_container(dport2, cid, "running", "после скачивания образа")
+    assert_container(dport2, cid, "exited", "после скачивания образа")
+    status, body = docker_request(dport2, "POST", f"/containers/{cid}/start", timeout=300)
+    if status not in (204, 304):
+        die(f"start после повторного скачивания образа: HTTP {status}: {body[:300]!r}")
     wait_http(host_port, WEB_MARKER)
-    log("образ скачан гостем, контейнер работает и отвечает по порту")
+    log("образ скачан гостем, контейнер снова запущен и отвечает по порту")
 
     # 6. Удаление контейнера и образа через Docker API + снятие hostfwd.
     log("удаляю контейнер")
