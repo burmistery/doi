@@ -1308,6 +1308,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <span class="codechip">Код E_MEM · подробности в журнале</span>
               <button class="btn primary">Повторить</button>
               <button class="btn secondary" style="margin-top:10px" data-goto="enginelog">Показать журнал</button>
+              <button class="btn secondary" id="errorReport" style="margin-top:8px">Отправить отчёт об ошибке</button>
               <button class="btn ghost" style="margin-top:6px">Сбросить снимок ядра</button>
             </div>
           </section>
@@ -2807,7 +2808,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                   </div>
                   <button class="iconbtn ghost small"><svg class="ic fill"><use href="#i-ellipsis"/></svg></button>
                 </div>
-                <div class="row tiled tap">
+                <div class="row tiled tap" data-used="0">
                   <span class="tile g-gray"><svg class="ic"><use href="#i-layers"/></svg></span>
                   <div class="grow">
                     <div class="t mono" style="font-size:13.5px;font-weight:600;color:var(--label2)">&lt;none&gt;:&lt;none&gt;</div>
@@ -3286,7 +3287,7 @@ CMD ["python3", "app.py"]</textarea>
           </div>
           <div class="modalback" id="imageDelModal">
             <div class="modalcard">
-              <h3>Удалить образ?</h3>
+              <h3 id="imageDelTitle">Удалить образ?</h3>
               <div id="imageDelText">На этом образе: «Домашнее облако». Они будут остановлены и удалены</div>
               <div class="mrow">
                 <button data-modal-close>Отмена</button>
@@ -4432,7 +4433,9 @@ CMD ["python3", "app.py"]</textarea>
     pendingImgDel = els;
     pendingImgCtx = null;
     var names = used.map(function(el){ return '«' + el.getAttribute('data-used-by') + '»'; }).join(', ');
+    setText('imageDelTitle', 'Удалить образ?');
     setText('imageDelText', 'На этом образе: ' + names + '. Они будут остановлены и удалены');
+    var cb0 = document.getElementById('imageDelConfirm'); if (cb0) cb0.textContent = 'Удалить образ и приложения';
     var m = document.getElementById('imageDelModal'); if (m) m.style.display = 'flex';
     return true;
   }
@@ -4449,7 +4452,9 @@ CMD ["python3", "app.py"]</textarea>
     pendingImgDel.forEach(function(i){ i.remove(); });
     pendingImgDel = [];
     var cbReset = document.getElementById('imageDelConfirm'); if (cbReset) cbReset.textContent = 'Удалить образ и приложения';
-    showToast(n ? (pendingImgCtx === 'unused' ? 'Неиспользуемые удалены' : 'Образ и приложения удалены') : 'Удалено');
+    setText('imageDelTitle', 'Удалить образ?');
+    var ctxToast = pendingImgCtx === 'prune' ? 'Неиспользуемые образы удалены' : pendingImgCtx === 'unused' ? 'Неиспользуемые удалены' : 'Образ и приложения удалены';
+    showToast(n ? ctxToast : 'Удалено');
     if (typeof multi !== 'undefined' && multi.screen && pendingImgCtx === 'multi'){
       if (!multiItems().length) endMulti(); else multiSync();
     }
@@ -4564,20 +4569,17 @@ CMD ["python3", "app.py"]</textarea>
 
   var imgCleanBtn = document.getElementById('imgCleanBtn');
   if (imgCleanBtn) imgCleanBtn.addEventListener('click', function(){
-    var els = Array.prototype.slice.call(document.querySelectorAll('#s-library .inst-card[data-used-by]'));
-    pendingImgDel = els; pendingImgCtx = 'clean';
-    if (els.length >= 2){
-      setText('imageDelText', 'На этом образе: «Веб-сервер», «Домашнее облако». Они будут остановлены и удалены');
-      var m = document.getElementById('imageDelModal'); if (m) m.style.display = 'flex';
-    } else {
-      showToast('Неиспользуемые образы удалены');
-    }
+    var unused = Array.prototype.slice.call(document.querySelectorAll('#s-images .row[data-used="0"]'));
+    if (!unused.length){ showToast('Неиспользуемых нет'); return; }
+    pendingImgDel = unused; pendingImgCtx = 'prune';
+    setText('imageDelTitle', 'Удалить неиспользуемые образы?');
+    setText('imageDelText', 'Освободится 214 МБ. Используемые образы и приложения не затрагиваются.');
+    var cb = document.getElementById('imageDelConfirm'); if (cb) cb.textContent = 'Удалить неиспользуемые';
+    var m = document.getElementById('imageDelModal'); if (m) m.style.display = 'flex';
   });
 
-  var crashRestart = document.getElementById('crashRestart');
-  if (crashRestart) crashRestart.addEventListener('click', function(){ showToast('Приложение запускается'); go('apps'); });
-  var crashReport = document.getElementById('crashReport');
-  if (crashReport) crashReport.addEventListener('click', function(){
+  var errorReport = document.getElementById('errorReport');
+  if (errorReport) errorReport.addEventListener('click', function(){
     var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
   });
   var reportSend = document.getElementById('reportSend');
@@ -4639,15 +4641,6 @@ CMD ["python3", "app.py"]</textarea>
     document.querySelectorAll('#engineDemoChips .chip').forEach(function(c, i){ c.classList.toggle('on', i === 0); });
     showToast('Ядро запускается');
   });
-  var editErrorReport = document.getElementById('editErrorReport');
-  if (editErrorReport) editErrorReport.addEventListener('click', function(){
-    var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
-  });
-  var crashReportInline = document.getElementById('crashReportInline');
-  if (crashReportInline) crashReportInline.addEventListener('click', function(){
-    var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
-  });
-
   var TAB_DEFS = [['apps','Приложения','i-box'],['library','Библиотека','i-grid'],['ai','Помощник','i-ai'],['volumes','Хранилище','i-drive'],['settings','Профиль','i-user']];
   function updateTabs(id){
     var act = id === 'empty' ? 'apps' : id === 'offline' ? 'library' : id;
