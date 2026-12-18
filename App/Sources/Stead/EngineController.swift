@@ -123,6 +123,7 @@ enum EngineRunner {
         handle: EngineHandle,
         log: EngineLog,
         clock: ActiveTimeClock,
+        monitorSocketPath: String?,
         report: @escaping @Sendable (EngineStatus) async -> Void
     ) async -> EngineRunResult {
         var status = EngineStatus(phase: .preparing, detail: "проверяю файлы гостя")
@@ -249,6 +250,11 @@ enum EngineRunner {
         handle.setQEMULog(qemuLog)
 
         let startedAt = Date()
+        if let qmpSocket = monitorSocketPath {
+            log.info("engine", "QMP: Unix-сокет в tmp (\(qmpSocket.utf8.count) байт) — переживает паузу приложения")
+        } else {
+            log.warn("engine", "QMP: путь сокета не влезает в sun_path — остаётся TCP loopback")
+        }
         guard let instance = QEMU.start(
             QEMU.Configuration(
                 kernel: paths.kernel.path,
@@ -266,7 +272,8 @@ enum EngineRunner {
                 monitorPort: Int(SteadConfig.Ports.hostMonitor),
                 guestServicePort: Int(SteadConfig.Ports.guestDocker),
                 guestControlPort: Int(SteadConfig.Ports.guestControl),
-                tbSizeMB: SteadConfig.VM.tbSizeMB
+                tbSizeMB: SteadConfig.VM.tbSizeMB,
+                monitorSocketPath: monitorSocketPath
             )
         ) else {
             let reason = QEMU.lastError
@@ -808,6 +815,9 @@ final class EngineController: ObservableObject {
     private let store: GoldenSnapshotStore
     private let localStore: LocalStore
     private let log: EngineLog
+    /// QMP через Unix-сокет в коротком временном каталоге контейнера; nil —
+    /// fallback на TCP loopback (путь не влез в `sun_path`).
+    private let monitorSocketPath: String?
     private let handle = EngineHandle()
     private let clock = ActiveTimeClock()
     /// Приложение уходило в фон при живом движке: таймауты ожидания замирают.
@@ -844,6 +854,8 @@ final class EngineController: ObservableObject {
         }
         let log = EngineLog(session: session)
         self.log = log
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("q.sock").path
+        monitorSocketPath = temporary.utf8.count < 104 ? temporary : nil
         let assets = GuestAssets(paths: paths) { message in
             log.info("guest", message)
         }
@@ -2190,49 +2202,70 @@ final class EngineController: ObservableObject {
         if operationBusy {
             log.info("app", "приложение вернулось на экран во время операции «\(operationStage)»")
         }
+        let returnedFromBackground = backgroundSuspended
         if backgroundSuspended {
             backgroundSuspended = false
             clock.resume()
-            log.info("engine", "приложение вернулось на экран — ВМ продолжает работу без QMP")
+            log.info("engine", "приложение вернулось на экран — проверяю QMP и Docker API")
         }
-        guard status.isReady, handle.current != nil, !busy, !operationBusy else { return }
-        // После возврата на экран гость мог не очнуться (зависший containerd,
-        // оборванный Docker API): проверяем Docker API до чтения списков и при
-        // отказе восстанавливаем ранний golden в том же QEMU без перезапуска
-        // приложения. Обычный путь — один ping и перечитывание списков.
+        guard let instance = handle.current, QEMU.isAlive(instance), !busy, !operationBusy else { return }
+        guard returnedFromBackground || status.isReady else { return }
+        let wasReady = status.isReady
+        // После возврата из фона QMP-канал мог быть оборван, а слушающие
+        // TCP-пробросы на loopback — мертвы. Сначала проверяем QMP (через
+        // Unix-сокет он переживает паузу процесса), затем восстанавливаем
+        // служебные пробросы и проверяем Docker API. Если гость не отвечает —
+        // восстанавливаем ранний golden в том же QEMU без перезапуска приложения.
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard let self, !Task.isCancelled, !self.backgroundSuspended else { return }
-            guard !self.busy, !self.operationBusy, self.status.isReady,
-                  let instance = self.handle.current else { return }
+            guard !self.busy, !self.operationBusy, let current = self.handle.current,
+                  current == instance, QEMU.isAlive(current) else { return }
             let log = self.log
             nonisolated(unsafe) let engine = instance
+            let probe: (guest: String?, error: String) = await Task.detached(priority: .userInitiated) {
+                if let guest = QEMU.guestStatus(engine) {
+                    return (guest, "")
+                }
+                return (nil, QEMU.lastError)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let guest = probe.guest {
+                log.info("engine", "после возврата из фона QMP ответил: гость \(guest)")
+                if returnedFromBackground {
+                    self.repairHostForwardsAfterForeground(engine)
+                }
+            } else {
+                log.warn("engine", "после возврата из фона QMP не отвечает: \(probe.error)")
+            }
+            guard wasReady else { return }
             let port = EngineStatus.defaultDockerPort
             let outcome: (reachable: Bool, guest: String) = await Task.detached(priority: .userInitiated) {
                 var reachable = false
-                for attempt in 0..<4 {
-                    if DockerProbe.ping(port: port, timeout: 1.5) {
-                        reachable = true
-                        break
-                    }
-                    if !QEMU.isAlive(engine) { break }
-                    if attempt < 3 {
-                        try? await Task.sleep(nanoseconds: 500_000_000)
-                    }
-                }
-                var guest = QEMU.guestStatus(engine) ?? "QMP не ответил"
-                if !reachable, guest == "paused" {
-                    _ = QEMU.resume(engine)
-                    for _ in 0..<6 {
-                        try? await Task.sleep(nanoseconds: 500_000_000)
+                if probe.guest != nil {
+                    for attempt in 0..<4 {
                         if DockerProbe.ping(port: port, timeout: 1.5) {
                             reachable = true
                             break
                         }
+                        if !QEMU.isAlive(engine) { break }
+                        if attempt < 3 {
+                            try? await Task.sleep(nanoseconds: 500_000_000)
+                        }
                     }
-                    guest = QEMU.guestStatus(engine) ?? guest
+                    if !reachable, probe.guest == "paused" {
+                        _ = QEMU.resume(engine)
+                        for _ in 0..<6 {
+                            try? await Task.sleep(nanoseconds: 500_000_000)
+                            if DockerProbe.ping(port: port, timeout: 1.5) {
+                                reachable = true
+                                break
+                            }
+                        }
+                    }
                 }
+                let guest = QEMU.guestStatus(engine) ?? probe.guest ?? "QMP не ответил"
                 return (reachable, guest)
             }.value
             guard !Task.isCancelled else { return }
@@ -2242,8 +2275,12 @@ final class EngineController: ObservableObject {
             }
             guard self.status.isReady, self.handle.current != nil,
                   !self.busy, !self.operationBusy else { return }
-            if !QEMU.isAlive(instance) {
+            if !QEMU.isAlive(engine) {
                 log.error("engine", "после возврата на экран движок QEMU завершился — перезапустите приложение")
+                return
+            }
+            if probe.guest == nil {
+                log.error("engine", "после возврата на экран QMP не отвечает — ВМ нельзя восстановить без перезапуска приложения")
                 return
             }
             log.warn(
@@ -2251,6 +2288,34 @@ final class EngineController: ObservableObject {
                 "после возврата на экран Docker API не отвечает (гость: \(outcome.guest)) — восстанавливаю ранний golden в текущем движке"
             )
             self.resumeSuspendedVM(instance: instance)
+        }
+    }
+
+    /// Восстановить служебные TCP-пробросы и снять старые опубликованные
+    /// порты после возврата из фона: iOS мог закрыть слушающие loopback-сокеты
+    /// во время паузы процесса. Опубликованные порты заново соберёт
+    /// `syncHostForwards` по свежему списку контейнеров.
+    private func repairHostForwardsAfterForeground(_ instance: OpaquePointer) {
+        let old = forwardedPorts
+        for port in old.sorted() {
+            _ = QEMU.removeForward(instance, rule: "tcp:0.0.0.0:\(port)")
+        }
+        forwardedPorts.removeAll()
+        let hostDocker = Int(SteadConfig.Ports.hostDocker)
+        let hostControl = Int(SteadConfig.Ports.hostControl)
+        let guestDocker = Int(SteadConfig.Ports.guestDocker)
+        let guestControl = Int(SteadConfig.Ports.guestControl)
+        let base: [(remove: String, add: String)] = [
+            ("tcp:127.0.0.1:\(hostDocker)", "tcp:127.0.0.1:\(hostDocker)-:\(guestDocker)"),
+            ("tcp:127.0.0.1:\(hostControl)", "tcp:127.0.0.1:\(hostControl)-:\(guestControl)"),
+        ]
+        for entry in base {
+            _ = QEMU.removeForward(instance, rule: entry.remove)
+            if QEMU.addForward(instance, rule: entry.add) == 0 {
+                log.info("порты", "служебный проброс \(entry.add) восстановлен после фона")
+            } else {
+                log.warn("порты", "служебный проброс \(entry.add) не восстановлен: \(QEMU.lastError)")
+            }
         }
     }
 
@@ -2283,6 +2348,7 @@ final class EngineController: ObservableObject {
         let layout = localStore.layout
         let handle = self.handle
         let clock = self.clock
+        let monitorSocketPath = self.monitorSocketPath
         clock.reset()
         Task.detached(priority: .userInitiated) { [weak self] in
             let report: @Sendable (EngineStatus) async -> Void = { status in
@@ -2297,6 +2363,7 @@ final class EngineController: ObservableObject {
                 handle: handle,
                 log: log,
                 clock: clock,
+                monitorSocketPath: monitorSocketPath,
                 report: report
             )
             await MainActor.run {
