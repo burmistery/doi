@@ -804,6 +804,21 @@ struct ContainerStartError: Error, CustomStringConvertible, Sendable {
     }
 }
 
+/// Ошибка скачивания, которую лечит вход в реестр: что показать рядом с
+/// отказом и куда вести по кнопке «Войти в Docker Hub» / «Войти в реестр».
+struct RegistrySignInPrompt: Identifiable, Equatable, Sendable {
+    var id: String { registry }
+    /// Канонический хост реестра (`registry-1.docker.io`, `ghcr.io`, …).
+    var registry: String
+    /// Адрес для формы входа: Docker Hub — `docker.io`, прочие — как есть.
+    var displayHost: String
+    /// Подпись кнопки: «Войти в Docker Hub» или «Войти в реестр».
+    var title: String
+    /// Текст ошибки для плашки.
+    var message: String
+    var isDockerHub: Bool
+}
+
 @MainActor
 final class EngineController: ObservableObject {
     @Published var status = EngineStatus()
@@ -830,6 +845,12 @@ final class EngineController: ObservableObject {
     @Published var operationBusy = false
     @Published var operationStage = ""
     @Published var operationError: String?
+    /// Ошибка скачивания образа, которую можно исправить входом в реестр.
+    /// UI показывает по этому признаку плашку с кнопкой `title`.
+    @Published var registrySignIn: RegistrySignInPrompt?
+    /// Сохранённые входы в реестры (без токенов, только маска) для экрана
+    /// «Реестры»: Docker Hub первым, остальные по алфавиту.
+    @Published var registryAccounts: [RegistryAccount] = []
     @Published var pullProgress: DockerPullProgress?
     @Published var containerLogsVisible = false
     @Published var containerLogsTitle = ""
@@ -843,6 +864,8 @@ final class EngineController: ObservableObject {
     private let store: GoldenSnapshotStore
     private let localStore: LocalStore
     private let log: EngineLog
+    /// Ключи реестров в Keychain: единственное место, где лежит токен.
+    private let registryCredentials = RegistryCredentialsKeychain()
     /// QMP через Unix-сокет в коротком временном каталоге контейнера; nil —
     /// fallback на TCP loopback (путь не влез в `sun_path`).
     private let monitorSocketPath: String?
@@ -915,6 +938,7 @@ final class EngineController: ObservableObject {
         }
         sessions = SessionLog.sessions(in: paths.logsDir)
         loadLocalState()
+        refreshRegistryAccounts()
         refreshLog()
     }
 
@@ -1587,8 +1611,84 @@ final class EngineController: ObservableObject {
     }
 
     /// Скачать образ напрямую из реестра в OCI-хранилище на iPhone: это не
+    /// Перечитать список сохранённых реестров из Keychain.
+    func refreshRegistryAccounts() {
+        registryAccounts = registryCredentials.accounts()
+    }
+
+    /// Проверить вход запросом `GET /v2/` с Basic и сохранить в Keychain.
+    /// Возвращает `nil` при успехе или понятный текст ошибки для экрана.
+    /// Токен не пишется в журнал и не возвращается в UI.
+    @discardableResult
+    func saveRegistryCredential(
+        server: String,
+        login: String,
+        token: String,
+        allowInsecure: Bool = false
+    ) async -> String? {
+        let serverText = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard RegistryCredentials.isValidServer(serverText) else {
+            return "Укажите адрес реестра, например ghcr.io или 10.0.0.5:5000"
+        }
+        let loginText = login.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !loginText.isEmpty else { return "Укажите логин" }
+        let tokenText = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tokenText.isEmpty else { return "Укажите токен или пароль" }
+        let credentials = RegistryCredentials(
+            server: serverText,
+            login: loginText,
+            token: tokenText,
+            allowInsecure: allowInsecure
+        )
+        do {
+            try await RegistryCredentialVerifier(
+                transport: URLSessionRegistryTransport()
+            ).verify(credentials)
+        } catch let error as RegistryVerificationError {
+            log.warn("реестры", "проверка входа в \(credentials.host) не прошла: \(error.description)")
+            return error.description
+        } catch {
+            return "не удалось проверить вход: \(error.localizedDescription)"
+        }
+        do {
+            try registryCredentials.save(credentials)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? "не удалось сохранить вход"
+            log.warn("реестры", "сохранение входа в \(credentials.host) не удалось: \(message)")
+            return message
+        }
+        refreshRegistryAccounts()
+        log.info("реестры", "вход сохранён: \(credentials.host) — \(loginText)")
+        if registrySignIn?.registry == credentials.host {
+            registrySignIn = nil
+        }
+        return nil
+    }
+
+    /// Удалить сохранённый вход. Возвращает `nil` при успехе или текст ошибки.
+    @discardableResult
+    func removeRegistryCredential(server: String) -> String? {
+        let host = RegistryCredentials.host(for: server)
+        do {
+            try registryCredentials.remove(server: server)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? "не удалось удалить вход"
+            log.warn("реестры", "удаление входа в \(host) не удалось: \(message)")
+            return message
+        }
+        refreshRegistryAccounts()
+        log.info("реестры", "вход удалён: \(host)")
+        if registrySignIn?.registry == host {
+            registrySignIn = nil
+        }
+        return nil
+    }
+
+    /// Скачать образ напрямую из реестра в OCI-хранилище на iPhone: это не
     /// требует Docker. При выключенной ВМ образ сразу раскладывается в
     /// containerd на images.img силами iPhone; гость для этого не запускается.
+    /// Учётные данные берутся из Keychain; если реестр требует вход,
+    /// `registrySignIn` говорит, какая кнопка нужна.
     func downloadImage(reference rawReference: String) {
         guard canLocalOperate else { return }
         let reference = rawReference.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1598,11 +1698,13 @@ final class EngineController: ObservableObject {
         }
         operationBusy = true
         operationError = nil
+        registrySignIn = nil
         pullProgress = DockerPullProgress(statusText: "получаю манифест (OCI, без Docker)")
         operationStage = "скачиваю \(reference)"
         let layout = localStore.layout
         let paths = self.paths
         let log = self.log
+        let registryCredentials = self.registryCredentials
         let pendingRemovals = (try? localStore.pendingDeletes())?.imageReferences ?? []
         // ВМ выключена не потому, что handle.current == nil: с внутренним
         // снимком движок остаётся жив на паузе. Готовим images.img без гостя,
@@ -1613,7 +1715,8 @@ final class EngineController: ObservableObject {
         Task.detached(priority: .userInitiated) { [weak self] in
             let client = RegistryClient(
                 transport: URLSessionRegistryTransport(),
-                availableBytes: { Self.availableDiskBytes() }
+                availableBytes: { Self.availableDiskBytes() },
+                credentials: registryCredentials
             )
             do {
                 let stored = try await client.pull(reference: reference, into: layout) { progress in
@@ -1664,13 +1767,28 @@ final class EngineController: ObservableObject {
                     }
                 }
             } catch {
+                let registryError = error as? RegistryError
+                let message = registryError?.description ?? String(describing: error)
+                let needsSignIn = registryError?.needsRegistrySignIn ?? false
+                let signInTitle = registryError?.signInTitle
+                let parsed = RegistryReference.parse(reference)
+                let host = parsed.map { RegistryCredentials.host(for: $0.registry) } ?? ""
                 await MainActor.run {
                     guard let self else { return }
-                    let message = String(describing: error)
                     self.operationBusy = false
                     self.operationStage = ""
                     self.pullProgress = nil
                     self.operationError = message
+                    if needsSignIn, let signInTitle, !host.isEmpty {
+                        let isDockerHub = RegistryCredentials.isDockerHub(host)
+                        self.registrySignIn = RegistrySignInPrompt(
+                            registry: host,
+                            displayHost: isDockerHub ? "docker.io" : host,
+                            title: signInTitle,
+                            message: message,
+                            isDockerHub: isDockerHub
+                        )
+                    }
                     log.error("образы", "скачивание \(reference) не удалось: \(message)")
                 }
             }
