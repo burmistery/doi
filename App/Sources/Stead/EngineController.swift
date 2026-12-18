@@ -857,6 +857,11 @@ final class EngineController: ObservableObject {
     @Published var containerLogsText = ""
     @Published var containerLogsLoading = false
     @Published var containerLogsError: String?
+    /// Тома на `data.img` (`GET /volumes`): размер, число ссылок, метки.
+    @Published var volumes: [DockerVolume] = []
+    @Published var volumesKnown = false
+    @Published var volumesLoading = false
+    @Published var volumesError: String?
 
     let paths: SteadPaths
     private let templates: GuestTemplates?
@@ -1105,6 +1110,119 @@ final class EngineController: ObservableObject {
     /// Принудительная очистка по текущим настройкам.
     func pruneLogsNow() async throws -> DockerLogStorage {
         try await dockerClient.pruneLogs()
+    }
+
+    // MARK: - Тома и файлы томов
+
+    /// Перечитать список томов (асинхронно, для `.task`/`.refreshable` экрана).
+    func refreshVolumes() {
+        Task { await loadVolumes() }
+    }
+
+    /// Загрузить список томов и обновить published-состояние.
+    func loadVolumes() async {
+        guard !volumesLoading else { return }
+        volumesLoading = true
+        defer { volumesLoading = false }
+        do {
+            volumes = try await dockerClient.listVolumes()
+            volumesKnown = true
+            volumesError = nil
+        } catch {
+            volumesError = (error as? DockerClientError)?.description ?? error.localizedDescription
+            log.warn("тома", "список томов недоступен: \(volumesError ?? "")")
+        }
+    }
+
+    /// Создать том; `nil` — успех, иначе текст ошибки для плашки.
+    @discardableResult
+    func createVolume(name rawName: String, labels: [String: String] = [:]) async -> String? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Укажите имя тома" }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        guard name.count <= 128, name != ".", name != "..",
+              name.rangeOfCharacter(from: allowed.inverted) == nil else {
+            return "Имя тома может содержать латинские буквы, цифры, «_», «.» и «-»"
+        }
+        do {
+            let created = try await dockerClient.createVolume(name: name, labels: labels)
+            log.info("тома", "том создан: \(created.name)")
+            await loadVolumes()
+            return nil
+        } catch {
+            let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+            log.warn("тома", "том \(name) не создан: \(message)")
+            return message
+        }
+    }
+
+    /// Удалить том; при занятом контейнером томе без `force` — ошибка 409.
+    @discardableResult
+    func deleteVolume(name: String, force: Bool = false) async -> String? {
+        do {
+            try await dockerClient.removeVolume(name: name, force: force)
+            log.info("тома", "том удалён: \(name)\(force ? " (force)" : "")")
+            await loadVolumes()
+            return nil
+        } catch {
+            let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+            log.warn("тома", "том \(name) не удалён: \(message)")
+            return message
+        }
+    }
+
+    func listVolumeFiles(volume: String, path: String = "/") async throws -> DockerVolumeListing {
+        try await dockerClient.listVolumeFiles(volume: volume, path: path)
+    }
+
+    func volumeFileInfo(volume: String, path: String) async throws -> DockerVolumeFileEntry {
+        try await dockerClient.statVolumeFile(volume: volume, path: path)
+    }
+
+    func readVolumeFile(volume: String, path: String) async throws -> Data {
+        try await dockerClient.readVolumeFile(volume: volume, path: path)
+    }
+
+    func streamVolumeFile(
+        volume: String,
+        path: String,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) async throws {
+        try await dockerClient.streamVolumeFile(volume: volume, path: path, onChunk: onChunk)
+    }
+
+    @discardableResult
+    func writeVolumeFile(volume: String, path: String, data: Data) async throws -> DockerVolumeWriteResult {
+        let result = try await dockerClient.writeVolumeFile(volume: volume, path: path, data: data)
+        log.info("тома", "файл записан: \(volume)\(result.path) (\(result.sizeBytes) Б)")
+        return result
+    }
+
+    @discardableResult
+    func uploadVolumeFile(volume: String, path: String, fileAt url: URL) async throws -> DockerVolumeWriteResult {
+        let result = try await dockerClient.uploadVolumeFile(volume: volume, path: path, fileAt: url)
+        log.info("тома", "файл загружен: \(volume)\(result.path) (\(result.sizeBytes) Б)")
+        return result
+    }
+
+    func createVolumeDirectory(volume: String, path: String) async throws {
+        try await dockerClient.createVolumeDirectory(volume: volume, path: path)
+    }
+
+    func moveOrCopyVolumePath(
+        volume: String,
+        from: String,
+        to: String,
+        move: Bool = true,
+        overwrite: Bool = false
+    ) async throws {
+        try await dockerClient.moveOrCopyVolumePath(
+            volume: volume, from: from, to: to, move: move, overwrite: overwrite
+        )
+    }
+
+    func deleteVolumePath(volume: String, path: String, recursive: Bool = false) async throws {
+        try await dockerClient.deleteVolumePath(volume: volume, path: path, recursive: recursive)
     }
 
     private var dockerClient: DockerClient {

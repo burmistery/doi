@@ -431,6 +431,8 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"импорт образа выполняется на iPhone (OCI) и раскладывается в images.img без Dockerd")
 	case path == "/events":
 		a.handleEvents(w, r)
+	case path == "/volumes" || path == "/volumes/create" || strings.HasPrefix(path, "/volumes/"):
+		a.handleVolumes(w, r)
 	case path == "/_stead/events":
 		a.handleSteadEvents(w, r)
 	case path == "/_stead/logs":
