@@ -1306,10 +1306,10 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <h1 class="h-big">Ядро не запустилось</h1>
               <p class="h-sub">Не хватило памяти: системе не удалось запустить виртуальную машину. Закройте другие приложения и попробуйте снова.</p>
               <span class="codechip">Код E_MEM · подробности в журнале</span>
-              <button class="btn primary">Повторить</button>
+              <button class="btn primary" data-act="retry-engine">Повторить</button>
               <button class="btn secondary" style="margin-top:10px" data-goto="enginelog">Показать журнал</button>
               <button class="btn secondary" id="errorReport" style="margin-top:8px">Отправить отчёт об ошибке</button>
-              <button class="btn ghost" style="margin-top:6px">Сбросить снимок ядра</button>
+              <button class="btn ghost" style="margin-top:6px" data-act="reset-snap">Сбросить снимок ядра</button>
             </div>
           </section>
 
@@ -1336,7 +1336,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                 <button class="btn primary" data-goto="browser"><svg class="ic"><use href="#i-arrow-ne"/></svg>Открыть в браузере</button>
                 <button class="btn secondary" id="connQRBtn" style="margin-top:10px" data-conn-port="8081"><svg class="ic"><use href="#i-qr"/></svg>Показать QR-код для подключения</button>
                 <div class="btnrow three">
-                  <button class="btn secondary"><svg class="ic"><use href="#i-stop"/></svg>Остановить</button>
+                  <button class="btn secondary" data-act="stop-app"><svg class="ic"><use href="#i-stop"/></svg>Остановить</button>
                   <button class="btn secondary" data-goto="edit"><svg class="ic"><use href="#i-pencil"/></svg>Изменить</button>
                   <button class="btn secondary" data-goto="sharemenu"><svg class="ic"><use href="#i-share"/></svg>Поделиться</button>
                 </div>
@@ -1373,7 +1373,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                 <button class="chip on" data-detail-state="normal">Обычное состояние</button>
                 <button class="chip" data-detail-state="busy">Порт 8080 занят</button>
               </div>
-              <p class="caption-line">Приложения работают, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, они останавливаются до возврата.</p>
+              <p class="caption-line">Приложения работают, пока Stead открыт на экране. При сворачивании или блокировке экрана они останавливаются.</p>
               <div class="note">
                 <svg class="ic"><use href="#i-group"/></svg>
                 <span>Приложению нужны соседи по группе, например база? На главном экране долго нажмите значок и перетащите его на группу — тогда всё будет запускаться и останавливаться вместе.</span>
@@ -1391,7 +1391,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                   <div class="grow"><div class="t" style="font-size:15.5px">Терминал</div></div>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
-                <div class="row tiled tap">
+                <div class="row tiled tap" data-goto="volfiles">
                   <span class="tile sm g-purple"><svg class="ic"><use href="#i-folder"/></svg></span>
                   <div class="grow"><div class="t" style="font-size:15.5px">Файлы</div><div class="sub">/usr/share/nginx/html · 12 МБ</div></div>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
@@ -1419,7 +1419,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               </div>
 
               <div class="list" style="margin-top:14px">
-                <div class="row tiled tap">
+                <div class="row tiled tap" data-delapp>
                   <span class="tile sm g-red"><svg class="ic"><use href="#i-trash"/></svg></span>
                   <div class="grow"><div class="t" style="font-size:15.5px;color:var(--red)">Удалить приложение</div><div class="sub">Данные в «web-data» останутся</div></div>
                 </div>
@@ -1479,15 +1479,15 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <div class="logtools" style="margin-top:12px">
                 <span class="livepill"><span class="dot ok live"></span>Обновляется</span>
                 <div class="chips" style="margin-top:0">
-                  <button class="chip on">Всё</button>
-                  <button class="chip">Ошибки</button>
+                  <button class="chip on" data-act="log-filter-all">Всё</button>
+                  <button class="chip" data-act="log-filter-err">Ошибки</button>
                 </div>
               </div>
 
               <div class="logbox"><div class="ln"><span class="ts">14:02:11</span>Starting Nextcloud 29.0.1 (nextcloud:29)</div><div class="ln"><span class="ts">14:02:12</span>[apache2] AH00489: Apache/2.4.62 (Unix) configured -- resuming normal operations</div><div class="ln"><span class="ts">14:02:13</span>[entrypoint] Waiting for database postgres:5432…</div><div class="ln ok"><span class="ts">14:02:15</span>[entrypoint] Database is ready</div><div class="ln"><span class="ts">14:02:18</span>[apache2] AH00094: Command line: 'apache2 -D FOREGROUND'</div><div class="ln"><span class="ts">14:02:19</span>[cron] maintenance window check</div><div class="ln"><span class="ts">14:20:03</span>10.0.2.2 GET /status.php <span class="ok">200</span> 219b</div><div class="ln warn"><span class="ts">14:21:40</span>[warn] No memory cache configured, fallback to APCu</div><div class="ln"><span class="ts">14:22:15</span>10.0.2.2 GET /index.php/apps/files <span class="ok">200</span></div><div class="ln"><span class="ts">14:22:16</span>10.0.2.2 GET /apps/files/css/files.css <span class="ok">200</span></div><div class="ln"><span class="ts">14:23:02</span>10.0.2.2 GET /status.php <span class="ok">200</span> 219b</div><div class="ln"><span class="ts">14:23:47</span>10.0.2.2 PUT /remote.php/dav/files/admin/photo.jpg <span class="ok">201</span></div><div class="ln"><span class="ts">14:24:05</span>10.0.2.2 GET /status.php <span class="ok">200</span> 219b</div><div class="ln err"><span class="ts">14:24:10</span>[warn] Config file not found, using defaults: /var/www/html/config/config.php</div><div class="ln"><span class="ts">14:24:11</span>10.0.2.2 GET /status.php <span class="ok">200</span> 219b</div></div>
 
               <div class="btnrow" style="margin-top:12px">
-                <button class="btn secondary"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
+                <button class="btn secondary" data-act="copy-log"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
                 <button class="btn soft" data-goto="terminal"><svg class="ic"><use href="#i-term"/></svg>Терминал</button>
               </div>
               <div class="btnrow" style="margin-top:8px">
@@ -1684,7 +1684,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 <svg class="ic"><use href="#i-wifioff"/></svg>
                 <div class="grow"><b>Нет подключения к интернету</b><br>Каталог образов недоступен. Ваши приложения работают.</div>
               </div>
-              <button class="btn secondary small" style="margin-top:10px">Повторить</button>
+              <button class="btn secondary small" style="margin-top:10px" data-act="lib-retry">Повторить</button>
 
               <div class="secl">Уже скачаны</div>
               <div class="list">
@@ -1774,7 +1774,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <div class="psub">512 МБ из 1,2 ГБ · осталось около 40 секунд</div>
                 </div>
                 <p class="hintline" style="text-align:center">Установка идёт, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, она приостановится.</p>
-                <button class="btn secondary" style="margin-top:16px">Отменить</button>
+                <button class="btn secondary" style="margin-top:16px" data-act="cancel-run">Отменить</button>
               </div>
             </div>
           </section>
@@ -1785,7 +1785,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Новое приложение</span>
-                <button class="navdone">Запустить</button>
+                <button class="navdone on" id="createRun">Запустить</button>
               </div>
 
               <div class="secl">Основа</div>
@@ -1817,20 +1817,20 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
 
               <div class="secl">Данные</div>
               <div class="list">
-                <div class="row plain tap">
+                <div class="row plain tap" data-cycle="сайт-данные → /usr/share/nginx/html|сайт-данные → /data|новый том → /data">
                   <span class="v mono" style="font-size:12.5px">сайт-данные → /usr/share/nginx/html</span>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
-                <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить папку…</span></div>
+                <div class="row plain tap" data-add-row data-add-value="новый том → /data"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить папку…</span></div>
               </div>
 
               <div class="secl">Переменные окружения</div>
               <div class="list">
-                <div class="row plain tap">
+                <div class="row plain tap" data-cycle="TZ=Europe/Moscow|TZ=UTC">
                   <span class="v mono" style="font-size:12.5px">TZ=Europe/Moscow</span>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
-                <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить переменную…</span></div>
+                <div class="row plain tap" data-add-row data-add-value="LANG=ru_RU.UTF-8"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить переменную…</span></div>
               </div>
 
               <button class="toggle" data-toggle="adv-create">
@@ -1845,24 +1845,23 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <span class="switch"></span>
                   </div>
                   <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div><div class="sub" style="white-space:normal">Другие устройства не смогут открыть приложение. Подключиться можно будет только с этого iPhone по адресу localhost:&lt;порт&gt;</div></div>
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div><div class="sub" style="white-space:normal">Другим устройствам в этой сети приложение откроется по адресу телефона</div></div>
                     <span class="switch on" id="createLanSwitch"></span>
                   </div>
                   <div class="row plain">
                     <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с ядром</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда ядро запустится</div></div>
                     <span class="switch"></span>
                   </div>
-                  <div class="row plain"><span class="k">Команда</span><span class="v mono">/bin/sh</span></div>
-                  <div class="row plain"><span class="k">Терминал (TTY)</span><span class="v">включён</span></div>
-                  <div class="row plain"><span class="k">Перезапуск</span><span class="v">при сбое</span></div>
-                  <div class="row plain"><span class="k">Сеть</span><span class="v mono">bridge</span></div>
-                  <div class="row plain"><span class="k">DNS</span><span class="v">по умолчанию</span></div>
-                  <div class="row plain"><span class="k">Лимит памяти</span><span class="v">нет</span></div>
-                  <div class="row plain"><span class="k">Лимит процессора</span><span class="v">нет</span></div>
-                  <div class="row plain"><span class="k">Пользователь</span><span class="v">по умолчанию</span></div>
+                  <div class="row plain"><span class="k">Команда</span><input class="input" style="max-width:170px;font-family:ui-monospace,Menlo,monospace;font-size:13px;text-align:right" value="/bin/sh"></div>
+                  <div class="row plain tap" data-cycle="при сбое|нет|всегда"><span class="k">Перезапуск</span><span class="v">при сбое</span></div>
+                  <div class="row plain tap" data-cycle="bridge|host|none"><span class="k">Сеть</span><span class="v mono">bridge</span></div>
+                  <div class="row plain tap" data-cycle="по умолчанию|1.1.1.1|8.8.8.8"><span class="k">DNS</span><span class="v">по умолчанию</span></div>
+                  <div class="row plain tap" data-cycle="нет|256 МБ|512 МБ|1 ГБ"><span class="k">Лимит памяти</span><span class="v">нет</span></div>
+                  <div class="row plain tap" data-cycle="нет|0.5|1|2"><span class="k">Лимит процессора</span><span class="v">нет</span></div>
+                  <div class="row plain tap" data-cycle="по умолчанию|root|свой"><span class="k">Пользователь</span><span class="v">по умолчанию</span></div>
                   <div class="row plain"><span class="k">Привилегированный режим</span><span class="switch"></span></div>
                 </div>
-                <button class="btn ghost" style="margin-top:10px">Вставить параметры запуска</button>
+                <button class="btn ghost" style="margin-top:10px" id="createPasteRun">Вставить параметры запуска</button>
               </div>
               <p class="footnote">«Запустить» создаст контейнер и сразу его запустит.</p>
             </div>
@@ -1966,7 +1965,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 </div>
 
                 <button class="btn primary" style="height:52px;margin-top:18px" data-goto="installp">Установить</button>
-                <button class="btn ghost" style="margin-top:8px">Показать состав файла</button>
+                <button class="btn ghost" style="margin-top:8px" data-act="show-file">Показать состав файла</button>
+                <div class="logbox" id="fileCompose" hidden><div class="ln">services:</div><div class="ln">  nextcloud:</div><div class="ln">    image: nextcloud:29</div><div class="ln">    ports:</div><div class="ln">      - "8080:80"</div><div class="ln">    volumes:</div><div class="ln">      - nextcloud-data:/var/www/html</div></div>
                 <p class="footnote">Если образа нет на устройстве и скачать его не удалось, импорт остановится с ошибкой. <span data-goto="ingerror" style="color:var(--blue);cursor:pointer">Образ не найден</span></p>
               </div>
             </div>
@@ -2047,7 +2047,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Изменить</span>
-                <button class="navdone on">Сохранить</button>
+                <button class="navdone on" id="editSave">Сохранить</button>
               </div>
 
               <div class="card flat" style="margin-top:10px;display:flex;align-items:center;gap:13px">
@@ -2067,26 +2067,26 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 </div>
               </div>
               <p class="caption-line" id="editAddrLine">Адрес для подключения: <span class="mono">http://192.168.1.42:8081</span> · доступно в локальной сети</p>
-              <p class="caption-line">Порт 8081 свободен. Если указать занятый порт, приложения с ним нельзя будет запускать одновременно.</p>
+              <p class="caption-line">Порт 8081 свободен. С занятым портом два приложения нельзя запустить одновременно.</p>
 
               <div class="secl">Данные</div>
               <div class="list">
-                <div class="row plain tap">
+                <div class="row plain tap" data-cycle="web-data → /usr/share/nginx/html|web-data → /data|новый том → /data">
                   <span class="k">Данные <button class="qhelp" data-help="data">?</button></span>
                   <span class="v mono" style="font-size:12.5px">web-data → /usr/share/nginx/html</span>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
-                <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить папку…</span></div>
+                <div class="row plain tap" data-add-row data-add-value="новый том → /data"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить папку…</span></div>
               </div>
 
               <div class="secl">Переменные окружения</div>
               <div class="list">
-                <div class="row plain tap">
+                <div class="row plain tap" data-cycle="TZ=Europe/Moscow|TZ=UTC">
                   <span class="k">Переменные <button class="qhelp" data-help="env">?</button></span>
                   <span class="v mono" style="font-size:12.5px">TZ=Europe/Moscow</span>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
-                <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить переменную…</span></div>
+                <div class="row plain tap" data-add-row data-add-value="LANG=ru_RU.UTF-8"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить переменную…</span></div>
               </div>
 
               <button class="toggle" data-toggle="adv-edit">
@@ -2101,15 +2101,15 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <span class="switch"></span>
                   </div>
                   <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div><div class="sub" style="white-space:normal">Другие устройства не смогут открыть приложение. Подключиться можно будет только с этого iPhone по адресу localhost:&lt;порт&gt;</div></div>
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div><div class="sub" style="white-space:normal">Другим устройствам в этой сети приложение откроется по адресу телефона</div></div>
                     <span class="switch on" id="editLanSwitch"></span>
                   </div>
                   <div class="row plain">
                     <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с ядром</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда ядро запустится</div></div>
                     <span class="switch"></span>
                   </div>
-                  <div class="row plain"><span class="k">Команда <button class="qhelp" data-help="command">?</button></span><span class="v mono">nginx -g 'daemon off;'</span></div>
-                  <div class="row plain"><span class="k">Перезапуск <button class="qhelp" data-help="restart">?</button></span><span class="v">при сбое</span></div>
+                  <div class="row plain"><span class="k">Команда <button class="qhelp" data-help="command">?</button></span><input class="input" style="max-width:185px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;text-align:right" value="nginx -g 'daemon off;'"></div>
+                  <div class="row plain tap" data-cycle="при сбое|нет|всегда"><span class="k">Перезапуск <button class="qhelp" data-help="restart">?</button></span><span class="v">при сбое</span></div>
                   <div class="row plain tap" id="editLogRow"><span class="k">Журнал</span><span class="v" style="font-size:12.5px;color:var(--label2)">4,2 МБ · 6 сеансов · Очистить</span></div>
                   <div class="row plain tap" id="addSettingRow">
                     <span class="k" style="color:var(--blue);font-weight:500">Добавить настройку…</span>
@@ -2120,7 +2120,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
 
               <p class="footnote">После «Сохранить» приложение перезапустится. Данные в «web-data» сохранятся.</p>
               <div class="list" style="margin-top:14px">
-                <div class="row tiled tap">
+                <div class="row tiled tap" data-delapp>
                   <span class="tile sm g-red"><svg class="ic"><use href="#i-trash"/></svg></span>
                   <div class="grow"><div class="t" style="font-size:15.5px;color:var(--red)">Удалить приложение</div><div class="sub">Данные в «web-data» останутся</div></div>
                 </div>
@@ -2184,7 +2184,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <svg class="ic"><use href="#i-warn"/></svg>
                   <span>Доступ к камере запрещён. Разрешите его в Настройках, чтобы сканировать QR-коды.</span>
                 </div>
-                <button class="btn secondary" style="margin-top:10px">Открыть Настройки</button>
+                <button class="btn secondary" style="margin-top:10px" data-act="open-ios-settings">Открыть Настройки</button>
                 <p class="caption-line">Код распознан, но образа нет на устройстве и скачать его нельзя? <span data-goto="ingerror" style="color:var(--blue);cursor:pointer;font-weight:600">Образ не найден</span></p>
               </div>
             </div>
@@ -2225,7 +2225,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <span>Stead распознал команду запуска. Ничего не установлено, пока вы не нажмёте «Добавить».</span>
                 </div>
 
-                <button class="btn primary" style="margin-top:16px">Добавить приложение</button>
+                <button class="btn primary" style="margin-top:16px" data-act="add-app">Добавить приложение</button>
                 <button class="btn ghost" style="margin-top:8px" data-goto="create">Открыть вручную</button>
                 <p class="caption-line">Образа нет на устройстве и скачать его нельзя? <span data-goto="ingerror" style="color:var(--blue);cursor:pointer;font-weight:600">Образ не найден</span></p>
               </div>
@@ -2333,7 +2333,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 <p class="herodesc">Открывается как терминал: вводите команды с клавиатуры, как в обычной консоли. Приложение работает, даже когда вы в него не заглядываете.</p>
                 <button class="btn secondary" style="margin-top:10px;opacity:.4;pointer-events:none" title="У приложения нет веб-порта" disabled><svg class="ic"><use href="#i-qr"/></svg>Показать QR-код для подключения</button>
                 <div class="btnrow three">
-                  <button class="btn secondary"><svg class="ic"><use href="#i-stop"/></svg>Остановить</button>
+                  <button class="btn secondary" data-act="stop-app"><svg class="ic"><use href="#i-stop"/></svg>Остановить</button>
                   <button class="btn secondary" data-goto="edit"><svg class="ic"><use href="#i-pencil"/></svg>Изменить</button>
                   <button class="btn secondary" data-goto="sharemenu"><svg class="ic"><use href="#i-share"/></svg>Поделиться</button>
                 </div>
@@ -2392,7 +2392,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               </div>
 
               <div class="list" style="margin-top:14px">
-                <div class="row tiled tap">
+                <div class="row tiled tap" data-delapp>
                   <span class="tile sm g-red"><svg class="ic"><use href="#i-trash"/></svg></span>
                   <div class="grow"><div class="t" style="font-size:15.5px;color:var(--red)">Удалить приложение</div><div class="sub">Данные в «home» останутся</div></div>
                 </div>
@@ -2561,7 +2561,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                   <span>Копия получит свой порт, свои настройки и отдельную строку в списке. Образ не скачивается заново.</span>
                 </div>
 
-                <button class="btn primary" style="margin-top:16px">Создать копию</button>
+                <button class="btn primary" style="margin-top:16px" data-act="create-copy">Создать копию</button>
               </div>
             </div>
           </section>
@@ -2619,7 +2619,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                   <span>Копия — отдельная группа: свои порты, свой запуск. Оригинал не затрагивается, образы не скачиваются заново.</span>
                 </div>
 
-                <button class="btn primary" style="margin-top:16px">Создать копию группы</button>
+                <button class="btn primary" style="margin-top:16px" data-act="create-copy">Создать копию группы</button>
               </div>
             </div>
           </section>
@@ -2640,7 +2640,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <span class="livepill"><span class="dot ok live"></span>Обновляется</span>
               </div>
               <div class="chips" style="margin-top:0;margin-bottom:10px">
-                <button class="chip on">Всё</button>
+                <button class="chip on" data-act="log-filter-all">Всё</button>
                 <button class="chip">Ядро</button>
                 <button class="chip">Linux</button>
                 <button class="chip">Снимок</button>
@@ -2650,8 +2650,8 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               <div class="logbox"><div class="ln"><span class="ts">14:20:01.014</span><span class="hl">ядро</span> · Stead 0.5 (412), iOS 18.2</div><div class="ln"><span class="ts">14:20:01.120</span><span class="hl">гость</span> · проверяю образ: vmlinuz и guest.img на месте</div><div class="ln"><span class="ts">14:20:01.480</span><span class="hl">снимок</span> · восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</div><div class="ln ok"><span class="ts">14:20:02.210</span><span class="hl">снимок</span> · восстановление 0,73 с, ВМ возобновлена</div><div class="ln"><span class="ts">14:20:02.240</span><span class="hl">ядро</span> · жду ответа ядра на 127.0.0.1:23750</div><div class="ln"><span class="ts">14:20:02.402</span><span class="hl">linux</span> · alpine 3.20, порт 23750 слушает</div><div class="ln ok"><span class="ts">14:20:03.410</span><span class="hl">ядро</span> · ответило за 1,2 с (из снимка), снимать снапшот не нужно</div><div class="ln"><span class="ts">14:21:10.008</span><span class="hl">ядро</span> · приложение «Веб-сервер» запущено</div><div class="ln warn"><span class="ts">14:21:53.771</span><span class="hl">linux</span> · медленный ответ guest-api: 340 мс</div><div class="ln"><span class="ts">14:23:02.515</span><span class="hl">ядро</span> · применена настройка «DNS по умолчанию»</div></div>
 
               <div class="btnrow" style="margin-top:12px">
-                <button class="btn secondary"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
-                <button class="btn soft"><svg class="ic"><use href="#i-rotate"/></svg>Сеансы</button>
+                <button class="btn secondary" data-act="copy-log"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
+                <button class="btn soft" data-act="logs-sessions"><svg class="ic"><use href="#i-rotate"/></svg>Сеансы</button>
               </div>
               <p class="footnote">Журнал хранится по сеансам: при каждом запуске приложения — новый файл, прошлые остаются доступными.</p>
             </div>
@@ -2696,44 +2696,31 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               <div class="secl">Ресурсы</div>
               <div class="list">
                 <div class="row plain"><span class="k">Память</span><span class="v">Автоматически · 2 ГБ</span></div>
+                <div class="row plain"><span class="k">Процессоры</span><span class="v">Автоматически · все ядра телефона</span></div>
+                <div class="row plain"><span class="k">Диск данных</span><span class="v" id="diskVal">24 ГБ · занято 340 МБ</span></div>
+                <div class="row plain tap" id="diskExpandRow"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Расширить до 32 ГБ…</span></div>
               </div>
-              <p class="caption-line">Stead сам даёт ядру столько памяти, сколько может выделить телефон, чтобы приложение не закрылось системой. Если памяти не хватит, ядро использует файл подкачки (swap) на диске.</p>
-              <div class="list" style="margin-top:12px">
-                <div class="row plain"><span class="k">Процессоры</span><span class="v">3</span></div>
-              </div>
-              <div class="seg">
-                <button>1</button>
-                <button>2</button>
-                <button class="on">3</button>
-                <button>4</button>
-              </div>
-              <p class="caption-line">Процессоры применяются после пересоздания снимка ядра. Если Stead пересчитает память (например, телефону стало свободнее), снимок пересоздастся сам.</p>
-              <div class="list" style="margin-top:12px">
-                <div class="row plain"><span class="k">Диск данных</span><span class="v">24 ГБ · занято 340 МБ</span></div>
-                <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Расширить до 32 ГБ…</span></div>
-              </div>
-              <p class="caption-line">Расширение диска идёт с пересозданием снимка и перезапуском ядра.</p>
-              <div class="list" style="margin-top:12px">
-                <div class="row plain"><span class="k">Хранить журналы</span><span class="v">7 дней · не больше 200 МБ</span></div>
+              <p class="caption-line">Stead сам подбирает память и процессоры под телефон; при нехватке памяти ядро использует файл подкачки.</p>
+
+              <div class="secl">Журналы</div>
+              <div class="list">
+                <div class="row plain tap" id="logKeepRow" role="button"><span class="k">Хранить журналы</span><span class="v" style="font-size:13px;color:var(--label2);display:flex;align-items:center;gap:4px"><span id="logKeepVal">7 дней · 200 МБ</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
               </div>
               <p class="caption-line">Старые сеансы журналов удаляются автоматически.</p>
 
               <div class="secl">Сеть и доступ</div>
               <div class="list">
-                <div class="row plain"><span class="k">API ядра</span><span class="v mono">127.0.0.1:23750</span></div>
-                <div class="row plain"><span class="k">DNS по умолчанию</span><span class="v">как у устройства</span></div>
-                <div class="row plain"><span class="k">Доступ из локальной сети</span><span class="v" style="color:var(--green)">порты приложений</span></div>
+                <div class="row plain tap" id="dnsRow" role="button"><span class="k">DNS</span><span class="v" style="font-size:13px;color:var(--label2);display:flex;align-items:center;gap:4px"><span id="dnsVal">как у устройства</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
+                <div class="row plain tap" id="lanEngineRow" role="button"><span class="k">Доступ из локальной сети</span><span class="v" id="lanEngineVal" style="color:var(--green)">порты приложений</span></div>
               </div>
-              <p class="caption-line">Порты приложений доступны из локальной сети. Пока Stead открыт на экране, приложения видны другим устройствам в этой же сети по адресу телефона. API ядра и управление ядром — только с этого устройства (127.0.0.1).</p>
-              <p class="caption-line">Приложения работают, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, они останавливаются до возврата.</p>
-              <p class="caption-line">Stead использует локальную сеть, чтобы приложения были доступны другим устройствам.</p>
+              <p class="caption-line">Приложения доступны в этой сети, пока Stead открыт на экране. При сворачивании или блокировке экрана они останавливаются.</p>
 
               <div class="secl">Снимок ядра</div>
               <div class="list">
-                <div class="row plain"><span class="k">Состояние</span><span class="v">готов · 180 МБ · 12 дек</span></div>
+                <div class="row plain"><span class="k">Состояние</span><span class="v" id="snapState">готов · 180 МБ · 12 дек</span></div>
                 <div class="row plain tap" id="snapRecreate"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Пересоздать</span></div>
               </div>
-              <p class="caption-line">Снимок пересоздаётся заново; приложения, образы и данные остаются на месте. Это нужно, чтобы применить память и процессоры.</p>
+              <p class="caption-line">Приложения, образы и данные остаются на месте.</p>
 
               <div class="list" style="margin-top:14px">
                 <div class="row tiled tap" id="resetEngineRow">
@@ -2769,7 +2756,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               </header>
 
               <div style="display:flex;gap:8px;margin-top:14px">
-                <button class="btn soft small">Загрузить образ…</button>
+                <button class="btn soft small" data-act="import-image">Загрузить образ…</button>
                 <button class="btn secondary small" id="imgCleanBtn">Очистить…</button>
               </div>
               <p class="caption-line">Свободно на iPhone: 1,8 ГБ</p>
@@ -2919,15 +2906,11 @@ CMD ["python3", "app.py"]</textarea>
                 <div class="sub">Версия 0.5 (412)</div>
               </div>
               <div class="list" style="margin-top:12px">
-                <div class="row plain"><span class="k">Версия</span><span class="v">0.5 (412)</span></div>
                 <div class="row plain"><span class="k">Ядро контейнеров</span><span class="v">Docker Engine 27</span></div>
                 <div class="row plain"><span class="k">Гостевая система</span><span class="v">Alpine Linux 3.20</span></div>
                 <div class="row plain"><span class="k">Устройство</span><span class="v">iPhone</span></div>
-                <div class="row plain"><span class="k">Доступ из локальной сети</span><span class="v" style="color:var(--green)">порты приложений</span></div>
               </div>
-              <p class="caption-line">Порты приложений доступны из локальной сети, пока Stead открыт на экране. API ядра — только с этого устройства (127.0.0.1).</p>
-              <p class="caption-line">Локальный API ядра 127.0.0.1:23750 · поддерживается подмножество команд Docker API</p>
-              <p class="footnote">Stead запускает контейнеры в локальной виртуальной машине на устройстве. Docker Engine и Docker — товарные знаки Docker, Inc. Полная техническая информация находится только здесь.</p>
+              <p class="footnote">Stead запускает контейнеры в локальной виртуальной машине на устройстве. Docker Engine и Docker — товарные знаки Docker, Inc.</p>
             </div>
           </section>
 
@@ -3190,10 +3173,10 @@ CMD ["python3", "app.py"]</textarea>
               </div>
               <div class="scroll">
                 <div class="list" style="margin-top:0">
-                  <div class="row plain tap"><span class="k">Провайдер</span><span class="v" style="display:flex;align-items:center;gap:6px">Не выбран<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
+                  <div class="row plain tap" data-cycle="OpenAI|Anthropic|Локальная модель|Не выбран"><span class="k">Провайдер</span><span class="v" style="display:flex;align-items:center;gap:6px">Не выбран<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
                   <div class="row plain"><span class="k">Ключ</span><input class="input" type="password" placeholder="sk-…" autocomplete="off"></div>
                 </div>
-                <p class="caption-line">Без ключа помощник недоступен. Ключ хранится в связке ключей устройства. Запросы отправляются только по кнопке; данные контейнеров не передаются без вашего согласия.</p>
+                <p class="caption-line">Без ключа помощник недоступен. Ключ хранится в связке ключей устройства.</p>
                 <button class="btn primary" id="aiSaveSettings" style="margin-top:14px">Сохранить</button>
                 <div class="expbadge" style="margin-top:14px">Эксперимент</div>
               </div>
@@ -3243,30 +3226,10 @@ CMD ["python3", "app.py"]</textarea>
                 </div>
               </div>
 
-              <button class="toggle" data-toggle="adv-settings">
-                <span class="ticon"><svg class="ic"><use href="#i-sliders"/></svg></span>
-                <span class="grow">Расширенные настройки<span class="tsub">DNS, ядро, API, реестры, события</span></span>
-                <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
-              </button>
-              <div class="advbody" id="adv-settings" hidden>
-                <div class="list">
-                  <div class="row plain tap" data-goto="enginesettings"><span class="k" style="color:var(--blue)">Параметры ядра</span><span class="v" style="font-size:13px;color:var(--label2)">3 CPU · 2 ГБ</span></div>
-                  <div class="row plain tap"><span class="k">DNS</span><span class="v" style="font-size:13px;color:var(--label2)">по умолчанию</span></div>
-                  <div class="row plain tap"><span class="k" style="color:var(--blue)">Реестры и учётные записи</span></div>
-                  <div class="row plain tap"><span class="k" style="color:var(--blue)">События</span></div>
-                  <div class="row plain tap" data-goto="about"><span class="k" style="color:var(--blue)">О программе</span><span class="v" style="font-size:13px;color:var(--label2)">0.5 (412)</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
-                </div>
-                <div class="card">
-                  <div style="display:flex;justify-content:space-between;align-items:center">
-                    <span class="k">API-адрес</span>
-                    <span class="v mono">127.0.0.1:23750</span>
-                  </div>
-                  <button class="btn soft small" style="margin-top:12px">Скопировать адрес</button>
-                  <p class="footnote" style="text-align:left;margin:10px 0 0">Локальный API работает, пока Stead открыт. Порт доступен только этому устройству.</p>
-                </div>
+              <div class="secl">О программе</div>
+              <div class="list">
+                <div class="row plain tap" data-goto="about"><span class="k" style="color:var(--blue)">О программе</span><span class="v" style="font-size:13px;color:var(--label2);display:flex;align-items:center;gap:4px">0.5 (412)<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
               </div>
-
-              <p class="footnote">Stead 0.5 (412) · Alpine Linux</p>
             </div>
             <nav class="tabbar">
               <button class="tab" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
@@ -3282,6 +3245,16 @@ CMD ["python3", "app.py"]</textarea>
               <div class="mrow">
                 <button data-modal-close>Отмена</button>
                 <button class="danger" id="resetConfirm">Сбросить и пересоздать</button>
+              </div>
+            </div>
+          </div>
+          <div class="modalback" id="appDelModal">
+            <div class="modalcard">
+              <h3>Удалить приложение?</h3>
+              <div>Приложение будет остановлено и удалено. Образ и данные в томах останутся.</div>
+              <div class="mrow">
+                <button data-modal-close>Отмена</button>
+                <button class="danger" id="appDelConfirm">Удалить</button>
               </div>
             </div>
           </div>
@@ -3357,12 +3330,12 @@ CMD ["python3", "app.py"]</textarea>
                 <div class="row tiled">
                   <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
                   <div class="grow"><div class="t">Веб-сервер</div><div class="sub">nginx · порт 8081</div></div>
-                  <button class="minibtn green"><svg class="ic fill"><use href="#i-play"/></svg></button>
+                  <button class="minibtn green" data-act="toggle-mini"><svg class="ic fill"><use href="#i-play"/></svg></button>
                 </div>
                 <div class="row tiled">
                   <span class="tile g-orange"><svg class="ic"><use href="#i-term"/></svg></span>
                   <div class="grow"><div class="t">Мои скрипты</div><div class="sub">Python · терминал</div></div>
-                  <button class="minibtn green"><svg class="ic fill"><use href="#i-play"/></svg></button>
+                  <button class="minibtn green" data-act="toggle-mini"><svg class="ic fill"><use href="#i-play"/></svg></button>
                 </div>
               </div>
             </div>
@@ -3373,7 +3346,7 @@ CMD ["python3", "app.py"]</textarea>
                   <div class="iptitle">Домашнее облако</div>
                   <div class="ipstate"><span class="dot ok"></span>Работает 2 ч 14 мин</div>
                 </div>
-                <button class="btn primary" style="width:auto;margin-left:auto;padding:11px 20px"><svg class="ic"><use href="#i-arrow-ne"/></svg>Открыть</button>
+                <button class="btn primary" style="width:auto;margin-left:auto;padding:11px 20px" data-act="open-app"><svg class="ic"><use href="#i-arrow-ne"/></svg>Открыть</button>
               </div>
               <div class="mgrid four">
                 <div class="metric"><div class="v2">2 ч 14 мин</div><div class="l">Время работы</div></div>
@@ -3401,7 +3374,7 @@ CMD ["python3", "app.py"]</textarea>
   "use strict";
   var META = {
     enginelog: ["", "Журнал ядра", "Отдельный экран: фильтры «Всё / Ядро / Linux / Снимок / Гость», живая лента с миллисекундами, «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
-    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + swap, процессоры 1–4, диск данных), сеть и доступ (локальный API только на устройстве, DNS по умолчанию, доступ извне выключен), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением. Процессоры применяются после пересоздания снимка; при пересчёте памяти снимок пересоздаётся сам."],
+    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + swap, процессоры автоматически — все ядра телефона, диск данных), сеть и доступ (локальный API только на устройстве, DNS по умолчанию, доступ извне выключен), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением. Процессоры применяются после пересоздания снимка; при пересчёте памяти снимок пересоздаётся сам."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
     ttyapp: ["", "Терминал · сессия", "Полноэкранная сессия, подключённая к самому приложению: живая плашка «Сеанс подключён», вывод, добавочные клавиши (Esc, Ctrl, Tab, стрелки), строка ввода. «Приложения» — отсоединиться, приложение продолжает работать; красная кнопка — остановить."],
@@ -4249,8 +4222,6 @@ CMD ["python3", "app.py"]</textarea>
       '<button data-addr-copy="1">Скопировать адрес <span class="mono" style="color:rgba(255,255,255,.55)">192.168.1.42:8081</span></button>' +
       '<button data-addr-close="1" class="red">Отмена</button></div>';
     swrap.appendChild(addrMenu);
-    var shareAddrRow = document.getElementById('shareAddrRow');
-    if (shareAddrRow) shareAddrRow.addEventListener('click', function(){ addrMenu.style.display = 'block'; });
     addrMenu.addEventListener('click', function(e){
       var act = e.target.closest('[data-addr-copy],[data-addr-close]');
       if (!act){ if (e.target === addrMenu) addrMenu.style.display = 'none'; return; }
@@ -4538,10 +4509,143 @@ CMD ["python3", "app.py"]</textarea>
   });
   var snapRecreate = document.getElementById('snapRecreate');
   if (snapRecreate) snapRecreate.addEventListener('click', function(){
+    var st = document.getElementById('snapState');
+    if (st) st.textContent = 'создаётся…';
     showToast('Снимок пересоздаётся…');
-    setTimeout(function(){ showToast('Снимок пересоздан'); }, 600);
+    setTimeout(function(){
+      if (st) st.textContent = 'готов · 180 МБ · только что';
+      showToast('Снимок пересоздан');
+    }, 600);
   });
 
+  var diskExpandRow = document.getElementById('diskExpandRow');
+  if (diskExpandRow) diskExpandRow.addEventListener('click', function(){
+    setText('diskVal', '32 ГБ · занято 340 МБ');
+    diskExpandRow.style.display = 'none';
+    showToast('Диск расширяется · снимок пересоздаётся');
+  });
+  var logKeepRow = document.getElementById('logKeepRow');
+  if (logKeepRow) logKeepRow.addEventListener('click', function(){
+    var opts = ['7 дней · 200 МБ', '30 дней · 500 МБ', '90 дней · 1 ГБ', 'без ограничений'];
+    logKeepRow._i = ((logKeepRow._i || 0) + 1) % opts.length;
+    setText('logKeepVal', opts[logKeepRow._i]);
+    showToast('Хранить журналы: ' + opts[logKeepRow._i]);
+  });
+  var dnsRow = document.getElementById('dnsRow');
+  if (dnsRow) dnsRow.addEventListener('click', function(){
+    var opts = ['как у устройства', '1.1.1.1', '8.8.8.8', '192.168.1.1'];
+    dnsRow._i = ((dnsRow._i || 0) + 1) % opts.length;
+    setText('dnsVal', opts[dnsRow._i]);
+    showToast('DNS: ' + opts[dnsRow._i]);
+  });
+  var lanEngineRow = document.getElementById('lanEngineRow');
+  if (lanEngineRow) lanEngineRow.addEventListener('click', function(){
+    lanEngineRow._off = !lanEngineRow._off;
+    var v = document.getElementById('lanEngineVal');
+    if (v){ v.textContent = lanEngineRow._off ? 'выключен' : 'порты приложений'; v.style.color = lanEngineRow._off ? 'var(--label2)' : 'var(--green)'; }
+    showToast(lanEngineRow._off ? 'Доступ из локальной сети выключен' : 'Доступ из локальной сети включён');
+  });
+
+  document.addEventListener('click', function(e){
+    var r = e.target.closest && e.target.closest('[data-cycle]');
+    if (r){
+      var opts = r.getAttribute('data-cycle').split('|');
+      r._ci = ((r._ci || 0) + 1) % opts.length;
+      var v = r.querySelector('.v'); if (v) v.textContent = opts[r._ci];
+      var kEl = r.querySelector('.k'); showToast((kEl ? kEl.textContent.replace(/\s*\?\s*$/, '').trim() : '') + ': ' + opts[r._ci]);
+      return;
+    }
+    var add = e.target.closest && e.target.closest('[data-add-row]');
+    if (add){
+      var list = add.closest('.list');
+      if (list){
+        var row = document.createElement('div'); row.className = 'row plain tap';
+        row.innerHTML = '<span class="v mono" style="font-size:12.5px">' + add.getAttribute('data-add-value') + '</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>';
+        list.insertBefore(row, add);
+        showToast('Добавлено: ' + add.getAttribute('data-add-value'));
+      }
+      return;
+    }
+    var pr = e.target.closest && e.target.closest('#createPasteRun, #editPasteRun');
+    if (pr){
+      var body = pr.closest('.scrollwrap') || pr.parentElement;
+      body.querySelectorAll('[data-cycle]').forEach(function(row){
+        var k = row.querySelector('.k');
+        if (k && /Перезапуск/.test(k.textContent)){ var v = row.querySelector('.v'); if (v) v.textContent = 'всегда'; }
+      });
+      showToast('Параметры запуска вставлены');
+      return;
+    }
+    if (e.target.closest && e.target.closest('[data-delapp]')){
+      var m = document.getElementById('appDelModal'); if (m) m.style.display = 'flex';
+    }
+  });
+  var createRunBtn = document.getElementById('createRun');
+  if (createRunBtn) createRunBtn.addEventListener('click', function(){
+    showToast('Приложение запускается…');
+    setTimeout(function(){ go('started'); }, 350);
+  });
+  var editSaveBtn = document.getElementById('editSave');
+  if (editSaveBtn) editSaveBtn.addEventListener('click', function(){
+    showToast('Сохранено · приложение перезапускается');
+    setTimeout(function(){ go('detail'); }, 400);
+  });
+  var appDelConfirm = document.getElementById('appDelConfirm');
+  if (appDelConfirm) appDelConfirm.addEventListener('click', function(){
+    var m = document.getElementById('appDelModal'); if (m) m.style.display = 'none';
+    showToast('Приложение удалено');
+    setTimeout(function(){ go('apps'); }, 400);
+  });
+  ['createName','createPort'].forEach(function(id){
+    var inp = document.getElementById(id); if (!inp) return;
+    inp.addEventListener('input', function(){
+      if (id === 'createPort'){
+        var p = inp.value.replace(/\D/g, '') || '0';
+        var warn = document.getElementById('createPortWarn'); if (warn) warn.hidden = (p === '8080');
+        var al = document.getElementById('createAddrLine');
+        if (al) al.innerHTML = 'Адрес: <span class="mono">http://192.168.1.42:' + p + '</span> · доступен в локальной сети';
+      }
+    });
+  });
+
+  document.addEventListener('click', function(e){
+    var el = e.target.closest && e.target.closest('[data-act]');
+    if (!el) return;
+    var a = el.getAttribute('data-act');
+    if (a === 'retry-engine'){ showToast('Ядро запускается…'); setTimeout(function(){ go('apps'); }, 400); }
+    else if (a === 'reset-snap'){ showToast('Снимок ядра сброшен · ядро запускается'); setTimeout(function(){ go('apps'); }, 500); }
+    else if (a === 'stop-app'){ showToast('Приложение остановлено'); }
+    else if (a === 'copy-log'){
+      var box = el.closest('section').querySelector('.logbox');
+      var txt = box ? box.innerText : '';
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(function(){});
+      showToast('Журнал скопирован');
+    }
+    else if (a === 'lib-retry'){ showToast('Каталог обновляется…'); setTimeout(function(){ go('library'); }, 400); }
+    else if (a === 'cancel-run'){ showToast('Установка отменена'); setTimeout(function(){ go('image'); }, 300); }
+    else if (a === 'show-file'){
+      var fc = document.getElementById('fileCompose');
+      if (fc){ fc.hidden = !fc.hidden; el.textContent = fc.hidden ? 'Показать состав файла' : 'Скрыть состав файла'; }
+    }
+    else if (a === 'open-ios-settings'){ showToast('Открываем Настройки iPhone…'); }
+    else if (a === 'add-app'){ go('create'); }
+    else if (a === 'create-copy'){ showToast('Копия создана'); setTimeout(function(){ go('apps'); }, 400); }
+    else if (a === 'logs-sessions'){ var lg = document.getElementById('s-logs'); if (lg) go('logs'); showToast('Сеанс: 3 · сегодня 14:02'); }
+    else if (a === 'import-image'){ go('import'); }
+    else if (a === 'open-app'){ go('browser'); }
+    else if (a === 'toggle-mini'){
+      var on = el.classList.toggle('green');
+      el.innerHTML = on ? '<svg class="ic fill"><use href="#i-play"/></svg>' : '<svg class="ic fill"><use href="#i-stop"/></svg>';
+      showToast(on ? 'Приложение запущено' : 'Приложение остановлено');
+    }
+    else if (a === 'log-filter-all' || a === 'log-filter-err'){
+      var grp = el.parentElement;
+      grp.querySelectorAll('.chip').forEach(function(c){ c.classList.toggle('on', c === el); });
+      var lb = el.closest('section').querySelector('.logbox');
+      if (lb) lb.querySelectorAll('.ln').forEach(function(l){ l.style.display = (a === 'log-filter-err' && !/error|fail|err/i.test(l.textContent)) ? 'none' : ''; });
+      showToast(a === 'log-filter-err' ? 'Показаны только ошибки' : 'Показаны все строки');
+    }
+  });
   var logTabMeta = { '3': ['сегодня 14:02', '2 ч 14 мин', 'работает'], '2': ['сегодня 11:48', '0 ч 03 мин', '0'], '1': ['вчера 19:10', '0 ч 41 мин', '0'] };
   document.querySelectorAll('#logSessions .chip').forEach(function(ch){
     ch.addEventListener('click', function(){
@@ -4975,8 +5079,6 @@ CMD ["python3", "app.py"]</textarea>
     vfRender();
     back();
   });
-  var veDownload = document.getElementById('veDownload');
-  if (veDownload) veDownload.addEventListener('click', function(){ showToast('Файл сохранён в «Файлы»'); });
 
   var multi = { screen: null, selector: null };
   var multiBar = document.createElement('div');
