@@ -555,8 +555,9 @@ struct LibraryScreen: View {
     }
 }
 
-/// Подробнее об образе: размер, отпечаток, платформа, создание приложения
-/// и удаление (макет `s-image`). Никакого «Сохранить образ в файл» нет.
+/// Подробнее об образе: размер, отпечаток, создание приложения и удаление
+/// (макет `s-image`). Платформа всегда одна (arm64), поэтому не показывается.
+/// Никакого «Сохранить образ в файл» нет.
 struct ImageDetailScreen: View {
     @EnvironmentObject private var controller: EngineController
     let reference: String
@@ -570,6 +571,13 @@ struct ImageDetailScreen: View {
 
     private var inspect: DockerImageInspect? {
         controller.imageInspectDetails[reference]
+    }
+
+    /// Отпечаток без повторного префикса: Docker отдаёт `sha256:<hex>`,
+    /// показываем 12 hex-символов после одного `sha256:`.
+    private func shortDigest(_ raw: String) -> String {
+        let body = raw.hasPrefix("sha256:") ? String(raw.dropFirst(7)) : raw
+        return String(body.prefix(12))
     }
 
     var body: some View {
@@ -603,15 +611,11 @@ struct ImageDetailScreen: View {
                     if let row {
                         KeyValueRow(key: "Размер", value: SteadFormat.bytes(row.sizeBytes))
                         ListDivider()
-                        if let inspect, !inspect.architecture.isEmpty {
-                            KeyValueRow(key: "Платформа", value: "\(inspect.os.isEmpty ? "linux" : inspect.os)/\(inspect.architecture)")
-                            ListDivider()
-                        }
                         if let inspect, !inspect.diffIDs.isEmpty {
                             KeyValueRow(key: "Слоёв", value: "\(inspect.diffIDs.count)")
                             ListDivider()
                         }
-                        KeyValueRow(key: "Отпечаток", value: "sha256:\(row.digest.prefix(12))…", mono: true)
+                        KeyValueRow(key: "Отпечаток", value: "sha256:\(shortDigest(row.digest))…", mono: true)
                         if !row.inStore {
                             ListDivider()
                             KeyValueRow(key: "На iPhone", value: "нет")

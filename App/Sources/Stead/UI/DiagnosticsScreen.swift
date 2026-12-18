@@ -69,7 +69,7 @@ struct DiagnosticsScreen: View {
                 maintenanceSection
 
                 if !engineReady {
-                    Text("Docker недоступен — часть разделов пока не работает")
+                    Text("Ядро недоступно — часть разделов пока не работает")
                         .font(SteadFont.small)
                         .foregroundStyle(SteadColors.label3)
                         .padding(.top, 16)
@@ -95,17 +95,17 @@ struct DiagnosticsScreen: View {
             await controller.loadDiskUsage()
             await loadLogs()
         }
-        .confirmationDialog("Пересоздать снимок Docker?", isPresented: $confirmSnapshot, titleVisibility: .visible) {
+        .confirmationDialog("Пересоздать снимок ядра?", isPresented: $confirmSnapshot, titleVisibility: .visible) {
             Button("Пересоздать", role: .destructive) { runSnapshot() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Docker остановится, текущий снимок будет удалён и собран заново. Приложения и данные сохранятся.")
+            Text("Ядро остановится, текущий снимок будет удалён и собран заново. Приложения и данные сохранятся.")
         }
-        .confirmationDialog("Сбросить Docker?", isPresented: $confirmReset, titleVisibility: .visible) {
+        .confirmationDialog("Сбросить ядро?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Сбросить", role: .destructive) { runReset() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Docker остановится и запустится заново с чистым снимком. Приложения и данные сохранятся.")
+            Text("Ядро остановится и запустится заново с чистым снимком. Приложения и данные сохранятся.")
         }
         .confirmationDialog("Увеличить диск данных?", isPresented: $showExtend, titleVisibility: .visible) {
             ForEach(extendChoices, id: \.self) { size in
@@ -113,7 +113,7 @@ struct DiagnosticsScreen: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Docker остановится, диск будет увеличен, и Docker запустится снова. Свободное место на диске: \(SteadFormat.bytes(controller.dataDiskSizeBytes))")
+            Text("Ядро остановится, диск будет увеличен, и ядро запустится снова. Свободное место на диске: \(SteadFormat.bytes(controller.dataDiskSizeBytes))")
         }
     }
 
@@ -126,7 +126,7 @@ struct DiagnosticsScreen: View {
                 if controller.systemInfoLoading && controller.systemInfo == nil {
                     loadingRow("Читаю сведения о системе…")
                 } else if let info = controller.systemInfo {
-                    KeyValueRow(key: "Docker", value: info.serverVersion)
+                    KeyValueRow(key: "Ядро", value: info.serverVersion)
                     ListDivider()
                     KeyValueRow(key: "Система", value: "\(info.operatingSystem) · \(info.architecture)")
                     ListDivider()
@@ -142,7 +142,7 @@ struct DiagnosticsScreen: View {
                 } else if let error = controller.systemInfoError, !error.isEmpty {
                     errorRow(error)
                 } else {
-                    passiveRow("Docker недоступен")
+                    passiveRow("Ядро недоступно")
                 }
             }
             .steadCard()
@@ -168,7 +168,7 @@ struct DiagnosticsScreen: View {
                 } else if let error = controller.diskUsageError, !error.isEmpty {
                     errorRow(error)
                 } else {
-                    passiveRow("Docker недоступен")
+                    passiveRow("Ядро недоступно")
                 }
                 ListDivider()
                 Button {
@@ -269,7 +269,7 @@ struct DiagnosticsScreen: View {
                 } else if engineReady {
                     loadingRow("Читаю журналы…")
                 } else {
-                    passiveRow("Docker недоступен")
+                    passiveRow("Ядро недоступно")
                 }
             }
             .steadCard()
@@ -346,7 +346,7 @@ struct DiagnosticsScreen: View {
                         title: "Собрать отчёт",
                         glyph: Glyph.doc.systemName,
                         tint: SteadColors.indigo,
-                        subtitle: "журналы Docker и состояние",
+                        subtitle: "журналы ядра и состояние",
                         busy: controller.diagnosticsBuilding
                     )
                 }
@@ -380,7 +380,7 @@ struct DiagnosticsScreen: View {
 
     private var maintenanceSection: some View {
         Group {
-            PlainSectionLabel(text: "Docker")
+            PlainSectionLabel(text: "Ядро")
             VStack(spacing: 0) {
                 Button {
                     actionError = nil
@@ -388,12 +388,12 @@ struct DiagnosticsScreen: View {
                         if let error = await controller.restartEngine(), !error.isEmpty {
                             actionError = error
                         } else {
-                            actionNote = "Docker перезапущен"
+                            actionNote = "Ядро перезапущено"
                         }
                     }
                 } label: {
                     actionRow(
-                        title: "Перезапустить Docker",
+                        title: "Перезапустить ядро",
                         glyph: Glyph.refresh.systemName,
                         tint: SteadColors.blue,
                         subtitle: nil,
@@ -407,7 +407,7 @@ struct DiagnosticsScreen: View {
                     confirmSnapshot = true
                 } label: {
                     actionRow(
-                        title: "Пересоздать снимок Docker",
+                        title: "Пересоздать снимок ядра",
                         glyph: "camera.metering.unknown",
                         tint: SteadColors.orange,
                         subtitle: nil,
@@ -421,7 +421,7 @@ struct DiagnosticsScreen: View {
                     confirmReset = true
                 } label: {
                     actionRow(
-                        title: "Сбросить Docker",
+                        title: "Сбросить ядро",
                         glyph: Glyph.trash.systemName,
                         tint: SteadColors.red,
                         subtitle: nil,
@@ -444,7 +444,7 @@ struct DiagnosticsScreen: View {
             if let error = await controller.recreateGoldenSnapshot(), !error.isEmpty {
                 actionError = error
             } else {
-                actionNote = "Снимок Docker пересоздан"
+                actionNote = "Снимок ядра пересоздан"
             }
         }
     }
@@ -456,7 +456,7 @@ struct DiagnosticsScreen: View {
             if let error = await controller.resetEngine(), !error.isEmpty {
                 actionError = error
             } else {
-                actionNote = "Docker сброшен"
+                actionNote = "Ядро сброшено"
             }
         }
     }

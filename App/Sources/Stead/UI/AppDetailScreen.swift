@@ -394,7 +394,7 @@ struct AppDetailScreen: View {
                     groupRow(item, local: local)
                     ListDivider()
                     HStack {
-                        Text("Запускать вместе с Docker")
+                        Text("Запускать вместе с ядром")
                             .font(SteadFont.body)
                             .foregroundStyle(SteadColors.label2)
                         Spacer()

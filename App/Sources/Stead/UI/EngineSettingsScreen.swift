@@ -49,7 +49,7 @@ struct EngineSettingsScreen: View {
                     Button {
                         path.append(.engineLog)
                     } label: {
-                        TiledRow(glyph: .doc, tint: .gray, title: "Журнал Docker", subtitle: "", chevron: true) { EmptyView() }
+                        TiledRow(glyph: .doc, tint: .gray, title: "Журнал ядра", subtitle: "", chevron: true) { EmptyView() }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .contentShape(Rectangle())
@@ -78,7 +78,7 @@ struct EngineSettingsScreen: View {
             .padding(.bottom, 32)
         }
         .scrollIndicators(.hidden)
-        .navigationTitle("Docker")
+        .navigationTitle("Ядро")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { refreshSnapshotText() }
     }
@@ -101,7 +101,7 @@ struct EngineSettingsScreen: View {
         case .ready: return "Работает"
         case .preparing, .restoring, .booting, .waitingDocker, .savingGolden: return "Запускается"
         case .failed: return "Не запустился"
-        case .idle: return "Docker"
+        case .idle: return "Ядро"
         }
     }
 
@@ -159,7 +159,7 @@ struct EngineSettingsScreen: View {
                     HStack(spacing: 7) {
                         Image(systemName: Glyph.play.systemName)
                             .font(.system(size: 13, weight: .semibold))
-                        Text("Включить Docker")
+                        Text("Включить ядро")
                             .font(.system(size: 15, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -217,7 +217,7 @@ struct EngineSettingsScreen: View {
             if let error, !error.isEmpty {
                 actionNote = error
             } else {
-                actionNote = "Docker перезапущен"
+                actionNote = "Ядро перезапущено"
             }
         }
     }

@@ -109,7 +109,7 @@ struct SettingsScreen: View {
             HStack(spacing: 12) {
                 StatusDot(state: engineDot, size: 10)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Docker")
+                    Text("Ядро")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(SteadColors.label)
                     if !engineSubtitle.isEmpty {

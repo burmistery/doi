@@ -20,7 +20,7 @@ struct BootView: View {
         [
             Step(title: "Проверил окружение", matches: { $0 != .preparing && $0 != .idle }),
             Step(title: "Запустил Linux", matches: { $0 == .waitingDocker || $0 == .booting || $0 == .savingGolden }),
-            Step(title: restoring ? "Восстанавливаю Docker" : "Запускаю Docker", matches: { $0 == .waitingDocker || $0 == .savingGolden }),
+            Step(title: restoring ? "Восстанавливаю ядро" : "Запускаю ядро", matches: { $0 == .waitingDocker || $0 == .savingGolden }),
             Step(title: "Проверяю готовность", matches: { _ in false })
         ]
     }
@@ -42,7 +42,7 @@ struct BootView: View {
             GlyphTile(glyph: .box, tint: .blue, size: .lg)
                 .scaleEffect(1.25)
                 .padding(.bottom, 18)
-            Text(restoring ? "Восстанавливаю Docker" : "Запускаю Docker")
+            Text(restoring ? "Восстанавливаю ядро" : "Запускаю ядро")
                 .font(SteadFont.headline)
                 .foregroundStyle(SteadColors.label)
             Text(restoring ? "Из сохранённого снимка" : "Обычно это занимает пару секунд")
@@ -62,7 +62,7 @@ struct BootView: View {
                             .foregroundStyle(index <= current ? SteadColors.label : SteadColors.label2)
                         Spacer()
                         if index <= current, controller.status.phase == .savingGolden, index == 3 {
-                            Text("Готовлю снимок Docker")
+                            Text("Готовлю снимок ядра")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(SteadColors.label2)
                         }
@@ -131,7 +131,7 @@ struct EngineErrorView: View {
         if detail.contains("memory") || detail.contains("памят") || detail.contains("mem") {
             return "Не хватило памяти: системе не удалось запустить виртуальную машину. Закройте другие приложения и попробуйте снова."
         }
-        return "Docker не удалось запустить. Попробуйте ещё раз — подробности в журнале."
+        return "Ядро не удалось запустить. Попробуйте ещё раз — подробности в журнале."
     }
 
     private var codeLine: String {
@@ -150,7 +150,7 @@ struct EngineErrorView: View {
                     .foregroundStyle(SteadColors.red)
             }
             .padding(.bottom, 18)
-            Text("Docker не запустился")
+            Text("Ядро не запустилось")
                 .font(SteadFont.headline)
                 .foregroundStyle(SteadColors.label)
             Text(humanMessage)
@@ -224,7 +224,7 @@ struct EngineLogScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 if logSource.isEmpty {
-                    Text("Журнал пуст — Docker ещё не запускался")
+                    Text("Журнал пуст — ядро ещё не запускалось")
                         .font(SteadFont.sub)
                         .foregroundStyle(SteadColors.label2)
                         .frame(maxWidth: .infinity)
@@ -264,7 +264,7 @@ struct EngineLogScreen: View {
                 }
             }
         }
-        .navigationTitle("Журнал Docker")
+        .navigationTitle("Журнал ядра")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if inSheet {

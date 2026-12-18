@@ -2,12 +2,20 @@ import SwiftUI
 import UIKit
 import SteadCore
 
-// Вкладка «Приложения» (макет `s-apps`): сетка блоков в ТРИ колонки, секции
-// «Работают» и «Остановлены», поиск, «+» и капсула Docker. Блок — квадрат
-// как в макете: крупная иконка 60% слева сверху, точка состояния справа
-// сверху, нижняя полоса 40% — питание слева и «открыть в браузере» справа,
+// Вкладка «Приложения» (макет `s-apps`): сетка блоков по правилу макета
+// (auto-fill, плитка от 113pt, отступы 10/26 — колонок столько, сколько влезает
+// по ширине экрана), секции «Работают» и «Остановлены», поиск, «+» и капсула ядра.
+// Блок — квадрат как в макете: крупная иконка 60% слева сверху, точка состояния
+// справа сверху, нижняя полоса 40% — питание слева и «открыть в браузере» справа,
 // подпись под блоком. Долгое нажатие открывает меню действий (нативное
 // контекстное меню), «Выбрать несколько» включает режим выбора.
+
+private struct GridWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
 
 enum AppRoute: Hashable {
     case detail(String)
@@ -366,7 +374,7 @@ struct AppsScreen: View {
         .padding(.horizontal, 14)
         .frame(height: 40)
         .glassPill(radius: 20)
-        .accessibilityLabel("Параметры Docker")
+        .accessibilityLabel("Параметры ядра")
     }
 
     private var engineDotState: StatusDot.State {
@@ -383,16 +391,21 @@ struct AppsScreen: View {
             .padding(.top, 12)
     }
 
-    // MARK: - Сетка блоков (3 колонки, как в макете)
+    // MARK: - Сетка блоков (правило макета: .bgrid auto-fill minmax(113pt, 1fr),
+    // отступы 26pt по вертикали и 10pt по горизонтали — число колонок от ширины)
+
+    @State private var gridWidth: CGFloat = 0
+
+    private var gridColumns: [GridItem] {
+        let width = gridWidth > 0 ? gridWidth : 361
+        let count = max(1, Int((width + 10) / (113 + 10)))
+        return Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: min(count, 8))
+    }
 
     private func grid(_ cells: [GridCell]) -> some View {
         LazyVGrid(
-            columns: [
-                GridItem(.flexible(), spacing: 10, alignment: .top),
-                GridItem(.flexible(), spacing: 10, alignment: .top),
-                GridItem(.flexible(), spacing: 10, alignment: .top)
-            ],
-            spacing: 24
+            columns: gridColumns,
+            spacing: 26
         ) {
             ForEach(cells) { cell in
                 switch cell {
@@ -404,6 +417,14 @@ struct AppsScreen: View {
             }
         }
         .padding(.top, 2)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: GridWidthKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(GridWidthKey.self) { width in
+            if abs(width - gridWidth) > 0.5 { gridWidth = width }
+        }
     }
 
     @ViewBuilder

@@ -1119,6 +1119,23 @@ final class EngineController: ObservableObject {
         refreshLog()
     }
 
+    /// Подготовка золотого снапшота при входе: если под текущие шаблоны и
+    /// ресурсы его нет — снимаем в фоне (холодная загрузка до раннего
+    /// шлагбаума) и сразу выключаем ВМ. Docker при этом не запускается:
+    /// индикатор ядра горит «занят», а после съёмки гаснет. Дальнейший запуск
+    /// ядра — только по кнопке или при запуске контейнера.
+    func prepareGoldenInBackgroundIfNeeded() {
+        guard !busy, !operationBusy, status.phase == .idle else { return }
+        guard let templates else { return }
+        if let instance = handle.current, QEMU.isAlive(instance) { return }
+        let identity = assets.guestIdentity(templates: templates)
+        if store.isUsable(guestIdentity: identity, memoryMB: resources.memoryMB, cpus: resources.cpus) {
+            return
+        }
+        log.info("golden", "золотого снапшота нет — снимаю в фоне, Docker не запускаю")
+        launch()
+    }
+
     /// Физическая память процесса (phys_footprint) в мегабайтах — то, что
     /// считает jetsam. Лог нужен, чтобы отличать нехватку памяти от ошибок
     /// QEMU/диска при разборе вылетов.
