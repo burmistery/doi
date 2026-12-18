@@ -1265,11 +1265,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <div class="qempty" id="qempty" hidden>Ничего не найдено<br>Попробуйте другое название</div>
             </div>
 
-            <nav class="tabbar">
-              <button class="tab active" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
-              <button class="tab" data-goto="library"><svg class="ic"><use href="#i-grid"/></svg><span>Библиотека</span></button>
-              <button class="tab" data-goto="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Настройки</span></button>
-            </nav>
+            <nav class="tabbar"></nav>
           </section>
 
           <!-- ============ EMPTY ============ -->
@@ -1291,11 +1287,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                 <button class="btn secondary" data-pop="plus">Добавить по QR или из буфера</button>
               </div>
             </div>
-            <nav class="tabbar">
-              <button class="tab active" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
-              <button class="tab" data-goto="library"><svg class="ic"><use href="#i-grid"/></svg><span>Библиотека</span></button>
-              <button class="tab" data-goto="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Настройки</span></button>
-            </nav>
+            <nav class="tabbar"></nav>
           </section>
 
           <!-- ============ ERROR ============ -->
@@ -1657,11 +1649,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               </div>
 
             </div>
-            <nav class="tabbar">
-              <button class="tab" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
-              <button class="tab active" data-goto="library"><svg class="ic"><use href="#i-grid"/></svg><span>Библиотека</span></button>
-              <button class="tab" data-goto="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Настройки</span></button>
-            </nav>
+            <nav class="tabbar"></nav>
           </section>
 
           <!-- ============ OFFLINE ============ -->
@@ -1697,11 +1685,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </div>
             </div>
-            <nav class="tabbar">
-              <button class="tab" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
-              <button class="tab active" data-goto="library"><svg class="ic"><use href="#i-grid"/></svg><span>Библиотека</span></button>
-              <button class="tab" data-goto="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Настройки</span></button>
-            </nav>
+            <nav class="tabbar"></nav>
           </section>
 
           <!-- ============ INSTALL ============ -->
@@ -1901,11 +1885,9 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 </div>
                 <div class="mono" style="margin-top:12px;font-size:11px;color:var(--label2);background:#08090b;border-radius:12px;padding:10px 12px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);white-space:pre-wrap;word-break:break-word">nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow</div>
 
-                <div class="targets" style="margin-top:16px">
-                  <div class="target"><span class="tb airdrop"><svg class="ic"><use href="#i-share"/></svg></span>AirDrop</div>
-                  <div class="target"><span class="tb msg"><svg class="ic"><use href="#i-msg"/></svg></span>Сообщения</div>
-                  <div class="target"><span class="tb mail"><svg class="ic"><use href="#i-mail"/></svg></span>Почта</div>
-                  <div class="target"><span class="tb"><svg class="ic"><use href="#i-doc"/></svg></span>Заметки</div>
+                <div class="card flat" style="margin-top:16px;padding:14px 16px">
+                  <div class="t" style="font-size:14px;font-weight:600">Системный лист iOS</div>
+                  <div class="sub" style="white-space:normal">Копировать · Сообщения · Почта · …</div>
                 </div>
               </div>
             </div>
@@ -2387,14 +2369,15 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <div class="qcap">Веб-сервер</div>
                 <div class="qmenu">
                   <button data-goto="browser">Открыть в браузере <svg class="ic"><use href="#i-arrow-ne"/></svg></button>
-                  <button>Остановить <svg class="ic"><use href="#i-stop"/></svg></button>
+                  <button data-act="stop-app">Остановить <svg class="ic"><use href="#i-stop"/></svg></button>
                   <button data-goto="ttyapp">Открыть терминал <svg class="ic"><use href="#i-term"/></svg></button>
+                  <button data-goto="volfiles">Файлы <svg class="ic"><use href="#i-folder"/></svg></button>
                   <button data-goto="edit">Настройки контейнера <svg class="ic"><use href="#i-pencil"/></svg></button>
                   <button data-goto="clone">Клонировать <svg class="ic"><use href="#i-copy"/></svg></button>
                   <button data-goto="sharemenu">Поделиться <svg class="ic"><use href="#i-share"/></svg></button>
-                  <button class="red">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>
+                  <button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>
+                  <button class="red" data-qact="delete">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>
                 </div>
-                <p class="qhint">Тап вне меню — закрыть · потянуть блок — перетаскивание</p>
               </div>
             </div>
           </section>
@@ -2422,14 +2405,13 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <div class="qcap">Домашнее облако</div>
                 <div class="qmenu">
                   <button data-goto="group">Открыть папку <svg class="ic"><use href="#i-chev"/></svg></button>
-                  <button>Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>
+                  <button data-act="stop-group">Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>
                   <button data-goto="group">Настройки группы <svg class="ic"><use href="#i-pencil"/></svg></button>
                   <button data-goto="clonegroup">Клонировать группу <svg class="ic"><use href="#i-copy"/></svg></button>
                   <button data-goto="sharemenu">Поделиться группой <svg class="ic"><use href="#i-share"/></svg></button>
                   <button data-goto="drag">Изменить состав <svg class="ic"><use href="#i-group"/></svg></button>
-                  <button class="red">Удалить группу <svg class="ic"><use href="#i-trash"/></svg></button>
+                  <button class="red" data-qact="delete">Удалить группу <svg class="ic"><use href="#i-trash"/></svg></button>
                 </div>
-                <p class="qhint">Тап вне меню — закрыть · потянуть блок — перетаскивание</p>
               </div>
             </div>
           </section>
@@ -3134,11 +3116,7 @@ CMD ["python3", "app.py"]</textarea>
                 <div class="row plain tap" data-goto="about"><span class="k" style="color:var(--blue)">О программе</span><span class="v" style="font-size:13px;color:var(--label2);display:flex;align-items:center;gap:4px">0.5 (412)<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
               </div>
             </div>
-            <nav class="tabbar">
-              <button class="tab" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
-              <button class="tab" data-goto="library"><svg class="ic"><use href="#i-grid"/></svg><span>Библиотека</span></button>
-              <button class="tab active" data-goto="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Настройки</span></button>
-            </nav>
+            <nav class="tabbar"></nav>
           </section>
 
           <div class="modalback" id="resetEngineModal">
@@ -3544,7 +3522,7 @@ CMD ["python3", "app.py"]</textarea>
       var inPop = e.target.closest('.qpop');
       closeQuick();
       if (!inPop) return;
-      if (!e.target.closest('[data-goto]') && !e.target.closest('[data-back]')) return;
+      if (!e.target.closest('[data-goto]') && !e.target.closest('[data-back]') && !e.target.closest('[data-act]') && !e.target.closest('[data-qact]')) return;
     }
     var popTrig = e.target.closest('[data-pop="plus"]');
     if (popTrig){
@@ -3608,11 +3586,19 @@ CMD ["python3", "app.py"]</textarea>
       closeQuick();
       if (act === 'multi' && ctxScreen && ctxSelector){
         if (typeof startMulti === 'function') startMulti(ctxScreen, ctxSelector, quickTarget && quickTarget.closest(ctxSelector));
+      } else if (act === 'multi'){
+        go('apps');
+        setTimeout(function(){
+          var s = document.getElementById('s-apps');
+          if (s && typeof startMulti === 'function') startMulti(s, '.bcell:not(.addcell)', null);
+        }, 40);
       } else if (act === 'delete' && quickTarget){
         if (quickTarget.classList && quickTarget.classList.contains('inst-card') && requestImageDelete([quickTarget])) return;
         var rmCell = quickTarget.closest && quickTarget.closest('.bcell');
         if (rmCell) rmCell.remove(); else quickTarget.remove();
         showToast('Удалено');
+      } else if (act === 'delete'){
+        var dm = document.getElementById('appDelModal'); if (dm) dm.style.display = 'flex';
       }
       return;
     }
@@ -3635,20 +3621,21 @@ CMD ["python3", "app.py"]</textarea>
 
   // ---------- правая кнопка = долгое нажатие: меню рядом с блоком ----------
   var APP_ITEMS = '<button data-goto="browser">Открыть в браузере <svg class="ic"><use href="#i-arrow-ne"/></svg></button>' +
-    '<button>Остановить <svg class="ic"><use href="#i-stop"/></svg></button>' +
+    '<button data-act="stop-app">Остановить <svg class="ic"><use href="#i-stop"/></svg></button>' +
     '<button data-goto="ttyapp">Открыть терминал <svg class="ic"><use href="#i-term"/></svg></button>' +
+    '<button data-goto="volfiles">Файлы <svg class="ic"><use href="#i-folder"/></svg></button>' +
     '<button data-goto="edit">Настройки контейнера <svg class="ic"><use href="#i-pencil"/></svg></button>' +
     '<button data-goto="clone">Клонировать <svg class="ic"><use href="#i-copy"/></svg></button>' +
     '<button data-goto="sharemenu">Поделиться <svg class="ic"><use href="#i-share"/></svg></button>' +
     '<button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>' +
     '<button class="red" data-qact="delete">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>';
   var GROUP_ITEMS = '<button data-goto="group">Открыть папку <svg class="ic"><use href="#i-chev"/></svg></button>' +
-    '<button>Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>' +
+    '<button data-act="stop-group">Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>' +
     '<button data-goto="group">Настройки группы <svg class="ic"><use href="#i-pencil"/></svg></button>' +
     '<button data-goto="clonegroup">Клонировать группу <svg class="ic"><use href="#i-copy"/></svg></button>' +
     '<button data-goto="sharemenu">Поделиться группой <svg class="ic"><use href="#i-share"/></svg></button>' +
     '<button data-goto="drag">Изменить состав <svg class="ic"><use href="#i-group"/></svg></button>' +
-    '<button class="red">Удалить группу <svg class="ic"><use href="#i-trash"/></svg></button>';
+    '<button class="red" data-qact="delete">Удалить группу <svg class="ic"><use href="#i-trash"/></svg></button>';
 
   function closeQuick(){
     var p = document.querySelector('.qwrap .qpop, .qpop');
@@ -4525,6 +4512,7 @@ CMD ["python3", "app.py"]</textarea>
     if (a === 'retry-engine'){ showToast('Ядро запускается…'); setTimeout(function(){ go('apps'); }, 400); }
     else if (a === 'reset-snap'){ showToast('Снимок ядра сброшен · ядро запускается'); setTimeout(function(){ go('apps'); }, 500); }
     else if (a === 'stop-app'){ showToast('Приложение остановлено'); }
+    else if (a === 'stop-group'){ showToast('Группа остановлена'); }
     else if (a === 'copy-log'){
       var box = el.closest('section').querySelector('.logbox');
       var txt = box ? box.innerText : '';
