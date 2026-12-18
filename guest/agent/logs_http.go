@@ -79,25 +79,16 @@ func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id s
 	running := mc.State == "running" || mc.State == "restarting"
 	sessionParam := strings.ToLower(strings.TrimSpace(query.Get("session")))
 	latestID, hasLatest := latestSessionID(stateDir, mc.ID)
-	legacyPath := legacyLogPath(stateDir, mc.ID)
-	legacyExists := false
-	if info, err := os.Stat(legacyPath); err == nil && info.Size() >= 0 {
-		legacyExists = true
-	}
 
 	var files []string
 	sessionID := 0
 	requestedLatest := false
-	selectedLegacy := false
 	switch {
 	case sessionParam == "" || sessionParam == "latest":
 		requestedLatest = true
 		if hasLatest {
 			sessionID = latestID
 			files = sessionLogFilesForContainer(stateDir, mc.ID, latestID)
-		} else if legacyExists {
-			selectedLegacy = true
-			files = []string{legacyPath}
 		}
 	case sessionParam == "all":
 		if follow {
@@ -111,9 +102,6 @@ func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id s
 				files = append(files, sessionLogFilesForContainer(stateDir, mc.ID, sessions[i].ID)...)
 			}
 		}
-		if legacyExists {
-			files = append([]string{legacyPath}, files...)
-		}
 		sessionID = -1
 	default:
 		parsed, perr := strconv.Atoi(sessionParam)
@@ -122,11 +110,8 @@ func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id s
 			return
 		}
 		if parsed == 0 {
-			selectedLegacy = true
-			sessionID = 0
-			if legacyExists {
-				files = []string{legacyPath}
-			}
+			dockerError(w, http.StatusNotFound, "сеанс журнала не найден")
+			return
 		} else {
 			sessionID = parsed
 			if _, err := os.Stat(sessionJSONPath(sessionsDir(stateDir, mc.ID), parsed)); err != nil {
@@ -174,7 +159,7 @@ func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id s
 	if !running {
 		return
 	}
-	if !selectedLegacy && !requestedLatest {
+	if !requestedLatest {
 		// Завершённый старый сеанс не растёт — отдали его и выходим.
 		return
 	}
@@ -209,9 +194,7 @@ func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id s
 			lastOffset = 0
 		}
 
-		if selectedLegacy {
-			files = []string{legacyPath}
-		} else if sessionID > 0 {
+		if sessionID > 0 {
 			files = sessionLogFilesForContainer(stateDir, mc.ID, sessionID)
 		}
 		total = logsTotalSize(files)
@@ -298,17 +281,11 @@ func (a *Agent) handleContainerLogSessions(w http.ResponseWriter, r *http.Reques
 	for _, session := range sessions {
 		total += session.LogBytes
 	}
-	legacy := false
-	if info, err := os.Stat(legacyLogPath(stateDir, mc.ID)); err == nil {
-		legacy = true
-		total += info.Size()
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"containerId": mc.ID,
 		"name":        mc.Name,
 		"running":     running,
 		"totalBytes":  total,
-		"legacy":      legacy,
 		"sessions":    sessions,
 	})
 }

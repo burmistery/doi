@@ -255,7 +255,6 @@ type Agent struct {
 	netMu        sync.Mutex
 	netMode      string
 	bridgeUp     bool
-	usedIPs      map[string]string // container ID -> IP (legacy)
 	networks     map[string]*NetworkSpec
 	networkIPs   map[string]map[string]string // network name -> container ID -> IP
 	networkOrder []string
@@ -289,7 +288,6 @@ func main() {
 		client:          client,
 		containers:      make(map[string]*managedContainer),
 		containersReady: make(chan struct{}),
-		usedIPs:         make(map[string]string),
 		networkIPs:      make(map[string]map[string]string),
 		proxies:         make(map[string][]net.Listener),
 		execs:           make(map[string]*execSession),

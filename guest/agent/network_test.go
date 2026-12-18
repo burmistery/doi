@@ -24,7 +24,6 @@ func testNetworkAgent(t *testing.T) *Agent {
 	a := &Agent{
 		containers: make(map[string]*managedContainer),
 		networkIPs: make(map[string]map[string]string),
-		usedIPs:    make(map[string]string),
 	}
 	a.networks = newBuiltinNetworks()
 	a.networkOrder = otherUserNetworks(a.networks)

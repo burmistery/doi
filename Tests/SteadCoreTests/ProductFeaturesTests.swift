@@ -12,8 +12,6 @@ final class ContainerRecipeTests: XCTestCase {
             command: ["nginx", "-g", "daemon off;"],
             arguments: [],
             environment: ["APP_ENV=prod", "DB_PASSWORD=supersecret", "API_TOKEN=tok-123", "PORT=8080"],
-            containerPort: 80,
-            hostPort: 8080,
             mounts: [ContainerMount(volumeName: "html", containerPath: "/usr/share/nginx/html")],
             ports: [PortMapping(hostPort: 8080, containerPort: 80)],
             lanAccess: false,
@@ -54,11 +52,12 @@ final class ContainerRecipeTests: XCTestCase {
         }
     }
 
-    func testRecipeWithoutLanAccessDefaultsToOff() throws {
-        let legacy = #"{"version":1,"containers":[{"name":"a","image":"b"}]}"#
-        let parsed = try ContainerRecipe.parse(from: legacy)
-        XCTAssertEqual(parsed.containers.count, 1)
-        XCTAssertFalse(parsed.containers[0].lanAccess, "старый рецепт без lanAccess — доступ из сети выключен")
+    func testRecipeWithoutV1FieldsRejectedAndDefaultLanAccessOff() {
+        // Формат рецепта v1 строгий: без обязательных полей (включая
+        // lanAccess) рецепт не принимается, миграции нет.
+        let incomplete = #"{"version":1,"containers":[{"name":"a","image":"b"}]}"#
+        XCTAssertThrowsError(try ContainerRecipe.parse(from: incomplete))
+        // Новый рецепт по умолчанию не открывает доступ из локальной сети.
         XCTAssertFalse(RecipeContainer(name: "a", image: "b").lanAccess)
     }
 
@@ -90,7 +89,7 @@ final class ContainerRecipeTests: XCTestCase {
         XCTAssertEqual(parsed.containers.map(\.image), ["nginx:alpine", "local/api:v1"])
     }
 
-    func testRecipeParseErrors() {
+    func testRecipeParseErrors() throws {
         XCTAssertThrowsError(try ContainerRecipe.parse(from: "   ")) { error in
             XCTAssertEqual(error as? RecipeParseError, .empty)
         }
@@ -105,11 +104,18 @@ final class ContainerRecipeTests: XCTestCase {
                 return XCTFail("ожидалась invalidJSON: \(error)")
             }
         }
-        let future = #"{"version":99,"containers":[{"name":"a","image":"b","lanAccess":true}]}"#
+        let base = try ContainerRecipe(container: makeContainer()).encode(to: .standard)
+        var futureJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any])
+        futureJSON["version"] = 99
+        let future = String(decoding: try JSONSerialization.data(withJSONObject: futureJSON), as: UTF8.self)
         XCTAssertThrowsError(try ContainerRecipe.parse(from: future)) { error in
             XCTAssertEqual(error as? RecipeParseError, .unsupportedVersion(99))
         }
-        let invalidPort = #"{"version":1,"containers":[{"name":"a","image":"b","lanAccess":true,"ports":[{"containerPort":70000}]}]}"#
+        var badPortJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any])
+        var containers = try XCTUnwrap(badPortJSON["containers"] as? [[String: Any]])
+        containers[0]["ports"] = [["containerPort": 70000, "protocol": "tcp"]]
+        badPortJSON["containers"] = containers
+        let invalidPort = String(decoding: try JSONSerialization.data(withJSONObject: badPortJSON), as: UTF8.self)
         XCTAssertThrowsError(try ContainerRecipe.parse(from: invalidPort)) { error in
             guard case .invalidField(let field, _) = error as? RecipeParseError, field.contains("ports") else {
                 return XCTFail("ожидалась ошибка порта: \(error)")

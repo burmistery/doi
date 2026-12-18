@@ -50,7 +50,7 @@ public struct PortMapping: Codable, Equatable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
         containerPort = try container.decode(Int.self, forKey: .containerPort)
-        `protocol` = (try container.decodeIfPresent(String.self, forKey: .protocol) ?? "tcp").lowercased()
+        `protocol` = try container.decode(String.self, forKey: .protocol).lowercased()
     }
 }
 
@@ -75,7 +75,7 @@ public struct LocalGroup: Codable, Equatable, Sendable, Identifiable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
-        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 }
 
@@ -102,8 +102,8 @@ public struct ContainerRestartPolicy: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        mode = try container.decodeIfPresent(ContainerRestartMode.self, forKey: .mode) ?? .no
-        maxRetries = max(0, try container.decodeIfPresent(Int.self, forKey: .maxRetries) ?? 0)
+        mode = try container.decode(ContainerRestartMode.self, forKey: .mode)
+        maxRetries = max(0, try container.decode(Int.self, forKey: .maxRetries))
     }
 }
 
@@ -125,7 +125,7 @@ public struct ContainerLogConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        driver = try container.decodeIfPresent(String.self, forKey: .driver) ?? "json-file"
+        driver = try container.decode(String.self, forKey: .driver)
         maxSize = try container.decodeIfPresent(String.self, forKey: .maxSize)
         maxFile = try container.decodeIfPresent(Int.self, forKey: .maxFile)
     }
@@ -144,8 +144,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     /// они дополняют ENTRYPOINT образа).
     public var arguments: [String]
     public var environment: [String]
-    public var containerPort: Int?
-    public var hostPort: Int?
     /// Размер tmpfs `/dev/shm` в байтах; `nil` — умолчание Docker (64 МБ).
     public var shmSizeBytes: Int64?
     public var dockerID: String?
@@ -185,8 +183,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         command: [String] = [],
         arguments: [String] = [],
         environment: [String] = [],
-        containerPort: Int? = nil,
-        hostPort: Int? = nil,
         shmSizeBytes: Int64? = nil,
         dockerID: String? = nil,
         state: LocalContainerState = .pending,
@@ -211,8 +207,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.command = command
         self.arguments = arguments
         self.environment = environment
-        self.containerPort = containerPort
-        self.hostPort = hostPort
         self.shmSizeBytes = shmSizeBytes
         self.dockerID = dockerID
         self.state = state
@@ -232,14 +226,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.logConfig = logConfig
     }
 
-    /// Публикация портов с учётом старых записей: если `ports` пуст, берём
-    /// пару `containerPort`/`hostPort` (один TCP-порт).
-    public var effectivePorts: [PortMapping] {
-        if !ports.isEmpty { return ports }
-        guard let containerPort else { return [] }
-        return [PortMapping(hostPort: hostPort, containerPort: containerPort, protocol: "tcp")]
-    }
-
     public var displayName: String {
         name.isEmpty ? String(id.prefix(12)) : name
     }
@@ -254,7 +240,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, imageReference, command, arguments, environment, containerPort, hostPort, shmSizeBytes
+        case id, name, imageReference, command, arguments, environment, shmSizeBytes
         case dockerID, state, error, createdAt
         case mounts, ports, lanAccess, autoStart, restartPolicy, memoryLimitMB, nanoCpus
         case user, privileged, labels, groupID, logConfig
@@ -263,34 +249,28 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
-        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        name = try container.decode(String.self, forKey: .name)
         imageReference = try container.decode(String.self, forKey: .imageReference)
-        command = try container.decodeIfPresent([String].self, forKey: .command) ?? []
-        arguments = try container.decodeIfPresent([String].self, forKey: .arguments) ?? []
-        environment = try container.decodeIfPresent([String].self, forKey: .environment) ?? []
-        containerPort = try container.decodeIfPresent(Int.self, forKey: .containerPort)
-        hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
+        command = try container.decode([String].self, forKey: .command)
+        arguments = try container.decode([String].self, forKey: .arguments)
+        environment = try container.decode([String].self, forKey: .environment)
         shmSizeBytes = try container.decodeIfPresent(Int64.self, forKey: .shmSizeBytes)
         dockerID = try container.decodeIfPresent(String.self, forKey: .dockerID)
-        state = try container.decodeIfPresent(LocalContainerState.self, forKey: .state) ?? .pending
+        state = try container.decode(LocalContainerState.self, forKey: .state)
         error = try container.decodeIfPresent(String.self, forKey: .error)
-        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
-            ?? Date(timeIntervalSince1970: 0)
-        mounts = try container.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
-        ports = try container.decodeIfPresent([PortMapping].self, forKey: .ports) ?? []
-        // Старые записи без поля — доступ из локальной сети выключен.
-        lanAccess = try container.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? false
-        autoStart = try container.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
-        restartPolicy = try container.decodeIfPresent(ContainerRestartPolicy.self, forKey: .restartPolicy)
-            ?? ContainerRestartPolicy()
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        mounts = try container.decode([ContainerMount].self, forKey: .mounts)
+        ports = try container.decode([PortMapping].self, forKey: .ports)
+        lanAccess = try container.decode(Bool.self, forKey: .lanAccess)
+        autoStart = try container.decode(Bool.self, forKey: .autoStart)
+        restartPolicy = try container.decode(ContainerRestartPolicy.self, forKey: .restartPolicy)
         memoryLimitMB = try container.decodeIfPresent(Int.self, forKey: .memoryLimitMB)
         nanoCpus = try container.decodeIfPresent(Int64.self, forKey: .nanoCpus)
-        user = try container.decodeIfPresent(String.self, forKey: .user) ?? ""
-        privileged = try container.decodeIfPresent(Bool.self, forKey: .privileged) ?? false
-        labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        user = try container.decode(String.self, forKey: .user)
+        privileged = try container.decode(Bool.self, forKey: .privileged)
+        labels = try container.decode([String: String].self, forKey: .labels)
         groupID = try container.decodeIfPresent(String.self, forKey: .groupID)
-        logConfig = try container.decodeIfPresent(ContainerLogConfig.self, forKey: .logConfig)
-            ?? ContainerLogConfig()
+        logConfig = try container.decode(ContainerLogConfig.self, forKey: .logConfig)
     }
 }
 
@@ -938,12 +918,12 @@ public enum CatalogMerge {
                 case .failed: stateLabel = "ошибка"
                 }
                 var details = [container.imageReference]
-                let publishedPorts = container.effectivePorts.compactMap { mapping in
+                let publishedPorts = container.ports.compactMap { mapping in
                     mapping.hostPort.map { "\($0)→\(mapping.containerPort)/\(mapping.protocol)" }
                 }
                 if !publishedPorts.isEmpty {
                     details.append("порты \(publishedPorts.joined(separator: ", "))")
-                } else if let first = container.effectivePorts.first {
+                } else if let first = container.ports.first {
                     details.append("порт \(first.containerPort)/\(first.protocol) без публикации")
                 }
                 if !container.mounts.isEmpty {

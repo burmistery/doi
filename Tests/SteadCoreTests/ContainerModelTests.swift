@@ -3,22 +3,15 @@ import DockerAPIKit
 @testable import SteadCore
 
 final class ContainerModelTests: XCTestCase {
-    func testDecodesOldContainerWithoutNewFields() throws {
+    func testDecodeRejectsRecordWithoutV1Fields() {
+        // Формат v1 строгий: запись без обязательных полей (старый формат с
+        // одиночным портом) не декодируется, миграции нет.
         let json = """
         {"id":"old-id","name":"legacy","imageReference":"nginx:alpine","command":["nginx"],
          "arguments":[],"environment":[],"containerPort":80,"hostPort":8080,
          "state":"exited","createdAt":0}
         """
-        let container = try JSONDecoder().decode(LocalContainer.self, from: Data(json.utf8))
-        XCTAssertEqual(container.name, "legacy")
-        XCTAssertEqual(container.effectivePorts, [PortMapping(hostPort: 8080, containerPort: 80, protocol: "tcp")])
-        // Старая запись без lanAccess мигрирует в выключенный доступ из сети.
-        XCTAssertFalse(container.lanAccess)
-        XCTAssertFalse(container.autoStart)
-        XCTAssertEqual(container.restartPolicy, ContainerRestartPolicy(mode: .no, maxRetries: 0))
-        XCTAssertEqual(container.mounts, [])
-        XCTAssertEqual(container.labels, [:])
-        XCTAssertEqual(container.logConfig, ContainerLogConfig())
+        XCTAssertThrowsError(try JSONDecoder().decode(LocalContainer.self, from: Data(json.utf8)))
     }
 
     func testRoundTripWithAllFields() throws {
@@ -28,8 +21,6 @@ final class ContainerModelTests: XCTestCase {
             command: ["nginx"],
             arguments: ["-g", "daemon off;"],
             environment: ["A=1"],
-            containerPort: 80,
-            hostPort: 8080,
             shmSizeBytes: 128 << 20,
             mounts: [ContainerMount(volumeName: "data", containerPath: "/data", readOnly: true)],
             ports: [
@@ -50,7 +41,7 @@ final class ContainerModelTests: XCTestCase {
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(LocalContainer.self, from: data)
         XCTAssertEqual(decoded, original)
-        XCTAssertEqual(decoded.effectivePorts.count, 2)
+        XCTAssertEqual(decoded.ports.count, 2)
         XCTAssertEqual(decoded.logConfig.maxFile, 3)
     }
 

@@ -90,8 +90,7 @@ final class LocalStoreTests: XCTestCase {
             imageReference: "docker.io/library/nginx:alpine",
             command: ["nginx", "-g", "daemon off;"],
             environment: ["PASSWORD=***", "GREETING=hello world"],
-            containerPort: 80,
-            hostPort: 8080
+            ports: [PortMapping(hostPort: 8080, containerPort: 80)]
         )
         try store.saveContainers([container])
 
@@ -99,8 +98,7 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(loaded.count, 1)
         XCTAssertEqual(loaded[0].name, "web")
         XCTAssertEqual(loaded[0].environment, ["PASSWORD=***", "GREETING=hello world"])
-        XCTAssertEqual(loaded[0].containerPort, 80)
-        XCTAssertEqual(loaded[0].hostPort, 8080)
+        XCTAssertEqual(loaded[0].ports, [PortMapping(hostPort: 8080, containerPort: 80)])
         XCTAssertEqual(loaded[0].state, .pending)
         XCTAssertTrue(loaded[0].isPending)
 
@@ -244,31 +242,19 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertTrue(create.absoluteString.contains("platform=linux/arm64"))
     }
 
-    func testContainerShmSizePersistsAndLegacyRecordsDecode() throws {
+    func testContainerShmSizePersists() throws {
         let store = LocalStore(root: root)
         try store.prepare()
         let container = LocalContainer(
             name: "doom",
             imageReference: "kasmweb/doom:1.18.0",
-            containerPort: 6901,
-            hostPort: 6901,
-            shmSizeBytes: 512 * 1_048_576
+            shmSizeBytes: 512 * 1_048_576,
+            ports: [PortMapping(hostPort: 6901, containerPort: 6901)]
         )
         try store.saveContainers([container])
         let loaded = try store.containers()
         XCTAssertEqual(loaded.count, 1)
         XCTAssertEqual(loaded[0].shmSizeBytes, 536_870_912)
-
-        // Старые записи без shmSizeBytes читаются с nil (умолчание Docker 64 МБ).
-        let legacy = """
-        {"id":"old","name":"legacy","imageReference":"nginx:alpine","createdAt":"2026-01-01T00:00:00Z"}
-        """
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let decoded = try decoder.decode(LocalContainer.self, from: Data(legacy.utf8))
-        XCTAssertNil(decoded.shmSizeBytes)
-        XCTAssertEqual(decoded.containerPort, nil)
-        XCTAssertEqual(decoded.state, .pending)
     }
 
     func testContainerCommandLineParsesQuotesAndRejectsUnclosedQuotes() throws {
@@ -302,22 +288,13 @@ final class LocalStoreTests: XCTestCase {
             imageReference: "kasmweb/doom:1.18.0",
             command: ["/usr/bin/app"],
             arguments: ["-f", "a b", "--port=80"],
-            containerPort: 6901,
-            hostPort: 6901
+            ports: [PortMapping(hostPort: 6901, containerPort: 6901)]
         )
         XCTAssertEqual(container.fullCommand, ["/usr/bin/app", "-f", "a b", "--port=80"])
         try store.saveContainers([container])
         let loaded = try XCTUnwrap(try store.containers().first)
         XCTAssertEqual(loaded.arguments, ["-f", "a b", "--port=80"])
         XCTAssertEqual(loaded.fullCommand, container.fullCommand)
-
-        // Старая запись без поля arguments читается с пустым списком.
-        let legacy = #"{"id":"old","name":"old","imageReference":"nginx:alpine","command":["nginx"],"environment":[],"state":"pending","createdAt":"2026-12-16T10:00:00Z"}"#
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let decoded = try decoder.decode(LocalContainer.self, from: Data(legacy.utf8))
-        XCTAssertEqual(decoded.arguments, [])
-        XCTAssertEqual(decoded.fullCommand, ["nginx"])
     }
 
     func testDockerCreateRequestEncodesShmSize() throws {
@@ -372,9 +349,8 @@ final class LocalStoreTests: XCTestCase {
             id: "local-2",
             name: "offline",
             imageReference: "redis:7",
-            containerPort: 6379,
-            hostPort: 6380,
-            state: .pending
+            state: .pending,
+            ports: [PortMapping(hostPort: 6380, containerPort: 6379)]
         )
         let dockerContainer = DockerContainer(
             id: "cid1",

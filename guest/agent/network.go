@@ -333,11 +333,6 @@ func prefixLenForSubnet(subnet string) string {
 	return strconv.Itoa(ones)
 }
 
-// bridgePrefixLen оставлен для совместимости со старыми вызовами.
-func bridgePrefixLen() string {
-	return prefixLenForSubnet(configBridgeSubnet)
-}
-
 // ---------- адресация ----------
 
 func (a *Agent) resolveNetworkLocked(query string) (*NetworkSpec, error) {
@@ -530,7 +525,6 @@ func (a *Agent) cleanupNetwork(mc *managedContainer) {
 		return
 	}
 	a.netMu.Lock()
-	delete(a.usedIPs, mc.ID)
 	a.removeContainerIPLocked(mc.ID, "")
 	if mc.Veth != "" {
 		_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)

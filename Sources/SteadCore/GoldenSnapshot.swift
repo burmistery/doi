@@ -19,7 +19,7 @@ public struct GoldenMeta: Codable, Equatable, Sendable {
     public var vmstateBytes: Int64
     /// Конфигурация машины, с которой снят vmstate: память (МБ) и число
     /// vCPU. QEMU не примет снимок с другой RAM/CPU, поэтому это часть
-    /// пригодности golden. У старых снимков полей нет — они непригодны.
+    /// пригодности golden. Если этих полей нет — снимок непригоден.
     public var memoryMB: Int?
     public var cpus: Int?
 

@@ -106,21 +106,20 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
         image = try c.decode(String.self, forKey: .image)
-        command = try c.decodeIfPresent([String].self, forKey: .command) ?? []
-        arguments = try c.decodeIfPresent([String].self, forKey: .arguments) ?? []
-        environment = try c.decodeIfPresent([String].self, forKey: .environment) ?? []
-        ports = try c.decodeIfPresent([PortMapping].self, forKey: .ports) ?? []
-        mounts = try c.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
-        // Старые рецепты без поля — доступ из локальной сети выключен.
-        lanAccess = try c.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? false
-        autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
-        restartPolicy = try c.decodeIfPresent(ContainerRestartPolicy.self, forKey: .restartPolicy) ?? ContainerRestartPolicy()
+        command = try c.decode([String].self, forKey: .command)
+        arguments = try c.decode([String].self, forKey: .arguments)
+        environment = try c.decode([String].self, forKey: .environment)
+        ports = try c.decode([PortMapping].self, forKey: .ports)
+        mounts = try c.decode([ContainerMount].self, forKey: .mounts)
+        lanAccess = try c.decode(Bool.self, forKey: .lanAccess)
+        autoStart = try c.decode(Bool.self, forKey: .autoStart)
+        restartPolicy = try c.decode(ContainerRestartPolicy.self, forKey: .restartPolicy)
         memoryLimitMB = try c.decodeIfPresent(Int.self, forKey: .memoryLimitMB)
         nanoCpus = try c.decodeIfPresent(Int64.self, forKey: .nanoCpus)
-        user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
-        privileged = try c.decodeIfPresent(Bool.self, forKey: .privileged) ?? false
-        labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
-        logConfig = try c.decodeIfPresent(ContainerLogConfig.self, forKey: .logConfig) ?? ContainerLogConfig()
+        user = try c.decode(String.self, forKey: .user)
+        privileged = try c.decode(Bool.self, forKey: .privileged)
+        labels = try c.decode([String: String].self, forKey: .labels)
+        logConfig = try c.decode(ContainerLogConfig.self, forKey: .logConfig)
         shmSizeBytes = try c.decodeIfPresent(Int64.self, forKey: .shmSizeBytes)
     }
 
@@ -143,15 +142,7 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
                 return !ContainerRecipe.isSecretEnvironmentKey(key)
             }
         }
-        if container.ports.isEmpty {
-            if let containerPort = container.containerPort {
-                ports = [PortMapping(hostPort: container.hostPort, containerPort: containerPort)]
-            } else {
-                ports = []
-            }
-        } else {
-            ports = container.ports
-        }
+        ports = container.ports
         mounts = container.mounts
         lanAccess = container.lanAccess
         autoStart = container.autoStart
@@ -175,8 +166,6 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
             command: command,
             arguments: arguments,
             environment: environment,
-            containerPort: ports.first?.containerPort,
-            hostPort: ports.first?.hostPort,
             shmSizeBytes: shmSizeBytes,
             dockerID: nil,
             state: .pending,

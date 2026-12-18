@@ -118,10 +118,6 @@ func sessionsDir(root, containerID string) string {
 	return filepath.Join(containerStateDir(root, containerID), "sessions")
 }
 
-func legacyLogPath(root, containerID string) string {
-	return filepath.Join(containerStateDir(root, containerID), "log")
-}
-
 func sessionJSONPath(dir string, id int) string {
 	return filepath.Join(dir, strconv.Itoa(id)+".json")
 }
@@ -369,7 +365,7 @@ func latestLogPath(root, containerID string) string {
 	if id, ok := latestSessionID(root, containerID); ok {
 		return sessionBaseLogPath(sessionsDir(root, containerID), id)
 	}
-	return legacyLogPath(root, containerID)
+	return ""
 }
 
 func deleteSessionFiles(root, containerID string, id int) int64 {
@@ -392,14 +388,7 @@ func clearContainerLogsOnDisk(root, containerID string, sessionID *int, writer *
 	sdir := sessionsDir(root, containerID)
 	if sessionID != nil {
 		if *sessionID == 0 {
-			path := legacyLogPath(root, containerID)
-			if info, err := os.Stat(path); err == nil {
-				freed += info.Size()
-				if err := os.Remove(path); err != nil {
-					return freed, err
-				}
-			}
-			return freed, nil
+			return 0, errLogSessionNotFound
 		}
 		if writer != nil && !writer.closed && writer.sessionID == *sessionID {
 			return 0, writer.Reset()
@@ -435,11 +424,6 @@ func clearContainerLogsOnDisk(root, containerID string, sessionID *int, writer *
 			}
 			_ = os.Remove(filepath.Join(sdir, name))
 		}
-		legacy := legacyLogPath(root, containerID)
-		if info, err := os.Stat(legacy); err == nil {
-			freed += info.Size()
-			_ = os.Remove(legacy)
-		}
 		return freed, nil
 	}
 	entries, _ := os.ReadDir(sdir)
@@ -452,11 +436,6 @@ func clearContainerLogsOnDisk(root, containerID string, sessionID *int, writer *
 			freed += info.Size()
 		}
 		_ = os.Remove(filepath.Join(sdir, entry.Name()))
-	}
-	legacy := legacyLogPath(root, containerID)
-	if info, err := os.Stat(legacy); err == nil {
-		freed += info.Size()
-		_ = os.Remove(legacy)
 	}
 	return freed, nil
 }

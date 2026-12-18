@@ -1861,11 +1861,9 @@ final class EngineController: ObservableObject {
             copy.error = nil
             copy.createdAt = Date()
             copy.groupID = newName
-            copy.ports = original.effectivePorts.map { mapping in
+            copy.ports = original.ports.map { mapping in
                 PortMapping(hostPort: nil, containerPort: mapping.containerPort, protocol: mapping.protocol)
             }
-            copy.containerPort = copy.ports.first?.containerPort
-            copy.hostPort = nil
             list.append(copy)
             copies.append(copy)
         }
@@ -2703,13 +2701,13 @@ final class EngineController: ObservableObject {
             operationError = String(describing: error)
             return
         }
-        let legacyContainerText = rawContainerPort.trimmingCharacters(in: .whitespacesAndNewlines)
-        let legacyHostText = rawHostPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        let containerPortText = rawContainerPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostPortText = rawHostPort.trimmingCharacters(in: .whitespacesAndNewlines)
         var ports = rawPorts
         if ports.isEmpty {
-            let containerPort = Int(legacyContainerText)
-            let hostPort = Int(legacyHostText)
-            if legacyContainerText.isEmpty != legacyHostText.isEmpty {
+            let containerPort = Int(containerPortText)
+            let hostPort = Int(hostPortText)
+            if containerPortText.isEmpty != hostPortText.isEmpty {
                 operationError = "для проброса порта укажите оба порта: контейнера и телефона"
                 return
             }
@@ -2793,15 +2791,12 @@ final class EngineController: ObservableObject {
             operationError = "контейнер с именем «\(existing.displayName)» уже есть"
             return
         }
-        let primaryPort = ports.first(where: { $0.hostPort != nil }) ?? ports.first
         let container = LocalContainer(
             name: displayName,
             imageReference: image,
             command: command,
             arguments: arguments,
             environment: environment,
-            containerPort: primaryPort?.containerPort,
-            hostPort: primaryPort?.hostPort,
             shmSizeBytes: shmSizeBytes,
             state: .pending,
             mounts: cleanMounts,
@@ -2838,7 +2833,7 @@ final class EngineController: ObservableObject {
         let conflictMessages = ContainerPortRules.conflicts(
             ports: ports,
             against: listSnapshot.filter { $0.id != container.id }.map {
-                (id: $0.id, name: $0.displayName, ports: $0.effectivePorts)
+                (id: $0.id, name: $0.displayName, ports: $0.ports)
             }
         )
         log.info(
@@ -2899,7 +2894,7 @@ final class EngineController: ObservableObject {
     func portConflicts(forPorts ports: [PortMapping], excludingLocalID: String? = nil) -> [String] {
         ContainerPortRules.conflicts(
             ports: ports,
-            against: localContainers.map { (id: $0.id, name: $0.displayName, ports: $0.effectivePorts) },
+            against: localContainers.map { (id: $0.id, name: $0.displayName, ports: $0.ports) },
             excludingID: excludingLocalID
         )
     }
@@ -3027,7 +3022,7 @@ final class EngineController: ObservableObject {
                 if let localID, let local = (try? store.containers())?.first(where: { $0.id == localID }) {
                     let containers = (try? await client.listContainers(all: true)) ?? []
                     let occupied = ContainerPortRules.occupiedHostPorts(containers: containers, excludingID: dockerID)
-                    if let conflict = ContainerPortRules.startConflict(ports: local.effectivePorts, occupied: occupied) {
+                    if let conflict = ContainerPortRules.startConflict(ports: local.ports, occupied: occupied) {
                         throw ContainerStartError(description: conflict)
                     }
                 }
@@ -3452,7 +3447,7 @@ final class EngineController: ObservableObject {
             operationError = "укажите образ, из которого создать контейнер"
             return
         }
-        let effectivePorts = updated.effectivePorts
+        let effectivePorts = updated.ports
         if let error = ContainerPortRules.validationError(
             ports: effectivePorts,
             reservedPorts: Self.reservedHostPorts(),
@@ -3496,9 +3491,6 @@ final class EngineController: ObservableObject {
         updated.logConfig.driver = updated.logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "json-file" : updated.logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.restartPolicy.maxRetries = max(0, updated.restartPolicy.maxRetries)
-        let primaryPort = effectivePorts.first(where: { $0.hostPort != nil }) ?? effectivePorts.first
-        updated.containerPort = primaryPort?.containerPort
-        updated.hostPort = primaryPort?.hostPort
         updated.error = nil
         updated.state = .pending
         operationError = nil
@@ -3604,11 +3596,9 @@ final class EngineController: ObservableObject {
         copy.state = .pending
         copy.error = nil
         copy.createdAt = Date()
-        copy.ports = source.effectivePorts.map { mapping in
+        copy.ports = source.ports.map { mapping in
             PortMapping(hostPort: nil, containerPort: mapping.containerPort, protocol: mapping.protocol)
         }
-        copy.containerPort = copy.ports.first?.containerPort
-        copy.hostPort = nil
         do {
             var list = try localStore.containers()
             list.append(copy)
@@ -3955,7 +3945,7 @@ final class EngineController: ObservableObject {
                     let createdID = id
                     if container.autoStart {
                         try await client.startContainer(id: id)
-                        for mapping in container.effectivePorts {
+                        for mapping in container.ports {
                             guard let port = mapping.hostPort,
                                   mapping.protocol == "tcp",
                                   !Self.reservedHostPorts().contains(port) else { continue }
@@ -4024,7 +4014,7 @@ final class EngineController: ObservableObject {
 
     private nonisolated static func dockerCreateRequest(for container: LocalContainer) -> DockerCreateContainerRequest {
         let fullCommand = container.fullCommand
-        let ports = container.effectivePorts
+        let ports = container.ports
         var exposedPorts: [String: [String: String]] = [:]
         var portBindings: [String: [DockerCreateContainerRequest.PortBinding]] = [:]
         let bindIP = container.lanAccess ? "0.0.0.0" : "127.0.0.1"
