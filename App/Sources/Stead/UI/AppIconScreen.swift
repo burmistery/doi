@@ -13,8 +13,8 @@ struct AppIconOption: Identifiable, Equatable {
     let previewBase: String
 
     static let all: [AppIconOption] = [
-        AppIconOption(id: "standard", alternateName: nil, title: "Стандартная", previewBase: "AppIcon60x60"),
-        AppIconOption(id: "first", alternateName: "SteadFirst", title: "Первая версия", previewBase: "SteadFirst60x60"),
+        AppIconOption(id: "standard", alternateName: nil, title: "Основная", previewBase: "AppIcon60x60"),
+        AppIconOption(id: "first", alternateName: "SteadFirst", title: "первая версия", previewBase: "SteadFirst60x60"),
     ]
 
     static func image(base: String) -> UIImage? {
