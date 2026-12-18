@@ -55,7 +55,6 @@ button{font-family:inherit}
 .navitem{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:transparent;border:0;color:var(--label2);font-size:13.5px;padding:7px 8px;border-radius:9px;cursor:pointer;line-height:1.2}
 .navitem:hover{background:rgba(255,255,255,.05);color:#fff}
 .navitem.active{background:rgba(10,132,255,.16);color:#4da3ff;font-weight:600}
-.navitem .tagpro{margin-left:auto;font-size:9px;letter-spacing:.04em;padding:2px 5px;border-radius:5px;background:rgba(191,90,242,.18);color:#d8a5ff;font-weight:700;text-transform:uppercase}
 .panel .tip{margin:20px 6px 0;font-size:11.5px;color:var(--label3);line-height:1.5}
 .panel .tip b{color:var(--label2);font-weight:600}
 
@@ -2835,11 +2834,6 @@ CMD ["python3", "app.py"]</textarea>
                 <span style="width:64px"></span>
               </div>
               <div class="ai-scroll" id="aiScroll">
-                <div class="card flat" style="display:flex;align-items:center;gap:10px;padding:11px 13px;margin-bottom:10px">
-                  <span class="tile sm g-purple"><svg class="ic"><use href="#i-sliders"/></svg></span>
-                  <div class="grow"><div class="t" style="font-size:14px">Бесплатный тариф</div><div class="sub" style="white-space:normal">Осталось 7 из 10 запросов</div></div>
-                  <button class="btn soft small" data-goto="aisettings">Тариф</button>
-                </div>
                 <div class="msg bot">Привет! Я помогу с приложениями: найду образ по описанию, создам приложение, соберу образ из Dockerfile или Compose. Чем заняться?</div>
                 <div class="ai-sugg">
                   <button data-ai-q="Найди образ для заметок с веб-интерфейсом">Найти образ для заметок</button>
@@ -3094,17 +3088,11 @@ CMD ["python3", "app.py"]</textarea>
               </div>
               <div class="scroll">
                 <div class="appicon-grid">
-                  <button class="appicon sel" data-appicon="Stead" data-icon-src="app-icons/Stead.svg" data-icon-name="Стандартная">
-                    <img src="app-icons/Stead.svg" alt="Стандартная"><span class="chk">✓</span><span class="cap">Стандартная</span>
+                  <button class="appicon sel" data-appicon="Main" data-icon-src="app-icons/final/icon-a-cosmos-gold.svg" data-icon-name="Основная">
+                    <img src="app-icons/final/icon-a-cosmos-gold.svg" alt="Основная"><span class="chk">✓</span><span class="cap">Основная</span>
                   </button>
-                  <button class="appicon" data-appicon="SteadDark" data-icon-src="app-icons/SteadDark.svg" data-icon-name="Тёмная">
-                    <img src="app-icons/SteadDark.svg" alt="Тёмная"><span class="chk">✓</span><span class="cap">Тёмная</span>
-                  </button>
-                  <button class="appicon" data-appicon="SteadLight" data-icon-src="app-icons/SteadLight.svg" data-icon-name="Светлая">
-                    <img src="app-icons/SteadLight.svg" alt="Светлая"><span class="chk">✓</span><span class="cap">Светлая</span>
-                  </button>
-                  <button class="appicon" data-appicon="SteadNeon" data-icon-src="app-icons/SteadNeon.svg" data-icon-name="Неон">
-                    <img src="app-icons/SteadNeon.svg" alt="Неон"><span class="chk">✓</span><span class="cap">Неон</span>
+                  <button class="appicon" data-appicon="SteadFirst" data-icon-src="app-icons/SteadFirst.svg" data-icon-name="первая версия" data-first-edition="1">
+                    <img src="app-icons/SteadFirst.svg" alt="первая версия"><span class="chk">✓</span><span class="cap">первая версия</span>
                   </button>
                 </div>
               </div>
@@ -3175,26 +3163,6 @@ CMD ["python3", "app.py"]</textarea>
             </div>
           </section>
 
-          <!-- ============ AI SETTINGS ============ -->
-          <section class="screen sheetmode" id="s-aisettings">
-            <div class="sheet">
-              <div class="grabber"></div>
-              <div class="sheethead">
-                <button class="shclose" data-back><svg class="ic"><use href="#i-x"/></svg></button>
-                <span class="st">Помощник</span>
-                <span style="width:28px"></span>
-              </div>
-              <div class="scroll">
-                <div class="list" style="margin-top:0">
-                  <div class="row plain tap" data-cycle="Бесплатный · 10 запросов в день|Платный · по подписке"><span class="k">Тариф</span><span class="v" style="display:flex;align-items:center;gap:6px">Бесплатный · 10 запросов в день<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
-                  <div class="row plain"><span class="k">Осталось сегодня</span><span class="v">7 из 10 запросов</span></div>
-                </div>
-                <button class="btn primary" id="aiSaveSettings" style="margin-top:14px">Сохранить</button>
-                <div class="expbadge" style="margin-top:14px">Эксперимент</div>
-              </div>
-            </div>
-          </section>
-
           <!-- ============ SETTINGS ============ -->
           <section class="screen" id="s-settings">
             <div class="scroll with-tabbar">
@@ -3242,9 +3210,8 @@ CMD ["python3", "app.py"]</textarea>
               <div class="list">
                 <div class="row plain tap" data-goto="appicon">
                   <span class="k">Иконка приложения</span>
-                  <span class="v" style="display:flex;align-items:center;gap:8px"><img id="settingsIconPreview" src="app-icons/Stead.svg" alt="" style="width:28px;height:28px;border-radius:7px;display:block"><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
+                  <span class="v" style="display:flex;align-items:center;gap:8px"><img id="settingsIconPreview" src="app-icons/final/icon-a-cosmos-gold.svg" alt="" style="width:28px;height:28px;border-radius:7px;display:block"><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
                 </div>
-                <div class="row plain"><span class="k">Язык</span><span class="v">Русский</span></div>
                 <div class="row plain" onclick="var s=this.querySelector('.switch');if(s)s.classList.toggle('on')"><span class="k">Тактильная отдача</span><span class="switch on" id="hapticsSwitch"></span></div>
                 <div class="row plain tap" data-act="open-ios-settings"><span class="k" style="color:var(--blue)">Открыть настройки iOS</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
               </div>
@@ -3455,8 +3422,7 @@ CMD ["python3", "app.py"]</textarea>
     portbusy: ["", "Ошибка запуска · порт занят", "Ошибка запуска при занятом порте с кнопкой «Изменить порт»."],
     nospace: ["", "Недостаточно места", "Блокирующая ошибка до старта скачивания при нехватке места на iPhone, переход в «Хранилище»."],
     ingerror: ["", "Импорт · образ не найден", "Ошибка импорта, когда образа нет локально и скачать его нельзя: переход в Библиотеку или ввод другого образа."],
-    aisettings: ["", "Помощник · тариф", "Тариф помощника: «Бесплатный · 10 запросов в день» или «Платный · по подписке», остаток лимита."],
-    appicon: ["", "Иконка приложения", "4 варианта иконки (Стандартная, Тёмная, Светлая, Неон), выбранная с галочкой; тап меняет иконку сразу, системное подтверждение iOS «Вы сменили значок приложения „Stead“»."],
+    appicon: ["", "Иконка приложения", "Основная иконка (icon-a-cosmos-gold) и подарочная «первая версия» (SteadFirst) — только у кого есть отметка первой версии; выбранная с галочкой; тап меняет иконку сразу, системное подтверждение iOS «Вы сменили значок приложения „Stead“»."],
     registries: ["", "Реестры образов", "Учётные записи: Docker Hub (вход или «не выполнен вход» с кнопкой «Войти в Docker Hub») и свои реестры (ghcr.io, локальный 10.0.0.5:5000); «+» добавляет реестр, долгое нажатие/контекстное меню — удалить."],
     registry: ["", "Реестр · вход", "Форма: адрес (ghcr.io, 10.0.0.5:5000, docker.io), логин, токен или пароль (скрытое поле, после сохранения только маска ••••1f2e), «Без TLS (http)» для локальных реестров, «?» про токен Docker Hub, «Сохранить» и «Удалить» с подтверждением."],
     ipad: ["23", "iPad · боковая панель", "Та же модель, адаптивная: сайдбар (ядро всегда внизу), список с группой в цветной рамке и детали рядом. Ложится на iPadOS 18 (sidebarAdaptable)."]
@@ -3515,10 +3481,6 @@ CMD ["python3", "app.py"]</textarea>
   function back(){
     var prev = state.hist.pop() || 'apps';
     go(prev, false);
-  }
-
-  function setPro(v){
-    // режимов больше нет: интерфейс один, расширенное прячется за сворачиваемыми блоками
   }
 
   var SHARE_ITEMS = '<div class="qhead">Домашнее облако · рецепт</div>' +
@@ -4755,10 +4717,6 @@ CMD ["python3", "app.py"]</textarea>
   if (startAllBtn) startAllBtn.addEventListener('click', function(){
     go('apps'); showToast('Запущено приложений: 2');
   });
-  var aiSaveSettings = document.getElementById('aiSaveSettings');
-  if (aiSaveSettings) aiSaveSettings.addEventListener('click', function(){
-    back(); showToast('Настройки помощника сохранены');
-  });
 
   // демо-состояние детали: порт занят / обычное
   document.querySelectorAll('#detailDemoChips .chip').forEach(function(ch){
@@ -5678,7 +5636,6 @@ CMD ["python3", "app.py"]</textarea>
     });
   });
 
-  setPro(false);
   go('apps', false);
 })();
 </script>
