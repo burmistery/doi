@@ -158,6 +158,44 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(try store.containers(), result.containers)
     }
 
+    func testReconcileAdoptsExistingContainerByName() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        let web = LocalContainer(
+            id: "local-web", name: "web", imageReference: "nginx:alpine",
+            dockerID: "old-web", state: .running
+        )
+        let cache = LocalContainer(
+            id: "local-cache", name: "cache", imageReference: "redis:7",
+            state: .pending, error: "старая ошибка"
+        )
+        let gone = LocalContainer(
+            id: "local-gone", name: "gone", imageReference: "alpine:3",
+            dockerID: "missing", state: .exited
+        )
+        try store.saveContainers([web, cache, gone])
+
+        let result = try store.reconcileContainers(
+            withDockerIDs: ["new-web", "new-cache"],
+            namesByID: ["new-web": ["/web"], "new-cache": ["/cache"]]
+        )
+        XCTAssertTrue(result.changed)
+        let byID = Dictionary(uniqueKeysWithValues: result.containers.map { ($0.id, $0) })
+        XCTAssertEqual(byID["local-web"]?.dockerID, "new-web")
+        XCTAssertEqual(byID["local-web"]?.state, .running)
+        XCTAssertEqual(byID["local-cache"]?.dockerID, "new-cache")
+        XCTAssertEqual(byID["local-cache"]?.state, .created)
+        XCTAssertNil(byID["local-cache"]?.error)
+        XCTAssertNil(byID["local-gone"]?.dockerID)
+        XCTAssertEqual(byID["local-gone"]?.state, .pending)
+
+        let again = try store.reconcileContainers(
+            withDockerIDs: ["new-web", "new-cache"],
+            namesByID: ["new-web": ["/web"], "new-cache": ["/cache"]]
+        )
+        XCTAssertFalse(again.changed)
+    }
+
     func testPendingDeletesArePersistedAndCleared() throws {
         let store = LocalStore(root: root)
         try store.prepare()
@@ -350,6 +388,34 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertTrue(rows[1].isPending)
         XCTAssertFalse(rows[1].isRunning)
         XCTAssertEqual(rows[1].stateLabel, "ждёт Docker")
+    }
+
+    func testCatalogMergeMatchesStaleDockerIDByName() {
+        let local = LocalContainer(
+            id: "local-1",
+            name: "web",
+            imageReference: "nginx:alpine",
+            dockerID: "old-id",
+            state: .exited
+        )
+        let dockerContainer = DockerContainer(
+            id: "new-id",
+            names: ["/web"],
+            image: "nginx:alpine",
+            state: "running",
+            status: "Up 2 seconds",
+            ports: []
+        )
+        let rows = CatalogMerge.containers(
+            local: [local],
+            docker: [dockerContainer],
+            dockerKnown: true
+        )
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].localID, "local-1")
+        XCTAssertEqual(rows[0].dockerID, "new-id")
+        XCTAssertEqual(rows[0].stateLabel, "running")
+        XCTAssertTrue(rows[0].isRunning)
     }
 
     func testMarkRunningContainersStoppedNormalizesOnlyRunning() throws {

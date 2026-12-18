@@ -334,13 +334,41 @@ public struct LocalStore: Sendable {
     /// который приложение считает запущенным, в Docker отсутствует (после
     /// восстановления снимка старше изменений или Docker потерял контейнер),
     /// запись возвращается в `pending`, чтобы синхронизация создала его заново.
+    /// Если Docker-контейнер найден по имени, то у записи обновляется
+    /// `dockerID` — пересоздавать контейнер с занятым именем не нужно.
     public func reconcileContainers(
-        withDockerIDs ids: Set<String>
+        withDockerIDs ids: Set<String>,
+        namesByID: [String: [String]] = [:]
     ) throws -> (containers: [LocalContainer], changed: Bool) {
         var list = try containers()
         var changed = false
-        for index in list.indices where !list[index].isPending {
+        var byName: [String: String] = [:]
+        for (id, names) in namesByID {
+            for raw in names {
+                let name = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+                if !name.isEmpty, byName[name] == nil { byName[name] = id }
+            }
+        }
+        for index in list.indices {
+            if list[index].isPending {
+                if list[index].dockerID == nil,
+                   !list[index].name.isEmpty,
+                   let matched = byName[list[index].name] {
+                    list[index].dockerID = matched
+                    list[index].state = .created
+                    list[index].error = nil
+                    changed = true
+                }
+                continue
+            }
             if let dockerID = list[index].dockerID, ids.contains(dockerID) { continue }
+            if !list[index].name.isEmpty, let matched = byName[list[index].name] {
+                if list[index].dockerID != matched {
+                    list[index].dockerID = matched
+                    changed = true
+                }
+                continue
+            }
             list[index].state = .pending
             list[index].dockerID = nil
             list[index].error = nil
@@ -527,10 +555,19 @@ public enum CatalogMerge {
         let byID = dockerKnown
             ? Dictionary(uniqueKeysWithValues: docker.map { ($0.id, $0) })
             : [:]
+        let byName = dockerKnown
+            ? Dictionary(uniqueKeysWithValues: docker.map { ($0.displayName, $0) })
+            : [:]
         var claimed: Set<String> = []
         var rows: [ContainerRow] = []
         for container in local {
-            let match = container.dockerID.flatMap { byID[$0] }
+            var match = container.dockerID.flatMap { byID[$0] }
+            if match == nil, !container.name.isEmpty {
+                if let candidate = byName[container.name], !claimed.contains(candidate.id) {
+                    match = candidate
+                }
+            }
+            if let matched = match, claimed.contains(matched.id) { match = nil }
             if let match { claimed.insert(match.id) }
             if let match {
                 var parts = [match.image]

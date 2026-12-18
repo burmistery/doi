@@ -830,6 +830,11 @@ final class EngineController: ObservableObject {
     private var monitorTask: Task<Void, Never>?
     /// Порты, которые приложение уже пробросило с телефона в гостя через QEMU.
     private var forwardedPorts: Set<Int> = []
+    /// Последние подписи списков Docker: неизменившийся список не пишется в
+    /// журнал повторно (опрос раз в 2 с иначе засыпал бы лог строками).
+    private var lastLoggedImagesSignature: String?
+    private var lastLoggedContainersSignature: String?
+    private var warnedForwardPorts: Set<Int> = []
     /// Локальный id контейнера, который владелец попросил запустить при
     /// выключенной ВМ: запуск выполнится после готовности Docker и синхронизации.
     private var pendingStartContainerID: String?
@@ -1121,6 +1126,9 @@ final class EngineController: ObservableObject {
         let log = self.log
         let ports = forwardedPorts
         forwardedPorts = []
+        warnedForwardPorts.removeAll()
+        lastLoggedImagesSignature = nil
+        lastLoggedContainersSignature = nil
         pendingStartContainerID = nil
         // Указатель на C-объект QEMU неизменяем; доступ к нему сериализует
         // сам QEMUKit, поэтому его можно передать фоновой задаче.
@@ -1176,6 +1184,9 @@ final class EngineController: ObservableObject {
         operationStage = ""
         pullProgress = nil
         forwardedPorts = []
+        warnedForwardPorts.removeAll()
+        lastLoggedImagesSignature = nil
+        lastLoggedContainersSignature = nil
         let log = self.log
         let paths = self.paths
         let layout = localStore.layout
@@ -1205,10 +1216,7 @@ final class EngineController: ObservableObject {
                 self.readySeconds = result.readySeconds
                 self.refreshLog()
                 if self.status.phase == .ready {
-                    self.startMonitor()
-                    self.refreshDocker(reason: "после запуска")
-                    self.syncWithDocker(reason: "после запуска")
-                    self.startRestoreRefresh()
+                    self.afterEngineReady()
                 } else if self.pendingStartContainerID != nil {
                     if self.status.phase == .idle,
                        let instance = self.handle.current, QEMU.isAlive(instance) {
@@ -1274,10 +1282,13 @@ final class EngineController: ObservableObject {
         }
         dockerImages = list
         dockerImagesKnown = true
-        let names = list.isEmpty
-            ? "пусто"
-            : list.map { "\($0.displayName) \($0.id.prefix(19)) \($0.sizeBytes / (1 << 20)) МБ" }.joined(separator: "; ")
-        log.info("образы", "docker image list (\(reason)): \(names)")
+        let signature = list
+            .map { "\($0.id)|\($0.references.sorted().joined(separator: ","))" }
+            .sorted()
+            .joined(separator: "|")
+        guard signature != lastLoggedImagesSignature else { return }
+        lastLoggedImagesSignature = signature
+        log.info("образы", "Docker (\(reason)): образов \(list.count)")
         refreshLog()
     }
 
@@ -1293,18 +1304,40 @@ final class EngineController: ObservableObject {
         }
         dockerContainers = list
         dockerContainersKnown = true
-        let names = list.isEmpty
-            ? "пусто"
-            : list.map { "\($0.displayName) (\($0.state), образ \($0.image))" }.joined(separator: "; ")
-        log.info("контейнеры", "docker container list (\(reason)): \(names)")
-        refreshLog()
+        let signature = list
+            .map { item in
+                let names = item.names.sorted().joined(separator: ",")
+                let ports = item.ports
+                    .map { "\($0.privatePort):\($0.publicPort ?? 0):\($0.type)" }
+                    .sorted()
+                    .joined(separator: ",")
+                return "\(item.id)|\(item.state)|\(names)|\(item.image)|\(ports)"
+            }
+            .sorted()
+            .joined(separator: "|")
+        if signature != lastLoggedContainersSignature {
+            lastLoggedContainersSignature = signature
+            let running = list.filter { $0.isRunning }.map(\.displayName)
+            let summary: String
+            if list.isEmpty {
+                summary = "пусто"
+            } else if running.isEmpty {
+                summary = "всего \(list.count), запущенных нет"
+            } else {
+                summary = "запущено \(running.count) (\(running.joined(separator: ", "))), всего \(list.count)"
+            }
+            log.info("контейнеры", "Docker (\(reason)): \(summary)")
+            refreshLog()
+        }
         syncHostForwards(for: list)
     }
 
     /// Проброс портов опубликованных контейнеров с телефона в гостя. После
     /// холодной загрузки и восстановления снапшота таблица hostfwd у QEMU
     /// пустая (кроме служебных портов Docker API), поэтому её нужно собрать
-    /// заново по живому списку контейнеров.
+    /// заново по живому списку контейнеров. Пробрасываются только порты
+    /// реально запущенных контейнеров: остановленным и ожидающим порты не
+    /// нужны, а лишние слушающие порты на телефоне только мешают.
     private func syncHostForwards(for containers: [DockerContainer]) {
         guard let instance = handle.current, QEMU.isAlive(instance) else { return }
         let reserved: Set<Int> = Set([
@@ -1313,27 +1346,38 @@ final class EngineController: ObservableObject {
             Int(SteadConfig.Ports.hostControl),
         ])
         var wanted: Set<Int> = []
-        for container in containers {
+        for container in containers where container.isRunning {
             for port in container.publicPorts where !reserved.contains(port) {
                 wanted.insert(port)
             }
         }
+        var added: [Int] = []
         for port in wanted.subtracting(forwardedPorts).sorted() {
             let rule = "tcp:0.0.0.0:\(port)-:\(port)"
             if QEMU.addForward(instance, rule: rule) == 0 {
                 forwardedPorts.insert(port)
-                log.info("порты", "проброс порта \(port) с телефона в гостя добавлен")
-            } else {
+                warnedForwardPorts.remove(port)
+                added.append(port)
+            } else if warnedForwardPorts.insert(port).inserted {
                 log.warn("порты", "проброс порта \(port) не добавлен: \(QEMU.lastError)")
             }
         }
+        var removed: [Int] = []
         let stale = forwardedPorts.subtracting(wanted)
         for port in stale.sorted() {
             let rule = "tcp:0.0.0.0:\(port)"
             if QEMU.removeForward(instance, rule: rule) == 0 {
-                log.info("порты", "проброс порта \(port) снят")
+                removed.append(port)
             }
             forwardedPorts.remove(port)
+            warnedForwardPorts.remove(port)
+        }
+        if !added.isEmpty || !removed.isEmpty {
+            var parts: [String] = []
+            if !added.isEmpty { parts.append("добавлены \(added.map(String.init).joined(separator: ", "))") }
+            if !removed.isEmpty { parts.append("сняты \(removed.map(String.init).joined(separator: ", "))") }
+            log.info("порты", "пробросы портов (\(parts.joined(separator: "; ")))")
+            refreshLog()
         }
     }
 
@@ -1590,7 +1634,7 @@ final class EngineController: ObservableObject {
                 pendingStartContainerID = localID
                 log.info("контейнеры", "запуск контейнера \(row.displayName): контейнер ещё не создан в Docker — синхронизирую")
                 refreshLog()
-                syncWithDocker(reason: "перед запуском контейнера")
+                syncWithDocker(reason: "перед запуском контейнера", onlyContainerID: localID)
             } else {
                 let message = "у контейнера \(row.displayName) нет идентификатора в Docker"
                 operationError = message
@@ -1715,8 +1759,8 @@ final class EngineController: ObservableObject {
                 }
             } catch {
                 let message = String(describing: error)
+                var missing = false
                 if let localID {
-                    var missing = false
                     if case DockerClientError.unexpectedStatus(let code, _) = error, code == 404 {
                         missing = true
                     }
@@ -1728,14 +1772,24 @@ final class EngineController: ObservableObject {
                         }
                     }
                 }
+                let retryMissing = missing
                 await MainActor.run {
                     guard let self else { return }
                     self.operationBusy = false
                     self.operationStage = ""
                     self.operationError = message
+                    if retryMissing, let localID {
+                        self.pendingStartContainerID = localID
+                    }
                     self.loadLocalState()
                     log.error("контейнеры", "контейнер \(row.displayName) не запустился: \(message)")
                     self.refreshLog()
+                    if retryMissing, let localID {
+                        self.syncWithDocker(
+                            reason: "контейнер не найден в Docker — ищу по имени",
+                            onlyContainerID: localID
+                        )
+                    }
                 }
             }
         }
@@ -1990,7 +2044,7 @@ final class EngineController: ObservableObject {
     /// на iPhone при выключенной ВМ. Образы к этому моменту уже разложены в
     /// containerd на `images.img` при выключенной ВМ; гостю остаётся только
     /// запустить контейнеры.
-    func syncWithDocker(reason: String) {
+    func syncWithDocker(reason: String, onlyContainerID: String? = nil) {
         guard !operationBusy, !dockerSyncing,
               status.isReady, handle.current != nil else { return }
         operationBusy = true
@@ -2001,6 +2055,7 @@ final class EngineController: ObservableObject {
         let store = localStore
         let log = self.log
         let handleRef = handle
+        let only = onlyContainerID
         log.info("docker", "синхронизация с Docker (\(reason))")
         Task.detached(priority: .userInitiated) { [weak self] in
             var pending = (try? store.pendingDeletes()) ?? PendingDeletes()
@@ -2055,17 +2110,32 @@ final class EngineController: ObservableObject {
             // Записи iPhone — источник правды для контейнеров, созданных в
             // приложении. После восстановления снимка старше этих записей
             // (или потери контейнера Docker) запись возвращается в pending,
-            // чтобы контейнер был создан в Docker заново.
+            // чтобы контейнер был создан в Docker заново. Контейнер с тем же
+            // именем, но другим Id (например, после отката метаданных) не
+            // пересоздаётся: запись подхватывает его Id.
             if let dockerContainers = try? await client.listContainers(all: true) {
                 let ids = Set(dockerContainers.map(\.id))
-                if let reconciled = try? store.reconcileContainers(withDockerIDs: ids),
-                   reconciled.changed {
-                    log.info("контейнеры", "записи iPhone разошлись с Docker — недостающие контейнеры создаю заново")
+                let namesByID = Dictionary(
+                    uniqueKeysWithValues: dockerContainers.map { ($0.id, $0.names) }
+                )
+                if let reconciled = try? store.reconcileContainers(
+                    withDockerIDs: ids,
+                    namesByID: namesByID
+                ), reconciled.changed {
+                    log.info("контейнеры", "записи iPhone синхронизированы с Docker")
                 }
             }
 
             let containers = (try? store.containers()) ?? []
-            for var container in containers where container.isPending {
+            let selected: [LocalContainer]
+            if let only {
+                selected = containers.filter {
+                    $0.id == only || $0.dockerID == only || $0.name == only
+                }
+            } else {
+                selected = containers.filter { $0.isPending }
+            }
+            for var container in selected where container.isPending {
                 do {
                     try await Self.ensureImageInDocker(
                         reference: container.imageReference,
@@ -2078,10 +2148,29 @@ final class EngineController: ObservableObject {
                     if let existing = container.dockerID {
                         id = existing
                     } else {
-                        id = try await client.createContainer(
-                            name: container.name.isEmpty ? nil : container.name,
-                            request: request
-                        )
+                        do {
+                            id = try await client.createContainer(
+                                name: container.name.isEmpty ? nil : container.name,
+                                request: request
+                            )
+                        } catch let error as DockerClientError {
+                            // Имя уже занято контейнером того же приложения
+                            // (запись разошлась с Docker) — подхватываем его
+                            // Id вместо ошибки 409.
+                            if case .unexpectedStatus(let code, _) = error, code == 409,
+                               let existing = try? await client.listContainers(all: true),
+                               let match = existing.first(where: { item in
+                                   item.names.contains { raw in
+                                       let name = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+                                       return name == container.name
+                                   }
+                               }) {
+                                log.info("контейнеры", "контейнер \(container.displayName) уже есть в Docker — подхватываю его")
+                                id = match.id
+                            } else {
+                                throw error
+                            }
+                        }
                         container.dockerID = id
                     }
                     let createdID = id
@@ -2123,8 +2212,11 @@ final class EngineController: ObservableObject {
                 self.operationStage = ""
                 self.loadLocalState()
                 self.refreshLog()
-                self.refreshDocker(reason: reason)
-                self.continuePendingStartIfNeeded()
+                if self.pendingStartContainerID != nil {
+                    self.continuePendingStartIfNeeded()
+                } else {
+                    self.refreshDocker(reason: reason)
+                }
             }
         }
     }
@@ -2337,6 +2429,9 @@ final class EngineController: ObservableObject {
         operationStage = ""
         pullProgress = nil
         forwardedPorts = []
+        warnedForwardPorts.removeAll()
+        lastLoggedImagesSignature = nil
+        lastLoggedContainersSignature = nil
         let log = self.log
         log.info("app", "запуск ВМ")
         log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
@@ -2373,10 +2468,7 @@ final class EngineController: ObservableObject {
                 self.readySeconds = result.readySeconds
                 self.refreshLog()
                 if self.status.phase == .ready {
-                    self.startMonitor()
-                    self.refreshDocker(reason: "после запуска")
-                    self.syncWithDocker(reason: "после запуска")
-                    self.startRestoreRefresh()
+                    self.afterEngineReady()
                 } else if self.pendingStartContainerID != nil {
                     if self.status.phase == .idle,
                        let instance = self.handle.current, QEMU.isAlive(instance) {
@@ -2391,13 +2483,39 @@ final class EngineController: ObservableObject {
         }
     }
 
+    /// Движок готов. Обычный путь — синхронизация всех записей с Docker. Если
+    /// владелец нажал ▶ у одного контейнера при выключенной ВМ, запускаем
+    /// именно его сразу: если он уже создан в Docker — без синхронизации
+    /// остальных контейнеров; если ещё ждёт Docker — создаём только его.
+    private func afterEngineReady() {
+        startMonitor()
+        guard let key = pendingStartContainerID else {
+            refreshDocker(reason: "после запуска")
+            syncWithDocker(reason: "после запуска")
+            startRestoreRefresh()
+            return
+        }
+        loadLocalState()
+        if let local = localContainers.first(where: { $0.id == key || $0.dockerID == key }),
+           let dockerID = local.dockerID, !dockerID.isEmpty, !local.isPending {
+            log.info("контейнеры", "Docker готов — запускаю выбранный контейнер без ожидания остальных")
+            refreshLog()
+            continuePendingStartIfNeeded()
+        } else {
+            syncWithDocker(reason: "перед запуском контейнера", onlyContainerID: key)
+        }
+    }
+
     // Docker API отвечает сразу после запуска, а контейнеры дозапускаются в
     // фоне: несколько раз перечитываем список, чтобы их состояние обновилось
-    // в интерфейсе без ручного обновления.
+    // в интерфейсе без ручного обновления. При containers.autoStart=false
+    // дозапуска нет — опрос не нужен и не засоряет журнал.
     private func startRestoreRefresh() {
         restoreRefreshTask?.cancel()
+        restoreRefreshTask = nil
+        guard SteadConfig.Containers.autoStart else { return }
         restoreRefreshTask = Task { [weak self] in
-            for _ in 0..<20 {
+            for _ in 0..<10 {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let self, !Task.isCancelled else { return }
                 guard !self.backgroundSuspended, !self.busy, !self.operationBusy,
