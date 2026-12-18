@@ -385,6 +385,37 @@ func (a *Agent) allocateIPForNetworkLocked(spec *NetworkSpec, id string) (string
 	return "", fmt.Errorf("в сети %q закончились адреса", spec.Name)
 }
 
+// networkMembersIsolated сообщает, что участники сети не должны видеть друг
+// друга. Для встроенной bridge-сети это контейнеры без группы: каждый
+// подключается к мосту изолированным портом (bridge port isolation), поэтому
+// видит шлюз и внешнюю сеть, но не соседей по мосту. Участники группы
+// (пользовательской сети) видят друг друга.
+func networkMembersIsolated(network string) bool {
+	return canonicalNetworkName(network) == "bridge"
+}
+
+// containerNetworkSteps — команды создания netns и подключения veth к мосту.
+// Для сети без группы порт моста помечается isolated до поднятия линка.
+func containerNetworkSteps(mc *managedContainer, spec *NetworkSpec, ip, vethPeer, prefix string) [][]string {
+	steps := [][]string{
+		{"/sbin/ip", "netns", "add", mc.NetNS},
+		{"/sbin/ip", "-n", mc.NetNS, "link", "set", "lo", "up"},
+		{"/sbin/ip", "link", "add", mc.Veth, "type", "veth", "peer", "name", vethPeer},
+		{"/sbin/ip", "link", "set", vethPeer, "netns", mc.NetNS},
+		{"/sbin/ip", "link", "set", mc.Veth, "master", spec.Bridge},
+	}
+	if networkMembersIsolated(spec.Name) {
+		steps = append(steps, []string{"/sbin/ip", "link", "set", mc.Veth, "type", "bridge_slave", "isolated", "on"})
+	}
+	return append(steps,
+		[]string{"/sbin/ip", "link", "set", mc.Veth, "up"},
+		[]string{"/sbin/ip", "-n", mc.NetNS, "link", "set", vethPeer, "name", "eth0"},
+		[]string{"/sbin/ip", "-n", mc.NetNS, "addr", "add", ip + "/" + prefix, "dev", "eth0"},
+		[]string{"/sbin/ip", "-n", mc.NetNS, "link", "set", "eth0", "up"},
+		[]string{"/sbin/ip", "-n", mc.NetNS, "route", "add", "default", "via", spec.Gateway},
+	)
+}
+
 func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
 	a.ensureNetworkMapsLocked()
 	mode := canonicalNetworkName(mc.NetMode)
@@ -443,18 +474,7 @@ func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
 	_, _ = runCmd("/sbin/ip", "netns", "del", mc.NetNS)
 	_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
 
-	steps := [][]string{
-		{"/sbin/ip", "netns", "add", mc.NetNS},
-		{"/sbin/ip", "-n", mc.NetNS, "link", "set", "lo", "up"},
-		{"/sbin/ip", "link", "add", mc.Veth, "type", "veth", "peer", "name", vethPeer},
-		{"/sbin/ip", "link", "set", vethPeer, "netns", mc.NetNS},
-		{"/sbin/ip", "link", "set", mc.Veth, "master", spec.Bridge},
-		{"/sbin/ip", "link", "set", mc.Veth, "up"},
-		{"/sbin/ip", "-n", mc.NetNS, "link", "set", vethPeer, "name", "eth0"},
-		{"/sbin/ip", "-n", mc.NetNS, "addr", "add", ip + "/" + prefix, "dev", "eth0"},
-		{"/sbin/ip", "-n", mc.NetNS, "link", "set", "eth0", "up"},
-		{"/sbin/ip", "-n", mc.NetNS, "route", "add", "default", "via", spec.Gateway},
-	}
+	steps := containerNetworkSteps(mc, spec, ip, vethPeer, prefix)
 	for _, step := range steps {
 		if _, err := runCmd(step[0], step[1:]...); err != nil {
 			_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
@@ -519,7 +539,7 @@ func (a *Agent) networkPeers(network, excludeID string) []hostPeer {
 	a.netMu.Lock()
 	defer a.netMu.Unlock()
 	network = canonicalNetworkName(network)
-	if network == "host" || network == "none" {
+	if network == "host" || network == "none" || networkMembersIsolated(network) {
 		return nil
 	}
 	ips := a.networkIPs[network]
@@ -543,13 +563,14 @@ func (a *Agent) networkPeers(network, excludeID string) []hostPeer {
 }
 
 // refreshNetworkHosts переписывает /etc/hosts всем контейнерам сети, чтобы
-// они видели имена и адреса друг друга. Вызывается при старте, остановке,
-// переименовании и удалении участников.
+// они видели имена и адреса друг друга. У контейнеров без группы (bridge)
+// соседей нет — в файле остаётся только собственное имя. Вызывается при
+// старте, остановке, переименовании и удалении участников.
 func (a *Agent) refreshNetworkHosts(network string) {
 	network = canonicalNetworkName(network)
 	a.netMu.Lock()
 	peers := func() []hostPeer {
-		if network == "host" || network == "none" {
+		if network == "host" || network == "none" || networkMembersIsolated(network) {
 			return nil
 		}
 		ips := a.networkIPs[network]

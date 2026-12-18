@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -236,5 +237,71 @@ func TestConnectDisconnectStoppedContainer(t *testing.T) {
 	}
 	if got := a.containers["cid1"].NetMode; got != "bridge" {
 		t.Fatalf("net mode after disconnect = %q", got)
+	}
+}
+
+func TestBridgeWithoutGroupDoesNotSeeMembers(t *testing.T) {
+	a := testNetworkAgent(t)
+	a.containers["c1"] = &managedContainer{ID: "c1", Name: "one", NetMode: "bridge", IP: "172.18.0.2"}
+	a.containers["c2"] = &managedContainer{ID: "c2", Name: "two", NetMode: "bridge", IP: "172.18.0.3"}
+	a.networkIPs["bridge"] = map[string]string{"c1": "172.18.0.2", "c2": "172.18.0.3"}
+
+	if peers := a.networkPeers("bridge", "c1"); len(peers) != 0 {
+		t.Fatalf("bridge peers = %v, want none", peers)
+	}
+	a.refreshNetworkHosts("bridge")
+	hosts1, err := os.ReadFile(filepath.Join(stateDir, "containers", "c1", "hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text1 := string(hosts1)
+	if !strings.Contains(text1, "172.18.0.2\tone") {
+		t.Errorf("hosts без своего адреса:\n%s", text1)
+	}
+	for _, neighbor := range []string{"172.18.0.3", "two"} {
+		if strings.Contains(text1, neighbor) {
+			t.Errorf("в hosts контейнера без группы попал сосед %q:\n%s", neighbor, text1)
+		}
+	}
+
+	// Участники группы по-прежнему видят друг друга.
+	a.containers["c3"] = &managedContainer{ID: "c3", Name: "db", NetMode: "backend", IP: "172.21.1.2"}
+	a.containers["c4"] = &managedContainer{ID: "c4", Name: "api", NetMode: "backend", IP: "172.21.1.3"}
+	a.networkIPs["backend"] = map[string]string{"c3": "172.21.1.2", "c4": "172.21.1.3"}
+	if peers := a.networkPeers("backend", "c3"); len(peers) != 1 || peers[0].IP != "172.21.1.3" {
+		t.Fatalf("backend peers = %v", peers)
+	}
+	a.refreshNetworkHosts("backend")
+	hosts3, err := os.ReadFile(filepath.Join(stateDir, "containers", "c3", "hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(hosts3), "172.21.1.3\tapi") {
+		t.Errorf("в hosts контейнера группы нет соседа api:\n%s", hosts3)
+	}
+}
+
+func TestContainerNetworkStepsIsolateBridgeOnly(t *testing.T) {
+	mc := &managedContainer{ID: "c1234567890", NetNS: "st-c123456", Veth: "tvc12345"}
+	bridge := &NetworkSpec{Name: "bridge", Driver: "bridge", Bridge: "stead0",
+		Subnet: "172.18.0.0/16", Gateway: "172.18.0.1"}
+	group := &NetworkSpec{Name: "backend", Driver: "bridge", Bridge: "stg1",
+		Subnet: "172.21.1.0/24", Gateway: "172.21.1.1"}
+	isolatedStep := "/sbin/ip link set tvc12345 type bridge_slave isolated on"
+	hasIsolated := func(steps [][]string) bool {
+		for _, step := range steps {
+			if strings.Join(step, " ") == isolatedStep {
+				return true
+			}
+		}
+		return false
+	}
+	bridgeSteps := containerNetworkSteps(mc, bridge, "172.18.0.2", "tcc12345", "16")
+	if !hasIsolated(bridgeSteps) {
+		t.Fatalf("для контейнера без группы нет изоляции порта: %v", bridgeSteps)
+	}
+	groupSteps := containerNetworkSteps(mc, group, "172.21.1.2", "tcc12345", "24")
+	if hasIsolated(groupSteps) {
+		t.Fatalf("участник группы не должен быть изолирован: %v", groupSteps)
 	}
 }

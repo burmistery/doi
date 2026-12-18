@@ -16,6 +16,8 @@
 - [x] 2.3 `SteadCore`/`EngineController`: группы (`ContainerGroup`), операции
       создания/удаления/переименования, назначение `groupID` при создании
       и синхронизации, клон группы; тесты
+- [x] 2.4 контейнеры без группы изолированы друг от друга: `bridge_slave
+      isolated on` на veth, без соседей в `/etc/hosts`; unit-тесты
 
 ## 3. Терминал и Docker API
 - [x] 3.1 `guest/agent/exec.go`: `/exec`, `/exec/<id>/start` (hijack + detach),
