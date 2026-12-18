@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -43,166 +42,6 @@ func iptablesBin() string {
 		return path
 	}
 	return "/usr/sbin/iptables"
-}
-
-// ---------- сеть контейнеров ----------
-
-func (a *Agent) initNetwork() {
-	a.netMu.Lock()
-	defer a.netMu.Unlock()
-	a.netMode = "host"
-	if err := a.setupBridgeLocked(); err != nil {
-		log.Printf("bridge-сеть недоступна (%v) — контейнеры будут в сети гостя", err)
-		say("сеть контейнеров: bridge недоступен (%v), режим host", err)
-		return
-	}
-	a.netMode = "bridge"
-	a.bridgeUp = true
-	say("сеть контейнеров: bridge %s %s, NAT через eth0", bridgeName, bridgeSubnet)
-}
-
-func (a *Agent) setupBridgeLocked() error {
-	if err := os.MkdirAll(netnsDir, 0o755); err != nil {
-		return fmt.Errorf("netns каталог: %w", err)
-	}
-	if _, err := runCmd("/sbin/ip", "link", "show", bridgeName); err != nil {
-		if _, err := runCmd("/sbin/ip", "link", "add", bridgeName, "type", "bridge"); err != nil {
-			return err
-		}
-	}
-	if _, err := runCmd("/sbin/ip", "addr", "replace", bridgeGateway+"/"+bridgePrefixLen(), "dev", bridgeName); err != nil {
-		return err
-	}
-	if _, err := runCmd("/sbin/ip", "link", "set", bridgeName, "up"); err != nil {
-		return err
-	}
-	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0o644); err != nil {
-		return fmt.Errorf("ip_forward: %w", err)
-	}
-	bin := iptablesBin()
-	ensureRule := func(table string, args ...string) error {
-		base := []string{}
-		if table != "" {
-			base = append(base, "-t", table)
-		}
-		checkArgs := append(append([]string{}, base...), "-C")
-		checkArgs = append(checkArgs, args...)
-		if _, err := runCmd(bin, checkArgs...); err == nil {
-			return nil
-		}
-		addArgs := append(append([]string{}, base...), "-A")
-		addArgs = append(addArgs, args...)
-		_, err := runCmd(bin, addArgs...)
-		return err
-	}
-	if err := ensureRule("nat", "POSTROUTING", "-s", bridgeSubnet, "!", "-o", bridgeName, "-j", "MASQUERADE"); err != nil {
-		return fmt.Errorf("NAT: %w", err)
-	}
-	if err := ensureRule("", "FORWARD", "-i", bridgeName, "-j", "ACCEPT"); err != nil {
-		return fmt.Errorf("FORWARD in: %w", err)
-	}
-	if err := ensureRule("", "FORWARD", "-o", bridgeName, "-j", "ACCEPT"); err != nil {
-		return fmt.Errorf("FORWARD out: %w", err)
-	}
-	return nil
-}
-
-func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
-	if mc.NetMode != "bridge" {
-		mc.IP = "127.0.0.1"
-		a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, mc.IP, mc.ExtraHosts)
-		return nil
-	}
-	if !a.bridgeUp {
-		if err := a.setupBridgeLocked(); err != nil {
-			return fmt.Errorf("bridge %s недоступен: %w", bridgeName, err)
-		}
-		a.bridgeUp = true
-	}
-	ip, ok := a.usedIPs[mc.ID]
-	if !ok {
-		ip = a.allocateIPLocked(mc.ID)
-		a.usedIPs[mc.ID] = ip
-	}
-	mc.IP = ip
-	a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, ip, mc.ExtraHosts)
-
-	if mc.NetNS == "" {
-		mc.NetNS = "st-" + mc.ID[:8]
-	}
-	if mc.Veth == "" {
-		mc.Veth = "tv" + mc.ID[:8]
-	}
-	vethPeer := "tc" + mc.ID[:8]
-
-	// Остатки прошлого запуска контейнера в этом же госте.
-	_, _ = runCmd("/sbin/ip", "netns", "del", mc.NetNS)
-	_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
-
-	steps := [][]string{
-		{"/sbin/ip", "netns", "add", mc.NetNS},
-		{"/sbin/ip", "-n", mc.NetNS, "link", "set", "lo", "up"},
-		{"/sbin/ip", "link", "add", mc.Veth, "type", "veth", "peer", "name", vethPeer},
-		{"/sbin/ip", "link", "set", vethPeer, "netns", mc.NetNS},
-		{"/sbin/ip", "link", "set", mc.Veth, "master", bridgeName},
-		{"/sbin/ip", "link", "set", mc.Veth, "up"},
-		{"/sbin/ip", "-n", mc.NetNS, "link", "set", vethPeer, "name", "eth0"},
-		{"/sbin/ip", "-n", mc.NetNS, "addr", "add", ip + "/16", "dev", "eth0"},
-		{"/sbin/ip", "-n", mc.NetNS, "link", "set", "eth0", "up"},
-		{"/sbin/ip", "-n", mc.NetNS, "route", "add", "default", "via", bridgeGateway},
-	}
-	for _, step := range steps {
-		if _, err := runCmd(step[0], step[1:]...); err != nil {
-			_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
-			_, _ = runCmd("/sbin/ip", "netns", "del", mc.NetNS)
-			return fmt.Errorf("сеть контейнера %s: %w", mc.Name, err)
-		}
-	}
-	return nil
-}
-
-func (a *Agent) allocateIPLocked(id string) string {
-	used := map[string]bool{}
-	for _, ip := range a.usedIPs {
-		used[ip] = true
-	}
-	_, network, err := net.ParseCIDR(bridgeSubnet)
-	if err != nil || network.IP.To4() == nil {
-		return ""
-	}
-	base := binary.BigEndian.Uint32(network.IP.To4())
-	ones, bits := network.Mask.Size()
-	size := uint32(1) << uint(bits-ones)
-	if size < 4 {
-		return ""
-	}
-	for host := uint32(2); host < size-1; host++ {
-		ip := make(net.IP, 4)
-		binary.BigEndian.PutUint32(ip, base+host)
-		if ip.String() == bridgeGateway {
-			continue
-		}
-		if !used[ip.String()] {
-			return ip.String()
-		}
-	}
-	return ""
-}
-
-func (a *Agent) cleanupNetwork(mc *managedContainer) {
-	a.netMu.Lock()
-	defer a.netMu.Unlock()
-	delete(a.usedIPs, mc.ID)
-	if mc.NetMode != "bridge" {
-		return
-	}
-	if mc.Veth != "" {
-		_, _ = runCmd("/sbin/ip", "link", "del", mc.Veth)
-	}
-	if mc.NetNS != "" {
-		_, _ = runCmd("/sbin/ip", "netns", "del", mc.NetNS)
-	}
-	mc.IP = ""
 }
 
 // ---------- проброс портов ----------
@@ -503,13 +342,12 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 
 	a.netMu.Lock()
 	err = a.ensureContainerNetworkLocked(mc)
-	netMode := mc.NetMode
-	ip := mc.IP
+	netMode := canonicalNetworkName(mc.NetMode)
 	a.netMu.Unlock()
 	if err != nil {
 		return false, err
 	}
-	a.writeContainerFiles(mc.ID, mc.Name, netMode, ip, mc.ExtraHosts)
+	a.refreshNetworkHosts(netMode)
 
 	dir := filepath.Join(steadContainerDir, mc.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -934,14 +772,4 @@ func (a *Agent) quiesceAll() {
 	}
 	wg.Wait()
 	syscall.Sync()
-}
-
-// bridgePrefixLen возвращает длину маски bridgeSubnet (например, "16").
-func bridgePrefixLen() string {
-	_, network, err := net.ParseCIDR(bridgeSubnet)
-	if err != nil {
-		return "24"
-	}
-	ones, _ := network.Mask.Size()
-	return fmt.Sprintf("%d", ones)
 }

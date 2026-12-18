@@ -1,0 +1,240 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testNetworkAgent(t *testing.T) *Agent {
+	t.Helper()
+	dir := t.TempDir()
+	oldState, oldNetworks := stateDir, networksStatePath
+	stateDir = dir
+	networksStatePath = filepath.Join(dir, "networks.json")
+	t.Cleanup(func() {
+		stateDir = oldState
+		networksStatePath = oldNetworks
+	})
+	a := &Agent{
+		containers: make(map[string]*managedContainer),
+		networkIPs: make(map[string]map[string]string),
+		usedIPs:    make(map[string]string),
+	}
+	a.networks = newBuiltinNetworks()
+	a.networkOrder = otherUserNetworks(a.networks)
+	return a
+}
+
+func TestValidNetworkName(t *testing.T) {
+	for _, name := range []string{"app", "web-1", "db.primary", "A_b"} {
+		if !validNetworkName(name) {
+			t.Errorf("name %q should be valid", name)
+		}
+	}
+	for _, name := range []string{"", "-bad", "has space", "slash/name", "..", strings.Repeat("a", 64)} {
+		if validNetworkName(name) {
+			t.Errorf("name %q should be invalid", name)
+		}
+	}
+}
+
+func TestCanonicalNetworkNameAndBridgePrefix(t *testing.T) {
+	if got := canonicalNetworkName(""); got != "bridge" {
+		t.Fatalf("empty -> %q", got)
+	}
+	if got := canonicalNetworkName("default"); got != "bridge" {
+		t.Fatalf("default -> %q", got)
+	}
+	if got := canonicalNetworkName(configBridgeName); got != "bridge" {
+		t.Fatalf("bridge name -> %q", got)
+	}
+	if got := canonicalNetworkName("backend"); got != "backend" {
+		t.Fatalf("user network -> %q", got)
+	}
+	if got := prefixLenForSubnet("172.21.1.0/24"); got != "24" {
+		t.Fatalf("prefix = %q", got)
+	}
+	if got := prefixLenForSubnet("10.0.0.0/16"); got != "16" {
+		t.Fatalf("prefix = %q", got)
+	}
+}
+
+func TestHostsFileContentWithPeers(t *testing.T) {
+	content := hostsFileContentWithPeers("web", "172.21.1.2", []string{"db.local:172.21.1.3", "bad"},
+		[]hostPeer{{Name: "api", IP: "172.21.1.4"}, {Name: "db", IP: "172.21.1.3"}})
+	wantLines := []string{
+		"127.0.0.1\tlocalhost",
+		"::1\tlocalhost",
+		"172.21.1.2\tweb",
+		"172.21.1.4\tapi",
+		"172.21.1.3\tdb",
+	}
+	for _, line := range wantLines {
+		if !strings.Contains(content, line+"\n") {
+			t.Errorf("hosts missing %q:\n%s", line, content)
+		}
+	}
+	if !strings.Contains(content, "172.21.1.3\tdb.local") {
+		t.Errorf("extraHost missing:\n%s", content)
+	}
+	if got := hostsFileContentWithPeers("web", "172.21.1.2", []string{"web:10.0.0.9"}, nil); strings.Contains(got, "10.0.0.9") {
+		t.Errorf("extraHost must not duplicate own name:\n%s", got)
+	}
+}
+
+func TestNetworkIPAMAndLookup(t *testing.T) {
+	a := testNetworkAgent(t)
+	spec := &NetworkSpec{
+		ID: "net-1", Name: "backend", Driver: "bridge",
+		Subnet: "172.21.1.0/24", Gateway: "172.21.1.1", Bridge: "stg1",
+	}
+	a.networks[spec.Name] = spec
+	a.networkOrder = append(a.networkOrder, spec.Name)
+
+	ip1, err := a.allocateIPForNetworkLocked(spec, "ctr1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ip1 != "172.21.1.2" {
+		t.Fatalf("first IP = %s, want 172.21.1.2 (gateway skipped)", ip1)
+	}
+	ip2, err := a.allocateIPForNetworkLocked(spec, "ctr2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ip2 != "172.21.1.3" {
+		t.Fatalf("second IP = %s", ip2)
+	}
+	// повторный запрос для того же контейнера возвращает тот же адрес
+	if again, _ := a.allocateIPForNetworkLocked(spec, "ctr1"); again != ip1 {
+		t.Fatalf("reallocate = %s", again)
+	}
+	a.netMu.Lock()
+	got, err := a.resolveNetworkLocked("net-1")
+	a.netMu.Unlock()
+	if err != nil || got.Name != "backend" {
+		t.Fatalf("resolve by ID: %v, %v", got, err)
+	}
+	a.netMu.Lock()
+	if _, err := a.resolveNetworkLocked("missing"); err == nil {
+		t.Fatal("missing network resolved")
+	}
+	a.netMu.Unlock()
+}
+
+func TestNetworkJSONAndList(t *testing.T) {
+	a := testNetworkAgent(t)
+	mc := &managedContainer{ID: "c1234567890abcdef", Name: "web", NetMode: "backend", IP: "172.21.1.2"}
+	a.containers[mc.ID] = mc
+	spec := &NetworkSpec{
+		ID: "net-1", Name: "backend", Driver: "bridge",
+		Subnet: "172.21.1.0/24", Gateway: "172.21.1.1", Bridge: "stg1",
+		Created: "2026-12-18T10:00:00Z",
+	}
+	a.networks[spec.Name] = spec
+	a.networkOrder = append(a.networkOrder, spec.Name)
+	a.networkIPs[spec.Name] = map[string]string{mc.ID: mc.IP}
+
+	a.netMu.Lock()
+	body := a.networkJSONLocked(spec)
+	a.netMu.Unlock()
+	raw, _ := json.Marshal(body)
+	var object map[string]any
+	if err := json.Unmarshal(raw, &object); err != nil {
+		t.Fatal(err)
+	}
+	if object["Name"] != "backend" || object["Driver"] != "bridge" {
+		t.Fatalf("unexpected network json: %s", raw)
+	}
+	ipam := object["IPAM"].(map[string]any)
+	cfg := ipam["Config"].([]any)[0].(map[string]any)
+	if cfg["Subnet"] != "172.21.1.0/24" || cfg["Gateway"] != "172.21.1.1" {
+		t.Fatalf("unexpected ipam: %v", cfg)
+	}
+	containers := object["Containers"].(map[string]any)
+	ep := containers[mc.ID].(map[string]any)
+	if ep["IPv4Address"] != "172.21.1.2/24" || ep["Name"] != "web" {
+		t.Fatalf("unexpected endpoint: %v", ep)
+	}
+
+	rec := httptest.NewRecorder()
+	a.handleListNetworks(rec)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d", rec.Code)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, item := range list {
+		names[item["Name"].(string)] = true
+	}
+	for _, want := range []string{"bridge", "host", "none", "backend"} {
+		if !names[want] {
+			t.Errorf("network list missing %q", want)
+		}
+	}
+}
+
+func TestNetworkEndpointsBuiltinErrors(t *testing.T) {
+	a := testNetworkAgent(t)
+	a.netMode = "bridge"
+	a.bridgeUp = true
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodDelete, "/networks/bridge", nil)
+	a.handleNetworkAction(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("delete bridge status = %d, want 403", rec.Code)
+	}
+
+	// пользовательская сеть, занятая контейнером, не удаляется
+	spec := &NetworkSpec{ID: "net-1", Name: "backend", Driver: "bridge",
+		Subnet: "172.21.1.0/24", Gateway: "172.21.1.1", Bridge: "stg1"}
+	a.networks[spec.Name] = spec
+	a.networkOrder = append(a.networkOrder, spec.Name)
+	a.containers["c1"] = &managedContainer{ID: "c1", Name: "web", NetMode: "backend"}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodDelete, "/networks/backend", nil)
+	a.handleNetworkAction(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete busy network status = %d, want 409 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestConnectDisconnectStoppedContainer(t *testing.T) {
+	a := testNetworkAgent(t)
+	a.netMode = "bridge"
+	a.bridgeUp = true
+	spec := &NetworkSpec{ID: "net-1", Name: "backend", Driver: "bridge",
+		Subnet: "172.21.1.0/24", Gateway: "172.21.1.1", Bridge: "stg1"}
+	a.networks[spec.Name] = spec
+	a.networkOrder = append(a.networkOrder, spec.Name)
+	a.containers["cid1"] = &managedContainer{ID: "cid1", Name: "web", NetMode: "bridge", State: "exited"}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/networks/backend/connect",
+		strings.NewReader(`{"Container":"web"}`))
+	a.handleNetworkAction(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("connect status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := a.containers["cid1"].NetMode; got != "backend" {
+		t.Fatalf("net mode = %q", got)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/networks/backend/disconnect",
+		strings.NewReader(`{"Container":"cid1"}`))
+	a.handleNetworkAction(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disconnect status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := a.containers["cid1"].NetMode; got != "bridge" {
+		t.Fatalf("net mode after disconnect = %q", got)
+	}
+}

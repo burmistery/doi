@@ -54,6 +54,31 @@ public struct PortMapping: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Группа контейнеров (сеть Docker): контейнеры одной группы видят друг
+/// друга по именам и изолированы от других групп. `name` совпадает с
+/// `LocalContainer.groupID` и именем сети в агенте/Docker.
+public struct LocalGroup: Codable, Equatable, Sendable, Identifiable {
+    public var name: String
+    public var createdAt: Date
+
+    public var id: String { name }
+
+    public init(name: String, createdAt: Date = Date()) {
+        self.name = name
+        self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
 /// Политика перезапуска контейнера (как в Docker, но с явным `mode`).
 public enum ContainerRestartMode: String, Codable, CaseIterable, Sendable {
     case no
@@ -537,6 +562,7 @@ public struct LocalStore: Sendable {
     }
 
     public var containersURL: URL { root.appendingPathComponent("containers.json") }
+    public var groupsURL: URL { root.appendingPathComponent("groups.json") }
     public var pendingURL: URL { root.appendingPathComponent("pending.json") }
 
     /// Готовит каталоги, чистит недокачанные слои прошлых запусков. Скачанные
@@ -611,6 +637,34 @@ public struct LocalStore: Sendable {
             try encoder.encode(containers).write(to: containersURL, options: .atomic)
         } catch {
             throw LocalStoreError.io("список контейнеров не записался: \(error.localizedDescription)")
+        }
+    }
+
+    /// Группы контейнеров, сохранённые на iPhone. При выключенной ВМ список
+    /// групп ведётся локально и переносится в Docker при его появлении.
+    public func groups() throws -> [LocalGroup] {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: groupsURL.path) else { return [] }
+        do {
+            let data = try Data(contentsOf: groupsURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode([LocalGroup].self, from: data)
+        } catch {
+            throw LocalStoreError.io("не читается список групп: \(error.localizedDescription)")
+        }
+    }
+
+    public func saveGroups(_ groups: [LocalGroup]) throws {
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(groups).write(to: groupsURL, options: .atomic)
+        } catch {
+            throw LocalStoreError.io("список групп не записался: \(error.localizedDescription)")
         }
     }
 

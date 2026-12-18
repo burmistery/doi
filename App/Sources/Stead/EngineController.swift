@@ -862,6 +862,11 @@ final class EngineController: ObservableObject {
     @Published var volumesKnown = false
     @Published var volumesLoading = false
     @Published var volumesError: String?
+    /// Группы контейнеров (сети Docker): одна сеть на группу, изоляция между
+    /// группами, резолв имён внутри группы.
+    @Published var containerGroups: [LocalGroup] = []
+    @Published var groupsKnown = false
+    @Published var groupsError: String?
 
     let paths: SteadPaths
     private let templates: GuestTemplates?
@@ -1223,6 +1228,291 @@ final class EngineController: ObservableObject {
 
     func deleteVolumePath(volume: String, path: String, recursive: Bool = false) async throws {
         try await dockerClient.deleteVolumePath(volume: volume, path: path, recursive: recursive)
+    }
+
+    // MARK: - Группы контейнеров (сети Docker)
+
+    static func validGroupName(_ raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Укажите имя группы" }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        guard name.count <= 63, name != ".", name != "..", name.first?.isLetter == true || name.first?.isNumber == true,
+              name.rangeOfCharacter(from: allowed.inverted) == nil else {
+            return "Имя группы может содержать латинские буквы, цифры, «_», «.» и «-»"
+        }
+        if ["bridge", "host", "none"].contains(name.lowercased()) {
+            return "Имя «\(name)» занято встроенной сетью Docker"
+        }
+        return nil
+    }
+
+    func containers(inGroup name: String) -> [LocalContainer] {
+        localContainers.filter { $0.groupID == name }
+    }
+
+    /// Перечитать список групп: при работающем Docker — из `/networks`,
+    /// иначе из локального хранилища iPhone.
+    func refreshGroups() {
+        Task { await loadGroups() }
+    }
+
+    func loadGroups() async {
+        let local = (try? localStore.groups()) ?? []
+        guard status.isReady, handle.current != nil else {
+            containerGroups = local.sorted { $0.name < $1.name }
+            groupsKnown = true
+            groupsError = nil
+            return
+        }
+        do {
+            let networks = try await dockerClient.listNetworks()
+            var groups: [String: LocalGroup] = [:]
+            let existingByDate = Dictionary(uniqueKeysWithValues: local.map { ($0.name, $0) })
+            for network in networks {
+                let name = network.name
+                if ["bridge", "host", "none"].contains(name) { continue }
+                if (network.driver ?? "bridge") != "bridge" { continue }
+                groups[name] = existingByDate[name] ?? LocalGroup(name: name)
+            }
+            // Локальные группы, ещё не созданные в Docker, переносим.
+            for group in local where groups[group.name] == nil {
+                do {
+                    _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: group.name))
+                    groups[group.name] = group
+                    log.info("сети", "группа \(group.name) создана в Docker")
+                } catch {
+                    log.warn("сети", "группа \(group.name) не создана в Docker: \(error)")
+                }
+            }
+            let sorted = groups.values.sorted { $0.name < $1.name }
+            containerGroups = sorted
+            groupsKnown = true
+            groupsError = nil
+            try? localStore.saveGroups(sorted)
+        } catch {
+            containerGroups = local.sorted { $0.name < $1.name }
+            groupsKnown = true
+            groupsError = (error as? DockerClientError)?.description ?? error.localizedDescription
+            log.warn("сети", "список сетей недоступен: \(groupsError ?? "")")
+        }
+    }
+
+    /// Создать группу; `nil` — успех, иначе текст ошибки.
+    @discardableResult
+    func createGroup(name rawName: String) async -> String? {
+        if let invalid = Self.validGroupName(rawName) { return invalid }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if containerGroups.contains(where: { $0.name == name }) {
+            return "Группа «\(name)» уже есть"
+        }
+        var group = LocalGroup(name: name)
+        if status.isReady, handle.current != nil {
+            do {
+                _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: name))
+            } catch {
+                let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+                log.warn("сети", "группа \(name) не создана: \(message)")
+                return message
+            }
+        }
+        group = LocalGroup(name: name, createdAt: group.createdAt)
+        var groups = containerGroups
+        groups.append(group)
+        groups.sort { $0.name < $1.name }
+        do {
+            try localStore.saveGroups(groups)
+        } catch {
+            return String(describing: error)
+        }
+        containerGroups = groups
+        groupsKnown = true
+        groupsError = nil
+        log.info("сети", "группа создана: \(name)")
+        return nil
+    }
+
+    /// Удалить группу. Непустая группа не удаляется — сначала перенесите
+    /// контейнеры в другую группу или снимите привязку.
+    @discardableResult
+    func deleteGroup(name: String) async -> String? {
+        let inGroup = containers(inGroup: name)
+        if !inGroup.isEmpty {
+            return "В группе «\(name)» есть контейнеры (\(inGroup.map(\.displayName).joined(separator: ", "))) — сначала перенесите их"
+        }
+        if status.isReady, handle.current != nil {
+            do {
+                try await dockerClient.removeNetwork(idOrName: name)
+            } catch {
+                let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+                log.warn("сети", "группа \(name) не удалена: \(message)")
+                return message
+            }
+        }
+        let groups = containerGroups.filter { $0.name != name }
+        do {
+            try localStore.saveGroups(groups)
+        } catch {
+            return String(describing: error)
+        }
+        containerGroups = groups
+        log.info("сети", "группа удалена: \(name)")
+        return nil
+    }
+
+    /// Переименовать группу. Контейнеры группы переносятся в новую сеть:
+    /// при работающем Docker старые контейнеры удаляются и пересоздаются с
+    /// новым `groupID`, локальные записи сохраняются.
+    @discardableResult
+    func renameGroup(name oldName: String, to rawNewName: String) async -> String? {
+        if let invalid = Self.validGroupName(rawNewName) { return invalid }
+        let newName = rawNewName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard oldName != newName else { return nil }
+        guard let existing = containerGroups.first(where: { $0.name == oldName }) else {
+            return "Группа «\(oldName)» не найдена"
+        }
+        if containerGroups.contains(where: { $0.name == newName }) {
+            return "Группа «\(newName)» уже есть"
+        }
+        let dockerReady = status.isReady && handle.current != nil
+        let affected = containers(inGroup: oldName)
+        if dockerReady {
+            let client = dockerClient
+            do {
+                _ = try await client.createNetwork(DockerNetworkCreateRequest(name: newName))
+            } catch {
+                let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+                return "Новая сеть «\(newName)» не создана: \(message)"
+            }
+            for container in affected {
+                if let id = container.dockerID {
+                    do {
+                        try await client.removeContainer(id: id, force: true, volumes: false)
+                    } catch let error as DockerClientError {
+                        if case .unexpectedStatus(let code, _) = error, code == 404 {
+                            // уже нет — не мешает
+                        } else {
+                            _ = try? await client.removeNetwork(idOrName: newName)
+                            return "Не удалось перенести контейнер \(container.displayName): \(error)"
+                        }
+                    } catch {
+                        _ = try? await client.removeNetwork(idOrName: newName)
+                        return "Не удалось перенести контейнер \(container.displayName): \(error)"
+                    }
+                }
+            }
+            var list = (try? localStore.containers()) ?? localContainers
+            for index in list.indices where list[index].groupID == oldName {
+                list[index].groupID = newName
+                list[index].dockerID = nil
+                list[index].state = .pending
+                list[index].error = nil
+            }
+            do {
+                try localStore.saveContainers(list)
+            } catch {
+                return String(describing: error)
+            }
+            try? await client.removeNetwork(idOrName: oldName)
+        } else {
+            var list = (try? localStore.containers()) ?? localContainers
+            for index in list.indices where list[index].groupID == oldName {
+                list[index].groupID = newName
+            }
+            do {
+                try localStore.saveContainers(list)
+            } catch {
+                return String(describing: error)
+            }
+        }
+        var groups = containerGroups.filter { $0.name != oldName }
+        groups.append(LocalGroup(name: newName, createdAt: existing.createdAt))
+        groups.sort { $0.name < $1.name }
+        do {
+            try localStore.saveGroups(groups)
+        } catch {
+            return String(describing: error)
+        }
+        containerGroups = groups
+        loadLocalState()
+        log.info("сети", "группа \(oldName) переименована в \(newName)")
+        if dockerReady, !affected.isEmpty {
+            syncWithDocker(reason: "перенос контейнеров после переименования группы")
+        }
+        return nil
+    }
+
+    /// Клонировать группу со всеми контейнерами: новая сеть, клоны
+    /// контейнеров в ней (порты не публикуются, тома общие).
+    @discardableResult
+    func cloneGroup(name sourceName: String, to rawNewName: String) async -> String? {
+        if let invalid = Self.validGroupName(rawNewName) { return invalid }
+        let newName = rawNewName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let source = containerGroups.first(where: { $0.name == sourceName }) else {
+            return "Группа «\(sourceName)» не найдена"
+        }
+        if containerGroups.contains(where: { $0.name == newName }) {
+            return "Группа «\(newName)» уже есть"
+        }
+        let dockerReady = status.isReady && handle.current != nil
+        if dockerReady {
+            do {
+                _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: newName))
+            } catch {
+                let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+                return "Сеть «\(newName)» не создана: \(message)"
+            }
+        }
+        var list = (try? localStore.containers()) ?? localContainers
+        var copies: [LocalContainer] = []
+        for original in list where original.groupID == sourceName {
+            var copy = original
+            copy.id = UUID().uuidString
+            copy.name = Self.uniqueContainerName(base: "\(original.name)-\(newName)", existing: Set(list.map(\.name)))
+            copy.dockerID = nil
+            copy.state = .pending
+            copy.error = nil
+            copy.createdAt = Date()
+            copy.groupID = newName
+            copy.ports = original.effectivePorts.map { mapping in
+                PortMapping(hostPort: nil, containerPort: mapping.containerPort, protocol: mapping.protocol)
+            }
+            copy.containerPort = copy.ports.first?.containerPort
+            copy.hostPort = nil
+            list.append(copy)
+            copies.append(copy)
+        }
+        var groups = containerGroups
+        groups.append(LocalGroup(name: newName, createdAt: source.createdAt))
+        groups.sort { $0.name < $1.name }
+        do {
+            try localStore.saveContainers(list)
+            try localStore.saveGroups(groups)
+        } catch {
+            return String(describing: error)
+        }
+        containerGroups = groups
+        loadLocalState()
+        log.info("сети", "группа \(sourceName) клонирована в \(newName): контейнеров \(copies.count)")
+        if dockerReady, !copies.isEmpty {
+            syncWithDocker(reason: "клонирование группы \(sourceName)")
+        }
+        return nil
+    }
+
+    private static func uniqueContainerName(base: String, existing: Set<String>) -> String {
+        var allowed = base
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        allowed = String(base.unicodeScalars.map { safe.contains($0) ? Character($0) : "-" })
+        if allowed.count > 64 { allowed = String(allowed.prefix(64)) }
+        if !existing.contains(allowed) { return allowed }
+        var suffix = 2
+        while true {
+            let tail = "-\(suffix)"
+            let head = String(allowed.prefix(max(1, 64 - tail.count)))
+            let candidate = head + tail
+            if !existing.contains(candidate) { return candidate }
+            suffix += 1
+        }
     }
 
     private var dockerClient: DockerClient {
@@ -3116,6 +3406,19 @@ final class EngineController: ObservableObject {
                 }
             }
 
+            if let localGroups = try? store.groups(), !localGroups.isEmpty {
+                let existingNetworks = (try? await client.listNetworks()) ?? []
+                let existingNames = Set(existingNetworks.map(\.name))
+                for group in localGroups where !existingNames.contains(group.name) {
+                    do {
+                        _ = try await client.createNetwork(DockerNetworkCreateRequest(name: group.name))
+                        log.info("сети", "группа \(group.name) создана в Docker")
+                    } catch {
+                        log.warn("сети", "группа \(group.name) не создана в Docker: \(error)")
+                    }
+                }
+            }
+
             let containers = (try? store.containers()) ?? []
             let selected: [LocalContainer]
             if let only {
@@ -3285,6 +3588,7 @@ final class EngineController: ObservableObject {
                 portBindings: portBindings.isEmpty ? nil : portBindings,
                 restartPolicy: restart,
                 shmSize: container.shmSizeBytes,
+                networkMode: container.groupID.flatMap { $0.isEmpty ? nil : $0 },
                 privileged: container.privileged,
                 mounts: mounts.isEmpty ? nil : mounts,
                 memory: memoryBytes,

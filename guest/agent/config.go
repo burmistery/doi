@@ -291,6 +291,43 @@ func hostsFileContent(name, ip string, extraHosts []string) string {
 	return b.String()
 }
 
+// hostsFileContentWithPeers добавляет к /etc/hosts имена и адреса
+// контейнеров той же сети/группы: так участники группы резолвят друг друга
+// без отдельного DNS-сервера.
+func hostsFileContentWithPeers(name, ip string, extraHosts []string, peers []hostPeer) string {
+	if ip == "" {
+		ip = "127.0.0.1"
+	}
+	var b strings.Builder
+	b.WriteString("127.0.0.1\tlocalhost\n")
+	b.WriteString("::1\tlocalhost\n")
+	b.WriteString(fmt.Sprintf("%s\t%s\n", ip, shortHostname(name)))
+	seen := map[string]bool{shortHostname(name): true}
+	sorted := append([]hostPeer{}, peers...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	for _, peer := range sorted {
+		if peer.Name == "" || peer.IP == "" || seen[peer.Name] {
+			continue
+		}
+		seen[peer.Name] = true
+		b.WriteString(fmt.Sprintf("%s\t%s\n", peer.IP, peer.Name))
+	}
+	for _, item := range extraHosts {
+		idx := strings.Index(item, ":")
+		if idx <= 0 || idx >= len(item)-1 {
+			continue
+		}
+		host := strings.TrimSpace(item[:idx])
+		addr := strings.TrimSpace(item[idx+1:])
+		if host == "" || addr == "" || seen[host] {
+			continue
+		}
+		seen[host] = true
+		b.WriteString(fmt.Sprintf("%s\t%s\n", addr, host))
+	}
+	return b.String()
+}
+
 func formatDockerTime(raw string) string {
 	if strings.TrimSpace(raw) == "" {
 		return "0001-01-01T00:00:00Z"

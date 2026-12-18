@@ -34,11 +34,12 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
+var stateDir = configGuestStateDir
+
 const (
 	containerdSocket = "/run/containerd/containerd.sock"
 	namespace        = "moby"
 	snapshotter      = "overlayfs"
-	stateDir         = configGuestStateDir
 	listenAddr       = configDockerListen
 	controlAddr      = configControlListen
 	bridgeName       = configBridgeName
@@ -118,8 +119,13 @@ type CreateRequest struct {
 	ExposedPorts map[string]any    `json:"ExposedPorts"`
 	// AutoStart — расширение Stead: запускать контейнер при старте движка
 	// (стандартный Docker API это поле не использует).
-	AutoStart  bool              `json:"AutoStart"`
-	HostConfig *CreateHostConfig `json:"HostConfig"`
+	AutoStart        bool                    `json:"AutoStart"`
+	HostConfig       *CreateHostConfig       `json:"HostConfig"`
+	NetworkingConfig *CreateNetworkingConfig `json:"NetworkingConfig,omitempty"`
+}
+
+type CreateNetworkingConfig struct {
+	EndpointsConfig map[string]json.RawMessage `json:"EndpointsConfig"`
 }
 
 type managedContainer struct {
@@ -246,12 +252,16 @@ type Agent struct {
 	containersReady chan struct{}
 	readyOnce       sync.Once
 
-	netMu      sync.Mutex
-	netMode    string
-	bridgeUp   bool
-	usedIPs    map[string]string // container ID -> IP
-	proxyLocks sync.Mutex
-	proxies    map[string][]net.Listener
+	netMu        sync.Mutex
+	netMode      string
+	bridgeUp     bool
+	usedIPs      map[string]string // container ID -> IP (legacy)
+	networks     map[string]*NetworkSpec
+	networkIPs   map[string]map[string]string // network name -> container ID -> IP
+	networkOrder []string
+	networkNext  int
+	proxyLocks   sync.Mutex
+	proxies      map[string][]net.Listener
 
 	logsMu sync.Mutex
 	events *eventStore
@@ -274,6 +284,7 @@ func main() {
 		containers:      make(map[string]*managedContainer),
 		containersReady: make(chan struct{}),
 		usedIPs:         make(map[string]string),
+		networkIPs:      make(map[string]map[string]string),
 		proxies:         make(map[string][]net.Listener),
 	}
 	a.events = newEventStore(stateDir)
@@ -433,6 +444,8 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.handleEvents(w, r)
 	case path == "/volumes" || path == "/volumes/create" || strings.HasPrefix(path, "/volumes/"):
 		a.handleVolumes(w, r)
+	case path == "/networks" || path == "/networks/create" || strings.HasPrefix(path, "/networks/"):
+		a.handleNetworks(w, r)
 	case path == "/_stead/events":
 		a.handleSteadEvents(w, r)
 	case path == "/_stead/logs":
@@ -865,6 +878,14 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		dockerError(w, dockerStatusForError(err), err.Error())
 		return
 	}
+	a.netMu.Lock()
+	a.ensureNetworkMapsLocked()
+	inspectNetwork := canonicalNetworkName(mc.NetMode)
+	inspectGateway := ""
+	if spec, serr := a.resolveNetworkLocked(inspectNetwork); serr == nil && spec.Driver == "bridge" {
+		inspectGateway = spec.Gateway
+	}
+	a.netMu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	pid := 0
@@ -953,15 +974,15 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 	}
 	portMap := formatPortBindings(mc.Ports)
 	ip := mc.IP
-	gateway := ""
-	if mc.NetMode == "bridge" {
-		gateway = bridgeGateway
-	}
+	gateway := inspectGateway
 	networks := map[string]any{}
-	if mc.NetMode == "host" {
+	switch inspectNetwork {
+	case "host":
 		networks["host"] = map[string]any{"IPAddress": "", "Gateway": "", "MacAddress": ""}
-	} else {
-		networks["bridge"] = map[string]any{"IPAddress": ip, "Gateway": gateway, "MacAddress": ""}
+	case "none":
+		networks["none"] = map[string]any{"IPAddress": "", "Gateway": "", "MacAddress": ""}
+	default:
+		networks[inspectNetwork] = map[string]any{"IPAddress": ip, "Gateway": gateway, "MacAddress": ""}
 	}
 	networkSettings := map[string]any{
 		"Ports":     portMap,
@@ -1030,9 +1051,9 @@ func (a *Agent) handleRenameContainer(w http.ResponseWriter, r *http.Request, id
 	oldName := mc.Name
 	mc.Name = name
 	mc.Hostname = shortHostname(name)
-	ip, mode, extra := mc.IP, mc.NetMode, append([]string{}, mc.ExtraHosts...)
+	mode := canonicalNetworkName(mc.NetMode)
 	a.mu.Unlock()
-	a.writeContainerFiles(mc.ID, name, mode, ip, extra)
+	a.refreshNetworkHosts(mode)
 	a.recordEvent("container", "rename", mc.ID,
 		map[string]string{"name": name, "oldName": oldName},
 		fmt.Sprintf("контейнер переименован: %s → %s", oldName, name))
@@ -1139,22 +1160,39 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	a.netMu.Lock()
-	mode := a.netMode
-	if mode == "" {
-		mode = "bridge"
-	}
-	a.netMu.Unlock()
-	if requested := strings.ToLower(strings.TrimSpace(hostCfg.NetworkMode)); requested != "" && requested != "default" {
-		switch requested {
-		case "host":
-			mode = "host"
-		case "bridge", bridgeName:
-			mode = "bridge"
-		default:
-			dockerError(w, http.StatusBadRequest, fmt.Sprintf("сеть %q не поддерживается (доступны bridge и host)", requested))
+	a.ensureNetworkMapsLocked()
+	mode := canonicalNetworkName(a.netMode)
+	requested := strings.TrimSpace(hostCfg.NetworkMode)
+	if (requested == "" || strings.EqualFold(requested, "default")) && req.NetworkingConfig != nil &&
+		len(req.NetworkingConfig.EndpointsConfig) > 0 {
+		if len(req.NetworkingConfig.EndpointsConfig) > 1 {
+			a.netMu.Unlock()
+			dockerError(w, http.StatusBadRequest, "поддерживается одна сеть/группа на контейнер")
 			return
 		}
+		for name := range req.NetworkingConfig.EndpointsConfig {
+			requested = name
+		}
 	}
+	if requested != "" && !strings.EqualFold(requested, "default") {
+		switch strings.ToLower(requested) {
+		case "host":
+			mode = "host"
+		case "none":
+			mode = "none"
+		case "bridge", strings.ToLower(bridgeName):
+			mode = "bridge"
+		default:
+			spec, rerr := a.resolveNetworkLocked(requested)
+			if rerr != nil {
+				a.netMu.Unlock()
+				dockerError(w, http.StatusBadRequest, rerr.Error())
+				return
+			}
+			mode = spec.Name
+		}
+	}
+	a.netMu.Unlock()
 
 	entrypoint := append([]string{}, imageDefaults.Entrypoint...)
 	cmd := append([]string{}, imageDefaults.Cmd...)
@@ -1266,7 +1304,7 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	if hostCfg.ShmSize > 0 {
 		specOpts = append(specOpts, oci.WithDevShmSize(shmSizeKB(req)))
 	}
-	if mode == "bridge" {
+	if mode != "host" {
 		specOpts = append(specOpts, oci.WithLinuxNamespace(specs.LinuxNamespace{
 			Type: specs.NetworkNamespace,
 			Path: "/run/netns/" + nsName,
@@ -1424,6 +1462,7 @@ func (a *Agent) handleRemoveContainer(w http.ResponseWriter, id string, r *http.
 		a.cancelRestart(mc)
 	}
 	a.closeProxies(mc.ID)
+	oldMode := canonicalNetworkName(mc.NetMode)
 	container, err := a.client.LoadContainer(a.ctx, mc.ID)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
@@ -1431,6 +1470,7 @@ func (a *Agent) handleRemoveContainer(w http.ResponseWriter, id string, r *http.
 			a.mu.Lock()
 			delete(a.containers, mc.ID)
 			a.mu.Unlock()
+			a.refreshNetworkHosts(oldMode)
 			a.recordEvent("container", "destroy", mc.ID,
 				map[string]string{"name": mc.Name, "image": mc.ImageRef, "volumes": boolToLabel(removeVolumes)},
 				fmt.Sprintf("удалён контейнер %s", mc.Name))
@@ -1451,6 +1491,7 @@ func (a *Agent) handleRemoveContainer(w http.ResponseWriter, id string, r *http.
 	a.mu.Lock()
 	delete(a.containers, mc.ID)
 	a.mu.Unlock()
+	a.refreshNetworkHosts(oldMode)
 	if removeVolumes {
 		a.removeContainerVolumes(mc)
 	}
@@ -1645,11 +1686,15 @@ func privilegedSpecOpt() oci.SpecOpts {
 }
 
 func (a *Agent) writeContainerFiles(id, name, mode, ip string, extraHosts []string) {
+	a.writeContainerFilesWithPeers(id, name, mode, ip, extraHosts, nil)
+}
+
+func (a *Agent) writeContainerFilesWithPeers(id, name, mode, ip string, extraHosts []string, peers []hostPeer) {
 	dir := filepath.Join(stateDir, "containers", id)
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(filepath.Join(stateDir, "resolv.conf"), []byte("nameserver "+guestDNS+"\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "hostname"), []byte(shortHostname(name)+"\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "hosts"), []byte(hostsFileContent(name, ip, extraHosts)), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "hosts"), []byte(hostsFileContentWithPeers(name, ip, extraHosts, peers)), 0o644)
 }
 
 func trimPortsJSON(raw string) []PortSpec {
