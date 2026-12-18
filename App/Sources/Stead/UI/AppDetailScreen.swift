@@ -55,7 +55,7 @@ struct AppDetailScreen: View {
             SafariSheet(url: target.url).ignoresSafeArea()
         }
         .sheet(isPresented: $showQR) {
-            QRShareSheet(title: item.displayName, text: recipe)
+            QRShareSheet(title: item.displayName, text: recipe, containerRow: item.row)
         }
         .overlay(alignment: .bottom) {
             if let toast {

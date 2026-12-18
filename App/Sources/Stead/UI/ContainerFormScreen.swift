@@ -24,7 +24,7 @@ struct ContainerFormScreen: View {
     @State private var command = ""
     @State private var openAfterRun = true
     @State private var autoStart = false
-    @State private var lanAccess = true
+    @State private var lanAccess = false
     @State private var restartMode: ContainerRestartMode = .no
     @State private var groupName: String?
     @State private var showAdvanced = false
@@ -290,9 +290,12 @@ struct ContainerFormScreen: View {
             .frame(minHeight: 46)
             ListDivider()
             Toggle(isOn: $lanAccess) {
-                Text("Доступ из локальной сети")
-                    .font(SteadFont.body)
-                    .foregroundStyle(SteadColors.label)
+                HStack(spacing: 6) {
+                    Text("Доступ из локальной сети")
+                        .font(SteadFont.body)
+                        .foregroundStyle(SteadColors.label)
+                    HelpBadge(help: "lan")
+                }
             }
             .tint(SteadColors.green)
             .padding(.horizontal, 14)
@@ -543,6 +546,7 @@ struct HelpBadge: View {
         case "command": return "Команда"
         case "restart": return "Политика перезапуска"
         case "data": return "Данные"
+        case "lan": return "Доступ из локальной сети"
         case "registry-token": return "Токен реестра"
         default: return help
         }
@@ -564,6 +568,8 @@ struct HelpBadge: View {
             return "Политика перезапуска: «При сбое» перезапускает при ошибке, «Всегда» и «Пока запущено» — после остановки контейнера или перезапуска Docker."
         case "data":
             return "Том Docker хранит данные контейнера в папке на iPhone. При удалении приложения том остаётся."
+        case "lan":
+            return "Пока выключено, приложение открывается только на этом iPhone по адресу localhost:<порт>. Включите, чтобы другие устройства в этой же сети могли открыть его по адресу телефона."
         case "registry-token":
             return "Токен Docker Hub: Account settings → Security → New access token. Вход поднимает лимит бесплатных скачиваний. Для своего реестра — пароль или токен доступа. Токен хранится в связке ключей и больше не показывается."
         default:

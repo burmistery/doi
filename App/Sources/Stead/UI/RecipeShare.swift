@@ -40,18 +40,42 @@ enum RecipeText {
 
 /// QR-код рецепта (макет `s-qr`): генерируется нативно через CoreImage.
 struct QRShareSheet: View {
+    @EnvironmentObject private var controller: EngineController
     @Environment(\.dismiss) private var dismiss
     let title: String
     let text: String
+    var containerRow: ContainerRow? = nil
+
+    private var local: LocalContainer? {
+        guard let row = containerRow, let id = row.localID else { return nil }
+        return controller.localContainers.first { $0.id == id }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    Text("Покажите код другому устройству — Stead распознает рецепт.")
-                        .font(SteadFont.sub)
-                        .foregroundStyle(SteadColors.label2)
-                        .multilineTextAlignment(.center)
+                    if let local, !local.lanAccess, let row = containerRow {
+                        VStack(spacing: 10) {
+                            Text("Доступ только с этого iPhone")
+                                .font(SteadFont.sub)
+                                .foregroundStyle(SteadColors.label)
+                                .multilineTextAlignment(.center)
+                            Button("Разрешить доступ из локальной сети") {
+                                controller.setContainerLanAccess(row, enabled: true)
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity)
+                        .steadCard()
+                    }
+                    if containerRow == nil {
+                        Text("Покажите код другому устройству — Stead распознает рецепт.")
+                            .font(SteadFont.sub)
+                            .foregroundStyle(SteadColors.label2)
+                            .multilineTextAlignment(.center)
+                    }
                     if let image = Self.qrImage(from: text) {
                         Image(uiImage: image)
                             .interpolation(.none)
