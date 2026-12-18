@@ -1010,8 +1010,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
       <button class="navitem" data-target="create">Новое приложение</button>
       <button class="navitem" data-target="sharemenu">Поделиться · выбор</button>
       <button class="navitem" data-target="qr">QR-код рецепта</button>
-      <button class="navitem" data-target="share">Лист iOS «Поделиться»</button>
-      <button class="navitem" data-target="import">Файл .stead</button>
+      <button class="navitem" data-target="share">Системный лист «Поделиться»</button>
 
       <div class="navlabel">Расширенное</div>
       <button class="navitem" data-target="images">Образы · тома · сети</button>
@@ -1887,7 +1886,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                       <div class="qrcap" style="margin-top:4px">Получатель наведёт камеру: «+» → «Сканировать QR»</div>
                     </div>
                   </div>
-                  <p class="caption-line" style="text-align:center;margin-top:10px">Только рецепт · 4 КБ · образ получатель скачает из каталога</p>
+                  <p class="caption-line" style="text-align:center;margin-top:10px">Только рецепт · текст · образ получатель скачает из каталога</p>
                 </div>
                 <div id="qrLanOff" hidden>
                   <div class="card flat" style="text-align:center;padding:18px">
@@ -1914,60 +1913,22 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <span class="tile g-pink"><svg class="ic"><use href="#i-cloud"/></svg></span>
                   <div class="grow">
                     <div class="t" style="font-size:16px">Домашнее облако</div>
-                    <div class="sub">Рецепт · 4 КБ · без образа</div>
+                    <div class="sub">Рецепт · текст · без образа</div>
                   </div>
                 </div>
+                <div class="mono" style="margin-top:12px;font-size:11px;color:var(--label2);background:#08090b;border-radius:12px;padding:10px 12px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);white-space:pre-wrap;word-break:break-word">nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow</div>
 
                 <div class="targets" style="margin-top:16px">
                   <div class="target"><span class="tb airdrop"><svg class="ic"><use href="#i-share"/></svg></span>AirDrop</div>
                   <div class="target"><span class="tb msg"><svg class="ic"><use href="#i-msg"/></svg></span>Сообщения</div>
                   <div class="target"><span class="tb mail"><svg class="ic"><use href="#i-mail"/></svg></span>Почта</div>
-                  <div class="target"><span class="tb"><svg class="ic"><use href="#i-doc"/></svg></span>Файлы</div>
+                  <div class="target"><span class="tb"><svg class="ic"><use href="#i-doc"/></svg></span>Заметки</div>
                 </div>
 
                 <div class="note">
                   <svg class="ic"><use href="#i-lock"/></svg>
-                  <span>Только рецепт: данные и пароли не передаются. Файл 4 КБ, образ получатель скачает из каталога.</span>
+                  <span>Системный лист получает строку: только текст рецепта, без файла. Данные и пароли не передаются, образ получатель скачает из каталога.</span>
                 </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- ============ IMPORT ============ -->
-          <section class="screen sheetmode" id="s-import">
-            <div class="sheet">
-              <div class="grabber"></div>
-              <div class="sheethead">
-                <button class="shclose" data-back><svg class="ic"><use href="#i-x"/></svg></button>
-                <span class="st">Импорт</span>
-                <span style="width:28px"></span>
-              </div>
-              <div class="scroll">
-                <div class="card flat" style="display:flex;align-items:center;gap:14px">
-                  <span class="tile lg g-gray"><svg class="ic"><use href="#i-doc"/></svg></span>
-                  <div class="grow">
-                    <div class="t" style="font-size:16px">домашнее-облако.stead</div>
-                    <div class="sub">96 МБ · AirDrop · сегодня, 14:20</div>
-                  </div>
-                </div>
-
-                <div class="list" style="margin-top:14px">
-                  <div class="row plain"><span class="k">Приложение</span><span class="v">Домашнее облако</span></div>
-                  <div class="row plain"><span class="k">Образ</span><span class="v mono">nextcloud:29 · 1,1 ГБ</span></div>
-                  <div class="row plain"><span class="k">Порты</span><span class="v">8080 → 80</span></div>
-                  <div class="row plain"><span class="k">Переменные</span><span class="v">2</span></div>
-                  <div class="row plain"><span class="k">Данные</span><span class="v">не входят в файл</span></div>
-                </div>
-
-                <div class="note">
-                  <svg class="ic"><use href="#i-drive"/></svg>
-                  <span>Понадобится 1,2 ГБ — свободно 1,8 ГБ. Файл создан в Stead 0.5.</span>
-                </div>
-
-                <button class="btn primary" style="height:52px;margin-top:18px" data-goto="installp">Установить</button>
-                <button class="btn ghost" style="margin-top:8px" data-act="show-file">Показать состав файла</button>
-                <div class="logbox" id="fileCompose" hidden><div class="ln">services:</div><div class="ln">  nextcloud:</div><div class="ln">    image: nextcloud:29</div><div class="ln">    ports:</div><div class="ln">      - "8080:80"</div><div class="ln">    volumes:</div><div class="ln">      - nextcloud-data:/var/www/html</div></div>
-                <p class="footnote">Если образа нет на устройстве и скачать его не удалось, импорт остановится с ошибкой. <span data-goto="ingerror" style="color:var(--blue);cursor:pointer">Образ не найден</span></p>
               </div>
             </div>
           </section>
@@ -2686,7 +2647,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               </div>
               <div class="warnbox" id="engineErrorBox" hidden style="background:rgba(255,69,58,.1);box-shadow:inset 0 0 0 1px rgba(255,69,58,.35)">
                 <div class="wt" style="color:var(--red)">Последний запуск завершился ошибкой</div>
-                <div class="ws">Телефону не хватило памяти — ядро было остановлено системой. Данные и настройки приложений сохранены. Закройте другие приложения на iPhone, чтобы освободить память, затем запустите ядро снова. Stead сам подбирает память ядра под возможности телефона и использует файл подкачки.</div>
+                <div class="ws">Телефону не хватило памяти — ядро было остановлено системой. Данные и настройки приложений сохранены. Закройте другие приложения на iPhone, чтобы освободить память, затем запустите ядро снова. Stead сам подбирает память ядра под возможности телефона и использует отдельный swap-файл (4–8 ГБ).</div>
                 <div class="wbrow">
                   <button class="btn primary small" id="engineRestart">Запустить снова</button>
                   <button class="btn secondary small" id="engineErrReport">Отправить отчёт об ошибке</button>
@@ -2700,7 +2661,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <div class="row plain"><span class="k">Диск данных</span><span class="v" id="diskVal">24 ГБ · занято 340 МБ</span></div>
                 <div class="row plain tap" id="diskExpandRow"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Расширить до 32 ГБ…</span></div>
               </div>
-              <p class="caption-line">Stead сам подбирает память и процессоры под телефон; при нехватке памяти ядро использует файл подкачки.</p>
+              <p class="caption-line">Stead сам подбирает память и процессоры под телефон. Если памяти не хватит, ядро использует отдельный swap-файл на диске — сразу достаточного объёма (4–8 ГБ).</p>
 
               <div class="secl">Журналы</div>
               <div class="list">
@@ -2925,8 +2886,8 @@ CMD ["python3", "app.py"]</textarea>
               <div class="ai-scroll" id="aiScroll">
                 <div class="card flat" style="display:flex;align-items:center;gap:10px;padding:11px 13px;margin-bottom:10px">
                   <span class="tile sm g-purple"><svg class="ic"><use href="#i-sliders"/></svg></span>
-                  <div class="grow"><div class="t" style="font-size:14px">Модель не настроена</div><div class="sub" style="white-space:normal">Укажите провайдера и ключ — без ключа помощник недоступен</div></div>
-                  <button class="btn soft small" data-goto="aisettings">Настроить</button>
+                  <div class="grow"><div class="t" style="font-size:14px">Бесплатный тариф</div><div class="sub" style="white-space:normal">Осталось 7 из 10 запросов сегодня</div></div>
+                  <button class="btn soft small" data-goto="aisettings">Тариф</button>
                 </div>
                 <div class="msg bot">Привет! Я помогу с приложениями: найду образ по описанию, создам приложение, соберу образ из Dockerfile или Compose. Чем заняться?</div>
                 <div class="ai-sugg">
@@ -3173,10 +3134,11 @@ CMD ["python3", "app.py"]</textarea>
               </div>
               <div class="scroll">
                 <div class="list" style="margin-top:0">
-                  <div class="row plain tap" data-cycle="OpenAI|Anthropic|Локальная модель|Не выбран"><span class="k">Провайдер</span><span class="v" style="display:flex;align-items:center;gap:6px">Не выбран<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
-                  <div class="row plain"><span class="k">Ключ</span><input class="input" type="password" placeholder="sk-…" autocomplete="off"></div>
+                  <div class="row plain tap" data-cycle="Бесплатный · 10 запросов в день|Платный · по подписке"><span class="k">Тариф</span><span class="v" style="display:flex;align-items:center;gap:6px">Бесплатный · 10 запросов в день<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
+                  <div class="row plain"><span class="k">Осталось сегодня</span><span class="v">7 из 10 запросов</span></div>
                 </div>
-                <p class="caption-line">Без ключа помощник недоступен. Ключ хранится в связке ключей устройства.</p>
+                <p class="caption-line">Помощник работает только через Stead: бесплатный тариф с лимитом запросов в день или платный по подписке. Свой ключ или другого провайдера подключить нельзя.</p>
+                <p class="caption-line">Запросы отправляются только по кнопке «Отправить»; данные контейнеров не передаются без вашего согласия.</p>
                 <button class="btn primary" id="aiSaveSettings" style="margin-top:14px">Сохранить</button>
                 <div class="expbadge" style="margin-top:14px">Эксперимент</div>
               </div>
@@ -3271,11 +3233,11 @@ CMD ["python3", "app.py"]</textarea>
           <div class="modalback" id="reportModal">
             <div class="modalcard">
               <h3>Отчёт об ошибке</h3>
-              <div>В отчёт войдут:</div>
-              <div style="font-size:13px;color:var(--label2);line-height:1.6">• версия Stead 0.5 (412) и модель iPhone<br>• журнал ядра · 12 МБ<br>• журналы сеансов контейнеров · 6 сеансов<br>• состояние ВМ и последние ошибки</div>
+              <div>Отчёт — zip-архив для отправки на почту:</div>
+              <div style="font-size:13px;color:var(--label2);line-height:1.6">zip · журнал ядра, журналы сеансов, состояние ВМ, версия и модель</div>
               <div class="mrow">
-                <button data-modal-close>Отмена</button>
-                <button id="reportSend">Отправить</button>
+                <button id="reportSave">Сохранить в Файлы</button>
+                <button id="reportMail">Отправить на почту</button>
               </div>
             </div>
           </div>
@@ -3374,7 +3336,7 @@ CMD ["python3", "app.py"]</textarea>
   "use strict";
   var META = {
     enginelog: ["", "Журнал ядра", "Отдельный экран: фильтры «Всё / Ядро / Linux / Снимок / Гость», живая лента с миллисекундами, «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
-    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + swap, процессоры автоматически — все ядра телефона, диск данных), сеть и доступ (локальный API только на устройстве, DNS по умолчанию, доступ извне выключен), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением. Процессоры применяются после пересоздания снимка; при пересчёте памяти снимок пересоздаётся сам."],
+    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + отдельный swap-файл 4–8 ГБ, процессоры автоматически — все ядра телефона, диск данных), журналы (хранение 7 дней · 200 МБ), сеть и доступ (DNS, доступ из локальной сети), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением; демо-состояние «Обычное / Ошибка памяти» с отчётом об ошибке."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
     ttyapp: ["", "Терминал · сессия", "Полноэкранная сессия, подключённая к самому приложению: живая плашка «Сеанс подключён», вывод, добавочные клавиши (Esc, Ctrl, Tab, стрелки), строка ввода. «Приложения» — отсоединиться, приложение продолжает работать; красная кнопка — остановить."],
@@ -3400,10 +3362,9 @@ CMD ["python3", "app.py"]</textarea>
     install: ["16", "Установка · форма", "Одна кнопка и два вопроса, на которые уже даны разумные ответы: имя и порт. «Открыть после установки» включено."],
     installp: ["17", "Установка · прогресс", "Вместо бесконечной крутилки — сколько скачано, сколько осталось и оценка времени. Отмена в любой момент."],
     create: ["18", "Новое приложение", "Форма запуска: основа, имя, группа, доступ, данные, переменные. Интерактивный режим, сеть, DNS, перезапуск, лимиты, привилегии, TTY и «вставить параметры запуска» — под кнопкой «Расширенные настройки»."],
-    sharemenu: ["19", "Поделиться · маленькое меню", "Всплывает рядом с кнопкой «Поделиться»: заголовок «Домашнее облако · рецепт 4 КБ» и две строки — «Показать QR-код» (лист с QR) и «Отправить файл…» (родной лист iOS). QR нельзя встроить в системный лист — поэтому сначала выбор."],
-    qr: ["20", "QR-код рецепта", "Большой QR-код на светлой карточке: получатель наводит камеру: «+» → «Сканировать QR». Только рецепт, 4 КБ, без образа."],
-    share: ["21", "Лист iOS «Поделиться»", "Настоящий UIActivityViewController: AirDrop / Сообщения / Почта / Файлы. Только рецепт, 4 КБ, без образа. Никаких собственных действий внутри листа."],
-    import: ["20", "Файл .stead из Файлов или AirDrop", "Когда .stead открывают в Stead не через «+», а из Файлов/AirDrop: видно, что внутри и сколько места понадобится. Ошибки «не хватает места» и «файл повреждён» — с конкретными действиями."],
+    sharemenu: ["19", "Поделиться · маленькое меню", "Всплывает рядом с кнопкой «Поделиться»: заголовок «Домашнее облако · рецепт · текст» и строки — «Скопировать текст» (в буфер), «Показать QR-код» (лист с QR) и «Отправить текст…» (системный лист получает строку, без файла)."],
+    qr: ["20", "QR-код рецепта", "Большой QR-код на светлой карточке: получатель наводит камеру: «+» → «Сканировать QR». Только рецепт, текст, без образа."],
+    share: ["21", "Системный лист «Поделиться»", "Настоящий UIActivityViewController получает строку рецепта: AirDrop / Сообщения / Почта / Заметки. Только текст рецепта, без файла и образа. Никаких собственных действий внутри листа."],
     images: ["21", "Расширенное · образы, тома, сети, сборки", "Экран открывается из «Настроек» → «Расширенные настройки». Сегменты «Образы · Тома · Сети · Сборки», размеры, число слоёв, digest. Групповые сети видны в «Сетях». Массовый выбор долгим нажатием, «Очистить» с оценкой освобождаемого места."],
     data: ["", "Образы и данные", "Управление хранилищем: отметка вручную, «Выбрать все», удаление выбранного и отдельно «Удалить неиспользуемые» образы и тома."],
     build: ["", "Новый образ", "Сборка образа из Dockerfile или Compose: название, редактор, «Собрать». Образ попадает в библиотеку и используется для создания приложений."],
@@ -3418,7 +3379,7 @@ CMD ["python3", "app.py"]</textarea>
     portbusy: ["", "Ошибка запуска · порт занят", "Ошибка запуска при занятом порте с кнопкой «Изменить порт»."],
     nospace: ["", "Недостаточно места", "Блокирующая ошибка до старта скачивания при нехватке места на iPhone, переход в «Хранилище»."],
     ingerror: ["", "Импорт · образ не найден", "Ошибка импорта, когда образа нет локально и скачать его нельзя: переход в Библиотеку или ввод другого образа."],
-    aisettings: ["", "Помощник · настройка", "Провайдер и ключ модели; без ключа помощник недоступен. Запросы только по кнопке, данные не передаются без согласия."],
+    aisettings: ["", "Помощник · тариф", "Тариф помощника: «Бесплатный · 10 запросов в день» или «Платный · по подписке», остаток лимита; свой ключ и сторонний провайдер подключить нельзя. Запросы только по кнопке, данные не передаются без согласия."],
     ipad: ["23", "iPad · боковая панель", "Та же модель, адаптивная: сайдбар (ядро всегда внизу), список с группой в цветной рамке и детали рядом. Ложится на iPadOS 18 (sidebarAdaptable)."]
   };
 
@@ -3481,9 +3442,10 @@ CMD ["python3", "app.py"]</textarea>
     // режимов больше нет: интерфейс один, расширенное прячется за сворачиваемыми блоками
   }
 
-  var SHARE_ITEMS = '<div class="qhead">Домашнее облако · рецепт 4 КБ</div>' +
+  var SHARE_ITEMS = '<div class="qhead">Домашнее облако · рецепт · текст</div>' +
+    '<button data-share-copy="1">Скопировать текст <svg class="ic"><use href="#i-copy"/></svg></button>' +
     '<button data-goto="qr">Показать QR-код <svg class="ic"><use href="#i-qr"/></svg></button>' +
-    '<button data-goto="share">Отправить файл… <svg class="ic"><use href="#i-share"/></svg></button>';
+    '<button data-goto="share">Отправить текст… <svg class="ic"><use href="#i-share"/></svg></button>';
 
   function showToast(msg){
     var scr = document.querySelector('.screen.overlay.active') || document.querySelector('.screen.active');
@@ -3627,6 +3589,13 @@ CMD ["python3", "app.py"]</textarea>
     var shareTrig = e.target.closest('[data-goto="sharemenu"]');
     if (shareTrig){
       showShareMenuAt(shareTrig.getBoundingClientRect());
+      return;
+    }
+    var shareCopy = e.target.closest('[data-share-copy]');
+    if (shareCopy){
+      closeQuick();
+      try { navigator.clipboard && navigator.clipboard.writeText('nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow — рецепт Stead'); } catch(err){}
+      showToast('Текст рецепта скопирован');
       return;
     }
     var popupEl = document.querySelector('.qpop');
@@ -4623,15 +4592,11 @@ CMD ["python3", "app.py"]</textarea>
     }
     else if (a === 'lib-retry'){ showToast('Каталог обновляется…'); setTimeout(function(){ go('library'); }, 400); }
     else if (a === 'cancel-run'){ showToast('Установка отменена'); setTimeout(function(){ go('image'); }, 300); }
-    else if (a === 'show-file'){
-      var fc = document.getElementById('fileCompose');
-      if (fc){ fc.hidden = !fc.hidden; el.textContent = fc.hidden ? 'Показать состав файла' : 'Скрыть состав файла'; }
-    }
     else if (a === 'open-ios-settings'){ showToast('Открываем Настройки iPhone…'); }
     else if (a === 'add-app'){ go('create'); }
     else if (a === 'create-copy'){ showToast('Копия создана'); setTimeout(function(){ go('apps'); }, 400); }
     else if (a === 'logs-sessions'){ var lg = document.getElementById('s-logs'); if (lg) go('logs'); showToast('Сеанс: 3 · сегодня 14:02'); }
-    else if (a === 'import-image'){ go('import'); }
+    else if (a === 'import-image'){ go('build'); }
     else if (a === 'open-app'){ go('browser'); }
     else if (a === 'toggle-mini'){
       var on = el.classList.toggle('green');
@@ -4686,10 +4651,15 @@ CMD ["python3", "app.py"]</textarea>
   if (errorReport) errorReport.addEventListener('click', function(){
     var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
   });
-  var reportSend = document.getElementById('reportSend');
-  if (reportSend) reportSend.addEventListener('click', function(){
+  var reportSave = document.getElementById('reportSave');
+  if (reportSave) reportSave.addEventListener('click', function(){
     var m = document.getElementById('reportModal'); if (m) m.style.display = 'none';
-    showToast('Отчёт отправлен');
+    showToast('Отчёт сохранён в «Файлы» · zip');
+  });
+  var reportMail = document.getElementById('reportMail');
+  if (reportMail) reportMail.addEventListener('click', function(){
+    var m = document.getElementById('reportModal'); if (m) m.style.display = 'none';
+    showToast('Письмо с отчётом открыто в Почте');
   });
   var startAllBtn = document.getElementById('startAllBtn');
   if (startAllBtn) startAllBtn.addEventListener('click', function(){
