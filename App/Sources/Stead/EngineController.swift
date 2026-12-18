@@ -186,10 +186,12 @@ enum EngineRunner {
             log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
             log.info("memory", "память до подготовки образов: \(EngineController.footprintMB()) МБ")
             let syncStart = Date()
+            let pendingRemovals = (try? LocalStore(root: paths.storeDir).pendingDeletes())?.imageReferences ?? []
             do {
                 let report = try ContainerdStore.sync(
                     imagesDisk: paths.imagesDisk,
                     layout: layout,
+                    removing: pendingRemovals,
                     log: { message in log.info("образы", message) }
                 )
                 log.info(
@@ -631,10 +633,12 @@ enum EngineRunner {
         log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
         log.info("memory", "память до подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
         let syncStart = Date()
+        let pendingRemovals = (try? LocalStore(root: paths.storeDir).pendingDeletes())?.imageReferences ?? []
         do {
             let report = try ContainerdStore.sync(
                 imagesDisk: paths.imagesDisk,
                 layout: layout,
+                removing: pendingRemovals,
                 log: { message in log.info("образы", message) }
             )
             log.info(
@@ -1415,6 +1419,7 @@ final class EngineController: ObservableObject {
         let layout = localStore.layout
         let paths = self.paths
         let log = self.log
+        let pendingRemovals = (try? localStore.pendingDeletes())?.imageReferences ?? []
         // ВМ выключена не потому, что handle.current == nil: с внутренним
         // снимком движок остаётся жив на паузе. Готовим images.img без гостя,
         // когда Docker не готов (ВМ выключена/на паузе).
@@ -1445,6 +1450,7 @@ final class EngineController: ObservableObject {
                     let syncReport = try ContainerdStore.sync(
                         imagesDisk: paths.imagesDisk,
                         layout: layout,
+                        removing: pendingRemovals,
                         log: { message in log.info("образы", message) }
                     )
                     log.info(
@@ -1757,6 +1763,15 @@ final class EngineController: ObservableObject {
         refreshLog()
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
+                // Образ мог быть удалён, пока контейнер остался: тогда он
+                // скачивается из реестра в guest заново до запуска.
+                if !row.image.isEmpty {
+                    try await Self.ensureImageInDocker(
+                        reference: row.image,
+                        client: client,
+                        log: log
+                    )
+                }
                 try await client.startContainer(id: dockerID)
                 if let localID {
                     Self.updateLocalContainer(localID, in: store) { container in
@@ -1864,20 +1879,14 @@ final class EngineController: ObservableObject {
 
     /// Удалить образ: из хранилища iPhone и/или из Docker. Если Docker
     /// выключен, удаление из Docker ставится в очередь и выполняется при
-    /// включении ВМ.
+    /// включении ВМ. Контейнер, созданный из образа, не мешает удалению: его
+    /// снапшот остаётся в containerd, а при следующем запуске контейнера
+    /// недостающий образ скачается заново.
     func deleteImageRow(_ row: ImageRow) {
         guard !operationBusy else { return }
         operationError = nil
         let name = row.reference
         let dockerReady = status.isReady && handle.current != nil
-        if row.inStore,
-           let containers = try? localStore.containers(),
-           containers.contains(where: { ImageName.same($0.imageReference, row.reference) }) {
-            let message = LocalStoreError.imageInUse(row.reference).description
-            operationError = message
-            log.error("образы", "удаление \(name) не удалось: \(message)")
-            return
-        }
         if dockerReady {
             operationBusy = true
             operationStage = "удаляю образ \(name)"
@@ -1934,8 +1943,12 @@ final class EngineController: ObservableObject {
                 return
             }
         }
+        enqueuePendingDelete(imageReference: name)
         // ВМ выключена: убираем образ и его блобы/снапшоты из containerd на
-        // images.img силами iPhone, не запуская гостя.
+        // images.img силами iPhone, не запуская гостя. Список удаления
+        // передаём явно: образы, скачанные гостем из реестра, в OCI-раскладе
+        // iPhone не значатся и должны сохраняться до явного удаления.
+        let pendingRemovals = (try? localStore.pendingDeletes())?.imageReferences ?? []
         operationBusy = true
         operationStage = "убираю образ с диска iPhone"
         let layout = localStore.layout
@@ -1949,6 +1962,7 @@ final class EngineController: ObservableObject {
                     let syncReport = try ContainerdStore.sync(
                         imagesDisk: paths.imagesDisk,
                         layout: layout,
+                        removing: pendingRemovals,
                         log: { message in logRef.info("образы", message) }
                     )
                     logRef.info("образы", "образ убран и из containerd на images.img: удалено образов \(syncReport.removedImages.count), блобов \(syncReport.removedContent.count), снапшотов \(syncReport.removedSnapshots.count)")
@@ -1964,7 +1978,6 @@ final class EngineController: ObservableObject {
                     self.operationError = failure
                     self.log.error("образы", "удаление \(name) с диска iPhone не удалось: \(failure)")
                 }
-                self.enqueuePendingDelete(imageReference: name)
                 if let dockerID = row.dockerID {
                     self.dockerImages.removeAll { $0.id == dockerID }
                 }
@@ -2157,7 +2170,6 @@ final class EngineController: ObservableObject {
                     try await Self.ensureImageInDocker(
                         reference: container.imageReference,
                         client: client,
-                        store: store,
                         log: log
                     )
                     let request = Self.dockerCreateRequest(for: container)
@@ -2271,21 +2283,23 @@ final class EngineController: ObservableObject {
         return request
     }
 
-    /// Убедиться, что образ есть в Docker. Все образы из хранилища iPhone
-    /// заранее разложены в containerd на `images.img` при выключенной ВМ,
-    /// поэтому здесь только проверка: если образа в Docker нет — образ не
-    /// подготовлен к этому запуску ВМ.
+    /// Убедиться, что образ есть в Docker. Если образа нет — он скачивается из
+    /// реестра в containerd гостя вместе с распаковкой слоёв в снапшоты
+    /// (`POST /images/create`): так контейнер запускается и после удаления его
+    /// образа, и после скачивания образа на iPhone при работающей ВМ.
     private nonisolated static func ensureImageInDocker(
         reference: String,
         client: DockerClient,
-        store: LocalStore,
         log: EngineLog
     ) async throws {
-        if try await client.findImage(reference: reference) != nil { return }
-        guard let stored = try store.storedReference(matching: reference) else {
-            throw LocalStoreError.io("образа «\(reference)» нет ни в хранилище iPhone, ни в Docker — скачайте его")
+        let clean = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            throw LocalStoreError.io("не указан образ")
         }
-        throw LocalStoreError.io("образ \(stored) не разложен в containerd на images.img — выключите и включите ВМ")
+        if try await client.findImage(reference: clean) != nil { return }
+        log.info("образы", "образа \(clean) нет в Docker — скачиваю его в guest из реестра")
+        try await client.pullImage(reference: clean, platform: "linux/arm64")
+        log.info("образы", "образ скачан в Docker: \(clean)")
     }
 
     /// Уход приложения в фон: QMP не трогаем — iOS сам приостанавливает процесс

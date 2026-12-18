@@ -224,13 +224,10 @@ public struct PendingDeletes: Codable, Equatable, Sendable {
 }
 
 public enum LocalStoreError: Error, Equatable, CustomStringConvertible {
-    case imageInUse(String)
     case io(String)
 
     public var description: String {
         switch self {
-        case .imageInUse(let reference):
-            return "образ «\(reference)» используется контейнером — сначала удалите контейнер"
         case .io(let reason):
             return "хранилище iPhone: \(reason)"
         }
@@ -288,11 +285,10 @@ public struct LocalStore: Sendable {
         }
     }
 
-    /// Удалить образ из хранилища iPhone. Образ, занятый контейнером, не
-    /// удаляется — как и в Docker.
+    /// Удалить образ из хранилища iPhone. Контейнеры, созданные из образа,
+    /// остаются: их снапшоты живут в containerd отдельно, а недостающий образ
+    /// скачается заново при запуске контейнера.
     public func removeImage(reference: String) throws {
-        let busy = try containers().contains { ImageName.same($0.imageReference, reference) }
-        if busy { throw LocalStoreError.imageInUse(reference) }
         do {
             try layout.removeImage(reference: reference)
         } catch {

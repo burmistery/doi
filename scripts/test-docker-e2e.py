@@ -357,6 +357,37 @@ def list_images(dport: int) -> list[dict]:
     return json.loads(body)
 
 
+def split_image_ref(reference: str) -> tuple[str, str]:
+    slash = reference.rfind("/")
+    colon = reference.rfind(":")
+    if colon > slash:
+        return reference[:colon], reference[colon + 1:]
+    return reference, "latest"
+
+
+def pull_image(port: int, reference: str, timeout: int = 1800) -> None:
+    repo, tag = split_image_ref(reference)
+    path = (
+        "/images/create?fromImage=" + quote(repo, safe="")
+        + "&tag=" + quote(tag, safe="")
+        + "&platform=" + quote("linux/arm64", safe="")
+    )
+    status, body = docker_request(port, "POST", path, timeout=timeout)
+    text = body.decode(errors="replace")
+    if status != 200:
+        die(f"pull {reference}: HTTP {status}: {text[:400]!r}")
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if message.get("error"):
+            die(f"pull {reference}: {message['error']}")
+
+
 def assert_image_present(dport: int, context: str) -> dict:
     images = list_images(dport)
     for image in images:
@@ -580,6 +611,27 @@ def main() -> int:
         die(f"start после сброса: HTTP {status}: {body[:300]!r}")
     wait_http(host_port, WEB_MARKER)
     log("после сброса контейнер запущен и отвечает по порту")
+
+    # 5.5. Удаление образа при работающем контейнере и автоскачивание образа
+    #      гостем из реестра при его отсутствии (POST /images/create).
+    log("удаляю образ при работающем контейнере")
+    image = assert_image_present(dport2, "перед удалением образа при контейнере")
+    image_id = image["Id"]
+    status, body = docker_request(dport2, "DELETE", f"/images/{quote(image_id, safe='')}", timeout=120)
+    if status != 200:
+        die(f"delete image при контейнере: HTTP {status}: {body[:300]!r}")
+    if any(image_id == item.get("Id") for item in list_images(dport2)):
+        die("образ остался в списке после удаления при работающем контейнере")
+    assert_container(dport2, cid, "running", "после удаления образа")
+    wait_http(host_port, WEB_MARKER)
+    log("образ удалён, контейнер продолжает работать и отвечать по порту")
+
+    log(f"скачиваю образ в guest из реестра: {REF_IMAGE}")
+    pull_image(dport2, REF_IMAGE)
+    assert_image_present(dport2, "после скачивания гостем")
+    assert_container(dport2, cid, "running", "после скачивания образа")
+    wait_http(host_port, WEB_MARKER)
+    log("образ скачан гостем, контейнер работает и отвечает по порту")
 
     # 6. Удаление контейнера и образа через Docker API + снятие hostfwd.
     log("удаляю контейнер")

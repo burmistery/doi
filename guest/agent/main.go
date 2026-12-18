@@ -24,6 +24,7 @@ import (
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/containers"
 	"github.com/containerd/containerd/v2/core/images"
+	"github.com/containerd/containerd/v2/core/remotes/docker"
 	"github.com/containerd/containerd/v2/pkg/cio"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	"github.com/containerd/containerd/v2/pkg/oci"
@@ -299,8 +300,7 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/images/json" && r.Method == http.MethodGet:
 		a.handleListImages(w)
 	case path == "/images/create" && r.Method == http.MethodPost:
-		dockerError(w, http.StatusNotImplemented,
-			"скачивание образа выполняется на iPhone (OCI) и раскладывается в images.img без Dockerd")
+		a.handlePullImage(w, r)
 	case path == "/images/load" && r.Method == http.MethodPost:
 		dockerError(w, http.StatusNotImplemented,
 			"импорт образа выполняется на iPhone (OCI) и раскладывается в images.img без Dockerd")
@@ -442,6 +442,103 @@ func (a *Agent) handleRemoveImage(w http.ResponseWriter, rawID string) {
 		return
 	}
 	writeJSON(w, http.StatusOK, []map[string]string{{"Deleted": name}})
+}
+
+// pullReference собирает каноническое имя образа из параметров Docker API
+// `POST /images/create` (`fromImage`, `tag`).
+func pullReference(fromImage, tag string) (string, error) {
+	repo := strings.TrimSpace(fromImage)
+	if repo == "" {
+		return "", errors.New("не указан образ")
+	}
+	tag = strings.TrimSpace(tag)
+	if tag != "" && !strings.Contains(repo, "@") {
+		slash := strings.LastIndex(repo, "/")
+		if colon := strings.LastIndex(repo, ":"); colon > slash {
+			repo = repo[:colon]
+		}
+		repo += ":" + tag
+	}
+	canonical := normalizeImageRef(repo)
+	if canonical == "" {
+		return "", errors.New("не указан образ")
+	}
+	return canonical, nil
+}
+
+// handlePullImage скачивает образ из реестра в containerd гостя и распаковывает
+// слои в снапшоты прямо на images.img. Docker API отдаёт прогресс NDJSON-ом:
+// заголовок уходит сразу, затем строки статуса раз в 15 секунд (чтобы таймауты
+// HTTP на хосте не сработали на долгом скачивании), а ошибка приходит строкой
+// {"error": "..."} даже при HTTP 200 — как у Docker.
+func (a *Agent) handlePullImage(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	canonical, err := pullReference(query.Get("fromImage"), query.Get("tag"))
+	if err != nil {
+		dockerError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	display := displayImageRef(canonical)
+	if _, _, err := a.findImageInfo(canonical); err == nil {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "Already exists: " + display})
+		return
+	} else if !errdefs.IsNotFound(err) {
+		dockerError(w, dockerStatusForError(err), err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	writeLine := func(value any) {
+		data, err := json.Marshal(value)
+		if err != nil {
+			return
+		}
+		_, _ = w.Write(append(data, '\n'))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	writeLine(map[string]string{"status": "скачиваю " + display + " из реестра"})
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	log.Printf("скачиваю образ %s из реестра", canonical)
+	done := make(chan error, 1)
+	go func() {
+		resolver := docker.NewResolver(docker.ResolverOptions{})
+		image, pullErr := a.client.Pull(ctx, canonical,
+			containerd.WithResolver(resolver),
+			containerd.WithPullUnpack,
+			containerd.WithPullSnapshotter(snapshotter),
+			containerd.WithPlatform("linux/arm64"),
+		)
+		if pullErr == nil && image != nil {
+			log.Printf("образ скачан из реестра и разложен в снапшоты: %s", canonical)
+		}
+		done <- pullErr
+	}()
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				log.Printf("скачивание образа %s не удалось: %v", canonical, err)
+				writeLine(map[string]string{"error": fmt.Sprintf("скачивание образа %s: %v", display, err)})
+				return
+			}
+			writeLine(map[string]string{"status": "образ скачан: " + display})
+			return
+		case <-ticker.C:
+			writeLine(map[string]string{"status": "скачиваю " + display + " из реестра"})
+		case <-r.Context().Done():
+			cancel()
+			return
+		}
+	}
 }
 
 type apiPort struct {

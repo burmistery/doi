@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,6 +34,45 @@ func TestListContainersWaitsForMetadataLoad(t *testing.T) {
 	}
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("код ответа %d, ожидали 200", recorder.Code)
+	}
+}
+
+func TestPullReferenceCombinesRepositoryAndTag(t *testing.T) {
+	cases := []struct {
+		fromImage string
+		tag       string
+		want      string
+	}{
+		{"nginx", "alpine", "docker.io/library/nginx:alpine"},
+		{"nginx", "", "docker.io/library/nginx:latest"},
+		{"nginx:1.27", "", "docker.io/library/nginx:1.27"},
+		{"nginx:1.27", "alpine", "docker.io/library/nginx:alpine"},
+		{"ghcr.io/owner/app", "1", "ghcr.io/owner/app:1"},
+		{"localhost:5000/app", "dev", "localhost:5000/app:dev"},
+		{"nginx@sha256:" + strings.Repeat("a", 64), "", "docker.io/library/nginx@sha256:" + strings.Repeat("a", 64)},
+	}
+	for _, tc := range cases {
+		got, err := pullReference(tc.fromImage, tc.tag)
+		if err != nil {
+			t.Errorf("pullReference(%q, %q): %v", tc.fromImage, tc.tag, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("pullReference(%q, %q) = %q, want %q", tc.fromImage, tc.tag, got, tc.want)
+		}
+	}
+	if _, err := pullReference("", "latest"); err == nil {
+		t.Error("пустой fromImage должен отклоняться")
+	}
+}
+
+func TestPullImageRejectsEmptyReference(t *testing.T) {
+	agent := &Agent{}
+	request := httptest.NewRequest(http.MethodPost, "/images/create?tag=latest", nil)
+	recorder := httptest.NewRecorder()
+	agent.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("код ответа %d, ожидали 400", recorder.Code)
 	}
 }
 

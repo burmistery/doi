@@ -207,6 +207,13 @@ STEAD_INIT
         copy_with_libs /usr/sbin/xtables-nft-multi /usr/sbin/xtables-nft-multi
         ln -sf xtables-nft-multi "$R/usr/sbin/iptables"
         ln -sf xtables-nft-multi "$R/usr/sbin/ip6tables"
+        # Корневые сертификаты HTTPS: без них гость не может скачать образ из
+        # реестра при запуске контейнера (`POST /images/create`).
+        mkdir -p "$R/etc/ssl/certs"
+        [ -f /etc/ssl/certs/ca-certificates.crt ] || { echo "в сборочном контейнере нет /etc/ssl/certs/ca-certificates.crt" >&2; exit 1; }
+        cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/ca-certificates.crt"
+        chmod 0644 "$R/etc/ssl/certs/ca-certificates.crt"
+        ln -sf certs/ca-certificates.crt "$R/etc/ssl/cert.pem"
         # iptables подгружает цели/матчи (MASQUERADE, conntrack) как .so из
         # /usr/lib/xtables; без них «-j MASQUERADE» считается именем цепочки.
         mkdir -p "$R/usr/lib/xtables"
@@ -273,7 +280,8 @@ STEAD_INIT
         done
         for required in /sbin/init "/usr/local/bin/$STEAD_AGENT_BINARY" /usr/bin/containerd \
                         /usr/bin/containerd-shim-runc-v2 /usr/bin/runc /sbin/ip \
-                        /usr/sbin/iptables /sbin/e2fsck /usr/sbin/resize2fs; do
+                        /usr/sbin/iptables /sbin/e2fsck /usr/sbin/resize2fs \
+                        /etc/ssl/certs/ca-certificates.crt; do
             [ -e "$R$required" ] || { echo "ОШИБКА: в образе нет $required" >&2; exit 1; }
         done
 

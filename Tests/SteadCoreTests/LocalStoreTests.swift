@@ -104,18 +104,30 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(loaded[0].state, .pending)
         XCTAssertTrue(loaded[0].isPending)
 
-        // Образ, занятый контейнером, не удаляем — как Docker.
-        XCTAssertThrowsError(try store.removeImage(reference: "nginx:alpine")) { error in
-            guard case LocalStoreError.imageInUse = error else {
-                return XCTFail("ожидали imageInUse, получили \(error)")
-            }
-        }
-        XCTAssertEqual(try store.images().count, 1)
-
-        // Убрали контейнер — образ удаляется, блобы уходят.
+        // Контейнер, созданный из образа, удалению образа не мешает, а его
+        // снапшот остаётся в containerd.
         try store.saveContainers([])
         try store.removeImage(reference: "nginx:alpine")
         XCTAssertEqual(try store.images().count, 0)
+    }
+
+    func testImageRemovalKeepsContainer() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        _ = try seedImage(in: store)
+        let container = LocalContainer(
+            name: "web",
+            imageReference: "docker.io/library/nginx:alpine",
+            command: ["nginx", "-g", "daemon off;"]
+        )
+        try store.saveContainers([container])
+
+        try store.removeImage(reference: "nginx:alpine")
+        XCTAssertEqual(try store.images().count, 0)
+        let containers = try store.containers()
+        XCTAssertEqual(containers.count, 1)
+        XCTAssertEqual(containers[0].name, "web")
+        XCTAssertEqual(containers[0].imageReference, "docker.io/library/nginx:alpine")
     }
 
     func testReconcileContainersRecreatesMissingInDocker() throws {
