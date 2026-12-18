@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stead — как выделить 4-ю ячейку-счётчик</title>
+<style>
+  :root{--label:#fff;--label2:rgba(235,235,245,.62);--label3:rgba(235,235,245,.36)}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,'SF Pro Text','Helvetica Neue',system-ui,sans-serif;background:transparent;color:var(--label)}
+  .wrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:26px 22px}
+  .card{display:flex;flex-direction:column;gap:9px}
+  .t{font-size:12.5px;font-weight:700;letter-spacing:.01em;color:var(--label)}
+  .s{font-size:11.5px;line-height:1.45;color:var(--label3)}
+  .rec{font-size:10.5px;font-weight:700;color:#30d158;letter-spacing:.04em;text-transform:uppercase}
+  .bcell{width:174px;display:flex;flex-direction:column;gap:8px}
+  .bcap{font-size:13.5px;font-weight:600;letter-spacing:-.015em;text-align:center}
+  .block{position:relative;width:174px;height:174px;border-radius:28px;overflow:hidden;
+    background:linear-gradient(160deg,rgba(255,107,157,.44),rgba(255,107,157,.17) 60%,rgba(255,255,255,.04));
+    box-shadow:inset 0 0 0 1px rgba(255,107,157,.42)}
+  .blk-grid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:9px;height:100%;padding:9px}
+  .blk-cell{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}
+  .tl{border-radius:20px;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.24)}
+  .blk-btn{border-radius:20px;background:rgba(255,255,255,.15);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.3)}
+  .blk-btn svg{width:42px;height:42px}
+  .pw{color:#ff9f0a}.open{color:#4da3ff}
+  .blk-ico.folder{width:68px;height:68px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:4px;padding:4px}
+  .mini{width:100%;height:100%;border-radius:9px;display:grid;place-items:center;font-size:12.5px;font-weight:700;color:#fff}
+  .g-blue{background:linear-gradient(160deg,#38bdf8,#2563eb)}
+  .g-green{background:linear-gradient(160deg,#34d399,#059669)}
+  .g-pink{background:linear-gradient(160deg,#f472b6,#db2777)}
+  .blk-info{flex-direction:column;align-items:center;justify-content:center;gap:3px;text-align:center;padding:8px 6px}
+  .blk-port{display:flex;align-items:center;gap:6px;font-size:14.5px;font-weight:700;letter-spacing:-.01em}
+  .dot{width:8px;height:8px;border-radius:50%;background:#30d158;display:inline-block}
+  .blk-note{font-size:11.5px;color:rgba(255,255,255,.62)}
+
+  /* A — «неактивная» ячейка, как dim-кнопки */
+  .cnt-dim{background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.14);color:rgba(255,255,255,.72)}
+  /* B — пунктирная рамка */
+  .cnt-dash{background:0;border:1px dashed rgba(255,255,255,.36);color:rgba(255,255,255,.82);font-weight:600}
+  /* C — тихая заливка без обводки */
+  .cnt-soft{background:rgba(255,255,255,.16);color:rgba(255,255,255,.9)}
+  /* D — утопленная (тёмная) */
+  .cnt-sunk{background:rgba(0,0,0,.16);box-shadow:inset 0 1px 3px rgba(0,0,0,.35);color:rgba(255,255,255,.8)}
+  /* E — штриховка */
+  .cnt-hatch{background:repeating-linear-gradient(135deg,rgba(255,255,255,.14) 0 3px,rgba(255,255,255,.02) 3px 7px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);color:rgba(255,255,255,.85);font-weight:600}
+  /* F — только число в ячейке, с мягкой тенью */
+  .cnt-plain{background:0;color:rgba(255,255,255,.86);font-weight:700;font-size:12px;text-shadow:0 1px 4px rgba(0,0,0,.7)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="card">
+    <div class="rec">Рекомендую</div>
+    <div class="t">A · «Неактивная» ячейка</div>
+    <div class="bcell">
+      <div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell tl"><span class="blk-ico folder">
+            <span class="mini g-blue"></span><span class="mini g-green"></span><span class="mini g-pink"></span>
+            <span class="mini cnt-dim">+9</span>
+          </span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span>8080</span><span class="blk-note">сеть</span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Тот же приём, что у неактивной кнопки питания в папке: 5% белого + обводка 1.5 pt. Не цветная, не похожа на приложение — «ячейка-подпись».</div>
+  </div>
+
+  <div class="card">
+    <div class="t">B · Пунктирный слот</div>
+    <div class="bcell">
+      <div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell tl"><span class="blk-ico folder">
+            <span class="mini g-blue"></span><span class="mini g-green"></span><span class="mini g-pink"></span>
+            <span class="mini cnt-dash">+9</span>
+          </span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span>8080</span><span class="blk-note">сеть</span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Квадратный слот (не кружок): пунктир говорит «здесь ещё», форма квадрата держит сетку мини-иконок.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">C · Тихая заливка без обводки</div>
+    <div class="bcell">
+      <div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell tl"><span class="blk-ico folder">
+            <span class="mini g-blue"></span><span class="mini g-green"></span><span class="mini g-pink"></span>
+            <span class="mini cnt-soft">+9</span>
+          </span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span>8080</span><span class="blk-note">сеть</span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Просто полупрозрачный квадрат 16% белого, без цвета и без рамки. Минимализм.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">D · Утопленная ячейка</div>
+    <div class="bcell">
+      <div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell tl"><span class="blk-ico folder">
+            <span class="mini g-blue"></span><span class="mini g-green"></span><span class="mini g-pink"></span>
+            <span class="mini cnt-sunk">+9</span>
+          </span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span>8080</span><span class="blk-note">сеть</span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Тёмная выемка в сетке: иконки «выпуклые», счётчик — «вырезан». Не спорит с приложениями.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">E · Ячейка в штриховку</div>
+    <div class="bcell">
+      <div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell tl"><span class="blk-ico folder">
+            <span class="mini g-blue"></span><span class="mini g-green"></span><span class="mini g-pink"></span>
+            <span class="mini cnt-hatch">+9</span>
+          </span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span>8080</span><span class="blk-note">сеть</span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Диагональные штрихи вместо цвета: «тут больше, чем показано». Чуть техничнее по духу.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">F · Только число, без подложки</div>
+    <div class="bcell">
+      <div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell tl"><span class="blk-ico folder">
+            <span class="mini g-blue"></span><span class="mini g-green"></span><span class="mini g-pink"></span>
+            <span class="mini cnt-plain">+9</span>
+          </span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span>8080</span><span class="blk-note">сеть</span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Число ровно в четвёртой ячейке сетки, но без коробки — только тень для читаемости.</div>
+  </div>
+
+</div>
+</body>
+</html>

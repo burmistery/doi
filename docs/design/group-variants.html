@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stead — как выделить группу</title>
+<style>
+  :root{--label:#fff;--label2:rgba(235,235,245,.62);--label3:rgba(235,235,245,.36)}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,'SF Pro Text','Helvetica Neue',system-ui,sans-serif;background:transparent;color:var(--label)}
+  .wrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:30px 24px}
+  .card{display:flex;flex-direction:column;gap:10px;padding-top:14px}
+  .t{font-size:12.5px;font-weight:700;letter-spacing:.01em;color:var(--label)}
+  .s{font-size:11.5px;line-height:1.45;color:var(--label3)}
+  .rec{font-size:10.5px;font-weight:700;color:#30d158;letter-spacing:.04em;text-transform:uppercase}
+  .bcell{width:174px;display:flex;flex-direction:column;gap:7px}
+  .bcap{font-size:13.5px;font-weight:600;letter-spacing:-.015em;text-align:center}
+  .block{position:relative;aspect-ratio:1;border-radius:28px;overflow:hidden;background-color:#121216;
+    background-image:linear-gradient(160deg,rgba(255,107,157,.78),rgba(255,107,157,.5) 60%,rgba(255,107,157,.34));
+    box-shadow:inset 0 0 0 1px rgba(255,107,157,.42)}
+  .blk-grid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:9px;height:100%;padding:9px}
+  .blk-cell{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}
+  .blk-info{flex-direction:column;gap:3px;text-align:center;padding:8px 6px}
+  .blk-port{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:14.5px;font-weight:700}
+  .dot{width:15px;height:15px;border-radius:50%;background:#30d158}
+  .blk-btn{border-radius:20px;background:rgba(255,255,255,.15);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.3)}
+  .blk-btn svg{width:42px;height:42px}
+  .pw{color:#ff9f0a}.open{color:#a2a2a8}
+  .blk-ico{width:68px;height:68px;display:grid;place-items:center}
+  .blk-ico.folder{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:4px;padding:4px;place-items:stretch;border-radius:0}
+  .mini{width:100%;height:100%;border-radius:9px;display:grid;place-items:center;font-size:12.5px;font-weight:600;color:#fff}
+  .m-blue{background:#2f7fe8}.m-green{background:#1f9d6b}.m-pink{background:#e0459a}
+  .mini.cnt{grid-column:2;grid-row:2;background:rgba(0,0,0,.16);box-shadow:inset 0 1px 3px rgba(0,0,0,.35);color:rgba(255,255,255,.82);font-weight:600;font-size:12.5px}
+
+  /* A — стопка: две подложки позади блока */
+  .v-stack{position:relative;margin-top:10px}
+  .v-stack::before{content:'';position:absolute;left:12px;right:12px;top:-10px;bottom:10px;border-radius:28px;background:rgba(255,107,157,.28)}
+  .v-stack::after{content:'';position:absolute;left:6px;right:6px;top:-5px;bottom:5px;border-radius:28px;background:rgba(255,107,157,.5)}
+  .v-stack .block{position:relative;z-index:1}
+
+  /* B — язычок папки сверху */
+  .v-tab{position:relative;margin-top:11px}
+  .v-tab::before{content:'';position:absolute;left:16px;top:-10px;width:52px;height:16px;border-radius:7px 7px 0 0;background:rgba(255,107,157,.9)}
+
+  /* C — утопленная подложка под мини-иконками */
+  .v-well .blk-ico.folder{background:rgba(0,0,0,.30);border-radius:18px;padding:6px;gap:5px;box-shadow:inset 0 1px 4px rgba(0,0,0,.5)}
+
+  /* D — толстая рамка + свечение */
+  .v-ring .block{box-shadow:inset 0 0 0 2.5px rgba(255,107,157,.95),0 14px 28px -14px rgba(255,107,157,.65)}
+
+  /* E — цветная полоса сверху */
+  .v-stripe .block{overflow:hidden}
+  .v-stripe .block::before{content:'';position:absolute;left:0;right:0;top:0;height:6px;background:rgba(255,107,157,1)}
+
+  /* F — двойной контур */
+  .v-double .block{box-shadow:inset 0 0 0 1px rgba(255,255,255,.22),inset 0 0 0 4px rgba(255,107,157,.42)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="card">
+    <div class="rec">Рекомендую</div>
+    <div class="t">A · Стопка</div>
+    <div class="bcell">
+      <div class="v-stack"><div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell"><span class="blk-ico folder"><span class="mini m-blue"></span><span class="mini m-green"></span><span class="mini m-pink"></span><span class="mini cnt">3</span></span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span></span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div></div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Из-за блока выглядывают две подложки в цвет группы — «стопка»/папка. Видно сразу, не трогая содержимое.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">B · Язычок папки</div>
+    <div class="bcell">
+      <div class="v-tab"><div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell"><span class="blk-ico folder"><span class="mini m-blue"></span><span class="mini m-green"></span><span class="mini m-pink"></span><span class="mini cnt">3</span></span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span></span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div></div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Сверху слева — выступ 52×10 pt в цвет группы, как язычок папки. Форма блока остаётся прежней.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">C · Утопленная подложка под 2×2</div>
+    <div class="bcell">
+      <div class="v-well"><div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell"><span class="blk-ico folder"><span class="mini m-blue"></span><span class="mini m-green"></span><span class="mini m-pink"></span><span class="mini cnt">3</span></span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span></span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div></div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Мини-иконки лежат в тёмной выемке-«окошке» (как у виджета-папки). Приложение так не выглядит — у него плитка без углубления.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">D · Толстая рамка + свечение</div>
+    <div class="bcell">
+      <div class="v-ring"><div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell"><span class="blk-ico folder"><span class="mini m-blue"></span><span class="mini m-green"></span><span class="mini m-pink"></span><span class="mini cnt">3</span></span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span></span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div></div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Рамка 2.5 pt в полную силу цвета группы + мягкое свечение под блоком. У приложений рамка тонкая 1 pt.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">E · Цветная полоса сверху</div>
+    <div class="bcell">
+      <div class="v-stripe"><div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell"><span class="blk-ico folder"><span class="mini m-blue"></span><span class="mini m-green"></span><span class="mini m-pink"></span><span class="mini cnt">3</span></span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span></span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div></div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Вдоль верхнего края — полоса 6 pt сплошного цвета группы, как «корешок». Не мешает сетке блока.</div>
+  </div>
+
+  <div class="card">
+    <div class="t">F · Двойной контур</div>
+    <div class="bcell">
+      <div class="v-double"><div class="block">
+        <div class="blk-grid">
+          <div class="blk-cell"><span class="blk-ico folder"><span class="mini m-blue"></span><span class="mini m-green"></span><span class="mini m-pink"></span><span class="mini cnt">3</span></span></div>
+          <div class="blk-cell blk-info"><span class="blk-port"><span class="dot"></span></span></div>
+          <div class="blk-cell blk-btn pw"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></div>
+          <div class="blk-cell blk-btn open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></div>
+        </div>
+      </div></div>
+      <div class="bcap">Домашнее облако</div>
+    </div>
+    <div class="s">Два вложенных контура: внешний тонкий светлый + внутренний 4 pt цветом группы.</div>
+  </div>
+
+</div>
+</body>
+</html>
