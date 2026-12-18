@@ -96,7 +96,7 @@ enum GlyphTint: String, CaseIterable, Codable {
 enum Glyph: String {
     case box, grid, sliders, cloud, db, globe, layers, term, folder, drive, user
     case qr, clip, pencil, search, plus, chev, arrowNE, stop, play, dash, warn, check, share, ellipsis, back, x, ai
-    case gear, refresh, trash, info, lock
+    case gear, refresh, trash, info, lock, doc
 
     var systemName: String {
         switch self {
@@ -133,6 +133,7 @@ enum Glyph: String {
         case .trash: return "trash"
         case .info: return "info.circle"
         case .lock: return "lock.fill"
+        case .doc: return "doc.text"
         }
     }
 }

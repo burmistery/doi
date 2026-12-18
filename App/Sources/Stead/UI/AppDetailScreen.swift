@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SteadCore
 
 // Обзор приложения (макет 5.4): имя, состояние, адрес, действия, «Как запущено»
@@ -11,6 +12,8 @@ struct AppDetailScreen: View {
 
     @State private var browser: BrowserTarget?
     @State private var confirmDelete = false
+    @State private var showQR = false
+    @State private var toast: String?
 
     private var item: AppItem? {
         guard let row = controller.containerRows.first(where: { $0.id == itemID }) else { return nil }
@@ -50,6 +53,87 @@ struct AppDetailScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $browser) { target in
             SafariSheet(url: target.url).ignoresSafeArea()
+        }
+        .sheet(isPresented: $showQR) {
+            QRShareSheet(title: item.displayName, text: recipe)
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.black.opacity(0.82), in: Capsule())
+                    .padding(.bottom, 26)
+                    .transition(.opacity)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if let url = item.browserURL(lanAddress: DeviceNetwork.lanAddress()) {
+                        Button {
+                            browser = BrowserTarget(url: url)
+                        } label: {
+                            Label("Открыть в браузере", systemImage: Glyph.arrowNE.systemName)
+                        }
+                    }
+                    Button {
+                        if item.isRunning {
+                            controller.stopContainer(item.row)
+                        } else {
+                            controller.startContainer(item.row)
+                        }
+                    } label: {
+                        Label(item.isRunning ? "Остановить" : "Запустить",
+                              systemImage: item.isRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+                    }
+                    .disabled(item.isRunning ? !controller.canStopContainer(item.row) : !controller.canStartContainer(item.row))
+                    Button {
+                        if let local = item.local {
+                            path.append(.edit(local.id))
+                        }
+                    } label: {
+                        Label("Настройки контейнера", systemImage: Glyph.pencil.systemName)
+                    }
+                    .disabled(!controller.canLocalOperate || item.local == nil)
+                    Button {
+                        controller.cloneContainer(item.row)
+                    } label: {
+                        Label("Клонировать", systemImage: "doc.on.doc")
+                    }
+                    .disabled(!controller.canLocalOperate || item.local == nil)
+                    Menu {
+                        Button {
+                            UIPasteboard.general.string = recipe
+                            showToast("Рецепт скопирован")
+                        } label: {
+                            Label("Скопировать текст", systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            showQR = true
+                        } label: {
+                            Label("Показать QR-код", systemImage: Glyph.qr.systemName)
+                        }
+                        ShareLink(item: recipe) {
+                            Label("Отправить текст…", systemImage: Glyph.share.systemName)
+                        }
+                    } label: {
+                        Label("Поделиться", systemImage: Glyph.share.systemName)
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        Label("Удалить", systemImage: Glyph.trash.systemName)
+                    }
+                    .disabled(!controller.canLocalOperate || item.local == nil)
+                } label: {
+                    Image(systemName: Glyph.ellipsis.systemName)
+                        .font(.system(size: 17, weight: .semibold))
+                }
+            }
         }
         .sheet(isPresented: $controller.containerLogsVisible, onDismiss: {
             controller.stopContainerLogs()
@@ -146,20 +230,32 @@ struct AppDetailScreen: View {
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(!controller.canLocalOperate || item.local == nil)
 
-                Button {
-                    controller.showContainerLogs(item.row)
+                Menu {
+                    Button {
+                        UIPasteboard.general.string = recipe
+                        showToast("Рецепт скопирован")
+                    } label: {
+                        Label("Скопировать текст", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        showQR = true
+                    } label: {
+                        Label("Показать QR-код", systemImage: Glyph.qr.systemName)
+                    }
+                    ShareLink(item: recipe) {
+                        Label("Отправить текст…", systemImage: Glyph.share.systemName)
+                    }
                 } label: {
                     VStack(spacing: 5) {
-                        Image(systemName: "doc.text")
+                        Image(systemName: Glyph.share.systemName)
                             .font(.system(size: 17, weight: .semibold))
-                        Text("Журнал")
+                        Text("Поделиться")
                             .font(.system(size: 12.5, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .disabled(!controller.canLocalOperate)
             }
             .padding(.top, 12)
         }
@@ -204,8 +300,35 @@ struct AppDetailScreen: View {
         }
     }
 
+    private var recipe: String {
+        if let item { return RecipeText.make(for: item) }
+        return ""
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeInOut(duration: 0.15)) { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation(.easeInOut(duration: 0.25)) { toast = nil }
+        }
+    }
+
     private func howItRuns(_ item: AppItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            PlainSectionLabel(text: "Открыть")
+            VStack(spacing: 0) {
+                Button {
+                    controller.showContainerLogs(item.row)
+                } label: {
+                    TiledRow(glyph: .doc, tint: .gray, title: "Журнал", subtitle: "", chevron: true) { EmptyView() }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!controller.canLocalOperate)
+            }
+            .steadCard()
+
             PlainSectionLabel(text: "Как запущено")
             VStack(spacing: 0) {
                 KeyValueRow(key: "Образ", value: item.image, mono: true)
