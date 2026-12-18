@@ -182,3 +182,12 @@ ro_compat `orphan_present` (0x10000), который Linux выставляет 
 #### Scenario: Удаление образа после работы ВМ
 - **WHEN** Linux смонтировал `images.img` rw и выставил `orphan_present`, ВМ выключена, а образ удалён на iPhone
 - **THEN** `containerd-sync` открывает диск на запись, удаляет образ, блобы и снапшоты и пишет `metadata.db` без ошибки «образ только для чтения»
+
+### Requirement: Общие xattr-блоки images.img
+lwext4 MUST учитывать `h_refcount` внешнего xattr-блока: освобождать его
+только у последнего владельца, а при изменении делать копию блока (copy-on-write),
+чтобы удаление и правка файлов не ломали счётчики свободных блоков группы.
+
+#### Scenario: Удаление файлов с общим xattr-блоком
+- **WHEN** Linux создал в `images.img` общий xattr-блок (`h_refcount > 1`), ВМ выключена, а iPhone удаляет оба файла
+- **THEN** счётчик свободных блоков группы совпадает с битмапой (e2fsck без ошибок), и Linux при следующей загрузке не пишет «block bitmap and bg descriptor inconsistent»

@@ -94,3 +94,24 @@ TCP 2376 и ждёт файл `/run/stead-go`. Холодный запуск: п
   запуск — новый процесс QEMU, который восстанавливается из `vmstate.bin` как
   раньше. Фон только ставит QEMU на паузу и снимает её при возврате, если ВМ
   включена (не на паузе «выключена»).
+
+## Общие xattr-блоки в images.img
+
+Ядро Linux делит одинаковые внешние xattr-блоки между inode через mbcache:
+у блока `h_refcount > 1`. lwext4 (CLEXT4) не учитывал ссылки в двух местах:
+
+- `ext4_fs_free_inode` и `ext4_xattr_try_free_block` освобождали блок при
+  удалении любого inode. Второе удаление повторно снимало бит в битмапе (он уже
+  был снят) и ещё раз увеличивало `free_blocks_count` группы — так появлялось
+  расхождение `block bitmap and bg descriptor inconsistent` на `images.img`.
+  Теперь `ext4_xattr_block_release` уменьшает `h_refcount` и освобождает блок
+  только у последнего владельца.
+- В `ext4_xattr_block_set` при copy-on-write (`h_refcount > 1`) присваивание
+  было перепутано (`new_block = block` вместо `block = new_block`): правка шла
+  в старый общий блок после его освобождения, а `i_blocks` не учитывал замену
+  блока. Теперь новая копия продолжает работу, а `i_blocks` уменьшается на один
+  блок (выделение нового уже добавило один).
+
+Регрессионные тесты `testSharedXattrBlockDeletionKeepsCountersConsistent` и
+`testSharedXattrBlockModificationKeepsOtherInodeConsistent` собирают образ с
+общим xattr-блоком (`h_refcount = 2`) и проверяют `e2fsck -fn`.
