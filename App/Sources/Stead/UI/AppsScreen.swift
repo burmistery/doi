@@ -16,6 +16,15 @@ enum AppRoute: Hashable {
     case appIcon
     case registries
     case registry(String?)
+    case terminal(String)
+    case group(String)
+    case cloneGroup(String)
+    case cloneItem(String)
+    case buildImage
+    case volumes
+    case volumeFiles(volume: String, path: String)
+    case volumeEdit(volume: String, path: String)
+    case diagnostics
 }
 
 /// Одна строка приложения: контейнер приложения (локальная запись) и живое
@@ -82,8 +91,16 @@ struct AppsScreen: View {
     @State private var path: [AppRoute] = []
     @State private var query = ""
     @State private var showPlus = false
+    @State private var showNewGroup = false
+    @State private var newGroupName = ""
     @State private var browser: BrowserTarget?
     @State private var toast: String?
+
+    private var groups: [LocalGroup] {
+        controller.containerGroups.sorted { lhs, rhs in
+            lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
 
     private var items: [AppItem] {
         controller.containerRows.map { row in
@@ -109,7 +126,11 @@ struct AppsScreen: View {
             ScrollView {
                 VStack(spacing: 0) {
                     header
-                    if items.isEmpty {
+                    if !groups.isEmpty {
+                        SectionLabel(text: "Группы")
+                        groupGrid
+                    }
+                    if items.isEmpty && groups.isEmpty {
                         emptyState
                     } else {
                         search
@@ -162,6 +183,61 @@ struct AppsScreen: View {
                 ContainerLogsSheet()
                     .environmentObject(controller)
             }
+            .alert("Новая группа", isPresented: $showNewGroup) {
+                TextField("Имя группы", text: $newGroupName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Создать") { createGroup() }
+                Button("Отмена", role: .cancel) {}
+            }
+            .task {
+                controller.refreshGroups()
+            }
+        }
+    }
+
+    private var groupGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+            spacing: 14
+        ) {
+            ForEach(groups) { group in
+                GroupBlockView(
+                    group: group,
+                    members: items.filter { $0.local?.groupID == group.name },
+                    onOpen: { path.append(.group(group.name)) }
+                )
+            }
+        }
+    }
+
+    private func createGroup() {
+        let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let error = await controller.createGroup(name: name)
+            if let error, !error.isEmpty {
+                showToast(error)
+            }
+        }
+    }
+
+    private func importFromClipboard() {
+        showPlus = false
+        let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else {
+            showToast("В буфере обмена нет текста")
+            return
+        }
+        Task {
+            let error = await controller.importRecipe(text)
+            showToast(error ?? "Приложение добавлено из рецепта")
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeInOut(duration: 0.15)) { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            withAnimation(.easeInOut(duration: 0.25)) { toast = nil }
         }
     }
 
@@ -188,6 +264,24 @@ struct AppsScreen: View {
             AboutScreen()
         case .imageDetail(let reference):
             ImageDetailScreen(reference: reference, path: $path)
+        case .terminal(let id):
+            TerminalScreen(itemID: id, path: $path)
+        case .group(let name):
+            GroupScreen(groupName: name, path: $path)
+        case .cloneGroup(let name):
+            CloneGroupScreen(groupName: name, path: $path)
+        case .cloneItem(let id):
+            CloneContainerScreen(itemID: id, path: $path)
+        case .buildImage:
+            BuildImageScreen(path: $path)
+        case .volumes:
+            VolumesScreen(path: $path)
+        case .volumeFiles(let volume, let directory):
+            VolumeFilesScreen(volume: volume, path: directory, pathStack: $path)
+        case .volumeEdit(let volume, let file):
+            VolumeEditorScreen(volume: volume, path: file, pathStack: $path)
+        case .diagnostics:
+            DiagnosticsScreen()
         }
     }
 
@@ -312,15 +406,21 @@ struct AppsScreen: View {
 
     private var plusMenu: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MenuRow(glyph: .qr, tint: .purple, title: "Сканировать QR") {}
-                .disabled(true)
-                .opacity(0.45)
-            MenuRow(glyph: .clip, tint: .blue, title: "Из буфера") {}
-                .disabled(true)
-                .opacity(0.45)
+            MenuRow(glyph: .clip, tint: .blue, title: "Из буфера") {
+                importFromClipboard()
+            }
             MenuRow(glyph: .pencil, tint: .gray, title: "Вручную") {
                 showPlus = false
                 path.append(.create(image: "", name: ""))
+            }
+            MenuRow(glyph: .folder, tint: .pink, title: "Новая группа") {
+                showPlus = false
+                newGroupName = ""
+                showNewGroup = true
+            }
+            MenuRow(glyph: .layers, tint: .indigo, title: "Собрать образ") {
+                showPlus = false
+                path.append(.buildImage)
             }
         }
         .padding(6)

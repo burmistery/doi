@@ -15,9 +15,13 @@ struct EngineSettingsScreen: View {
                 statusCard
                 PlainSectionLabel(text: "Ресурсы")
                 VStack(spacing: 0) {
-                    KeyValueRow(key: "Память", value: "Автоматически · \(memoryText)")
+                    KeyValueRow(key: "Память", value: plannedMemoryText)
                     ListDivider()
-                    KeyValueRow(key: "Процессоры", value: "Автоматически · \(SteadConfig.VM.cpus) ядра")
+                    KeyValueRow(key: "Процессоры", value: plannedCPUsText)
+                    ListDivider()
+                    KeyValueRow(key: "Файл подкачки", value: plannedSwapText)
+                    ListDivider()
+                    KeyValueRow(key: "Диск данных", value: controller.dataDiskSizeBytes > 0 ? SteadFormat.bytes(controller.dataDiskSizeBytes) : "—")
                 }
                 .steadCard()
 
@@ -66,6 +70,29 @@ struct EngineSettingsScreen: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    ListDivider()
+                    Button {
+                        path.append(.diagnostics)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: Glyph.gear.systemName)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(SteadColors.label2)
+                                .frame(width: 26)
+                            Text("Обслуживание и диагностика")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(SteadColors.label)
+                            Spacer()
+                            Image(systemName: Glyph.chev.systemName)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(SteadColors.label3)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
                 .steadCard()
 
@@ -93,6 +120,24 @@ struct EngineSettingsScreen: View {
         .scrollIndicators(.hidden)
         .navigationTitle("Ядро")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var plannedMemoryText: String {
+        let megabytes = controller.plannedMemoryMB > 0 ? controller.plannedMemoryMB : SteadConfig.VM.memoryMB
+        if megabytes % 1024 == 0 { return "Автоматически · \(megabytes / 1024) ГБ" }
+        return String(format: "Автоматически · %.1f ГБ", Double(megabytes) / 1024.0)
+    }
+
+    private var plannedCPUsText: String {
+        let cpus = controller.plannedCPUs > 0 ? controller.plannedCPUs : SteadConfig.VM.cpus
+        return "Автоматически · \(cpus) ядра"
+    }
+
+    private var plannedSwapText: String {
+        let megabytes = controller.swapMB
+        guard megabytes > 0 else { return "Автоматически" }
+        if megabytes % 1024 == 0 { return "Автоматически · \(megabytes / 1024) ГБ" }
+        return String(format: "Автоматически · %.1f ГБ", Double(megabytes) / 1024.0)
     }
 
     private var memoryText: String {

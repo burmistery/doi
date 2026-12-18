@@ -52,6 +52,24 @@ struct SettingsScreen: View {
                     AppDetailScreen(itemID: id, path: $path)
                 case .imageDetail(let reference):
                     ImageDetailScreen(reference: reference, path: $path)
+                case .terminal(let id):
+                    TerminalScreen(itemID: id, path: $path)
+                case .group(let name):
+                    GroupScreen(groupName: name, path: $path)
+                case .cloneGroup(let name):
+                    CloneGroupScreen(groupName: name, path: $path)
+                case .cloneItem(let id):
+                    CloneContainerScreen(itemID: id, path: $path)
+                case .buildImage:
+                    BuildImageScreen(path: $path)
+                case .volumes:
+                    VolumesScreen(path: $path)
+                case .volumeFiles(let volume, let directory):
+                    VolumeFilesScreen(volume: volume, path: directory, pathStack: $path)
+                case .volumeEdit(let volume, let file):
+                    VolumeEditorScreen(volume: volume, path: file, pathStack: $path)
+                case .diagnostics:
+                    DiagnosticsScreen()
                 }
             }
             .sheet(isPresented: $controller.containerLogsVisible, onDismiss: {

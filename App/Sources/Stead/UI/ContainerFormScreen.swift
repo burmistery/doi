@@ -26,6 +26,7 @@ struct ContainerFormScreen: View {
     @State private var autoStart = false
     @State private var lanAccess = true
     @State private var restartMode: ContainerRestartMode = .no
+    @State private var groupName: String?
     @State private var showAdvanced = false
     @State private var loaded = false
     @State private var pendingAfterDownload = false
@@ -168,6 +169,47 @@ struct ContainerFormScreen: View {
                             .steadField()
                     }
                 }
+                ListDivider()
+                HStack {
+                    Text("Группа")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(SteadColors.label2)
+                    Spacer()
+                    Menu {
+                        Button {
+                            groupName = nil
+                        } label: {
+                            if groupName == nil {
+                                Label("Без группы", systemImage: Glyph.check.systemName)
+                            } else {
+                                Text("Без группы")
+                            }
+                        }
+                        ForEach(controller.containerGroups) { group in
+                            Button {
+                                groupName = group.name
+                            } label: {
+                                if groupName == group.name {
+                                    Label(group.name, systemImage: Glyph.check.systemName)
+                                } else {
+                                    Text(group.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(groupName ?? "Без группы")
+                                .font(SteadFont.body)
+                                .foregroundStyle(groupName == nil ? SteadColors.label2 : SteadColors.blue)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(SteadColors.label3)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 46)
                 ListDivider()
                 Toggle(isOn: $openAfterRun) {
                     Text("Открыть после запуска")
@@ -318,6 +360,7 @@ struct ContainerFormScreen: View {
             self.autoStart = draft.autoStart
             self.lanAccess = draft.lanAccess
             self.restartMode = draft.restartPolicy.mode
+            self.groupName = draft.groupID
             if let mapping = draft.effectivePorts.first(where: { $0.hostPort != nil }) ?? draft.effectivePorts.first {
                 self.containerPort = "\(mapping.containerPort)"
                 self.hostPort = mapping.hostPort.map(String.init) ?? ""
@@ -352,6 +395,7 @@ struct ContainerFormScreen: View {
             updated.autoStart = autoStart
             updated.lanAccess = lanAccess
             updated.restartPolicy.mode = restartMode
+            updated.groupID = groupName
             var ports: [PortMapping] = []
             if let container = Int(containerPort.trimmingCharacters(in: .whitespaces)) {
                 let host = Int(hostPort.trimmingCharacters(in: .whitespaces))
@@ -360,6 +404,11 @@ struct ContainerFormScreen: View {
             updated.ports = ports
             controller.editContainer(row, updated: updated)
             if controller.operationError == nil {
+                if groupName != original.groupID {
+                    let target = groupName
+                    let savedRow = row
+                    Task { _ = await controller.setContainerGroup(savedRow, to: target) }
+                }
                 path.removeAll()
             }
             return
@@ -399,7 +448,8 @@ struct ContainerFormScreen: View {
             lanAccess: lanAccess,
             autoStart: autoStart,
             restartPolicy: restartPolicy,
-            labels: labels
+            labels: labels,
+            groupID: groupName
         )
         if controller.operationError != nil { return }
         pendingAfterDownload = false

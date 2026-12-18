@@ -1,5 +1,6 @@
 import SwiftUI
 import SteadCore
+import UniformTypeIdentifiers
 
 // Вкладка «Библиотека» (макет 5.5): готовые приложения и установленные образы.
 // Скачивание — реальное (движок тянет образ OCI и переносит в containerd),
@@ -11,6 +12,10 @@ struct LibraryScreen: View {
     @State private var path: [AppRoute] = []
     @State private var query = ""
     @State private var installing: Set<String> = []
+    @State private var confirmPrune = false
+    @State private var showImporter = false
+    @State private var actionNote: String?
+    @State private var actionError: String?
 
     private var installed: [ImageRow] {
         controller.imageRows.filter { $0.inStore }
@@ -117,6 +122,82 @@ struct LibraryScreen: View {
                         }
                         .steadCard()
                     }
+
+                    SectionLabel(text: "Образы", second: true)
+                    VStack(spacing: 0) {
+                        Button {
+                            path.append(.volumes)
+                        } label: {
+                            TiledRow(
+                                glyph: .db,
+                                tint: .orange,
+                                title: "Тома и файлы",
+                                subtitle: controller.volumes.isEmpty ? "данные приложений" : "томов: \(controller.volumes.count)",
+                                chevron: true
+                            ) { EmptyView() }
+                        }
+                        .buttonStyle(.plain)
+                        ListDivider()
+                        Button {
+                            path.append(.buildImage)
+                        } label: {
+                            TiledRow(
+                                glyph: .layers,
+                                tint: .indigo,
+                                title: "Собрать образ",
+                                subtitle: "из Dockerfile",
+                                chevron: true
+                            ) { EmptyView() }
+                        }
+                        .buttonStyle(.plain)
+                        ListDivider()
+                        Button {
+                            showImporter = true
+                        } label: {
+                            TiledRow(
+                                glyph: .cloud,
+                                tint: .blue,
+                                title: "Загрузить образ из файла",
+                                subtitle: "архив OCI",
+                                chevron: false
+                            ) { EmptyView() }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!controller.canOperate || controller.operationBusy)
+                        ListDivider()
+                        Button {
+                            confirmPrune = true
+                        } label: {
+                            TiledRow(
+                                glyph: .trash,
+                                tint: .red,
+                                title: "Очистить неиспользуемые образы",
+                                subtitle: controller.lastPrunedBytes > 0 ? "освобождено \(SteadFormat.bytes(controller.lastPrunedBytes))" : "",
+                                chevron: false
+                            ) { EmptyView() }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!controller.canOperate || controller.operationBusy)
+                    }
+                    .steadCard()
+
+                    if let actionNote, !actionNote.isEmpty {
+                        InfoNote(text: actionNote).padding(.top, 10)
+                    }
+                    if let actionError, !actionError.isEmpty {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(actionError)
+                                .font(SteadFont.caption)
+                                .foregroundStyle(SteadColors.red)
+                                .textSelection(.enabled)
+                            Spacer(minLength: 0)
+                            Button("Скрыть") { self.actionError = nil }
+                                .font(SteadFont.caption)
+                        }
+                        .padding(12)
+                        .steadCard()
+                        .padding(.top, 10)
+                    }
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
                 .padding(.bottom, 110)
@@ -145,12 +226,69 @@ struct LibraryScreen: View {
                     RegistryFormScreen(path: $path, existingDisplayHost: host)
                 case .about:
                     AboutScreen()
+                case .terminal(let id):
+                    TerminalScreen(itemID: id, path: $path)
+                case .group(let name):
+                    GroupScreen(groupName: name, path: $path)
+                case .cloneGroup(let name):
+                    CloneGroupScreen(groupName: name, path: $path)
+                case .cloneItem(let id):
+                    CloneContainerScreen(itemID: id, path: $path)
+                case .buildImage:
+                    BuildImageScreen(path: $path)
+                case .volumes:
+                    VolumesScreen(path: $path)
+                case .volumeFiles(let volume, let directory):
+                    VolumeFilesScreen(volume: volume, path: directory, pathStack: $path)
+                case .volumeEdit(let volume, let file):
+                    VolumeEditorScreen(volume: volume, path: file, pathStack: $path)
+                case .diagnostics:
+                    DiagnosticsScreen()
                 }
             }
             .sheet(isPresented: $controller.containerLogsVisible, onDismiss: {
                 controller.stopContainerLogs()
             }) {
                 ContainerLogsSheet().environmentObject(controller)
+            }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .archive]) { result in
+                handleImport(result)
+            }
+            .confirmationDialog("Очистить неиспользуемые образы?", isPresented: $confirmPrune, titleVisibility: .visible) {
+                Button("Очистить", role: .destructive) {
+                    Task {
+                        actionError = nil
+                        actionNote = nil
+                        if let error = await controller.pruneImages(), !error.isEmpty {
+                            actionError = error
+                        } else {
+                            actionNote = "Освобождено \(SteadFormat.bytes(controller.lastPrunedBytes))"
+                        }
+                    }
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Образы, на которых есть приложения, останутся.")
+            }
+        }
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        actionError = nil
+        actionNote = nil
+        switch result {
+        case .failure(let error):
+            actionError = error.localizedDescription
+        case .success(let url):
+            Task {
+                let scoped = url.startAccessingSecurityScopedResource()
+                let error = await controller.loadImage(fileAt: url)
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                if let error, !error.isEmpty {
+                    actionError = error
+                } else {
+                    actionNote = "Образ загружен"
+                }
             }
         }
     }
@@ -245,12 +383,31 @@ struct ImageDetailScreen: View {
     let reference: String
     @Binding var path: [AppRoute]
     @State private var confirmDelete = false
+    @State private var savingArchive = false
+    @State private var archiveURL: URL?
+    @State private var actionError: String?
 
     private var row: ImageRow? {
         controller.imageRows.first { ImageNameMatch.same($0.reference, reference) }
     }
 
     private var look: AppLook? { AppCatalog.look(for: reference) }
+
+    private func saveArchive() {
+        savingArchive = true
+        actionError = nil
+        Task {
+            let safe = reference.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe).tar")
+            let error = await controller.saveImages(names: [reference], to: url)
+            if let error, !error.isEmpty {
+                actionError = error
+            } else {
+                archiveURL = url
+            }
+            savingArchive = false
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -304,6 +461,43 @@ struct ImageDetailScreen: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!controller.canLocalOperate || row == nil)
                 .padding(.top, 18)
+
+                if row != nil {
+                    Button {
+                        saveArchive()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if savingArchive { ProgressView().controlSize(.small) }
+                            Text("Сохранить образ в файл")
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(savingArchive || !controller.canOperate)
+                    .padding(.top, 10)
+                    if let archiveURL {
+                        ShareLink(item: archiveURL) {
+                            HStack(spacing: 8) {
+                                Image(systemName: Glyph.share.systemName)
+                                Text("Отправить файл…")
+                            }
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .padding(.top, 10)
+                    }
+                    if let actionError, !actionError.isEmpty {
+                        Text(actionError)
+                            .font(SteadFont.caption)
+                            .foregroundStyle(SteadColors.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 8)
+                    }
+                }
 
                 if row != nil {
                     Button(role: .destructive) {

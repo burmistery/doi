@@ -100,7 +100,13 @@ struct AppDetailScreen: View {
                     }
                     .disabled(!controller.canLocalOperate || item.local == nil)
                     Button {
-                        controller.cloneContainer(item.row)
+                        path.append(.terminal(item.id))
+                    } label: {
+                        Label("Открыть терминал", systemImage: Glyph.term.systemName)
+                    }
+                    .disabled(!item.isRunning)
+                    Button {
+                        path.append(.cloneItem(item.id))
                     } label: {
                         Label("Клонировать", systemImage: "doc.on.doc")
                     }
@@ -328,6 +334,37 @@ struct AppDetailScreen: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!controller.canLocalOperate)
+                ListDivider()
+                Button {
+                    path.append(.terminal(item.id))
+                } label: {
+                    TiledRow(glyph: .term, tint: .dark, title: "Терминал", subtitle: "", chevron: true) { EmptyView() }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!item.isRunning || item.row.dockerID == nil)
+                if let local = item.local, !local.mounts.isEmpty {
+                    ForEach(local.mounts, id: \.self) { mount in
+                        ListDivider()
+                        Button {
+                            path.append(.volumeFiles(volume: mount.volumeName, path: "/"))
+                        } label: {
+                            TiledRow(
+                                glyph: .folder,
+                                tint: .orange,
+                                title: "Файлы \(mount.volumeName)",
+                                subtitle: mount.containerPath,
+                                chevron: true
+                            ) { EmptyView() }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
             .steadCard()
 
@@ -353,6 +390,8 @@ struct AppDetailScreen: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    ListDivider()
+                    groupRow(item, local: local)
                     ListDivider()
                     HStack {
                         Text("Запускать вместе с ядром")
@@ -384,6 +423,46 @@ struct AppDetailScreen: View {
         }
     }
 
+    @ViewBuilder
+    private func groupRow(_ item: AppItem, local: LocalContainer) -> some View {
+        let current = local.groupID
+        if controller.containerGroups.isEmpty {
+            KeyValueRow(key: "Группа", value: "нет групп")
+        } else {
+            Menu {
+                Button {
+                    Task { await applyGroup(item, to: nil) }
+                } label: {
+                    if current == nil {
+                        Label("Без группы", systemImage: Glyph.check.systemName)
+                    } else {
+                        Text("Без группы")
+                    }
+                }
+                ForEach(controller.containerGroups) { group in
+                    Button {
+                        Task { await applyGroup(item, to: group.name) }
+                    } label: {
+                        if current == group.name {
+                            Label(group.name, systemImage: Glyph.check.systemName)
+                        } else {
+                            Text(group.name)
+                        }
+                    }
+                }
+            } label: {
+                KeyValueRow(key: "Группа", value: current ?? "не выбрана", chevron: true)
+            }
+            .disabled(!controller.canLocalOperate)
+        }
+    }
+
+    private func applyGroup(_ item: AppItem, to group: String?) async {
+        if let error = await controller.setContainerGroup(item.row, to: group), !error.isEmpty {
+            showToast(error)
+        }
+    }
+
     private func errorBanner(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(text)
@@ -403,11 +482,7 @@ struct AppDetailScreen: View {
         VStack(spacing: 0) {
             let hasVolumes = !(item.local?.mounts.isEmpty ?? true)
             Button(role: .destructive) {
-                if hasVolumes {
-                    confirmDelete = true
-                } else {
-                    confirmDelete = true
-                }
+                confirmDelete = true
             } label: {
                 Text("Удалить приложение")
                     .font(.system(size: 15, weight: .semibold))
