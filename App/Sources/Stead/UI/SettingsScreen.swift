@@ -222,19 +222,6 @@ struct SettingsScreen: View {
                     .buttonStyle(.plain)
                     ListDivider()
                 }
-                HStack {
-                    Text("Язык")
-                        .font(SteadFont.body)
-                        .foregroundStyle(SteadColors.label)
-                    Spacer()
-                    Text("Русский")
-                        .font(SteadFont.caption)
-                        .foregroundStyle(SteadColors.label2)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(minHeight: 46)
-                ListDivider()
                 Toggle(isOn: Binding(get: { haptics }, set: { value in
                     haptics = value
                     if value { Haptics.tap() }
