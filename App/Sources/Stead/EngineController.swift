@@ -173,6 +173,8 @@ enum EngineRunner {
             status.detail = "готовлю образы на диске iPhone"
             await report(status)
             log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
+            log.info("memory", "память до подготовки образов: \(EngineController.footprintMB()) МБ")
+            let syncStart = Date()
             do {
                 let report = try ContainerdStore.sync(
                     imagesDisk: paths.imagesDisk,
@@ -183,6 +185,7 @@ enum EngineRunner {
                     "образы",
                     "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
                 )
+                log.info("memory", "память после подготовки образов: \(EngineController.footprintMB()) МБ (за \(elapsed(since: syncStart)) с)")
             } catch {
                 return await failed("подготовка образов на images.img: \(error)")
             }
@@ -603,6 +606,8 @@ enum EngineRunner {
         }
 
         log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
+        log.info("memory", "память до подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
+        let syncStart = Date()
         do {
             let report = try ContainerdStore.sync(
                 imagesDisk: paths.imagesDisk,
@@ -613,6 +618,7 @@ enum EngineRunner {
                 "образы",
                 "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
             )
+            log.info("memory", "память после подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ (за \(elapsed(since: syncStart)) с)")
         } catch {
             return await failed("подготовка образов на images.img: \(error)")
         }
@@ -807,6 +813,7 @@ final class EngineController: ObservableObject {
     /// Приложение уходило в фон при живом движке: таймауты ожидания замирают.
     private var backgroundSuspended = false
     private var foregroundRefreshTask: Task<Void, Never>?
+    private var restoreRefreshTask: Task<Void, Never>?
     private var containerLogsTask: Task<Void, Never>?
     private var containerLogsTarget: String?
     private var started = false
@@ -1125,6 +1132,7 @@ final class EngineController: ObservableObject {
                     self.startMonitor()
                     self.refreshDocker(reason: "после запуска")
                     self.syncWithDocker(reason: "после запуска")
+                    self.startRestoreRefresh()
                 }
             }
         }
@@ -2004,7 +2012,24 @@ final class EngineController: ObservableObject {
                     self.startMonitor()
                     self.refreshDocker(reason: "после запуска")
                     self.syncWithDocker(reason: "после запуска")
+                    self.startRestoreRefresh()
                 }
+            }
+        }
+    }
+
+    // Docker API отвечает сразу после запуска, а контейнеры дозапускаются в
+    // фоне: несколько раз перечитываем список, чтобы их состояние обновилось
+    // в интерфейсе без ручного обновления.
+    private func startRestoreRefresh() {
+        restoreRefreshTask?.cancel()
+        restoreRefreshTask = Task { [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard !self.backgroundSuspended, !self.busy, !self.operationBusy,
+                      self.status.phase == .ready else { continue }
+                self.refreshDocker(reason: "дозапуск контейнеров")
             }
         }
     }

@@ -121,23 +121,47 @@ say "этап=early-handoff (жду go от хоста)"
 
 waited=0
 limit="${STEAD_EARLY_TIMEOUT:-300}"
-while [ ! -f /run/stead-go ] && [ "$waited" -lt "$limit" ]; do
-    sleep 1
+# Опрос раз в 0.2 с: busybox sleep понимает дробные секунды, а хост ждёт
+# готовности Docker API — лишняя секунда на каждом запуске заметна.
+while [ ! -f /run/stead-go ] && [ "$waited" -lt $((limit * 5)) ]; do
+    sleep 0.2
     waited=$((waited + 1))
 done
+secs="$(awk -v ticks="$waited" 'BEGIN { printf "%.1f", ticks / 5 }')"
 if [ -f /run/stead-go ]; then
-    say "этап=early-handoff: go получен через ${waited} с — монтирую диски и запускаю containerd"
+    say "этап=early-handoff: go получен через ${secs} с — монтирую диски и запускаю containerd"
 else
-    say "этап=early-handoff: таймаут ${waited} с — продолжаю загрузку"
+    say "этап=early-handoff: таймаут ${secs} с — продолжаю загрузку"
 fi
 
+# Оба рабочих диска проверяются e2fsck параллельно: проверка не зависит от
+# содержимого диска, а последовательный запуск добавляет секунды к каждому
+# включению ВМ.
+data_ready=0
+images_ready=0
 if wait_block "$STEAD_DATA_DEVICE"; then
+    data_ready=1
     if ! blkid "$STEAD_DATA_DEVICE" >/dev/null 2>&1; then
         say "диск данных без ФС — форматирую $STEAD_DATA_DEVICE"
         mke2fs -q -F -O ^metadata_csum,^orphan_file \
             -E lazy_itable_init=0,lazy_journal_init=0 "$STEAD_DATA_DEVICE" >>/tmp/fsck.log 2>&1 || true
     fi
-    check_fs "$STEAD_DATA_DEVICE"
+    check_fs "$STEAD_DATA_DEVICE" &
+    data_pid=$!
+else
+    data_pid=""
+fi
+if wait_block "$STEAD_IMAGES_DEVICE"; then
+    images_ready=1
+    check_fs "$STEAD_IMAGES_DEVICE" &
+    images_pid=$!
+else
+    images_pid=""
+fi
+[ -n "$data_pid" ] && wait "$data_pid"
+[ -n "$images_pid" ] && wait "$images_pid"
+
+if [ "$data_ready" -eq 1 ]; then
     if mount -t ext4 "$STEAD_DATA_DEVICE" "$STEAD_STATE_DIR"; then
         say "диск данных смонтирован в $STEAD_STATE_DIR"
     else
@@ -154,8 +178,7 @@ else
     say "ошибка: нет диска данных $STEAD_DATA_DEVICE"
 fi
 
-if wait_block "$STEAD_IMAGES_DEVICE"; then
-    check_fs "$STEAD_IMAGES_DEVICE"
+if [ "$images_ready" -eq 1 ]; then
     resize_images_fs
     if mount -t ext4 "$STEAD_IMAGES_DEVICE" "$STEAD_CONTAINERD_DIR"; then
         say "диск образов смонтирован в $STEAD_CONTAINERD_DIR"

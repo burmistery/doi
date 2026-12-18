@@ -47,6 +47,7 @@
     "guestGateway": "10.0.2.2",
     "dockerListen": "0.0.0.0:2375",
     "controlListen": "0.0.0.0:2376",
-    "agentBinary": "stead-agent"
+    "agentBinary": "stead-agent",
+    "restoreWorkers": 4
   }
 }

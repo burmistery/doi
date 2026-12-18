@@ -24,4 +24,5 @@ const (
 	configGuestControlPort   = 2376
 	configContainerPrefix    = "stead-"
 	configAgentBinary        = "stead-agent"
+	configRestoreWorkers     = 4
 )

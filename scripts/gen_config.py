@@ -79,6 +79,7 @@ public enum SteadConfig {{
         public static let dockerListen = {swift_string(guest["dockerListen"])}
         public static let controlListen = {swift_string(guest["controlListen"])}
         public static let agentBinary = {swift_string(guest["agentBinary"])}
+        public static let restoreWorkers = {to_int(guest["restoreWorkers"])}
     }}
 }}
 """
@@ -111,6 +112,7 @@ const (
 \tconfigGuestControlPort   = {to_int(ports["guestControl"])}
 \tconfigContainerPrefix    = {json.dumps(naming["containerPrefix"])}
 \tconfigAgentBinary        = {json.dumps(guest["agentBinary"])}
+\tconfigRestoreWorkers     = {to_int(guest["restoreWorkers"])}
 )
 """
     write(root / "guest/agent/config_gen.go", go)
@@ -137,6 +139,7 @@ STEAD_BRIDGE_NAME={sh(guest["bridgeName"])}
 STEAD_BRIDGE_SUBNET={sh(guest["bridgeSubnet"])}
 STEAD_BRIDGE_GATEWAY={sh(guest["bridgeGateway"])}
 STEAD_AGENT_CONTROL_ARGS={sh("--control")}
+STEAD_RESTORE_WORKERS={sh(str(guest["restoreWorkers"]))}
 """
     write(root / "guest/init/stead.conf", shell)
 

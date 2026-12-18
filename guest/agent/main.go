@@ -35,14 +35,14 @@ const (
 	containerdSocket = "/run/containerd/containerd.sock"
 	namespace        = "moby"
 	snapshotter      = "overlayfs"
-	stateDir      = configGuestStateDir
-	listenAddr    = configDockerListen
-	controlAddr   = configControlListen
-	bridgeName    = configBridgeName
-	bridgeSubnet  = configBridgeSubnet
-	bridgeGateway = configBridgeGateway
-	guestDNS      = configGuestDNS
-	guestIP       = configGuestIP
+	stateDir         = configGuestStateDir
+	listenAddr       = configDockerListen
+	controlAddr      = configControlListen
+	bridgeName       = configBridgeName
+	bridgeSubnet     = configBridgeSubnet
+	bridgeGateway    = configBridgeGateway
+	guestDNS         = configGuestDNS
+	guestIP          = configGuestIP
 )
 
 type PortSpec struct {
@@ -146,8 +146,11 @@ func main() {
 		proxies:    make(map[string][]net.Listener),
 	}
 	a.initNetwork()
-	a.restoreContainers()
 
+	// Docker API начинает отвечать сразу, не дожидаясь автозапуска
+	// контейнеров: клиенту не нужно ждать, пока поднимутся все контейнеры
+	// (под TCI это десятки секунд). Контейнеры восстанавливаются в фоне и
+	// появляются в списке по мере запуска.
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		say("ошибка: Docker API не слушает %s: %v", listenAddr, err)
@@ -160,6 +163,7 @@ func main() {
 		}
 	}()
 	say("docker отвечает — этап=ready (stead-agent + containerd)")
+	go a.restoreContainers()
 	select {}
 }
 

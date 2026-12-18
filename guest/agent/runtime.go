@@ -1,8 +1,8 @@
 package main
 
 import (
-	"encoding/binary"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -355,20 +356,54 @@ func (a *Agent) restoreContainers() {
 		items = append(items, pending{mc: mc, desired: mc.Desired, restart: mc.RestartPolicy, created: created})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].created < items[j].created })
-	for _, item := range items {
-		already, err := a.startContainer(item.mc)
-		if err != nil {
-			log.Printf("автозапуск %s: %v", item.mc.Name, err)
-			a.mu.Lock()
-			item.mc.State = "exited"
-			a.mu.Unlock()
-			say("контейнер %s не запустился: %v", item.mc.Name, err)
-			continue
-		}
-		if !already {
-			say("контейнер %s запущен автоматически", item.mc.Name)
-		}
+	if len(items) == 0 {
+		return
 	}
+	workers := configRestoreWorkers
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(items) {
+		workers = len(items)
+	}
+	say("автозапуск контейнеров: %d, параллельно %d", len(items), workers)
+	jobs := make(chan pending)
+	var wg sync.WaitGroup
+	var statsMu sync.Mutex
+	started := 0
+	failed := 0
+	for index := 0; index < workers; index++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				already, err := a.startContainer(item.mc)
+				if err != nil {
+					log.Printf("автозапуск %s: %v", item.mc.Name, err)
+					a.mu.Lock()
+					item.mc.State = "exited"
+					a.mu.Unlock()
+					say("контейнер %s не запустился: %v", item.mc.Name, err)
+					statsMu.Lock()
+					failed++
+					statsMu.Unlock()
+					continue
+				}
+				if !already {
+					say("контейнер %s запущен автоматически", item.mc.Name)
+					statsMu.Lock()
+					started++
+					statsMu.Unlock()
+				}
+			}
+		}()
+	}
+	for _, item := range items {
+		jobs <- item
+	}
+	close(jobs)
+	wg.Wait()
+	say("автозапуск контейнеров завершён: запущено %d, ошибок %d", started, failed)
 }
 
 func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
@@ -601,11 +636,19 @@ func (a *Agent) quiesceAll() {
 	}
 	a.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	// Все контейнеры получают SIGTERM одновременно: иначе 13 контейнеров с
+	// пятисекундным ожиданием каждый растягивают выключение ВМ на сотню секунд.
+	var wg sync.WaitGroup
 	for _, mc := range list {
-		if err := a.stopContainer(mc, 5*time.Second, false); err != nil {
-			log.Printf("quiesce %s: %v", mc.Name, err)
-		}
+		wg.Add(1)
+		go func(mc *managedContainer) {
+			defer wg.Done()
+			if err := a.stopContainer(mc, 5*time.Second, false); err != nil {
+				log.Printf("quiesce %s: %v", mc.Name, err)
+			}
+		}(mc)
 	}
+	wg.Wait()
 	syscall.Sync()
 }
 
