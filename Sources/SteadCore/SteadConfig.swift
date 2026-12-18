@@ -56,5 +56,6 @@ public enum SteadConfig {
         public static let controlListen = "0.0.0.0:2376"
         public static let agentBinary = "stead-agent"
         public static let restoreWorkers = 4
+        public static let fsckEpoch = 1
     }
 }

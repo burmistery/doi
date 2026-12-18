@@ -44,6 +44,26 @@ check_fs() {
     [ "$rc" -lt 4 ]
 }
 
+# e2fsck -p пропускает файловую систему с флагом clean, поэтому однажды
+# испорченный images.img (например, после старой версии lwext4 с двойным
+# освобождением общих xattr-блоков) сам не починится. Принудительная проверка
+# с -f один раз после обновления: эпоха хранится в data.img, после успешной
+# проверки и монтирования images.img туда пишется текущая эпоха.
+force_check_fs() {
+    dev="$1"
+    say "e2fsck -f -p $dev: принудительная проверка (эпоха $STEAD_FSCK_EPOCH)"
+    e2fsck -f -p "$dev" >>/tmp/fsck.log 2>&1
+    rc=$?
+    say "e2fsck -f -p $dev: код $rc"
+    if [ "$rc" -ge 4 ]; then
+        say "e2fsck -f -p $dev не справился (код $rc) — пробую e2fsck -fy"
+        e2fsck -fy "$dev" >>/tmp/fsck.log 2>&1
+        rc=$?
+        say "e2fsck -fy $dev: код $rc"
+    fi
+    [ "$rc" -lt 4 ]
+}
+
 # Для containerd/rootfs нужен полный e2fsck перед resize2fs; если ФС уже под
 # размер устройства (обычный случай), не тратим время на проверку и resize.
 resize_images_fs() {
@@ -161,14 +181,17 @@ fi
 [ -n "$data_pid" ] && wait "$data_pid"
 [ -n "$images_pid" ] && wait "$images_pid"
 
+data_mounted=0
 if [ "$data_ready" -eq 1 ]; then
     if mount -t ext4 "$STEAD_DATA_DEVICE" "$STEAD_STATE_DIR"; then
+        data_mounted=1
         say "диск данных смонтирован в $STEAD_STATE_DIR"
     else
         say "mount $STEAD_DATA_DEVICE не удался — повторяю e2fsck -fy"
         e2fsck -fy "$STEAD_DATA_DEVICE" >>/tmp/fsck.log 2>&1
         say "e2fsck -fy $STEAD_DATA_DEVICE (повтор): код $?"
         if mount -t ext4 "$STEAD_DATA_DEVICE" "$STEAD_STATE_DIR"; then
+            data_mounted=1
             say "диск данных смонтирован в $STEAD_STATE_DIR (повтор)"
         else
             say "ошибка: $STEAD_DATA_DEVICE не смонтировался"
@@ -178,15 +201,31 @@ else
     say "ошибка: нет диска данных $STEAD_DATA_DEVICE"
 fi
 
+# Эпоха проверки images.img лежит в data.img: отсутствие файла или другое
+# значение — повод один раз сделать принудительный e2fsck -f -p (check_fs выше
+# на чистой ФС с расхождением битмапы и дескриптора возвращает 0, ничего не
+# проверяя).
+images_epoch_ok=1
+if [ "$data_mounted" -eq 1 ]; then
+    saved_epoch="$(cat "$STEAD_STATE_DIR/.fsck-epoch" 2>/dev/null || true)"
+    if [ "$saved_epoch" != "$STEAD_FSCK_EPOCH" ]; then
+        say "эпоха проверки images.img '$saved_epoch' не равна $STEAD_FSCK_EPOCH — принудительный e2fsck -f -p"
+        force_check_fs "$STEAD_IMAGES_DEVICE" || images_epoch_ok=0
+    fi
+fi
+
+images_mounted=0
 if [ "$images_ready" -eq 1 ]; then
     resize_images_fs
     if mount -t ext4 "$STEAD_IMAGES_DEVICE" "$STEAD_CONTAINERD_DIR"; then
+        images_mounted=1
         say "диск образов смонтирован в $STEAD_CONTAINERD_DIR"
     else
         say "mount $STEAD_IMAGES_DEVICE не удался — повторяю e2fsck -fy"
         e2fsck -fy "$STEAD_IMAGES_DEVICE" >>/tmp/fsck.log 2>&1
         say "e2fsck -fy $STEAD_IMAGES_DEVICE (повтор): код $?"
         if mount -t ext4 "$STEAD_IMAGES_DEVICE" "$STEAD_CONTAINERD_DIR"; then
+            images_mounted=1
             say "диск образов смонтирован в $STEAD_CONTAINERD_DIR (повтор)"
         else
             say "ошибка: $STEAD_IMAGES_DEVICE не смонтировался"
@@ -194,6 +233,12 @@ if [ "$images_ready" -eq 1 ]; then
     fi
 else
     say "ошибка: нет диска образов $STEAD_IMAGES_DEVICE"
+fi
+if [ "$images_epoch_ok" -eq 1 ] && [ "$data_mounted" -eq 1 ] && [ "$images_mounted" -eq 1 ]; then
+    if [ "$saved_epoch" != "$STEAD_FSCK_EPOCH" ]; then
+        printf '%s\n' "$STEAD_FSCK_EPOCH" >"$STEAD_STATE_DIR/.fsck-epoch" 2>/dev/null && sync
+        say "эпоха проверки images.img записана: $STEAD_FSCK_EPOCH"
+    fi
 fi
 
 mkdir -p "$STEAD_STATE_DIR" "$STEAD_CONTAINER_DIR" "$STEAD_CONTAINERD_DIR" /run/containerd /run/netns

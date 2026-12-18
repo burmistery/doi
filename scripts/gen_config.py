@@ -80,6 +80,7 @@ public enum SteadConfig {{
         public static let controlListen = {swift_string(guest["controlListen"])}
         public static let agentBinary = {swift_string(guest["agentBinary"])}
         public static let restoreWorkers = {to_int(guest["restoreWorkers"])}
+        public static let fsckEpoch = {to_int(guest["fsckEpoch"])}
     }}
 }}
 """
@@ -140,6 +141,7 @@ STEAD_BRIDGE_SUBNET={sh(guest["bridgeSubnet"])}
 STEAD_BRIDGE_GATEWAY={sh(guest["bridgeGateway"])}
 STEAD_AGENT_CONTROL_ARGS={sh("--control")}
 STEAD_RESTORE_WORKERS={sh(str(guest["restoreWorkers"]))}
+STEAD_FSCK_EPOCH={sh(str(guest["fsckEpoch"]))}
 """
     write(root / "guest/init/stead.conf", shell)
 

@@ -168,6 +168,9 @@ PY
 printf '==> собираю диск данных %s\n' "$DATA_SIZE"
 truncate -s "$DATA_SIZE" "$DATA_IMG"
 mke2fs -q -t ext4 -O ^metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 -F "$DATA_IMG"
+printf '%s\n' "$STEAD_FSCK_EPOCH" >"$TMP/fsck-epoch"
+debugfs -w -R "write $TMP/fsck-epoch /.fsck-epoch" "$DATA_IMG" >/dev/null 2>&1 \
+    || die "не удалось записать эпоху e2fsck в data.img"
 e2fsck -fn "$DATA_IMG" >/dev/null
 python3 "$ROOT/scripts/pack-sparse.py" \
     "$DATA_IMG" "$TMP_OUT/data.img.zlib" "$TMP_OUT/data.img.map.json"
