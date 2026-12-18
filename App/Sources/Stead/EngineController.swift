@@ -2133,6 +2133,8 @@ final class EngineController: ObservableObject {
         operationError = nil
         operationStage = "выключаю ВМ"
         let log = self.log
+        let paths = self.paths
+        let layout = localStore.layout
         let ports = forwardedPorts
         let portBinds = forwardedBindAddresses
         forwardedPorts = []
@@ -2152,6 +2154,37 @@ final class EngineController: ObservableObject {
                 _ = QEMU.removeForward(engine, rule: "tcp:\(bind):\(port)")
             }
             let failure = await EngineRunner.suspendGuest(instance: engine, log: log)
+            var imageFailure: String?
+            if failure == nil {
+                // Гость уже остановлен и ВМ на паузе: раскладываем образы в
+                // containerd на images.img сейчас, пока ВМ выключена. Тогда
+                // следующее включение ВМ не тратит время на распаковку слоёв
+                // и Docker стартует сразу с готовыми снапшотами.
+                await MainActor.run {
+                    self?.operationStage = "готовлю образы на диске iPhone"
+                }
+                log.info("образы", "готовлю containerd на images.img при выключении ВМ (гость остановлен)")
+                log.info("memory", "память до подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
+                let syncStart = Date()
+                do {
+                    let pendingRemovals = (try? LocalStore(root: paths.storeDir).pendingDeletes())?.imageReferences ?? []
+                    let report = try ContainerdStore.sync(
+                        imagesDisk: paths.imagesDisk,
+                        layout: layout,
+                        removing: pendingRemovals,
+                        log: { message in log.info("образы", message) }
+                    )
+                    let seconds = String(format: "%.1f", Date().timeIntervalSince(syncStart))
+                    log.info(
+                        "образы",
+                        "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count) (за \(seconds) с)"
+                    )
+                    log.info("memory", "память после подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
+                } catch {
+                    imageFailure = "подготовка образов на images.img: \(error)"
+                    log.error("образы", "подготовка образов при выключении ВМ не удалась: \(error)")
+                }
+            }
             await MainActor.run {
                 guard let self else { return }
                 self.operationBusy = false
@@ -2161,6 +2194,9 @@ final class EngineController: ObservableObject {
                     log.error("engine", "выключение ВМ не удалось: \(failure)")
                     self.refreshLog()
                     return
+                }
+                if let imageFailure {
+                    self.operationError = imageFailure
                 }
                 self.busy = false
                 self.readySeconds = nil
