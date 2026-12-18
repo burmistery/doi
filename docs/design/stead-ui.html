@@ -1329,8 +1329,8 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                   <div class="grow">
                     <div style="font-size:21px;font-weight:700;letter-spacing:-.022em">Веб-сервер</div>
                     <div style="display:flex;align-items:center;gap:7px;margin-top:4px;font-size:13px;color:var(--green);font-weight:600"><span class="dot ok live"></span>Работает 2 ч 14 мин</div>
-                    <div class="heroaddr" style="margin:6px 0 0;text-align:left" id="detailAddr">http://192.168.1.42:8081</div>
-                    <div class="sub" id="detailAddrSub" style="font-size:12px;margin-top:3px">доступно в локальной сети</div>
+                    <div class="heroaddr" style="margin:6px 0 0;text-align:left" id="detailAddr">http://localhost:8081</div>
+                    <div class="sub" id="detailAddrSub" style="font-size:12px;margin-top:3px">только с этого iPhone</div>
                   </div>
                 </div>
                 <button class="btn primary" data-goto="browser"><svg class="ic"><use href="#i-arrow-ne"/></svg>Открыть в браузере</button>
@@ -1356,10 +1356,10 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <div class="secl">Как запущено</div>
               <div class="list">
                 <div class="row plain"><span class="k">Образ</span><span class="v mono">nginx:1.27</span></div>
-                <div class="row plain"><span class="k">Адрес</span><span class="v mono">192.168.1.42:8081 → 80</span></div>
-                <div class="row plain tap" id="detailLanRow">
+                <div class="row plain"><span class="k">Адрес</span><span class="v mono" id="detailAddrRowVal">localhost:8081 → 80</span></div>
+                <div class="row plain tap" id="detailLanRow" data-goto="edit">
                   <span class="k">Доступ</span>
-                  <span class="v" style="display:flex;align-items:center;gap:6px"><span id="detailLanVal">всем в локальной сети</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
+                  <span class="v" style="display:flex;align-items:center;gap:6px"><span id="detailLanVal">только с этого iPhone</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
                 </div>
                 <div class="row plain tap" data-goto="edit">
                   <span class="k">Запуск</span>
@@ -1727,7 +1727,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <div class="row plain"><span class="k">Имя</span><input class="input" value="Домашнее облако"></div>
                   <div class="row plain"><span class="k">Порт</span><input class="input" value="8080"></div>
                 </div>
-                <p class="caption-line">Адрес приложения: <span class="mono">http://192.168.1.42:8080</span></p>
+                <p class="caption-line">Адрес приложения: <span class="mono">http://localhost:8080</span></p>
                 <p class="caption-line">Свободно на iPhone: 1,8 ГБ</p>
                 <div class="list" style="margin-top:12px">
                   <div class="row plain">
@@ -1801,7 +1801,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <button class="btn secondary small" id="createKeepPort">Оставить 8080</button>
                 </div>
               </div>
-              <p class="caption-line" id="createAddrLine">Адрес: <span class="mono">http://192.168.1.42:8080</span></p>
+              <p class="caption-line" id="createAddrLine">Адрес: <span class="mono">http://localhost:8080</span></p>
 
               <div class="secl">Данные</div>
               <div class="list">
@@ -1833,8 +1833,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <span class="switch"></span>
                   </div>
                   <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div></div>
-                    <span class="switch on" id="createLanSwitch"></span>
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети <button class="qhelp" data-help="lan-access">?</button></div></div>
+                    <span class="switch" id="createLanSwitch"></span>
                   </div>
                   <div class="row plain">
                     <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с ядром</div></div>
@@ -1866,7 +1866,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 <span style="width:28px"></span>
               </div>
               <div class="scroll">
-                <div id="qrNormal">
+                <div id="qrNormal" hidden>
                   <div class="qrcard" style="flex-direction:column;align-items:center;text-align:center;gap:14px;padding:22px 18px">
                     <div class="qrbox" data-qr="stead-recipe-nextcloud-29" style="width:212px;height:212px;padding:12px"></div>
                     <div>
@@ -1875,7 +1875,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     </div>
                   </div>
                 </div>
-                <div id="qrLanOff" hidden>
+                <div id="qrLanOff">
                   <div class="card flat" style="text-align:center;padding:18px">
                     <div class="t" style="font-size:17px;font-weight:700">Доступ только с этого iPhone</div>
                   </div>
@@ -1901,7 +1901,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <div class="t" style="font-size:16px">Домашнее облако</div>
                   </div>
                 </div>
-                <div class="mono" style="margin-top:12px;font-size:11px;color:var(--label2);background:#08090b;border-radius:12px;padding:10px 12px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);white-space:pre-wrap;word-break:break-word">nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow</div>
+                <div class="mono" id="shareRecipeText" style="margin-top:12px;font-size:11px;color:var(--label2);background:#08090b;border-radius:12px;padding:10px 12px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);white-space:pre-wrap;word-break:break-word">nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow · только этот iPhone</div>
 
                 <div class="card flat" style="margin-top:16px;padding:14px 16px">
                   <div class="t" style="font-size:14px;font-weight:600">Системный лист iOS</div>
@@ -2006,7 +2006,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <span class="v" style="display:flex;align-items:center"><input class="input tiny" id="editPort" value="8081"><span class="sepd">→</span><input class="input tiny" value="80"></span>
                 </div>
               </div>
-              <p class="caption-line" id="editAddrLine">Адрес для подключения: <span class="mono">http://192.168.1.42:8081</span></p>
+              <p class="caption-line" id="editAddrLine">Адрес для подключения: <span class="mono">http://localhost:8081</span></p>
               <p class="caption-line">Порт 8081 свободен</p>
 
               <div class="secl">Данные</div>
@@ -2041,8 +2041,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <span class="switch"></span>
                   </div>
                   <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div></div>
-                    <span class="switch on" id="editLanSwitch"></span>
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети <button class="qhelp" data-help="lan-access">?</button></div></div>
+                    <span class="switch" id="editLanSwitch"></span>
                   </div>
                   <div class="row plain">
                     <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с ядром</div></div>
@@ -2626,9 +2626,9 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               <div class="secl">Сеть и доступ</div>
               <div class="list">
                 <div class="row plain tap" id="dnsRow" role="button"><span class="k">DNS</span><span class="v" style="font-size:13px;color:var(--label2);display:flex;align-items:center;gap:4px"><span id="dnsVal">как у устройства</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
-                <div class="row plain tap" id="lanEngineRow" role="button"><span class="k">Доступ из локальной сети</span><span class="v" id="lanEngineVal" style="color:var(--green)">порты приложений</span></div>
               </div>
-              <p class="caption-line">Приложения доступны в этой сети, пока Stead открыт на экране. При сворачивании или блокировке экрана они останавливаются.</p>
+              <p class="caption-line">Порты приложений доступны только на этом iPhone. API ядра и управление ядром — только с этого устройства (127.0.0.1). Доступ к приложению из локальной сети включается в его настройках.</p>
+              <p class="caption-line">Приложения работают, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, они останавливаются до возврата.</p>
 
               <div class="secl">Снимок ядра</div>
               <div class="list">
@@ -2821,6 +2821,7 @@ CMD ["python3", "app.py"]</textarea>
                 <div class="row plain"><span class="k">Гостевая система</span><span class="v">Alpine Linux 3.20</span></div>
                 <div class="row plain"><span class="k">Устройство</span><span class="v">iPhone</span></div>
               </div>
+              <p class="caption-line" style="margin-top:10px">Порты приложений доступны только на этом iPhone. Docker API и управление ядром — только с этого устройства (127.0.0.1). Доступ к приложению из локальной сети включается в его настройках.</p>
               <p class="footnote">Stead запускает контейнеры в локальной виртуальной машине на устройстве. Docker Engine и Docker — товарные знаки Docker, Inc.</p>
             </div>
           </section>
@@ -3379,7 +3380,7 @@ CMD ["python3", "app.py"]</textarea>
   "use strict";
   var META = {
     enginelog: ["", "Журнал ядра", "Отдельный экран: фильтры «Всё / Ядро / Linux / Снимок / Гость», живая лента с миллисекундами, «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
-    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + отдельный swap-файл 4–8 ГБ, процессоры автоматически — все ядра телефона, диск данных), журналы (хранение 7 дней · 200 МБ), сеть и доступ (DNS, доступ из локальной сети), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением; демо-состояние «Обычное / Ошибка памяти» с отчётом об ошибке."],
+    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + отдельный swap-файл 4–8 ГБ, процессоры автоматически — все ядра телефона, диск данных), журналы (хранение 7 дней · 200 МБ), сеть и доступ (DNS; «Порты приложений доступны только на этом iPhone», API ядра — только 127.0.0.1, доступ из локальной сети включается у приложения), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением; демо-состояние «Обычное / Ошибка памяти» с отчётом об ошибке."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
     ttyapp: ["", "Терминал · сессия", "Полноэкранная сессия, подключённая к самому приложению: живая плашка «Сеанс подключён», вывод, добавочные клавиши (Esc, Ctrl, Tab, стрелки), строка ввода. «Приложения» — отсоединиться, приложение продолжает работать; красная кнопка — остановить."],
@@ -3391,9 +3392,9 @@ CMD ["python3", "app.py"]</textarea>
     error: ["2", "Ошибка ядра", "Человеческое объяснение, что случилось и что сделать дальше. Машинный код — компактной строкой, подробности — в журнале, а не на экране."],
     apps: ["3", "Приложения · блоки", "Квадратные виджеты в стиле iOS, название — под блоком, цветной фон в тон иконки у каждого. Иконочная зона единообразна: у приложения цветная плитка 68 pt, у группы — сетка 2×2 мини-иконок ≈28 pt с полем 4 pt = зазором 4 pt (не больше трёх), четвёртая ячейка справа снизу — утопленный счётчик. Группа отличается толстой цветной рамкой 2 pt со свечением и только точкой состояния по центру (без порта); её ↗ неактивна. Кнопки-четверти ~73 pt, глифы 42–44 pt; поле блока 9 pt = зазор 9 pt. ↗ у приложений открывает системный Safari. Долгое нажатие — быстрое меню, с движением — перетаскивание."],
     empty: ["4", "Приложения · пусто", "Первое, что видит человек. Два пути крупными кнопками: установить готовое из библиотеки или добавить то, чем поделились (QR, буфер, вручную)."],
-    detail: ["5", "Приложение · обзор", "Пример — «Веб-сервер»: что это, работает ли, что можно сделать. Главная кнопка — «Открыть в браузере» (открывает встроенный браузер), ниже три равные: «Остановить», «Изменить», «Поделиться». Подсказка про группу и перетаскивание. ID, переменные, перезапуск, платформа и DNS — под кнопкой «Расширенные настройки»."],
+    detail: ["5", "Приложение · обзор", "Пример — «Веб-сервер»: что это, работает ли, что можно сделать. По умолчанию доступ из локальной сети выключен: адрес http://localhost:8081 и подпись «только с этого iPhone», строка «Доступ: только с этого iPhone» ведёт в редактирование; при включённом доступе — http://192.168.1.42:8081 и «доступно в локальной сети». Главная кнопка — «Открыть в браузере» (открывает встроенный браузер), ниже три равные: «Остановить», «Изменить», «Поделиться»."],
     browser: ["", "Safari · предпросмотр", "Кнопка ↗ открывает сайт приложения во встроенном предпросмотре Safari (SFSafariViewController), а не в полном браузере: сверху «Готово» и адресная капсула с замком, страница на весь экран, снизу назад / вперёд / «Поделиться» / «Открыть в Safari»."],
-    edit: ["6", "Приложение · изменить", "Заполненная форма: имя, порт, группа, данные, переменные; расширенные — интерактивный режим, команда, TTY, перезапуск, сеть, DNS, лимиты. Внизу честно сказано: приложение перезапустится, данные сохранятся."],
+    edit: ["6", "Приложение · изменить", "Заполненная форма: имя, порт, группа, данные, переменные; расширенные — интерактивный режим, «Доступ из локальной сети» (выключен по умолчанию, «?»), команда, TTY, перезапуск, сеть, DNS, лимиты. Внизу честно сказано: приложение перезапустится, данные сохранятся."],
     logs: ["7", "Приложение · журнал", "Текст, кнопка «Обновляется» и «Копировать всё». Рядом — фильтр «Всё / Ошибки / Время» и переход в терминал."],
     terminal: ["8", "Приложение · терминал", "Настоящий /bin/sh под капотом, но с подсказками частых команд для новичков. Одна строка ввода снизу — привычно тому, кто работал с iSH или Termius."],
     group: ["9", "Группа · облаком", "Открывается как папка на iPhone: поверх домашней сетки, экран под ней размыт, панель всплывает с масштабированием от блока. Боковых рамок нет — только полоски сверху и снизу, а внутри полосок подложка в цвет группы. В заголовке — имя, состояние и кнопка включения всей группы; внутри те же блоки с серой кнопкой питания, без ссылок, подсказок и кнопки «Добавить» — приложение добавляется только перетаскиванием в группу снаружи. Настройки — долгим нажатием на заголовок или блок группы снаружи. Закрыть — тап вне полосы группы."],
@@ -3404,10 +3405,10 @@ CMD ["python3", "app.py"]</textarea>
     offline: ["15", "Библиотека · нет сети", "Офлайн ничего не ломает: установленные приложения работают, каталог честно говорит, что недоступен, и предлагает «Повторить». Добавление по QR или из буфера продолжает работать."],
     install: ["16", "Установка · форма", "Одна кнопка и два вопроса, на которые уже даны разумные ответы: имя и порт. «Открыть после установки» включено."],
     installp: ["17", "Установка · прогресс", "Вместо бесконечной крутилки — сколько скачано, сколько осталось и оценка времени. Отмена в любой момент."],
-    create: ["18", "Новое приложение", "Форма запуска: основа, имя, группа, доступ, данные, переменные. Интерактивный режим, сеть, DNS, перезапуск, лимиты, привилегии, TTY и «вставить параметры запуска» — под кнопкой «Расширенные настройки»."],
+    create: ["18", "Новое приложение", "Форма запуска: основа, имя, группа, доступ, данные, переменные. В «Расширенных настройках» — интерактивный режим, «Доступ из локальной сети» (выключен по умолчанию, «?»), сеть, DNS, перезапуск, лимиты, привилегии, TTY и «вставить параметры запуска»."],
     sharemenu: ["19", "Поделиться · маленькое меню", "Всплывает рядом с кнопкой «Поделиться»: заголовок «Домашнее облако · рецепт · текст» и строки — «Скопировать текст» (в буфер), «Показать QR-код» (лист с QR) и «Отправить текст…» (системный лист получает строку, без файла)."],
-    qr: ["20", "QR-код рецепта", "Большой QR-код на светлой карточке: получатель наводит камеру: «+» → «Сканировать QR». Только рецепт, текст, без образа."],
-    share: ["21", "Системный лист «Поделиться»", "Настоящий UIActivityViewController получает строку рецепта: AirDrop / Сообщения / Почта / Заметки. Только текст рецепта, без файла и образа. Никаких собственных действий внутри листа."],
+    qr: ["20", "QR-код рецепта", "Большой QR-код на светлой карточке: получатель наведёт камеру: «+» → «Сканировать QR». Только рецепт, текст, без образа. При выключенном доступе из локальной сети вместо QR — «Доступ только с этого iPhone» и кнопка «Разрешить доступ из локальной сети»."],
+    share: ["21", "Системный лист «Поделиться»", "Настоящий UIActivityViewController получает строку рецепта: AirDrop / Сообщения / Почта / Заметки. Только текст рецепта, без файла и образа. Для контейнера без доступа из локальной сети в рецепте подпись «только этот iPhone»."],
     images: ["21", "Расширенное · образы, тома, сети, сборки", "Экран открывается из «Настроек» → «Расширенные настройки». Сегменты «Образы · Тома · Сети · Сборки», размеры, число слоёв, digest. Групповые сети видны в «Сетях». Массовый выбор долгим нажатием, «Очистить» с оценкой освобождаемого места."],
     data: ["", "Образы и данные", "Управление хранилищем: отметка вручную, «Выбрать все», удаление выбранного и отдельно «Удалить неиспользуемые» образы и тома."],
     build: ["", "Новый образ", "Сборка образа из Dockerfile или Compose: название, редактор, «Собрать». Образ попадает в библиотеку и используется для создания приложений."],
@@ -3635,7 +3636,7 @@ CMD ["python3", "app.py"]</textarea>
     var shareCopy = e.target.closest('[data-share-copy]');
     if (shareCopy){
       closeQuick();
-      try { navigator.clipboard && navigator.clipboard.writeText('nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow — рецепт Stead'); } catch(err){}
+      try { navigator.clipboard && navigator.clipboard.writeText('nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow' + (lanAllowed ? '' : ' · только этот iPhone') + ' — рецепт Stead'); } catch(err){}
       showToast('Текст рецепта скопирован');
       return;
     }
@@ -4286,6 +4287,7 @@ CMD ["python3", "app.py"]</textarea>
       'registry-token': ['Токен Docker Hub', 'Account settings → Security → New access token. Вход поднимает лимит бесплатных скачиваний.', 'https://hub.docker.com/settings/security'],
       dns: ['DNS', 'Серверы имён для контейнера вместо системных.', 'https://docs.docker.com/reference/cli/docker/container/run/#dns'],
       network: ['Сеть', 'Какой сетью подключён контейнер: bridge — обычная изолированная сеть по умолчанию.', 'https://docs.docker.com/reference/cli/docker/container/run/#network'],
+      'lan-access': ['Доступ из локальной сети', 'Пока выключено, приложение открывается только на этом iPhone по адресу localhost:<порт>. Включите, чтобы другие устройства в этой же сети могли открыть его по адресу телефона.'],
       memory: ['Лимит памяти', 'Максимальная память для контейнера; если превысит — будет остановлен.', 'https://docs.docker.com/reference/cli/docker/container/run/#memory'],
       cpu: ['Лимит процессора', 'Сколько процессора может занимать контейнер.', 'https://docs.docker.com/reference/cli/docker/container/run/#cpu'],
       user: ['Пользователь', 'От чьего имени работать внутри контейнера: по умолчанию — из образа.', 'https://docs.docker.com/reference/cli/docker/container/run/#user']
@@ -4299,7 +4301,7 @@ CMD ["python3", "app.py"]</textarea>
         e.stopPropagation();
         var h = HELPS[hb.getAttribute('data-help')];
         if (!h) return;
-        helpPop.innerHTML = '<b>' + h[0] + '</b><br>' + h[1] + '<a href="' + h[2] + '" target="_blank" rel="noopener">Подробнее ↗</a>';
+        helpPop.innerHTML = '<b>' + h[0] + '</b><br>' + h[1] + (h[2] ? '<a href="' + h[2] + '" target="_blank" rel="noopener">Подробнее ↗</a>' : '');
         helpPop.style.display = 'block';
         var sr = swrap.getBoundingClientRect(), br = hb.getBoundingClientRect();
         var w = Math.min(232, sr.width - 24);
@@ -4470,12 +4472,15 @@ CMD ["python3", "app.py"]</textarea>
     }
   });
 
-  var lanAllowed = true;
+  var lanAllowed = false;
+  function lanAddr(port){ return (lanAllowed ? 'http://192.168.1.42:' : 'http://localhost:') + port; }
   function applyLanState(skipSwitch){
     var val = document.getElementById('detailLanVal');
     if (val) val.textContent = lanAllowed ? 'всем в локальной сети' : 'только с этого iPhone';
     var addr = document.getElementById('detailAddr');
-    if (addr) addr.textContent = lanAllowed ? 'http://192.168.1.42:8081' : 'http://localhost:8081';
+    if (addr) addr.textContent = lanAddr('8081');
+    var row = document.getElementById('detailAddrRowVal');
+    if (row) row.textContent = (lanAllowed ? '192.168.1.42:8081' : 'localhost:8081') + ' → 80';
     var sub = document.getElementById('detailAddrSub');
     if (sub) sub.textContent = lanAllowed ? 'доступно в локальной сети' : 'только с этого iPhone';
     var cn = document.getElementById('qrNormal'), co = document.getElementById('qrLanOff');
@@ -4486,18 +4491,18 @@ CMD ["python3", "app.py"]</textarea>
     var cs = document.getElementById('createLanSwitch');
     if (cs && skipSwitch !== 'createLanSwitch') cs.classList.toggle('on', lanAllowed);
     var ea = document.getElementById('editAddrLine');
-    if (ea) ea.innerHTML = 'Адрес для подключения: <span class="mono">' + (lanAllowed ? 'http://192.168.1.42:8081' : 'http://localhost:8081') + '</span>';
+    if (ea) ea.innerHTML = 'Адрес для подключения: <span class="mono">' + lanAddr('8081') + '</span>';
+    var cp = document.getElementById('createPort');
+    var ca = document.getElementById('createAddrLine');
+    if (ca) ca.innerHTML = 'Адрес: <span class="mono">' + lanAddr(cp ? (cp.value.replace(/\D/g, '') || '8080') : '8080') + '</span>';
+    var rt = document.getElementById('shareRecipeText');
+    if (rt) rt.textContent = 'nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow' + (lanAllowed ? '' : ' · только этот iPhone');
   }
-  var detailLanRow = document.getElementById('detailLanRow');
-  if (detailLanRow) detailLanRow.addEventListener('click', function(){
-    lanAllowed = !lanAllowed;
-    applyLanState();
-    showToast(lanAllowed ? 'Доступ из локальной сети включён' : 'Доступ только с этого iPhone');
-  });
   var qrAllowLan = document.getElementById('qrAllowLan');
   if (qrAllowLan) qrAllowLan.addEventListener('click', function(){
     lanAllowed = true; applyLanState(); showToast('Доступ из локальной сети разрешён');
   });
+  applyLanState();
   document.addEventListener('click', function(e){
     var qb = e.target.closest && e.target.closest('#connQRBtn');
     if (qb && !lanAllowed){
@@ -4510,8 +4515,7 @@ CMD ["python3", "app.py"]</textarea>
   if (createPickPort) createPickPort.addEventListener('click', function(){
     var ci = document.getElementById('createPort'); if (ci) ci.value = '8091';
     var warn = document.getElementById('createPortWarn'); if (warn) warn.hidden = true;
-    var cl = document.getElementById('createAddrLine');
-    if (cl) cl.innerHTML = 'Адрес: <span class="mono">http://192.168.1.42:8091</span>';
+    applyLanState();
     showToast('Выбран свободный порт 8091');
   });
   var createKeepPort = document.getElementById('createKeepPort');
@@ -4557,13 +4561,6 @@ CMD ["python3", "app.py"]</textarea>
     dnsRow._i = ((dnsRow._i || 0) + 1) % opts.length;
     setText('dnsVal', opts[dnsRow._i]);
     showToast('DNS: ' + opts[dnsRow._i]);
-  });
-  var lanEngineRow = document.getElementById('lanEngineRow');
-  if (lanEngineRow) lanEngineRow.addEventListener('click', function(){
-    lanEngineRow._off = !lanEngineRow._off;
-    var v = document.getElementById('lanEngineVal');
-    if (v){ v.textContent = lanEngineRow._off ? 'выключен' : 'порты приложений'; v.style.color = lanEngineRow._off ? 'var(--label2)' : 'var(--green)'; }
-    showToast(lanEngineRow._off ? 'Доступ из локальной сети выключен' : 'Доступ из локальной сети включён');
   });
 
   document.addEventListener('click', function(e){
@@ -4622,8 +4619,7 @@ CMD ["python3", "app.py"]</textarea>
       if (id === 'createPort'){
         var p = inp.value.replace(/\D/g, '') || '0';
         var warn = document.getElementById('createPortWarn'); if (warn) warn.hidden = (p === '8080');
-        var al = document.getElementById('createAddrLine');
-        if (al) al.innerHTML = 'Адрес: <span class="mono">http://192.168.1.42:' + p + '</span>';
+        applyLanState();
       }
     });
   });
