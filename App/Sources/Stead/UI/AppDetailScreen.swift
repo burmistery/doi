@@ -1,0 +1,304 @@
+import SwiftUI
+import SteadCore
+
+// Обзор приложения (макет 5.4): имя, состояние, адрес, действия, «Как запущено»
+// и удаление. Все кнопки опираются на реальные операции движка.
+
+struct AppDetailScreen: View {
+    @EnvironmentObject private var controller: EngineController
+    let itemID: String
+    @Binding var path: [AppRoute]
+
+    @State private var browser: BrowserTarget?
+    @State private var confirmDelete = false
+
+    private var item: AppItem? {
+        guard let row = controller.containerRows.first(where: { $0.id == itemID }) else { return nil }
+        let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
+        return AppItem(row: row, local: local)
+    }
+
+    var body: some View {
+        if let item {
+            content(item)
+        } else {
+            Text("Приложение не найдено")
+                .font(SteadFont.sub)
+                .foregroundStyle(SteadColors.label2)
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ item: AppItem) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                heroCard(item)
+                if item.isRunning || item.hasError {
+                    statusBanner(item)
+                }
+                howItRuns(item)
+                if let error = controller.operationError, !error.isEmpty {
+                    errorBanner(error)
+                }
+                dangerZone(item)
+            }
+            .padding(.horizontal, SteadMetrics.screenPadding)
+            .padding(.bottom, 32)
+        }
+        .scrollIndicators(.hidden)
+        .navigationTitle(item.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $browser) { target in
+            SafariSheet(url: target.url).ignoresSafeArea()
+        }
+        .sheet(isPresented: $controller.containerLogsVisible, onDismiss: {
+            controller.stopContainerLogs()
+        }) {
+            ContainerLogsSheet().environmentObject(controller)
+        }
+        .confirmationDialog("Удалить приложение?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) {
+                controller.deleteContainerRow(item.row)
+                if !path.isEmpty { path.removeLast() }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Приложение будет остановлено и удалено. Образ и данные в томах останутся.")
+        }
+    }
+
+    private func heroCard(_ item: AppItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 14) {
+                GlyphTile(glyph: item.glyph, tint: item.tint, size: .lg)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.displayName)
+                        .font(.system(size: 21, weight: .bold))
+                        .foregroundStyle(SteadColors.label)
+                    HStack(spacing: 7) {
+                        StatusDot(state: item.isRunning ? .ok : (item.hasError ? .error : .off), size: 8)
+                        Text(item.statusText)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(item.isRunning ? SteadColors.green : (item.hasError ? SteadColors.red : SteadColors.label2))
+                    }
+                    if let look = AppCatalog.look(for: item.image), !look.tagline.isEmpty {
+                        Text(look.tagline)
+                            .font(SteadFont.caption)
+                            .foregroundStyle(SteadColors.label2)
+                            .padding(.top, 2)
+                    }
+                    if let url = addressText(item) {
+                        Text(url)
+                            .font(SteadFont.mono)
+                            .foregroundStyle(SteadColors.blue)
+                            .padding(.top, 4)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            if item.webPort != nil, item.isRunning {
+                Button {
+                    if let url = item.browserURL(lanAddress: DeviceNetwork.lanAddress()) {
+                        browser = BrowserTarget(url: url)
+                    }
+                } label: {
+                    Label("Открыть в браузере", systemImage: Glyph.arrowNE.systemName)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, 16)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    if item.isRunning {
+                        controller.stopContainer(item.row)
+                    } else {
+                        controller.startContainer(item.row)
+                    }
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: item.isRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+                            .font(.system(size: 17, weight: .semibold))
+                        Text(item.isRunning ? "Остановить" : "Запустить")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(item.isRunning ? !controller.canStopContainer(item.row) : !controller.canStartContainer(item.row))
+
+                Button {
+                    if let local = item.local {
+                        path.append(.edit(local.id))
+                    }
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: Glyph.pencil.systemName)
+                            .font(.system(size: 17, weight: .semibold))
+                        Text("Изменить")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(!controller.canLocalOperate || item.local == nil)
+
+                Button {
+                    controller.showContainerLogs(item.row)
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 17, weight: .semibold))
+                        Text("Журнал")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(!controller.canLocalOperate)
+            }
+            .padding(.top, 12)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .steadCard()
+        .padding(.top, 12)
+    }
+
+    private func addressText(_ item: AppItem) -> String? {
+        guard let port = item.hostPorts.first else { return nil }
+        let host: String
+        if let local = item.local, !local.lanAccess {
+            host = "localhost"
+        } else {
+            host = DeviceNetwork.lanAddress() ?? "localhost"
+        }
+        return "http://\(host):\(port)"
+    }
+
+    @ViewBuilder
+    private func statusBanner(_ item: AppItem) -> some View {
+        if item.hasError {
+            let errorText = item.local?.error ?? item.row.error ?? "Приложение завершилось с ошибкой"
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: Glyph.warn.systemName)
+                    .foregroundStyle(SteadColors.red)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Не запустилось")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(SteadColors.label)
+                    Text(errorText)
+                        .font(SteadFont.caption)
+                        .foregroundStyle(SteadColors.label2)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .steadCard()
+            .padding(.top, 10)
+        }
+    }
+
+    private func howItRuns(_ item: AppItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PlainSectionLabel(text: "Как запущено")
+            VStack(spacing: 0) {
+                KeyValueRow(key: "Образ", value: item.image, mono: true)
+                if let local = item.local {
+                    if let mapping = local.effectivePorts.first(where: { $0.hostPort != nil }) {
+                        ListDivider()
+                        KeyValueRow(
+                            key: "Порт",
+                            value: "\(mapping.hostPort ?? 0) → \(mapping.containerPort)"
+                        )
+                    }
+                    ListDivider()
+                    Button {
+                        controller.setContainerLanAccess(item.row, enabled: !local.lanAccess)
+                    } label: {
+                        KeyValueRow(
+                            key: "Доступ",
+                            value: local.lanAccess ? "всем в локальной сети" : "только с этого iPhone",
+                            chevron: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    ListDivider()
+                    HStack {
+                        Text("Запускать вместе с ядром")
+                            .font(SteadFont.body)
+                            .foregroundStyle(SteadColors.label2)
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { local.autoStart },
+                            set: { controller.setContainerAutoStart(item.row, enabled: $0) }
+                        ))
+                        .labelsHidden()
+                        .tint(SteadColors.green)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 46)
+                    if !local.mounts.isEmpty {
+                        ForEach(local.mounts, id: \.self) { mount in
+                            ListDivider()
+                            KeyValueRow(
+                                key: "Данные",
+                                value: "\(mount.volumeName) → \(mount.containerPath)\(mount.readOnly ? " (чтение)" : "")"
+                            )
+                        }
+                    }
+                }
+            }
+            .steadCard()
+        }
+    }
+
+    private func errorBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(text)
+                .font(SteadFont.caption)
+                .foregroundStyle(SteadColors.red)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+            Button("Скрыть") { controller.clearOperationError() }
+                .font(SteadFont.caption)
+        }
+        .padding(12)
+        .steadCard()
+        .padding(.top, 10)
+    }
+
+    private func dangerZone(_ item: AppItem) -> some View {
+        VStack(spacing: 0) {
+            let hasVolumes = !(item.local?.mounts.isEmpty ?? true)
+            Button(role: .destructive) {
+                if hasVolumes {
+                    confirmDelete = true
+                } else {
+                    confirmDelete = true
+                }
+            } label: {
+                Text("Удалить приложение")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SteadColors.red)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+            }
+            .disabled(!controller.canLocalOperate || item.local == nil)
+            if hasVolumes {
+                Text("Данные сохранятся")
+                    .font(SteadFont.small)
+                    .foregroundStyle(SteadColors.label2)
+                    .padding(.bottom, 10)
+            }
+        }
+        .steadCard()
+        .padding(.top, 18)
+    }
+}
