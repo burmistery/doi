@@ -509,7 +509,15 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertTrue(liveRows[0].isRunning)
     }
 
-    func testAutoStartIsOffByDefault() {
-        XCTAssertFalse(SteadConfig.Containers.autoStart)
+    func testLocalContainerDefaults() {
+        let container = LocalContainer(name: "demo", imageReference: "alpine")
+        XCTAssertFalse(container.autoStart)
+        XCTAssertTrue(container.lanAccess)
+        XCTAssertEqual(container.restartPolicy.mode, .no)
+        XCTAssertEqual(container.ports, [])
+        XCTAssertEqual(container.mounts, [])
+        XCTAssertEqual(container.user, "")
+        XCTAssertFalse(container.privileged)
+        XCTAssertEqual(container.logConfig.driver, "json-file")
     }
 }

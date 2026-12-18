@@ -23,12 +23,14 @@ import (
 
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/containers"
+	"github.com/containerd/containerd/v2/core/content"
 	"github.com/containerd/containerd/v2/core/images"
 	"github.com/containerd/containerd/v2/core/remotes/docker"
 	"github.com/containerd/containerd/v2/pkg/cio"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	"github.com/containerd/containerd/v2/pkg/oci"
 	"github.com/containerd/errdefs"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
@@ -58,14 +60,32 @@ type CreatePortBinding struct {
 	HostPort string `json:"HostPort"`
 }
 
+type CreateMount struct {
+	Type     string `json:"Type"`
+	Source   string `json:"Source"`
+	Target   string `json:"Target"`
+	ReadOnly bool   `json:"ReadOnly"`
+}
+
+type CreateLogConfig struct {
+	Type   string            `json:"Type"`
+	Config map[string]string `json:"Config"`
+}
+
 type CreateHostConfig struct {
 	PortBindings map[string][]CreatePortBinding `json:"PortBindings"`
 	// ShmSize — размер tmpfs /dev/shm в байтах; 0 — умолчание Docker (64 МиБ).
-	ShmSize       int64 `json:"ShmSize"`
-	RestartPolicy *struct {
-		Name              string `json:"Name"`
-		MaximumRetryCount int    `json:"MaximumRetryCount"`
-	} `json:"RestartPolicy"`
+	ShmSize       int64              `json:"ShmSize"`
+	RestartPolicy *RestartPolicySpec `json:"RestartPolicy"`
+	Binds         []string           `json:"Binds"`
+	Mounts        []CreateMount      `json:"Mounts"`
+	// Memory — лимит памяти контейнера в байтах (Linux.Resources.Memory).
+	Memory      int64            `json:"Memory"`
+	NanoCpus    int64            `json:"NanoCpus"`
+	Privileged  bool             `json:"Privileged"`
+	NetworkMode string           `json:"NetworkMode"`
+	ExtraHosts  []string         `json:"ExtraHosts"`
+	LogConfig   *CreateLogConfig `json:"LogConfig"`
 }
 
 const defaultShmSizeBytes int64 = 64 << 20
@@ -88,22 +108,60 @@ type CreateRequest struct {
 	Cmd          []string          `json:"Cmd"`
 	Entrypoint   []string          `json:"Entrypoint"`
 	Env          []string          `json:"Env"`
+	User         string            `json:"User"`
+	Labels       map[string]string `json:"Labels"`
+	Tty          bool              `json:"Tty"`
+	OpenStdin    bool              `json:"OpenStdin"`
+	AttachStdin  bool              `json:"AttachStdin"`
+	AttachStdout bool              `json:"AttachStdout"`
+	AttachStderr bool              `json:"AttachStderr"`
 	ExposedPorts map[string]any    `json:"ExposedPorts"`
-	HostConfig   *CreateHostConfig `json:"HostConfig"`
+	// AutoStart — расширение Stead: запускать контейнер при старте движка
+	// (стандартный Docker API это поле не использует).
+	AutoStart  bool              `json:"AutoStart"`
+	HostConfig *CreateHostConfig `json:"HostConfig"`
 }
 
 type managedContainer struct {
-	ID            string
-	Name          string
-	ImageRef      string
-	Ports         []PortSpec
-	RestartPolicy string
-	Desired       string
-	NetMode       string
-	NetNS         string
-	State         string
-	ExitCode      int
-	Created       int64
+	ID                string
+	Name              string
+	ImageRef          string
+	ImageID           string
+	Ports             []PortSpec
+	RestartPolicy     string
+	RestartMaxRetries int
+	RestartCount      int
+	Restarting        bool
+	Stopping          bool
+	Desired           string
+	NetMode           string
+	NetNS             string
+	State             string
+	ExitCode          int
+	Created           int64
+	StartedAt         string
+	FinishedAt        string
+	Cmd               []string
+	Entrypoint        []string
+	Env               []string
+	User              string
+	WorkingDir        string
+	Labels            map[string]string
+	Mounts            []MountSpec
+	Binds             []string
+	ExtraHosts        []string
+	Memory            int64
+	NanoCpus          int64
+	ShmSize           int64
+	Privileged        bool
+	AutoStart         bool
+	LogConfig         LogConfigSpec
+	Hostname          string
+	Tty               bool
+	OpenStdin         bool
+	AttachStdin       bool
+	AttachStdout      bool
+	AttachStderr      bool
 
 	Task   containerd.Task
 	IO     cio.IO
@@ -111,6 +169,66 @@ type managedContainer struct {
 	IP     string
 	Veth   string
 	closed bool
+}
+
+func (mc *managedContainer) toConfig() ContainerConfig {
+	return ContainerConfig{
+		ImageRef:     mc.ImageRef,
+		ImageID:      mc.ImageID,
+		Cmd:          append([]string{}, mc.Cmd...),
+		Entrypoint:   append([]string{}, mc.Entrypoint...),
+		Env:          append([]string{}, mc.Env...),
+		User:         mc.User,
+		Labels:       mc.Labels,
+		Binds:        append([]string{}, mc.Binds...),
+		Mounts:       append([]MountSpec{}, mc.Mounts...),
+		Restart:      RestartPolicySpec{Name: mc.RestartPolicy, MaximumRetryCount: mc.RestartMaxRetries},
+		ShmSize:      mc.ShmSize,
+		Memory:       mc.Memory,
+		NanoCpus:     mc.NanoCpus,
+		Privileged:   mc.Privileged,
+		NetworkMode:  mc.NetMode,
+		ExtraHosts:   append([]string{}, mc.ExtraHosts...),
+		AutoStart:    mc.AutoStart,
+		LogConfig:    mc.LogConfig,
+		WorkingDir:   mc.WorkingDir,
+		Hostname:     shortHostname(mc.Name),
+		Ports:        append([]PortSpec{}, mc.Ports...),
+		Tty:          mc.Tty,
+		OpenStdin:    mc.OpenStdin,
+		AttachStdin:  mc.AttachStdin,
+		AttachStdout: mc.AttachStdout,
+		AttachStderr: mc.AttachStderr,
+	}
+}
+
+func (mc *managedContainer) applyConfig(cfg ContainerConfig) {
+	mc.ImageRef = cfg.ImageRef
+	mc.ImageID = cfg.ImageID
+	mc.Cmd = append([]string{}, cfg.Cmd...)
+	mc.Entrypoint = append([]string{}, cfg.Entrypoint...)
+	mc.Env = append([]string{}, cfg.Env...)
+	mc.User = cfg.User
+	mc.Labels = cfg.Labels
+	mc.Binds = append([]string{}, cfg.Binds...)
+	mc.Mounts = append([]MountSpec{}, cfg.Mounts...)
+	mc.Ports = append([]PortSpec{}, cfg.Ports...)
+	mc.RestartPolicy = cfg.Restart.Name
+	mc.RestartMaxRetries = cfg.Restart.MaximumRetryCount
+	mc.ShmSize = cfg.ShmSize
+	mc.Memory = cfg.Memory
+	mc.NanoCpus = cfg.NanoCpus
+	mc.Privileged = cfg.Privileged
+	mc.NetMode = cfg.NetworkMode
+	mc.ExtraHosts = append([]string{}, cfg.ExtraHosts...)
+	mc.AutoStart = cfg.AutoStart
+	mc.LogConfig = cfg.LogConfig
+	mc.WorkingDir = cfg.WorkingDir
+	mc.Tty = cfg.Tty
+	mc.OpenStdin = cfg.OpenStdin
+	mc.AttachStdin = cfg.AttachStdin
+	mc.AttachStdout = cfg.AttachStdout
+	mc.AttachStderr = cfg.AttachStderr
 }
 
 type Agent struct {
@@ -575,6 +693,7 @@ type apiPort struct {
 	PrivatePort int    `json:"PrivatePort"`
 	PublicPort  *int   `json:"PublicPort,omitempty"`
 	Type        string `json:"Type"`
+	IP          string `json:"IP,omitempty"`
 }
 
 type apiContainer struct {
@@ -617,6 +736,7 @@ func (a *Agent) handleListContainers(w http.ResponseWriter, r *http.Request) {
 				PrivatePort: port.PrivatePort,
 				PublicPort:  port.PublicPort,
 				Type:        port.Type,
+				IP:          port.HostIP,
 			})
 		}
 		state := mc.State
@@ -696,7 +816,13 @@ func (a *Agent) handleContainerAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = a.stopContainer(mc, 5*time.Second, false)
+		a.resetRestartCount(mc)
 		if _, err := a.startContainer(mc); err != nil {
+			var conflict *portConflictError
+			if errors.As(err, &conflict) {
+				dockerError(w, http.StatusConflict, conflict.Error())
+				return
+			}
 			dockerError(w, http.StatusInternalServerError, fmt.Sprintf("перезапуск контейнера: %v", err))
 			return
 		}
@@ -705,6 +831,8 @@ func (a *Agent) handleContainerAction(w http.ResponseWriter, r *http.Request) {
 		a.handleContainerLogs(w, r, id)
 	case action == "json" && r.Method == http.MethodGet:
 		a.handleInspectContainer(w, id)
+	case action == "rename" && r.Method == http.MethodPost:
+		a.handleRenameContainer(w, r, id)
 	default:
 		dockerError(w, http.StatusNotFound, "unknown container endpoint")
 	}
@@ -718,12 +846,171 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	pid := 0
+	if mc.State == "running" && mc.Task != nil {
+		pid = int(mc.Task.Pid())
+	}
+	imageField := mc.ImageID
+	if imageField == "" {
+		imageField = mc.ImageRef
+	}
+	cmd := append([]string{}, mc.Cmd...)
+	path := ""
+	var args []string
+	if len(cmd) > 0 {
+		path = cmd[0]
+		args = cmd[1:]
+	}
+	started := time.Unix(mc.Created, 0).UTC().Format(time.RFC3339Nano)
+	if mc.Created == 0 {
+		started = "0001-01-01T00:00:00Z"
+	}
+	state := map[string]any{
+		"Status":     mc.State,
+		"Running":    mc.State == "running",
+		"Paused":     false,
+		"Restarting": mc.Restarting,
+		"OOMKilled":  false,
+		"Dead":       mc.State == "dead",
+		"Pid":        pid,
+		"ExitCode":   mc.ExitCode,
+		"Error":      "",
+		"StartedAt":  formatDockerTime(mc.StartedAt),
+		"FinishedAt": formatDockerTime(mc.FinishedAt),
+	}
+	if mc.StartedAt == "" {
+		state["StartedAt"] = started
+	}
+	labels := map[string]string{}
+	for k, v := range mc.Labels {
+		labels[k] = v
+	}
+	config := map[string]any{
+		"Hostname":     shortHostname(mc.Name),
+		"User":         mc.User,
+		"Tty":          mc.Tty,
+		"OpenStdin":    mc.OpenStdin,
+		"AttachStdin":  mc.AttachStdin,
+		"AttachStdout": mc.AttachStdout,
+		"AttachStderr": mc.AttachStderr,
+		"Env":          append([]string{}, mc.Env...),
+		"Cmd":          cmd,
+		"Image":        mc.ImageRef,
+		"Entrypoint":   append([]string{}, mc.Entrypoint...),
+		"Labels":       labels,
+		"WorkingDir":   mc.WorkingDir,
+	}
+	hostMountConfig := make([]map[string]any, 0, len(mc.Mounts))
+	for _, m := range mc.Mounts {
+		source := m.Source
+		if m.Type == "volume" {
+			source = m.Name
+		}
+		hostMountConfig = append(hostMountConfig, map[string]any{
+			"Type":     m.Type,
+			"Source":   source,
+			"Target":   m.Target,
+			"ReadOnly": m.ReadOnly,
+		})
+	}
+	logConfig := map[string]any{"Type": mc.LogConfig.Type}
+	if len(mc.LogConfig.Config) > 0 {
+		logConfig["Config"] = mc.LogConfig.Config
+	}
+	hostConfig := map[string]any{
+		"Binds":         append([]string{}, mc.Binds...),
+		"Mounts":        hostMountConfig,
+		"PortBindings":  formatPortBindings(mc.Ports),
+		"RestartPolicy": map[string]any{"Name": mc.RestartPolicy, "MaximumRetryCount": mc.RestartMaxRetries},
+		"Memory":        mc.Memory,
+		"NanoCpus":      mc.NanoCpus,
+		"ShmSize":       mc.ShmSize,
+		"Privileged":    mc.Privileged,
+		"NetworkMode":   mc.NetMode,
+		"ExtraHosts":    append([]string{}, mc.ExtraHosts...),
+		"LogConfig":     logConfig,
+	}
+	portMap := formatPortBindings(mc.Ports)
+	ip := mc.IP
+	gateway := ""
+	if mc.NetMode == "bridge" {
+		gateway = bridgeGateway
+	}
+	networks := map[string]any{}
+	if mc.NetMode == "host" {
+		networks["host"] = map[string]any{"IPAddress": "", "Gateway": "", "MacAddress": ""}
+	} else {
+		networks["bridge"] = map[string]any{"IPAddress": ip, "Gateway": gateway, "MacAddress": ""}
+	}
+	networkSettings := map[string]any{
+		"Ports":     portMap,
+		"Networks":  networks,
+		"IPAddress": ip,
+	}
+	created := "0001-01-01T00:00:00Z"
+	if mc.Created > 0 {
+		created = time.Unix(mc.Created, 0).UTC().Format(time.RFC3339Nano)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"Id":     mc.ID,
-		"Name":   "/" + mc.Name,
-		"State":  map[string]any{"Status": mc.State, "Running": mc.State == "running", "ExitCode": mc.ExitCode},
-		"Config": map[string]any{"Image": mc.ImageRef},
+		"Id":              mc.ID,
+		"Created":         created,
+		"RestartCount":    mc.RestartCount,
+		"Path":            path,
+		"Args":            args,
+		"Name":            "/" + mc.Name,
+		"State":           state,
+		"Image":           imageField,
+		"ResolvConfPath":  filepath.Join(stateDir, "resolv.conf"),
+		"HostnamePath":    filepath.Join(stateDir, "containers", mc.ID, "hostname"),
+		"HostsPath":       filepath.Join(stateDir, "containers", mc.ID, "hosts"),
+		"LogPath":         filepath.Join(stateDir, "containers", mc.ID, "log"),
+		"Config":          config,
+		"HostConfig":      hostConfig,
+		"Mounts":          inspectMounts(mc.Mounts),
+		"NetworkSettings": networkSettings,
+		"AutoStart":       mc.AutoStart,
 	})
+}
+
+func (a *Agent) handleRenameContainer(w http.ResponseWriter, r *http.Request, id string) {
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if strings.HasPrefix(name, "/") {
+		name = strings.TrimPrefix(name, "/")
+	}
+	if !validContainerName(name) {
+		dockerError(w, http.StatusBadRequest, "недопустимое имя контейнера")
+		return
+	}
+	mc, err := a.resolveContainer(id)
+	if err != nil {
+		dockerError(w, dockerStatusForError(err), err.Error())
+		return
+	}
+	a.mu.Lock()
+	for _, other := range a.containers {
+		if other.ID != mc.ID && other.Name == name {
+			a.mu.Unlock()
+			dockerError(w, http.StatusConflict, fmt.Sprintf("имя %q уже занято", name))
+			return
+		}
+	}
+	a.mu.Unlock()
+	container, err := a.client.LoadContainer(a.ctx, mc.ID)
+	if err != nil {
+		dockerError(w, dockerStatusForError(err), err.Error())
+		return
+	}
+	if _, err := container.SetLabels(a.ctx, map[string]string{"stead.name": name}); err != nil {
+		dockerError(w, dockerStatusForError(err), fmt.Sprintf("переименование контейнера: %v", err))
+		return
+	}
+	a.mu.Lock()
+	mc.Name = name
+	mc.Hostname = shortHostname(name)
+	ip, mode, extra := mc.IP, mc.NetMode, append([]string{}, mc.ExtraHosts...)
+	a.mu.Unlock()
+	a.writeContainerFiles(mc.ID, name, mode, ip, extra)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *Agent) handleContainerLogs(w http.ResponseWriter, r *http.Request, id string) {
@@ -758,10 +1045,49 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		dockerError(w, http.StatusBadRequest, "не указан образ")
 		return
 	}
-	if req.HostConfig != nil && req.HostConfig.ShmSize < 0 {
+	req.User = strings.TrimSpace(req.User)
+	hostCfg := req.HostConfig
+	if hostCfg == nil {
+		hostCfg = &CreateHostConfig{}
+	}
+	if hostCfg.ShmSize < 0 {
 		dockerError(w, http.StatusBadRequest, "ShmSize не может быть отрицательным")
 		return
 	}
+	if hostCfg.Memory < 0 {
+		dockerError(w, http.StatusBadRequest, "Memory не может быть отрицательным")
+		return
+	}
+	if hostCfg.NanoCpus < 0 {
+		dockerError(w, http.StatusBadRequest, "NanoCpus не может быть отрицательным")
+		return
+	}
+	if hostCfg.NanoCpus > 0 && hostCfg.NanoCpus < 1_000_000 {
+		dockerError(w, http.StatusBadRequest, "NanoCpus слишком мал")
+		return
+	}
+	if err := validateExtraHosts(hostCfg.ExtraHosts); err != nil {
+		dockerError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	mounts, err := parseMounts(hostCfg.Binds, hostCfg.Mounts)
+	if err != nil {
+		dockerError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := ensureMountDirs(mounts); err != nil {
+		dockerError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	restartPolicy := RestartPolicySpec{Name: "no"}
+	if hostCfg.RestartPolicy != nil {
+		restartPolicy, err = normalizeRestartPolicy(hostCfg.RestartPolicy.Name, hostCfg.RestartPolicy.MaximumRetryCount)
+		if err != nil {
+			dockerError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	logConfig := normalizeLogConfig(hostCfg.LogConfig)
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	if name == "" {
 		name = configContainerPrefix + randomHex(3)
@@ -770,7 +1096,7 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		dockerError(w, http.StatusBadRequest, "недопустимое имя контейнера")
 		return
 	}
-	imageName, _, err := a.findImageInfo(req.Image)
+	imageName, imageDigest, err := a.findImageInfo(req.Image)
 	if err != nil {
 		dockerError(w, dockerStatusForError(err), err.Error())
 		return
@@ -791,6 +1117,7 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("образ %s не разложен в containerd на images.img — выключите и включите ВМ", req.Image))
 		return
 	}
+	imageDefaults, _ := a.imageDefaults(image)
 
 	ports := buildPortSpecs(req)
 	id := randomHex(32)
@@ -812,28 +1139,52 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		mode = "bridge"
 	}
 	a.netMu.Unlock()
-	labels := map[string]string{
-		"stead.managed": "1",
-		"stead.name":    name,
-		"stead.image":   req.Image,
-		"stead.ports":   mustJSON(ports),
-		"stead.created": strconv.FormatInt(time.Now().Unix(), 10),
-		"stead.desired": "created",
-		"stead.netns":   nsName,
-		"stead.netmode": mode,
-	}
-	if req.HostConfig != nil && req.HostConfig.RestartPolicy != nil && req.HostConfig.RestartPolicy.Name != "" {
-		labels["stead.restart"] = req.HostConfig.RestartPolicy.Name
-	} else {
-		labels["stead.restart"] = "unless-stopped"
+	if requested := strings.ToLower(strings.TrimSpace(hostCfg.NetworkMode)); requested != "" && requested != "default" {
+		switch requested {
+		case "host":
+			mode = "host"
+		case "bridge", bridgeName:
+			mode = "bridge"
+		default:
+			dockerError(w, http.StatusBadRequest, fmt.Sprintf("сеть %q не поддерживается (доступны bridge и host)", requested))
+			return
+		}
 	}
 
+	entrypoint := append([]string{}, imageDefaults.Entrypoint...)
+	cmd := append([]string{}, imageDefaults.Cmd...)
+	if len(req.Entrypoint) > 0 {
+		entrypoint = append([]string{}, req.Entrypoint...)
+		if len(req.Cmd) > 0 {
+			cmd = append([]string{}, req.Cmd...)
+		} else {
+			cmd = nil
+		}
+	} else if len(req.Cmd) > 0 {
+		cmd = append([]string{}, req.Cmd...)
+	}
+	env := mergeEnv([]string{"HOSTNAME=" + shortHostname(name)}, append(imageDefaults.Env, req.Env...))
+	workingDir := imageDefaults.WorkingDir
+	user := req.User
+	if user == "" {
+		user = imageDefaults.User
+	}
+	labels := map[string]string{}
+	for key, value := range imageDefaults.Labels {
+		labels[key] = value
+	}
+	for key, value := range req.Labels {
+		labels[key] = value
+	}
+
+	// Проверка имени пользователя/группы не делается здесь: runc/passwd
+	// разрешит его при запуске, как Docker.
 	stateDirForContainer := filepath.Join(stateDir, "containers", id)
 	if err := os.MkdirAll(stateDirForContainer, 0o755); err != nil {
 		dockerError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	a.writeContainerFiles(id, name, mode, "")
+	a.writeContainerFiles(id, name, mode, "", hostCfg.ExtraHosts)
 
 	specOpts := []oci.SpecOpts{
 		oci.WithDefaultSpecForPlatform("linux/arm64"),
@@ -841,21 +1192,56 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		oci.WithImageConfigArgs(image, req.Cmd),
 		oci.WithHostname(shortHostname(name)),
 		oci.WithEnv([]string{"HOSTNAME=" + shortHostname(name)}),
-		oci.WithMounts(containerMounts(id)),
+		oci.WithMounts(append(containerMounts(id), ociMountsFor(mounts)...)),
 	}
 	if len(req.Env) > 0 {
 		// Env из запроса Docker дополняет образ и перекрывает совпадающие
 		// ключи — как в docker create -e KEY=value.
 		specOpts = append(specOpts, oci.WithEnv(req.Env))
 	}
+	if user != "" && req.User != "" {
+		specOpts = append(specOpts, oci.WithUser(req.User))
+	}
+	if hostCfg.Privileged {
+		specOpts = append(specOpts, privilegedSpecOpt())
+	}
+	if hostCfg.Memory > 0 || hostCfg.NanoCpus > 0 {
+		memory := hostCfg.Memory
+		nanoCpus := hostCfg.NanoCpus
+		specOpts = append(specOpts, func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+			if s.Linux == nil {
+				s.Linux = &specs.Linux{}
+			}
+			if s.Linux.Resources == nil {
+				s.Linux.Resources = &specs.LinuxResources{}
+			}
+			if memory > 0 {
+				if s.Linux.Resources.Memory == nil {
+					s.Linux.Resources.Memory = &specs.LinuxMemory{}
+				}
+				limit := memory
+				s.Linux.Resources.Memory.Limit = &limit
+			}
+			if nanoCpus > 0 {
+				if s.Linux.Resources.CPU == nil {
+					s.Linux.Resources.CPU = &specs.LinuxCPU{}
+				}
+				period := uint64(100000)
+				quota := nanoCpus / 10000
+				s.Linux.Resources.CPU.Period = &period
+				s.Linux.Resources.CPU.Quota = &quota
+			}
+			return nil
+		})
+	}
 	if len(req.Entrypoint) > 0 {
 		entry := req.Entrypoint
-		cmd := req.Cmd
+		cmdArg := req.Cmd
 		specOpts = append(specOpts, func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
 			if s.Process == nil {
 				s.Process = &specs.Process{}
 			}
-			s.Process.Args = append(append([]string{}, entry...), cmd...)
+			s.Process.Args = append(append([]string{}, entry...), cmdArg...)
 			return nil
 		})
 	}
@@ -872,7 +1258,7 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		s.Mounts = kept
 		return nil
 	})
-	if req.HostConfig != nil && req.HostConfig.ShmSize > 0 {
+	if hostCfg.ShmSize > 0 {
 		specOpts = append(specOpts, oci.WithDevShmSize(shmSizeKB(req)))
 	}
 	if mode == "bridge" {
@@ -884,6 +1270,58 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		specOpts = append(specOpts, oci.WithHostNamespace(specs.NetworkNamespace))
 	}
 
+	now := time.Now().Unix()
+	mc := &managedContainer{
+		ID:                id,
+		Name:              name,
+		ImageRef:          req.Image,
+		ImageID:           imageDigest,
+		Ports:             ports,
+		RestartPolicy:     restartPolicy.Name,
+		RestartMaxRetries: restartPolicy.MaximumRetryCount,
+		Desired:           "created",
+		NetMode:           mode,
+		NetNS:             nsName,
+		State:             "created",
+		Created:           now,
+		Cmd:               cmd,
+		Entrypoint:        entrypoint,
+		Env:               env,
+		User:              user,
+		WorkingDir:        workingDir,
+		Labels:            labels,
+		Mounts:            mounts,
+		Binds:             append([]string{}, hostCfg.Binds...),
+		ExtraHosts:        append([]string{}, hostCfg.ExtraHosts...),
+		Memory:            hostCfg.Memory,
+		NanoCpus:          hostCfg.NanoCpus,
+		ShmSize:           hostCfg.ShmSize,
+		Privileged:        hostCfg.Privileged,
+		AutoStart:         req.AutoStart,
+		LogConfig:         logConfig,
+		Hostname:          shortHostname(name),
+		Tty:               req.Tty,
+		OpenStdin:         req.OpenStdin,
+		AttachStdin:       req.AttachStdin,
+		AttachStdout:      req.AttachStdout,
+		AttachStderr:      req.AttachStderr,
+	}
+	cfg := mc.toConfig()
+	labelsForContainerd := map[string]string{
+		"stead.managed":     "1",
+		"stead.name":        name,
+		"stead.image":       req.Image,
+		"stead.ports":       mustJSON(ports),
+		"stead.created":     strconv.FormatInt(now, 10),
+		"stead.desired":     "created",
+		"stead.netns":       nsName,
+		"stead.netmode":     mode,
+		"stead.restart":     restartPolicy.Name,
+		"stead.restart_max": strconv.Itoa(restartPolicy.MaximumRetryCount),
+		"stead.auto_start":  boolToLabel(req.AutoStart),
+		"stead.config":      mustJSON(cfg),
+	}
+
 	var spec specs.Spec
 	createOpts := []containerd.NewContainerOpts{
 		containerd.WithImage(image),
@@ -891,25 +1329,13 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		containerd.WithNewSnapshot(id, image),
 		containerd.WithRuntime("io.containerd.runc.v2", nil),
 		containerd.WithImageConfigLabels(image),
-		containerd.WithAdditionalContainerLabels(labels),
+		containerd.WithAdditionalContainerLabels(labelsForContainerd),
 		containerd.WithSpec(&spec, specOpts...),
 	}
 	if _, err := a.client.NewContainer(a.ctx, id, createOpts...); err != nil {
+		_ = os.RemoveAll(stateDirForContainer)
 		dockerError(w, dockerStatusForError(err), fmt.Sprintf("создание контейнера: %v", err))
 		return
-	}
-	now := time.Now().Unix()
-	mc := &managedContainer{
-		ID:            id,
-		Name:          name,
-		ImageRef:      req.Image,
-		Ports:         ports,
-		RestartPolicy: labels["stead.restart"],
-		Desired:       "created",
-		NetMode:       mode,
-		NetNS:         nsName,
-		State:         "created",
-		Created:       now,
 	}
 	a.mu.Lock()
 	a.containers[id] = mc
@@ -923,8 +1349,14 @@ func (a *Agent) handleStartContainer(w http.ResponseWriter, id string) {
 		dockerError(w, dockerStatusForError(err), err.Error())
 		return
 	}
+	a.resetRestartCount(mc)
 	already, err := a.startContainer(mc)
 	if err != nil {
+		var conflict *portConflictError
+		if errors.As(err, &conflict) {
+			dockerError(w, http.StatusConflict, conflict.Error())
+			return
+		}
 		dockerError(w, http.StatusInternalServerError, fmt.Sprintf("запуск контейнера: %v", err))
 		return
 	}
@@ -961,12 +1393,15 @@ func (a *Agent) handleRemoveContainer(w http.ResponseWriter, id string, r *http.
 		return
 	}
 	force := r.URL.Query().Get("force") == "1" || strings.EqualFold(r.URL.Query().Get("force"), "true")
+	removeVolumes := r.URL.Query().Get("v") == "1" || strings.EqualFold(r.URL.Query().Get("v"), "true")
 	if mc.State == "running" && !force {
 		dockerError(w, http.StatusConflict, "контейнер запущен; удалите с force=1")
 		return
 	}
 	if mc.State == "running" {
 		_ = a.stopContainer(mc, 5*time.Second, false)
+	} else {
+		a.cancelRestart(mc)
 	}
 	a.closeProxies(mc.ID)
 	container, err := a.client.LoadContainer(a.ctx, mc.ID)
@@ -993,6 +1428,9 @@ func (a *Agent) handleRemoveContainer(w http.ResponseWriter, id string, r *http.
 	a.mu.Lock()
 	delete(a.containers, mc.ID)
 	a.mu.Unlock()
+	if removeVolumes {
+		a.removeContainerVolumes(mc)
+	}
 	_ = os.RemoveAll(filepath.Join(stateDir, "containers", mc.ID))
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1114,16 +1552,78 @@ func containerMounts(id string) []specs.Mount {
 	}
 }
 
-func (a *Agent) writeContainerFiles(id, name, mode, ip string) {
+type imageDefaultsSpec struct {
+	Cmd        []string
+	Entrypoint []string
+	Env        []string
+	User       string
+	WorkingDir string
+	Labels     map[string]string
+}
+
+func (a *Agent) imageDefaults(image containerd.Image) (imageDefaultsSpec, error) {
+	desc, err := image.Config(a.ctx)
+	if err != nil {
+		return imageDefaultsSpec{}, err
+	}
+	blob, err := content.ReadBlob(a.ctx, a.client.ContentStore(), desc)
+	if err != nil {
+		return imageDefaultsSpec{}, err
+	}
+	var img ocispec.Image
+	if err := json.Unmarshal(blob, &img); err != nil {
+		return imageDefaultsSpec{}, err
+	}
+	return imageDefaultsSpec{
+		Cmd:        append([]string{}, img.Config.Cmd...),
+		Entrypoint: append([]string{}, img.Config.Entrypoint...),
+		Env:        append([]string{}, img.Config.Env...),
+		User:       img.Config.User,
+		WorkingDir: img.Config.WorkingDir,
+		Labels:     img.Config.Labels,
+	}, nil
+}
+
+func privilegedSpecOpt() oci.SpecOpts {
+	caps := []string{
+		"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_FSETID",
+		"CAP_KILL", "CAP_SETGID", "CAP_SETUID", "CAP_SETPCAP", "CAP_LINUX_IMMUTABLE",
+		"CAP_NET_BIND_SERVICE", "CAP_NET_BROADCAST", "CAP_NET_ADMIN", "CAP_NET_RAW",
+		"CAP_IPC_LOCK", "CAP_IPC_OWNER", "CAP_SYS_MODULE", "CAP_SYS_RAWIO", "CAP_SYS_CHROOT",
+		"CAP_SYS_PTRACE", "CAP_SYS_PACCT", "CAP_SYS_ADMIN", "CAP_SYS_BOOT", "CAP_SYS_NICE",
+		"CAP_SYS_RESOURCE", "CAP_SYS_TIME", "CAP_SYS_TTY_CONFIG", "CAP_MKNOD", "CAP_LEASE",
+		"CAP_AUDIT_WRITE", "CAP_AUDIT_CONTROL", "CAP_SETFCAP", "CAP_MAC_OVERRIDE",
+		"CAP_MAC_ADMIN", "CAP_SYSLOG", "CAP_WAKE_ALARM", "CAP_BLOCK_SUSPEND",
+		"CAP_AUDIT_READ", "CAP_PERFMON", "CAP_BPF", "CAP_CHECKPOINT_RESTORE",
+	}
+	return func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+		if s.Process == nil {
+			s.Process = &specs.Process{}
+		}
+		if s.Process.Capabilities == nil {
+			s.Process.Capabilities = &specs.LinuxCapabilities{}
+		}
+		s.Process.Capabilities.Bounding = append([]string{}, caps...)
+		s.Process.Capabilities.Effective = append([]string{}, caps...)
+		s.Process.Capabilities.Inheritable = append([]string{}, caps...)
+		s.Process.Capabilities.Permitted = append([]string{}, caps...)
+		s.Process.Capabilities.Ambient = append([]string{}, caps...)
+		s.Process.NoNewPrivileges = false
+		if s.Linux != nil {
+			s.Linux.MaskedPaths = nil
+			s.Linux.ReadonlyPaths = nil
+			s.Linux.Seccomp = nil
+		}
+		return nil
+	}
+}
+
+func (a *Agent) writeContainerFiles(id, name, mode, ip string, extraHosts []string) {
 	dir := filepath.Join(stateDir, "containers", id)
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(filepath.Join(stateDir, "resolv.conf"), []byte("nameserver "+guestDNS+"\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "hostname"), []byte(shortHostname(name)+"\n"), 0o644)
-	if ip == "" {
-		ip = "127.0.0.1"
-	}
-	hosts := fmt.Sprintf("127.0.0.1\tlocalhost\n::1\tlocalhost\n%s\t%s\n", ip, shortHostname(name))
-	_ = os.WriteFile(filepath.Join(dir, "hosts"), []byte(hosts), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "hosts"), []byte(hostsFileContent(name, ip, extraHosts)), 0o644)
 }
 
 func trimPortsJSON(raw string) []PortSpec {

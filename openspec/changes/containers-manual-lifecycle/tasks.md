@@ -1,8 +1,8 @@
 # Tasks
 
 ## 1. Конфигурация и гость
-- [x] 1.1 Добавить `containers.autoStart: false` в `config/stead.json`, генерацию в Swift и Go; `./scripts/gen-config.sh`
-- [x] 1.2 `guest/agent/runtime.go`: при `autoStart=false` `restoreContainers` загружает контейнеры, но не запускает их (`created`/`exited`), при `true` — прежний автозапуск; `go test ./...`
+- [x] 1.1 Глобальный `containers.autoStart: false` позже заменён полем контейнера `autoStart` (см. change `container-model`); глобального параметра в конфиге и коде нет; `./scripts/gen-config.sh`
+- [x] 1.2 `guest/agent/runtime.go`: при выключенном `autoStart` `restoreContainers` загружает контейнеры, но не запускает их (`created`/`exited`), при включённом — запускает; `go test ./...`
 
 ## 2. Хост и модель
 - [x] 2.1 `LocalContainerState.created`, `ContainerRow.isRunning`, `CatalogMerge` для нового состояния; тесты `SteadCoreTests` (декодирование старого JSON, состояние строки)

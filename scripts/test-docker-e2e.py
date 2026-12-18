@@ -528,6 +528,183 @@ def main() -> int:
     log(f"порт {host_port} на телефоне отвечает текстом контейнера")
     assert_container(dport, cid, "running", "до снимка")
 
+    # 2.5. Модель контейнера 1A: монтирования, ресурсы, метки, несколько портов,
+    #      полный inspect, конфликт порта, renaming и удаление с томом.
+    extra_port = fast_port()
+    extra_body = {
+        "Image": REF_IMAGE,
+        "Cmd": ["nginx", "-g", "daemon off;"],
+        "Env": ["E2E_MODEL=1"],
+        "Labels": {"stead.e2e": "1"},
+        "AutoStart": False,
+        "ExposedPorts": {"80/tcp": {}, "8080/tcp": {}},
+        "HostConfig": {
+            "PortBindings": {
+                "80/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(host_port)}],
+                "8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(extra_port)}],
+            },
+            "Mounts": [{"Type": "volume", "Source": "e2e-data", "Target": "/data", "ReadOnly": False}],
+            "Memory": 128 * 1024 * 1024,
+            "NanoCpus": 250_000_000,
+            "Privileged": False,
+            "NetworkMode": "bridge",
+            "ExtraHosts": ["db.local:172.18.0.99"],
+            "LogConfig": {"Type": "json-file", "Config": {"max-size": "1m", "max-file": "2"}},
+            "RestartPolicy": {"Name": "on-failure", "MaximumRetryCount": 2},
+        },
+    }
+    status, response = docker_request(
+        dport, "POST", "/containers/create?name=stead-extra", extra_body, timeout=120
+    )
+    if status not in (200, 201):
+        die(f"create stead-extra: HTTP {status}: {response[:400]!r}")
+    extra_id = json.loads(response)["Id"]
+    status, response = docker_request(dport, "GET", f"/containers/{extra_id}/json", timeout=60)
+    if status != 200:
+        die(f"inspect stead-extra: HTTP {status}: {response[:300]!r}")
+    inspect = json.loads(response)
+    if inspect.get("Config", {}).get("Labels", {}).get("stead.e2e") != "1":
+        die(f"inspect: метка не сохранилась: {inspect.get('Config', {}).get('Labels')!r}")
+    if inspect.get("HostConfig", {}).get("Memory") != 128 * 1024 * 1024:
+        die(f"inspect: Memory не сохранился: {inspect.get('HostConfig', {}).get('Memory')!r}")
+    if inspect.get("HostConfig", {}).get("NanoCpus") != 250_000_000:
+        die(f"inspect: NanoCpus не сохранился: {inspect.get('HostConfig', {}).get('NanoCpus')!r}")
+    restart_inspect = inspect.get("HostConfig", {}).get("RestartPolicy", {})
+    if restart_inspect.get("Name") != "on-failure" or restart_inspect.get("MaximumRetryCount") != 2:
+        die(f"inspect: RestartPolicy не сохранилась: {restart_inspect!r}")
+    mounts_inspect = inspect.get("Mounts", [])
+    if not any(m.get("Destination") == "/data" and m.get("Name") == "e2e-data" for m in mounts_inspect):
+        die(f"inspect: том /data не найден: {mounts_inspect!r}")
+    if "db.local:172.18.0.99" not in inspect.get("HostConfig", {}).get("ExtraHosts", []):
+        die(f"inspect: ExtraHosts не сохранились: {inspect.get('HostConfig', {}).get('ExtraHosts')!r}")
+    if inspect.get("HostConfig", {}).get("LogConfig", {}).get("Config", {}).get("max-size") != "1m":
+        die(f"inspect: LogConfig не сохранился: {inspect.get('HostConfig', {}).get('LogConfig')!r}")
+    binding = inspect.get("HostConfig", {}).get("PortBindings", {}).get("80/tcp", [])
+    if not binding or binding[0].get("HostIp") != "127.0.0.1":
+        die(f"inspect: привязка 80/tcp не та: {binding!r}")
+    log("inspect: монтирования, ресурсы, метки, порты, ExtraHosts и LogConfig на месте")
+
+    status, response = docker_request(dport, "POST", f"/containers/{extra_id}/start", timeout=120)
+    if status != 409 or "занят" not in response.decode(errors="replace"):
+        die(f"старт на занятом порту: HTTP {status}: {response[:300]!r} (ждали 409 с понятной ошибкой)")
+    log("занятость порта: второй контейнер на том же порту получил 409")
+
+    status, response = docker_request(
+        dport, "DELETE", f"/containers/{extra_id}?force=1&v=1", timeout=120
+    )
+    if status not in (200, 204):
+        die(f"delete stead-extra с томом: HTTP {status}: {response[:300]!r}")
+    if any(item.get("Id") == extra_id for item in list_containers(dport)):
+        die("stead-extra остался в списке после удаления с томом")
+    log("удаление контейнера с томом (v=1) выполнено")
+
+    # 2.6. Политики перезапуска: on-failure считает попытки и не реагирует на
+    #      код 0, always перезапускает и после кода 0, явный stop отменяет.
+    onfail_body = {
+        "Image": REF_IMAGE,
+        "Cmd": ["sh", "-c", "exit 1"],
+        "HostConfig": {"RestartPolicy": {"Name": "on-failure", "MaximumRetryCount": 2}},
+    }
+    status, response = docker_request(
+        dport, "POST", "/containers/create?name=stead-onfail", onfail_body, timeout=120
+    )
+    if status not in (200, 201):
+        die(f"create stead-onfail: HTTP {status}: {response[:400]!r}")
+    onfail_id = json.loads(response)["Id"]
+    status, response = docker_request(dport, "POST", f"/containers/{onfail_id}/start", timeout=300)
+    if status not in (204, 304):
+        die(f"start stead-onfail: HTTP {status}: {response[:300]!r}")
+
+    def inspect_container(port: int, cid: str) -> dict:
+        code, body = docker_request(port, "GET", f"/containers/{cid}/json", timeout=60)
+        if code != 200:
+            die(f"inspect {cid[:12]}: HTTP {code}: {body[:300]!r}")
+            return {}
+        return json.loads(body)
+
+    def wait_inspect(port: int, cid: str, predicate, timeout: float, what: str) -> dict:
+        deadline = time.time() + timeout
+        last = {}
+        while time.time() < deadline:
+            last = inspect_container(port, cid)
+            if predicate(last):
+                return last
+            time.sleep(0.3)
+        die(f"{what}: не дождались, последний inspect: {last!r}")
+        return last
+
+    final = wait_inspect(
+        dport, onfail_id,
+        lambda c: c.get("State", {}).get("Status") == "exited" and not c.get("State", {}).get("Restarting", False),
+        40, "on-failure:2 должен остановиться после двух перезапусков",
+    )
+    if final.get("RestartCount") != 2 or final.get("State", {}).get("ExitCode") != 1:
+        die(f"on-failure:2: RestartCount={final.get('RestartCount')!r}, State={final.get('State')!r}")
+    time.sleep(1.5)
+    later = inspect_container(dport, onfail_id)
+    if later.get("RestartCount") != 2 or later.get("State", {}).get("Status") != "exited":
+        die(f"on-failure:2 перезапустился сверх лимита: {later!r}")
+    log("on-failure:2: перезапустился ровно 2 раза и остановился с кодом 1")
+    docker_request(dport, "DELETE", f"/containers/{onfail_id}?force=1", timeout=60)
+
+    zero_body = {
+        "Image": REF_IMAGE,
+        "Cmd": ["sh", "-c", "exit 0"],
+        "HostConfig": {"RestartPolicy": {"Name": "on-failure", "MaximumRetryCount": 3}},
+    }
+    status, response = docker_request(
+        dport, "POST", "/containers/create?name=stead-zero", zero_body, timeout=120
+    )
+    if status not in (200, 201):
+        die(f"create stead-zero: HTTP {status}: {response[:400]!r}")
+    zero_id = json.loads(response)["Id"]
+    status, response = docker_request(dport, "POST", f"/containers/{zero_id}/start", timeout=300)
+    if status not in (204, 304):
+        die(f"start stead-zero: HTTP {status}: {response[:300]!r}")
+    wait_inspect(
+        dport, zero_id,
+        lambda c: c.get("State", {}).get("Status") == "exited",
+        20, "on-failure с кодом 0 должен завершиться",
+    )
+    time.sleep(1.2)
+    zero_later = inspect_container(dport, zero_id)
+    if zero_later.get("RestartCount") != 0 or zero_later.get("State", {}).get("Status") != "exited":
+        die(f"on-failure с кодом 0 не должен перезапускаться: {zero_later!r}")
+    log("on-failure: код 0 не перезапускается")
+    docker_request(dport, "DELETE", f"/containers/{zero_id}?force=1", timeout=60)
+
+    always_body = {
+        "Image": REF_IMAGE,
+        "Cmd": ["sh", "-c", "exit 0"],
+        "HostConfig": {"RestartPolicy": {"Name": "always"}},
+    }
+    status, response = docker_request(
+        dport, "POST", "/containers/create?name=stead-always", always_body, timeout=120
+    )
+    if status not in (200, 201):
+        die(f"create stead-always: HTTP {status}: {response[:400]!r}")
+    always_id = json.loads(response)["Id"]
+    status, response = docker_request(dport, "POST", f"/containers/{always_id}/start", timeout=300)
+    if status not in (204, 304):
+        die(f"start stead-always: HTTP {status}: {response[:300]!r}")
+    wait_inspect(
+        dport, always_id,
+        lambda c: c.get("RestartCount", 0) >= 1,
+        20, "always должен перезапуститься после кода 0",
+    )
+    status, response = docker_request(dport, "POST", f"/containers/{always_id}/stop?t=1", timeout=60)
+    if status not in (204, 304):
+        die(f"stop stead-always: HTTP {status}: {response[:300]!r}")
+    stopped = inspect_container(dport, always_id)
+    stopped_count = stopped.get("RestartCount", 0)
+    time.sleep(2.0)
+    after_stop = inspect_container(dport, always_id)
+    if after_stop.get("State", {}).get("Status") != "exited" or after_stop.get("State", {}).get("Restarting", False) \
+            or after_stop.get("RestartCount") != stopped_count:
+        die(f"always после явного stop должен остаться остановленным: {after_stop!r}")
+    log("always: перезапускается и после кода 0, явный stop отменяет перезапуск")
+    docker_request(dport, "DELETE", f"/containers/{always_id}?force=1", timeout=60)
+
     # 3. Снимок всей машины с работающим контейнером (уход в фон).
     snapshot = TMP / "snapshot"
     vmstate = snapshot / "vmstate.bin"
@@ -575,6 +752,32 @@ def main() -> int:
     wait_http(host_port, WEB_MARKER)
     log("после восстановления из снимка контейнер снова отвечает по порту")
 
+    # 4.5. Автозапуск и переименование (1A): контейнер с AutoStart=true должен
+    #      сам подняться после сброса среды; имя сохраняется после перезапуска.
+    auto_body = {
+        "Image": REF_IMAGE,
+        "AutoStart": True,
+        "HostConfig": {"Mounts": [{"Type": "volume", "Source": "e2e-auto", "Target": "/data"}]},
+    }
+    status, response = docker_request(
+        dport2, "POST", "/containers/create?name=stead-auto", auto_body, timeout=120
+    )
+    if status not in (200, 201):
+        die(f"create stead-auto: HTTP {status}: {response[:400]!r}")
+    auto_id = json.loads(response)["Id"]
+    status, response = docker_request(dport2, "POST", f"/containers/{auto_id}/start", timeout=300)
+    if status not in (204, 304):
+        die(f"start stead-auto: HTTP {status}: {response[:300]!r}")
+    status, response = docker_request(
+        dport2, "POST", f"/containers/{auto_id}/rename?name=stead-auto-2", timeout=60
+    )
+    if status not in (200, 204):
+        die(f"rename stead-auto: HTTP {status}: {response[:300]!r}")
+    status, response = docker_request(dport2, "GET", f"/containers/{auto_id}/json", timeout=60)
+    if status != 200 or json.loads(response).get("Name") != "/stead-auto-2":
+        die(f"inspect после rename: HTTP {status}: {response[:300]!r}")
+    log("контейнер stead-auto запущен и переименован в stead-auto-2")
+
     # 5. Штатный сброс среды: quiesce → flush → system_reset → cont.
     #    Как кнопка «Сбросить золотой снапшот»: контейнеры останавливаются
     #    штатно, диски сохраняются, после загрузки образ и контейнер на месте.
@@ -598,6 +801,28 @@ def main() -> int:
     wait_docker(dport2)
     log("Docker ответил после сброса среды")
     assert_image_present(dport2, "после сброса")
+    # Контейнер с AutoStart=true поднимается сам после загрузки гостя.
+    auto_running = False
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        for item in list_containers(dport2):
+            if item.get("Id") == auto_id and item.get("State") == "running":
+                if item.get("Names", []) and "/stead-auto-2" not in item.get("Names", []):
+                    die(f"имя контейнера после сброса не сохранилось: {item.get('Names')!r}")
+                auto_running = True
+                break
+        if auto_running:
+            break
+        time.sleep(1)
+    if not auto_running:
+        die("контейнер с AutoStart=true не запустился сам после сброса среды")
+    status, response = docker_request(dport2, "GET", f"/containers/{auto_id}/json", timeout=60)
+    if status != 200 or json.loads(response).get("Name") != "/stead-auto-2":
+        die(f"inspect после сброса: HTTP {status}: {response[:300]!r}")
+    log("после сброса контейнер с AutoStart=true запустился сам, имя сохранилось")
+    status, response = docker_request(dport2, "DELETE", f"/containers/{auto_id}?force=1", timeout=120)
+    if status not in (200, 204):
+        die(f"delete stead-auto: HTTP {status}: {response[:300]!r}")
     assert_container(dport2, cid, "", "после сброса")
     # После сброса QEMU перезагружен: проброс порта теряется, приложение
     # добавляет его заново по списку контейнеров, а контейнер перезапускает.

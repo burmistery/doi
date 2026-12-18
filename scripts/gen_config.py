@@ -20,7 +20,6 @@ def main() -> int:
     ports = config["ports"]
     naming = config["naming"]
     guest = config["guest"]
-    containers = config["containers"]
 
     # --- Swift: AppConfig.swift -------------------------------------------
     swift = f"""// SPDX-License-Identifier: GPL-2.0-only
@@ -36,10 +35,6 @@ public enum SteadConfig {{
         public static let bundleID = {swift_string(app["bundleID"])}
         public static let supportDirectoryName = {swift_string(app["supportDirectoryName"])}
         public static let logsDirectoryName = {swift_string(app["logsDirectoryName"])}
-    }}
-
-    public enum Containers {{
-        public static let autoStart = {str(bool(containers["autoStart"])).lower()}
     }}
 
     public enum VM {{
@@ -91,6 +86,29 @@ public enum SteadConfig {{
 """
     write(root / "Sources/SteadCore/SteadConfig.swift", swift)
 
+    go_items = [
+        ("configGuestHostname", json.dumps(guest["hostname"])),
+        ("configGuestStateDir", json.dumps(guest["stateDir"])),
+        ("configGuestContainerDir", json.dumps(guest["containerDir"])),
+        ("configGuestContainerdDir", json.dumps(guest["containerdDir"])),
+        ("configGuestRootDevice", json.dumps(guest["rootDevice"])),
+        ("configGuestDataDevice", json.dumps(guest["dataDevice"])),
+        ("configGuestImagesDevice", json.dumps(guest["imagesDevice"])),
+        ("configBridgeName", json.dumps(guest["bridgeName"])),
+        ("configBridgeSubnet", json.dumps(guest["bridgeSubnet"])),
+        ("configBridgeGateway", json.dumps(guest["bridgeGateway"])),
+        ("configGuestIP", json.dumps(guest["guestIP"])),
+        ("configGuestDNS", json.dumps(guest["guestDNS"])),
+        ("configDockerListen", json.dumps(guest["dockerListen"])),
+        ("configControlListen", json.dumps(guest["controlListen"])),
+        ("configGuestDockerPort", str(to_int(ports["guestDocker"]))),
+        ("configGuestControlPort", str(to_int(ports["guestControl"]))),
+        ("configContainerPrefix", json.dumps(naming["containerPrefix"])),
+        ("configAgentBinary", json.dumps(guest["agentBinary"])),
+        ("configRestoreWorkers", str(to_int(guest["restoreWorkers"]))),
+    ]
+    width = max(len(name) for name, _ in go_items)
+    go_consts = "\n".join(f"\t{name.ljust(width)} = {value}" for name, value in go_items)
     # --- Go: guest/agent/config_gen.go ------------------------------------
     go = f"""// SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 Stead contributors
@@ -100,26 +118,7 @@ public enum SteadConfig {{
 package main
 
 const (
-	configGuestHostname       = {json.dumps(guest["hostname"])}
-	configGuestStateDir       = {json.dumps(guest["stateDir"])}
-	configGuestContainerDir   = {json.dumps(guest["containerDir"])}
-	configGuestContainerdDir  = {json.dumps(guest["containerdDir"])}
-	configGuestRootDevice     = {json.dumps(guest["rootDevice"])}
-	configGuestDataDevice     = {json.dumps(guest["dataDevice"])}
-	configGuestImagesDevice   = {json.dumps(guest["imagesDevice"])}
-	configBridgeName          = {json.dumps(guest["bridgeName"])}
-	configBridgeSubnet        = {json.dumps(guest["bridgeSubnet"])}
-	configBridgeGateway       = {json.dumps(guest["bridgeGateway"])}
-	configGuestIP             = {json.dumps(guest["guestIP"])}
-	configGuestDNS            = {json.dumps(guest["guestDNS"])}
-	configDockerListen        = {json.dumps(guest["dockerListen"])}
-	configControlListen       = {json.dumps(guest["controlListen"])}
-	configGuestDockerPort     = {to_int(ports["guestDocker"])}
-	configGuestControlPort    = {to_int(ports["guestControl"])}
-	configContainerPrefix     = {json.dumps(naming["containerPrefix"])}
-	configAgentBinary         = {json.dumps(guest["agentBinary"])}
-	configRestoreWorkers      = {to_int(guest["restoreWorkers"])}
-	configContainersAutoStart = {str(bool(containers["autoStart"])).lower()}
+{go_consts}
 )
 """
     write(root / "guest/agent/config_gen.go", go)

@@ -796,6 +796,14 @@ enum EngineRunner {
     }
 }
 
+struct ContainerStartError: Error, CustomStringConvertible, Sendable {
+    var description: String
+
+    init(description: String) {
+        self.description = description
+    }
+}
+
 @MainActor
 final class EngineController: ObservableObject {
     @Published var status = EngineStatus()
@@ -850,6 +858,11 @@ final class EngineController: ObservableObject {
     private var monitorTask: Task<Void, Never>?
     /// Порты, которые приложение уже пробросило с телефона в гостя через QEMU.
     private var forwardedPorts: Set<Int> = []
+    /// Адрес привязки для каждого проброшенного порта: `0.0.0.0` (из локальной
+    /// сети) или `127.0.0.1` (только с iPhone). Нужен, чтобы снять правило с
+    /// тем же адресом, с которым оно добавлялось, и переоформить при смене
+    /// `lanAccess` у контейнера.
+    private var forwardedBindAddresses: [Int: String] = [:]
     /// Последние подписи списков Docker: неизменившийся список не пишется в
     /// журнал повторно (опрос раз в 2 с иначе засыпал бы лог строками).
     private var lastLoggedImagesSignature: String?
@@ -1146,7 +1159,9 @@ final class EngineController: ObservableObject {
         operationStage = "выключаю ВМ"
         let log = self.log
         let ports = forwardedPorts
+        let portBinds = forwardedBindAddresses
         forwardedPorts = []
+        forwardedBindAddresses = [:]
         warnedForwardPorts.removeAll()
         lastLoggedImagesSignature = nil
         lastLoggedContainersSignature = nil
@@ -1158,7 +1173,8 @@ final class EngineController: ObservableObject {
         refreshLog()
         Task.detached(priority: .userInitiated) { [weak self] in
             for port in ports.sorted() {
-                _ = QEMU.removeForward(engine, rule: "tcp:0.0.0.0:\(port)")
+                let bind = portBinds[port] ?? "0.0.0.0"
+                _ = QEMU.removeForward(engine, rule: "tcp:\(bind):\(port)")
             }
             let failure = await EngineRunner.suspendGuest(instance: engine, log: log)
             await MainActor.run {
@@ -1208,6 +1224,7 @@ final class EngineController: ObservableObject {
         operationStage = ""
         pullProgress = nil
         forwardedPorts = []
+        forwardedBindAddresses = [:]
         warnedForwardPorts.removeAll()
         lastLoggedImagesSignature = nil
         lastLoggedContainersSignature = nil
@@ -1369,37 +1386,76 @@ final class EngineController: ObservableObject {
             Int(SteadConfig.Ports.hostMonitor),
             Int(SteadConfig.Ports.hostControl),
         ])
-        var wanted: Set<Int> = []
+        // Порт -> адрес привязки на телефоне. Если контейнер есть в локальных
+        // записях, адрес берётся из его `lanAccess`; иначе — из `IP`, который
+        // вернул Docker API.
+        var wanted: [Int: String] = [:]
         for container in containers where container.isRunning {
-            for port in container.publicPorts where !reserved.contains(port) {
-                wanted.insert(port)
+            let local = localContainers.first { item in
+                item.dockerID == container.id
+                    || (item.name == container.displayName && !item.name.isEmpty)
+            }
+            for port in container.ports {
+                guard let publicPort = port.publicPort, !reserved.contains(publicPort) else { continue }
+                guard port.type.lowercased() == "tcp" else { continue }
+                if local != nil {
+                    wanted[publicPort] = local?.lanAccess == false ? "127.0.0.1" : "0.0.0.0"
+                } else if port.hostIP == "127.0.0.1" || port.hostIP == "::1" {
+                    wanted[publicPort] = "127.0.0.1"
+                } else {
+                    wanted[publicPort] = "0.0.0.0"
+                }
             }
         }
-        var added: [Int] = []
-        for port in wanted.subtracting(forwardedPorts).sorted() {
-            let rule = "tcp:0.0.0.0:\(port)-:\(port)"
+        var added: [String] = []
+        var removed: [Int] = []
+        var rebound: [String] = []
+        for port in Set(wanted.keys).subtracting(forwardedPorts).sorted() {
+            let bind = wanted[port] ?? "0.0.0.0"
+            let rule = "tcp:\(bind):\(port)-:\(port)"
             if QEMU.addForward(instance, rule: rule) == 0 {
                 forwardedPorts.insert(port)
+                forwardedBindAddresses[port] = bind
                 warnedForwardPorts.remove(port)
-                added.append(port)
+                added.append(bind == "127.0.0.1" ? "\(port) (только iPhone)" : "\(port)")
             } else if warnedForwardPorts.insert(port).inserted {
                 log.warn("порты", "проброс порта \(port) не добавлен: \(QEMU.lastError)")
             }
         }
-        var removed: [Int] = []
-        let stale = forwardedPorts.subtracting(wanted)
+        let stale = forwardedPorts.subtracting(wanted.keys)
         for port in stale.sorted() {
-            let rule = "tcp:0.0.0.0:\(port)"
+            let bind = forwardedBindAddresses[port] ?? "0.0.0.0"
+            let rule = "tcp:\(bind):\(port)"
             if QEMU.removeForward(instance, rule: rule) == 0 {
                 removed.append(port)
             }
             forwardedPorts.remove(port)
+            forwardedBindAddresses.removeValue(forKey: port)
             warnedForwardPorts.remove(port)
         }
-        if !added.isEmpty || !removed.isEmpty {
+        for port in Set(wanted.keys).intersection(forwardedPorts).sorted() {
+            let newBind = wanted[port] ?? "0.0.0.0"
+            let oldBind = forwardedBindAddresses[port] ?? "0.0.0.0"
+            guard oldBind != newBind else { continue }
+            _ = QEMU.removeForward(instance, rule: "tcp:\(oldBind):\(port)")
+            let rule = "tcp:\(newBind):\(port)-:\(port)"
+            if QEMU.addForward(instance, rule: rule) == 0 {
+                forwardedBindAddresses[port] = newBind
+                rebound.append("\(port) (\(oldBind)→\(newBind))")
+            } else {
+                // Старое правило стараемся вернуть, чтобы не потерять проброс.
+                if QEMU.addForward(instance, rule: "tcp:\(oldBind):\(port)-:\(port)") != 0 {
+                    forwardedPorts.remove(port)
+                    forwardedBindAddresses.removeValue(forKey: port)
+                }
+                log.warn("порты", "переоформление проброса \(port) на \(newBind) не удалось: \(QEMU.lastError)")
+            }
+        }
+        if !added.isEmpty || !removed.isEmpty || !rebound.isEmpty {
             var parts: [String] = []
-            if !added.isEmpty { parts.append("добавлены \(added.map(String.init).joined(separator: ", "))") }
+            if !added.isEmpty { parts.append("добавлены \(added.joined(separator: ", "))") }
             if !removed.isEmpty { parts.append("сняты \(removed.map(String.init).joined(separator: ", "))") }
+            if !rebound.isEmpty { parts.append("переоформлены \(rebound.joined(separator: ", "))") }
             log.info("порты", "пробросы портов (\(parts.joined(separator: "; ")))")
             refreshLog()
         }
@@ -1546,7 +1602,19 @@ final class EngineController: ObservableObject {
         command rawCommand: String,
         arguments rawArguments: String = "",
         environment rawEnvironment: String = "",
-        shmSizeMB rawShmSizeMB: String = ""
+        shmSizeMB rawShmSizeMB: String = "",
+        mounts: [ContainerMount] = [],
+        ports rawPorts: [PortMapping] = [],
+        lanAccess: Bool = true,
+        autoStart: Bool = false,
+        restartPolicy: ContainerRestartPolicy = ContainerRestartPolicy(),
+        memoryLimitMB: Int? = nil,
+        nanoCpus: Int64? = nil,
+        user rawUser: String = "",
+        privileged: Bool = false,
+        labels: [String: String] = [:],
+        groupID: String? = nil,
+        logConfig: ContainerLogConfig = ContainerLogConfig()
     ) {
         guard canLocalOperate else { return }
         let image = rawImage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1561,34 +1629,68 @@ final class EngineController: ObservableObject {
             operationError = String(describing: error)
             return
         }
-        let containerPort = Int(rawContainerPort.trimmingCharacters(in: .whitespacesAndNewlines))
-        let hostPort = Int(rawHostPort.trimmingCharacters(in: .whitespacesAndNewlines))
-        if rawContainerPort.trimmingCharacters(in: .whitespaces).isEmpty
-            != rawHostPort.trimmingCharacters(in: .whitespaces).isEmpty {
-            operationError = "для проброса порта укажите оба порта: контейнера и телефона"
-            return
-        }
-        if let containerPort, containerPort < 1 || containerPort > 65535 {
-            operationError = "порт контейнера должен быть от 1 до 65535"
-            return
-        }
-        if let hostPort {
-            if hostPort < 1024 || hostPort > 65535 {
-                operationError = "порт телефона должен быть от 1024 до 65535"
+        let legacyContainerText = rawContainerPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        let legacyHostText = rawHostPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        var ports = rawPorts
+        if ports.isEmpty {
+            let containerPort = Int(legacyContainerText)
+            let hostPort = Int(legacyHostText)
+            if legacyContainerText.isEmpty != legacyHostText.isEmpty {
+                operationError = "для проброса порта укажите оба порта: контейнера и телефона"
                 return
             }
-            let reserved: Set<Int> = Set([
-                Int(SteadConfig.Ports.hostDocker),
-                Int(SteadConfig.Ports.hostMonitor),
-                Int(SteadConfig.Ports.hostControl),
-            ])
-            if reserved.contains(hostPort) {
-                operationError = "порт \(hostPort) занят служебными портами Docker (\(SteadConfig.Ports.reservedRange))"
+            if let containerPort, containerPort < 1 || containerPort > 65535 {
+                operationError = "порт контейнера должен быть от 1 до 65535"
                 return
             }
+            if containerPort == nil && hostPort != nil {
+                operationError = "для проброса порта укажите оба порта"
+                return
+            }
+            if let containerPort {
+                ports = [PortMapping(hostPort: hostPort, containerPort: containerPort, protocol: "tcp")]
+            }
         }
-        if containerPort == nil && hostPort != nil {
-            operationError = "для проброса порта укажите оба порта"
+        if let error = ContainerPortRules.validationError(
+            ports: ports,
+            reservedPorts: Self.reservedHostPorts(),
+            reservedDescription: Self.reservedHostPortsDescription()
+        ) {
+            operationError = error
+            return
+        }
+        let cleanMounts = mounts.map { mount in
+            ContainerMount(
+                volumeName: mount.volumeName.trimmingCharacters(in: .whitespacesAndNewlines),
+                containerPath: mount.containerPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                readOnly: mount.readOnly
+            )
+        }
+        if let error = Self.mountsValidationError(cleanMounts) {
+            operationError = error
+            return
+        }
+        if let memoryLimitMB, memoryLimitMB < 16 || memoryLimitMB > 65_536 {
+            operationError = "лимит памяти должен быть от 16 до 65536 МБ"
+            return
+        }
+        if let nanoCpus, nanoCpus < 1_000_000 || nanoCpus > 16_000_000_000 {
+            operationError = "лимит процессора должен быть от 0.001 до 16 CPU"
+            return
+        }
+        let cleanUser = rawUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanUser.contains(where: { $0.isWhitespace }) {
+            operationError = "имя пользователя не должно содержать пробелы"
+            return
+        }
+        let cleanLogConfig = ContainerLogConfig(
+            driver: logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "json-file" : logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines),
+            maxSize: logConfig.maxSize?.trimmingCharacters(in: .whitespacesAndNewlines),
+            maxFile: logConfig.maxFile
+        )
+        if let maxFile = cleanLogConfig.maxFile, maxFile < 1 || maxFile > 100 {
+            operationError = "число файлов журнала должно быть от 1 до 100"
             return
         }
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1613,22 +1715,41 @@ final class EngineController: ObservableObject {
             operationError = String(describing: error)
             return
         }
+        if let existing = localContainers.first(where: { $0.name == displayName }) {
+            operationError = "контейнер с именем «\(existing.displayName)» уже есть"
+            return
+        }
+        let primaryPort = ports.first(where: { $0.hostPort != nil }) ?? ports.first
         let container = LocalContainer(
             name: displayName,
             imageReference: image,
             command: command,
             arguments: arguments,
             environment: environment,
-            containerPort: containerPort,
-            hostPort: hostPort,
+            containerPort: primaryPort?.containerPort,
+            hostPort: primaryPort?.hostPort,
             shmSizeBytes: shmSizeBytes,
-            state: .pending
+            state: .pending,
+            mounts: cleanMounts,
+            ports: ports,
+            lanAccess: lanAccess,
+            autoStart: autoStart,
+            restartPolicy: restartPolicy,
+            memoryLimitMB: memoryLimitMB,
+            nanoCpus: nanoCpus,
+            user: cleanUser,
+            privileged: privileged,
+            labels: labels,
+            groupID: groupID,
+            logConfig: cleanLogConfig
         )
+        var listSnapshot: [LocalContainer] = []
         do {
             var list = try localStore.containers()
             list.append(container)
             try localStore.saveContainers(list)
             localContainers = list
+            listSnapshot = list
         } catch {
             let message = String(describing: error)
             operationError = message
@@ -1636,16 +1757,77 @@ final class EngineController: ObservableObject {
             return
         }
         operationError = nil
+        let portSummary = ports.map { mapping in
+            let host = mapping.hostPort.map(String.init) ?? "—"
+            return "\(mapping.containerPort)/\(mapping.protocol)→\(host)"
+        }.joined(separator: ", ")
+        let conflictMessages = ContainerPortRules.conflicts(
+            ports: ports,
+            against: listSnapshot.filter { $0.id != container.id }.map {
+                (id: $0.id, name: $0.displayName, ports: $0.effectivePorts)
+            }
+        )
         log.info(
             "контейнеры",
-            "контейнер создан на iPhone: \(displayName), образ \(image), команда \(command.isEmpty ? "по умолчанию" : command.joined(separator: " ")), аргументы \(arguments.isEmpty ? "—" : arguments.joined(separator: " ")), порт \(containerPort.map(String.init) ?? "—")→\(hostPort.map(String.init) ?? "—")"
+            "контейнер создан на iPhone: \(displayName), образ \(image), команда \(command.isEmpty ? "по умолчанию" : command.joined(separator: " ")), аргументы \(arguments.isEmpty ? "—" : arguments.joined(separator: " ")), порты \(portSummary.isEmpty ? "—" : portSummary), сеть \(lanAccess ? "LAN и iPhone" : "только iPhone"), автозапуск \(autoStart ? "да" : "нет"), перезапуск \(restartPolicy.mode.rawValue)\(restartPolicy.mode == .onFailure ? ":\(restartPolicy.maxRetries)" : ""), лимит памяти \(memoryLimitMB.map { "\($0) МБ" } ?? "—"), CPU \(nanoCpus.map { String(format: "%.2f", Double($0) / 1_000_000_000) } ?? "—"), томов \(cleanMounts.count)"
         )
+        for message in conflictMessages {
+            log.warn("контейнеры", "\(displayName): \(message) — одновременно запустить оба контейнера нельзя")
+        }
         refreshLog()
         if status.isReady, handle.current != nil {
             syncWithDocker(reason: "после создания контейнера")
         } else {
             log.info("контейнеры", "ВМ выключена — контейнер \(displayName) создастся в Docker при включении ВМ и останется остановленным")
         }
+    }
+
+    /// Служебные порты телефона, которые нельзя публиковать контейнерам.
+    nonisolated static func reservedHostPorts() -> Set<Int> {
+        var result: Set<Int> = [
+            Int(SteadConfig.Ports.hostDocker),
+            Int(SteadConfig.Ports.hostMonitor),
+            Int(SteadConfig.Ports.hostControl),
+        ]
+        result.formUnion(SteadConfig.Ports.reserved.map(Int.init))
+        return result
+    }
+
+    nonisolated static func reservedHostPortsDescription() -> String {
+        "\(SteadConfig.Ports.reservedRange), \(SteadConfig.Ports.hostDocker)–\(SteadConfig.Ports.hostControl)"
+    }
+
+    nonisolated static func mountsValidationError(_ mounts: [ContainerMount]) -> String? {
+        var seen = Set<String>()
+        for mount in mounts {
+            guard !mount.volumeName.isEmpty else { return "укажите имя тома для монтирования" }
+            if mount.volumeName == "." || mount.volumeName == ".."
+                || mount.volumeName.contains("/") || mount.volumeName.contains("\\")
+                || mount.volumeName.contains(where: { $0.isWhitespace }) {
+                return "недопустимое имя тома «\(mount.volumeName)»"
+            }
+            guard mount.containerPath.hasPrefix("/"), mount.containerPath.count > 1 else {
+                return "путь в контейнере должен быть абсолютным: «\(mount.containerPath)»"
+            }
+            let cleaned = (mount.containerPath as NSString).standardizingPath
+            if cleaned == "/etc/hosts" || cleaned == "/etc/hostname" || cleaned == "/etc/resolv.conf" {
+                return "путь \(cleaned) занят системным файлом контейнера"
+            }
+            if !seen.insert(cleaned).inserted {
+                return "путь \(cleaned) смонтирован дважды"
+            }
+        }
+        return nil
+    }
+
+    /// Конфликты опубликованных портов с другими локальными контейнерами —
+    /// для предупреждения в интерфейсе (создать можно, запустить вместе — нет).
+    func portConflicts(forPorts ports: [PortMapping], excludingLocalID: String? = nil) -> [String] {
+        ContainerPortRules.conflicts(
+            ports: ports,
+            against: localContainers.map { (id: $0.id, name: $0.displayName, ports: $0.effectivePorts) },
+            excludingID: excludingLocalID
+        )
     }
 
     /// Запустить контейнер. Если движок выключен, сначала включить ВМ, затем
@@ -1766,6 +1948,15 @@ final class EngineController: ObservableObject {
         refreshLog()
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
+                // Два контейнера на одном порту телефона одновременно
+                // запускать нельзя — проверяем до обращения к Docker.
+                if let localID, let local = (try? store.containers())?.first(where: { $0.id == localID }) {
+                    let containers = (try? await client.listContainers(all: true)) ?? []
+                    let occupied = ContainerPortRules.occupiedHostPorts(containers: containers, excludingID: dockerID)
+                    if let conflict = ContainerPortRules.startConflict(ports: local.effectivePorts, occupied: occupied) {
+                        throw ContainerStartError(description: conflict)
+                    }
+                }
                 // Образ мог быть удалён, пока контейнер остался: тогда он
                 // скачивается из реестра в guest заново до запуска.
                 if !row.image.isEmpty {
@@ -2028,7 +2219,8 @@ final class EngineController: ObservableObject {
 
     /// Удалить контейнер: локальную запись и/или контейнер Docker. Без Docker
     /// запись убирается сразу, а удаление в Docker ждёт включения ВМ.
-    func deleteContainerRow(_ row: ContainerRow) {
+    /// `removeVolumes` — удалить и тома контейнера (`v=1` в Docker API).
+    func deleteContainerRow(_ row: ContainerRow, removeVolumes: Bool = false) {
         guard !operationBusy else { return }
         operationError = nil
         let displayName = row.displayName
@@ -2052,10 +2244,10 @@ final class EngineController: ObservableObject {
         }
         let dockerReady = status.isReady && handle.current != nil
         if !dockerReady {
-            enqueuePendingDelete(containerID: dockerID)
+            enqueuePendingDelete(containerID: dockerID, removeVolumes: removeVolumes)
             localContainers.removeAll { $0.dockerID == dockerID }
             dockerContainers.removeAll { $0.id == dockerID }
-            log.info("контейнеры", "Docker выключен — удаление контейнера \(displayName) отложено")
+            log.info("контейнеры", "Docker выключен — удаление контейнера \(displayName) отложено\(removeVolumes ? " вместе с томами" : "")")
             refreshLog()
             return
         }
@@ -2063,10 +2255,10 @@ final class EngineController: ObservableObject {
         operationStage = "удаляю контейнер \(displayName)"
         let client = dockerClient
         let log = self.log
-        log.info("контейнеры", "удаляю контейнер \(displayName)")
+        log.info("контейнеры", "удаляю контейнер \(displayName)\(removeVolumes ? " вместе с томами" : "")")
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                try await client.removeContainer(id: dockerID, force: true)
+                try await client.removeContainer(id: dockerID, force: true, volumes: removeVolumes)
                 await MainActor.run {
                     guard let self else { return }
                     self.loadLocalState()
@@ -2090,10 +2282,13 @@ final class EngineController: ObservableObject {
         }
     }
 
-    private func enqueuePendingDelete(containerID: String? = nil, imageReference: String? = nil) {
+    private func enqueuePendingDelete(containerID: String? = nil, imageReference: String? = nil, removeVolumes: Bool = false) {
         var pending = (try? localStore.pendingDeletes()) ?? PendingDeletes()
         if let containerID, !pending.containerIDs.contains(containerID) {
             pending.containerIDs.append(containerID)
+        }
+        if let containerID, removeVolumes, !pending.removeVolumes.contains(containerID) {
+            pending.removeVolumes.append(containerID)
         }
         if let imageReference,
            !pending.imageReferences.contains(where: { ImageName.same($0, imageReference) }) {
@@ -2103,6 +2298,352 @@ final class EngineController: ObservableObject {
             try localStore.savePendingDeletes(pending)
         } catch {
             log.warn("store", "очередь удалений не сохранилась: \(error)")
+        }
+    }
+
+    private func enqueuePendingRename(containerID: String, name: String) {
+        var pending = (try? localStore.pendingDeletes()) ?? PendingDeletes()
+        pending.renames.removeAll { $0.containerID == containerID }
+        pending.renames.append(PendingRename(containerID: containerID, name: name))
+        do {
+            try localStore.savePendingDeletes(pending)
+        } catch {
+            log.warn("store", "очередь переименований не сохранилась: \(error)")
+        }
+    }
+
+    /// Копия локальной записи контейнера для экрана редактирования: фронт
+    /// меняет поля и передаёт её в `editContainer(_:updated:)`.
+    func containerDraft(for row: ContainerRow) -> LocalContainer? {
+        guard let localID = row.localID else { return nil }
+        return localContainers.first { $0.id == localID }
+    }
+
+    /// Изменить настройки контейнера (образ, команда, порты, тома, лимиты,
+    /// перезапуск, сеть, метки, журнал). Тома не удаляются: при включённой ВМ
+    /// старый контейнер снимается без `v=1` и создаётся заново с тем же именем
+    /// и теми же томами; при выключенной — пересоздание откладывается до
+    /// включения ВМ. Запущенный ранее контейнер запускается снова.
+    func editContainer(_ row: ContainerRow, updated rawUpdated: LocalContainer) {
+        guard canLocalOperate else { return }
+        guard let localID = row.localID,
+              let original = localContainers.first(where: { $0.id == localID }) else {
+            operationError = "изменить можно только контейнер, созданный в приложении"
+            return
+        }
+        var updated = rawUpdated
+        updated.id = original.id
+        updated.createdAt = original.createdAt
+        updated.name = updated.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !updated.name.isEmpty else {
+            operationError = "укажите имя контейнера"
+            return
+        }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        guard updated.name.count <= 64, updated.name.rangeOfCharacter(from: allowed.inverted) == nil,
+              updated.name.first != "-" && updated.name.first != "." else {
+            operationError = "имя контейнера может содержать латинские буквы, цифры, «_», «.» и «-» и не начинаться с «-» или «.»"
+            return
+        }
+        if let clash = localContainers.first(where: { $0.name == updated.name && $0.id != localID }) {
+            operationError = "контейнер с именем «\(clash.displayName)» уже есть"
+            return
+        }
+        updated.imageReference = updated.imageReference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !updated.imageReference.isEmpty else {
+            operationError = "укажите образ, из которого создать контейнер"
+            return
+        }
+        let effectivePorts = updated.effectivePorts
+        if let error = ContainerPortRules.validationError(
+            ports: effectivePorts,
+            reservedPorts: Self.reservedHostPorts(),
+            reservedDescription: Self.reservedHostPortsDescription()
+        ) {
+            operationError = error
+            return
+        }
+        updated.mounts = updated.mounts.map { mount in
+            ContainerMount(
+                volumeName: mount.volumeName.trimmingCharacters(in: .whitespacesAndNewlines),
+                containerPath: mount.containerPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                readOnly: mount.readOnly
+            )
+        }
+        if let error = Self.mountsValidationError(updated.mounts) {
+            operationError = error
+            return
+        }
+        if let memory = updated.memoryLimitMB, memory < 16 || memory > 65_536 {
+            operationError = "лимит памяти должен быть от 16 до 65536 МБ"
+            return
+        }
+        if let nano = updated.nanoCpus, nano < 1_000_000 || nano > 16_000_000_000 {
+            operationError = "лимит процессора должен быть от 0.001 до 16 CPU"
+            return
+        }
+        updated.user = updated.user.trimmingCharacters(in: .whitespacesAndNewlines)
+        if updated.user.contains(where: { $0.isWhitespace }) {
+            operationError = "имя пользователя не должно содержать пробелы"
+            return
+        }
+        if let shm = updated.shmSizeBytes, shm < 1_048_576 || shm > 4_294_967_296 {
+            operationError = "размер /dev/shm должен быть от 1 до 4096 МБ"
+            return
+        }
+        if let maxFile = updated.logConfig.maxFile, maxFile < 1 || maxFile > 100 {
+            operationError = "число файлов журнала должно быть от 1 до 100"
+            return
+        }
+        updated.logConfig.driver = updated.logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "json-file" : updated.logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.restartPolicy.maxRetries = max(0, updated.restartPolicy.maxRetries)
+        let primaryPort = effectivePorts.first(where: { $0.hostPort != nil }) ?? effectivePorts.first
+        updated.containerPort = primaryPort?.containerPort
+        updated.hostPort = primaryPort?.hostPort
+        updated.error = nil
+        updated.state = .pending
+        operationError = nil
+        let wasRunning = localContainers.first(where: { $0.id == localID })?.state == .running
+            || row.isRunning
+            || row.stateLabel == "restarting"
+        let oldDockerID = original.dockerID
+        let dockerReady = status.isReady && handle.current != nil
+        if let oldDockerID, dockerReady {
+            operationBusy = true
+            operationStage = "пересоздаю контейнер \(updated.displayName)"
+            let client = dockerClient
+            let log = self.log
+            let store = localStore
+            let newLocal = updated
+            log.info("контейнеры", "изменение контейнера \(updated.displayName): снимаю старый контейнер \(oldDockerID.prefix(12)) без удаления томов и создаю заново")
+            refreshLog()
+            Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    try await client.removeContainer(id: oldDockerID, force: true, volumes: false)
+                    var saved = newLocal
+                    saved.dockerID = nil
+                    saved.state = .pending
+                    try Self.updateContainer(saved, in: store)
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.operationBusy = false
+                        self.operationStage = ""
+                        self.loadLocalState()
+                        if wasRunning { self.pendingStartContainerID = localID }
+                        log.info("контейнеры", "контейнер \(updated.displayName) изменён; старый снят, создаю новый в Docker")
+                        self.refreshLog()
+                        self.syncWithDocker(reason: "после изменения контейнера", onlyContainerID: localID)
+                    }
+                } catch {
+                    let message = String(describing: error)
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.operationBusy = false
+                        self.operationStage = ""
+                        self.operationError = message
+                        log.error("контейнеры", "контейнер \(updated.displayName) не изменён: \(message)")
+                        self.refreshLog()
+                    }
+                }
+            }
+            return
+        }
+        updated.dockerID = nil
+        do {
+            try Self.updateContainer(updated, in: localStore)
+            loadLocalState()
+        } catch {
+            let message = String(describing: error)
+            operationError = message
+            log.error("контейнеры", "контейнер \(updated.displayName) не сохранён: \(message)")
+            return
+        }
+        if let oldDockerID {
+            enqueuePendingDelete(containerID: oldDockerID, removeVolumes: false)
+            log.info("контейнеры", "Docker выключен — контейнер \(updated.displayName) изменён на iPhone; пересоздание при включении ВМ, тома сохранятся")
+        } else {
+            log.info("контейнеры", "контейнер \(updated.displayName) изменён на iPhone")
+        }
+        refreshLog()
+    }
+
+    /// Клон контейнера: копия настроек под новым именем. Опубликованные на
+    /// телефоне порты снимаются (у клона будут свои, без конфликта с оригиналом),
+    /// тома пока общие (копирование тома — в блоке томов). Возвращает id клона.
+    @discardableResult
+    func cloneContainer(_ row: ContainerRow, newName rawName: String = "") -> String? {
+        guard canLocalOperate else { return nil }
+        guard let source = containerDraft(for: row) else {
+            operationError = "клон возможен только для контейнера, созданного в приложении"
+            return nil
+        }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            let base = source.name.isEmpty ? "container" : source.name
+            name = "\(base)-copy"
+            var suffix = 2
+            while localContainers.contains(where: { $0.name == name }) {
+                name = "\(base)-copy\(suffix)"
+                suffix += 1
+            }
+        } else {
+            guard name.count <= 64, name.rangeOfCharacter(from: allowed.inverted) == nil,
+                  name.first != "-" && name.first != "." else {
+                operationError = "имя контейнера может содержать латинские буквы, цифры, «_», «.» и «-» и не начинаться с «-» или «.»"
+                return nil
+            }
+            if localContainers.contains(where: { $0.name == name }) {
+                operationError = "контейнер с именем «\(name)» уже есть"
+                return nil
+            }
+        }
+        var copy = source
+        copy.id = UUID().uuidString
+        copy.name = name
+        copy.dockerID = nil
+        copy.state = .pending
+        copy.error = nil
+        copy.createdAt = Date()
+        copy.ports = source.effectivePorts.map { mapping in
+            PortMapping(hostPort: nil, containerPort: mapping.containerPort, protocol: mapping.protocol)
+        }
+        copy.containerPort = copy.ports.first?.containerPort
+        copy.hostPort = nil
+        do {
+            var list = try localStore.containers()
+            list.append(copy)
+            try localStore.saveContainers(list)
+            localContainers = list
+        } catch {
+            let message = String(describing: error)
+            operationError = message
+            log.error("контейнеры", "клон контейнера \(source.displayName) не сохранился: \(message)")
+            return nil
+        }
+        operationError = nil
+        log.info("контейнеры", "создан клон контейнера \(source.displayName): \(name) (порты не публикуются, тома общие)")
+        refreshLog()
+        if status.isReady, handle.current != nil {
+            syncWithDocker(reason: "после клонирования контейнера", onlyContainerID: copy.id)
+        }
+        return copy.id
+    }
+
+    /// Быстрое включение/выключение автозапуска контейнера (подъём при старте
+    /// движка). Для уже созданного в Docker контейнера запись пересоздаётся.
+    func setContainerAutoStart(_ row: ContainerRow, enabled: Bool) {
+        guard var draft = containerDraft(for: row) else {
+            operationError = "контейнер создан не в приложении — изменить автозапуск нельзя"
+            return
+        }
+        draft.autoStart = enabled
+        editContainer(row, updated: draft)
+    }
+
+    /// Доступ к контейнеру из локальной сети: `false` — слушать только
+    /// 127.0.0.1 (проброс hostfwd на iPhone), `true` — 0.0.0.0 (LAN и iPhone).
+    /// При смене правило hostfwd переоформляется, при выключенной ВМ — при
+    /// следующем запуске.
+    func setContainerLanAccess(_ row: ContainerRow, enabled: Bool) {
+        guard var draft = containerDraft(for: row) else {
+            operationError = "контейнер создан не в приложении — изменить доступ из сети нельзя"
+            return
+        }
+        draft.lanAccess = enabled
+        editContainer(row, updated: draft)
+    }
+
+    /// Переименовать контейнер: локальная запись обновляется сразу, Docker —
+    /// сразу при включённой ВМ или при следующем её включении (отложенно).
+    func renameContainer(_ row: ContainerRow, to rawName: String) {
+        guard canLocalOperate else { return }
+        let newName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty else {
+            operationError = "укажите имя контейнера"
+            return
+        }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        guard newName.count <= 64, newName.rangeOfCharacter(from: allowed.inverted) == nil,
+              newName.first != "-" && newName.first != "." else {
+            operationError = "имя контейнера может содержать латинские буквы, цифры, «_», «.» и «-» и не начинаться с «-» или «.»"
+            return
+        }
+        if let clash = localContainers.first(where: { $0.name == newName && $0.id != row.localID }) {
+            operationError = "контейнер с именем «\(clash.displayName)» уже есть"
+            return
+        }
+        operationError = nil
+        let oldName = localContainers.first(where: { $0.id == row.localID })?.name
+        guard row.localID != nil || row.dockerID != nil else {
+            operationError = "у контейнера \(row.displayName) нет записи для переименования"
+            return
+        }
+        if let localID = row.localID {
+            do {
+                var list = try localStore.containers()
+                if let index = list.firstIndex(where: { $0.id == localID }) {
+                    list[index].name = newName
+                }
+                try localStore.saveContainers(list)
+                localContainers = list
+            } catch {
+                let message = String(describing: error)
+                operationError = message
+                log.error("контейнеры", "переименование \(row.displayName) не сохранилось: \(message)")
+                return
+            }
+        }
+        guard let dockerID = row.dockerID else {
+            log.info("контейнеры", "контейнер переименован на iPhone: \(row.displayName) → \(newName)")
+            refreshLog()
+            return
+        }
+        if status.isReady, handle.current != nil {
+            operationBusy = true
+            operationStage = "переименовываю контейнер в \(newName)"
+            let client = dockerClient
+            let log = self.log
+            let store = localStore
+            let localID = row.localID
+            Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    try await client.renameContainer(id: dockerID, name: newName)
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.operationBusy = false
+                        self.operationStage = ""
+                        log.info("контейнеры", "контейнер переименован: \(row.displayName) → \(newName)")
+                        self.loadLocalState()
+                        self.refreshLog()
+                        self.refreshDocker(reason: "после переименования контейнера")
+                    }
+                } catch {
+                    let message = String(describing: error)
+                    // Возвращаем прежнее имя, чтобы локальная запись не
+                    // разошлась с Docker.
+                    if let localID, let oldName,
+                       var list = try? store.containers(),
+                       let index = list.firstIndex(where: { $0.id == localID }) {
+                        list[index].name = oldName
+                        try? store.saveContainers(list)
+                    }
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.operationBusy = false
+                        self.operationStage = ""
+                        self.operationError = message
+                        self.loadLocalState()
+                        log.error("контейнеры", "переименование \(row.displayName) → \(newName) не удалось: \(message)")
+                        self.refreshLog()
+                    }
+                }
+            }
+        } else {
+            enqueuePendingRename(containerID: dockerID, name: newName)
+            log.info("контейнеры", "Docker выключен — переименование \(row.displayName) → \(newName) отложено до включения ВМ")
+            refreshLog()
         }
     }
 
@@ -2128,9 +2669,10 @@ final class EngineController: ObservableObject {
             if !pending.isEmpty {
                 var remainingContainers: [String] = []
                 for id in pending.containerIDs {
+                    let removeVolumes = pending.removeVolumes.contains(id)
                     do {
-                        try await client.removeContainer(id: id, force: true)
-                        log.info("контейнеры", "отложенное удаление выполнено: \(id.prefix(12))")
+                        try await client.removeContainer(id: id, force: true, volumes: removeVolumes)
+                        log.info("контейнеры", "отложенное удаление выполнено: \(id.prefix(12))\(removeVolumes ? " (с томами)" : "")")
                     } catch let error as DockerClientError {
                         if case .unexpectedStatus(let code, _) = error, code == 404 {
                             log.info("контейнеры", "отложенное удаление \(id.prefix(12)): в Docker уже нет")
@@ -2144,6 +2686,27 @@ final class EngineController: ObservableObject {
                     }
                 }
                 pending.containerIDs = remainingContainers
+                pending.removeVolumes = pending.removeVolumes.filter { remainingContainers.contains($0) }
+                if !pending.renames.isEmpty {
+                    var remainingRenames: [PendingRename] = []
+                    for rename in pending.renames {
+                        do {
+                            try await client.renameContainer(id: rename.containerID, name: rename.name)
+                            log.info("контейнеры", "отложенное переименование выполнено: \(rename.name)")
+                        } catch let error as DockerClientError {
+                            if case .unexpectedStatus(let code, _) = error, code == 404 {
+                                log.info("контейнеры", "отложенное переименование \(rename.containerID.prefix(12)): в Docker уже нет")
+                            } else {
+                                remainingRenames.append(rename)
+                                log.warn("контейнеры", "отложенное переименование \(rename.name) не удалось: \(error)")
+                            }
+                        } catch {
+                            remainingRenames.append(rename)
+                            log.warn("контейнеры", "отложенное переименование \(rename.name) не удалось: \(error)")
+                        }
+                    }
+                    pending.renames = remainingRenames
+                }
                 if !pending.imageReferences.isEmpty,
                    let images = try? await client.listImages() {
                     var remainingImages: [String] = []
@@ -2239,27 +2802,39 @@ final class EngineController: ObservableObject {
                         container.dockerID = id
                     }
                     let createdID = id
-                    let autoStart = SteadConfig.Containers.autoStart
-                    if autoStart {
+                    if container.autoStart {
                         try await client.startContainer(id: id)
-                        if let hostPort = container.hostPort, let instance = handleRef.current {
-                            let rule = "tcp:0.0.0.0:\(hostPort)-:\(hostPort)"
+                        for mapping in container.effectivePorts {
+                            guard let port = mapping.hostPort,
+                                  mapping.protocol == "tcp",
+                                  !Self.reservedHostPorts().contains(port) else { continue }
+                            let bind = container.lanAccess ? "0.0.0.0" : "127.0.0.1"
+                            let already = await MainActor.run { [weak self] in
+                                self?.forwardedPorts.contains(port) ?? true
+                            }
+                            guard !already, let instance = handleRef.current else { continue }
+                            let rule = "tcp:\(bind):\(port)-:\(port)"
                             if QEMU.addForward(instance, rule: rule) == 0 {
-                                await MainActor.run { [weak self] in _ = self?.forwardedPorts.insert(hostPort) }
-                                log.info("порты", "проброс порта \(hostPort) с телефона в гостя добавлен")
+                                await MainActor.run { [weak self] in
+                                    guard let self else { return }
+                                    self.forwardedPorts.insert(port)
+                                    self.forwardedBindAddresses[port] = bind
+                                    self.warnedForwardPorts.remove(port)
+                                }
+                                log.info("порты", "проброс порта \(port) (\(bind)) с телефона в гостя добавлен")
                             } else {
-                                log.warn("порты", "проброс порта \(hostPort) не добавлен: \(QEMU.lastError)")
+                                log.warn("порты", "проброс порта \(port) не добавлен: \(QEMU.lastError)")
                             }
                         }
                         container.state = .running
                         container.error = nil
                         try Self.updateContainer(container, in: store)
-                        log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker (\(createdID.prefix(12))): containers.autoStart=true")
+                        log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker (\(createdID.prefix(12))): autoStart=true")
                     } else {
                         container.state = .created
                         container.error = nil
                         try Self.updateContainer(container, in: store)
-                        log.info("контейнеры", "контейнер \(container.displayName) создан в Docker (\(createdID.prefix(12))) и остановлен: containers.autoStart=false")
+                        log.info("контейнеры", "контейнер \(container.displayName) создан в Docker (\(createdID.prefix(12))) и остановлен: autoStart=false")
                     }
                 } catch {
                     container.state = .failed
@@ -2298,24 +2873,64 @@ final class EngineController: ObservableObject {
 
     private nonisolated static func dockerCreateRequest(for container: LocalContainer) -> DockerCreateContainerRequest {
         let fullCommand = container.fullCommand
-        var request = DockerCreateContainerRequest(
+        let ports = container.effectivePorts
+        var exposedPorts: [String: [String: String]] = [:]
+        var portBindings: [String: [DockerCreateContainerRequest.PortBinding]] = [:]
+        let bindIP = container.lanAccess ? "0.0.0.0" : "127.0.0.1"
+        for mapping in ports {
+            let proto = mapping.protocol
+            let key = "\(mapping.containerPort)/\(proto)"
+            exposedPorts[key] = [:]
+            if let hostPort = mapping.hostPort {
+                var bindings = portBindings[key] ?? []
+                bindings.append(.init(hostIP: bindIP, hostPort: String(hostPort)))
+                portBindings[key] = bindings
+            }
+        }
+        let mounts = container.mounts.map { mount in
+            DockerCreateContainerRequest.HostConfig.Mount(
+                type: "volume",
+                source: mount.volumeName,
+                target: mount.containerPath,
+                readOnly: mount.readOnly
+            )
+        }
+        var logConfigDict: [String: String] = [:]
+        if let maxSize = container.logConfig.maxSize, !maxSize.isEmpty {
+            logConfigDict["max-size"] = maxSize
+        }
+        if let maxFile = container.logConfig.maxFile {
+            logConfigDict["max-file"] = String(maxFile)
+        }
+        let logConfig = DockerCreateContainerRequest.HostConfig.LogConfig(
+            type: container.logConfig.driver.isEmpty ? "json-file" : container.logConfig.driver,
+            config: logConfigDict.isEmpty ? nil : logConfigDict
+        )
+        let memoryBytes = container.memoryLimitMB.map { Int64($0) * 1_048_576 }
+        let restart = DockerCreateContainerRequest.RestartPolicy(
+            name: container.restartPolicy.mode.rawValue,
+            maximumRetryCount: container.restartPolicy.mode == .onFailure
+                ? container.restartPolicy.maxRetries : 0
+        )
+        let request = DockerCreateContainerRequest(
             image: container.imageReference,
             cmd: fullCommand.isEmpty ? nil : fullCommand,
             env: container.environment.isEmpty ? nil : container.environment,
+            exposedPorts: exposedPorts.isEmpty ? nil : exposedPorts,
+            user: container.user.isEmpty ? nil : container.user,
+            labels: container.labels.isEmpty ? nil : container.labels,
+            autoStart: container.autoStart,
             hostConfig: .init(
-                restartPolicy: .init(name: "unless-stopped"),
-                shmSize: container.shmSizeBytes
+                portBindings: portBindings.isEmpty ? nil : portBindings,
+                restartPolicy: restart,
+                shmSize: container.shmSizeBytes,
+                privileged: container.privileged,
+                mounts: mounts.isEmpty ? nil : mounts,
+                memory: memoryBytes,
+                nanoCpus: container.nanoCpus,
+                logConfig: logConfig
             )
         )
-        if let containerPort = container.containerPort, let hostPort = container.hostPort {
-            let key = "\(containerPort)/tcp"
-            request.exposedPorts = [key: [:]]
-            request.hostConfig?.portBindings = [
-                key: [.init(hostIP: "0.0.0.0", hostPort: String(hostPort))]
-            ]
-        } else if let containerPort = container.containerPort {
-            request.exposedPorts = ["\(containerPort)/tcp": [:]]
-        }
         return request
     }
 
@@ -2456,10 +3071,13 @@ final class EngineController: ObservableObject {
     /// `syncHostForwards` по свежему списку контейнеров.
     private func repairHostForwardsAfterForeground(_ instance: OpaquePointer) {
         let old = forwardedPorts
+        let oldBinds = forwardedBindAddresses
         for port in old.sorted() {
-            _ = QEMU.removeForward(instance, rule: "tcp:0.0.0.0:\(port)")
+            let bind = oldBinds[port] ?? "0.0.0.0"
+            _ = QEMU.removeForward(instance, rule: "tcp:\(bind):\(port)")
         }
         forwardedPorts.removeAll()
+        forwardedBindAddresses.removeAll()
         let hostDocker = Int(SteadConfig.Ports.hostDocker)
         let hostControl = Int(SteadConfig.Ports.hostControl)
         let guestDocker = Int(SteadConfig.Ports.guestDocker)
@@ -2496,6 +3114,7 @@ final class EngineController: ObservableObject {
         operationStage = ""
         pullProgress = nil
         forwardedPorts = []
+        forwardedBindAddresses = [:]
         warnedForwardPorts.removeAll()
         lastLoggedImagesSignature = nil
         lastLoggedContainersSignature = nil
@@ -2573,14 +3192,14 @@ final class EngineController: ObservableObject {
         }
     }
 
-    // Docker API отвечает сразу после запуска, а контейнеры дозапускаются в
-    // фоне: несколько раз перечитываем список, чтобы их состояние обновилось
-    // в интерфейсе без ручного обновления. При containers.autoStart=false
-    // дозапуска нет — опрос не нужен и не засоряет журнал.
+    // Docker API отвечает сразу после запуска, а контейнеры с `autoStart`
+    // поднимаются в госте в фоне: несколько раз перечитываем список, чтобы их
+    // состояние обновилось в интерфейсе без ручного обновления. Если
+    // автозапуск не включён ни у одного контейнера, опрос не нужен.
     private func startRestoreRefresh() {
         restoreRefreshTask?.cancel()
         restoreRefreshTask = nil
-        guard SteadConfig.Containers.autoStart else { return }
+        guard localContainers.contains(where: { $0.autoStart }) else { return }
         restoreRefreshTask = Task { [weak self] in
             for _ in 0..<10 {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

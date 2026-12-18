@@ -1,0 +1,56 @@
+# Design: Модель контейнера 1A
+
+## Модель и хранение
+
+`LocalContainer` сериализуется в `containers.json` на iPhone; новые поля
+декодируются с умолчаниями для старых записей (`lanAccess = true`,
+`autoStart = false`, `restartPolicy = no`, `logConfig = json-file`).
+`effectivePorts` возвращает `ports`, а для старых записей собирает порт из
+`containerPort`/`hostPort`. `ContainerPortRules` проверяет диапазоны,
+дубли внутри контейнера, служебные порты телефона (2375–2377, порты Docker
+API/контроля), протокол `tcp` и конфликты между контейнерами.
+
+В Docker API уходит `HostConfig.Mounts` (именованные тома), `Memory`,
+`NanoCpus`, `Privileged`, `NetworkMode`, `ExtraHosts`, `LogConfig`,
+`RestartPolicy`, `PortBindings` с `HostIp` из `lanAccess`, а также `User`,
+`Labels`, `AutoStart`.
+
+В госте полная конфигурация хранится в метке containerd `stead.config`
+(`ContainerConfig`) и в отдельных метках (`stead.auto_start`,
+`stead.restart_max`, `stead.restart_count`, `stead.started_at`,
+`stead.finished_at`, `stead.exit_code`, `stead.desired`). Поэтому inspect и
+восстановление после перезапуска гостя не теряют настройки.
+
+## Политики перезапуска
+
+`finishTask` после выхода задачи вызывает `shouldRestartAfterExit`: `no` —
+никогда; `on-failure` — только при ненулевом коде, пока число перезапусков
+меньше `MaximumRetryCount` (0 — без ограничения); `always` и `unless-stopped`
+— при любом коде. Явная остановка (`Stopping` или `Desired=stopped`) отменяет
+перезапуск. Задержка — экспоненциальный backoff от 500 мс до 30 с.
+`RestartCount` увеличивается перед перезапуском, пишется в метку и отдаётся
+в inspect; ручной старт/автозапуск сбрасывают счётчик. Пока идёт ожидание,
+состояние `restarting`, `State.Restarting = true`.
+
+## LAN и hostfwd
+
+`lanAccess=true` — контейнер публикует порт на `0.0.0.0` (LAN и iPhone),
+`lanAccess=false` — на `127.0.0.1` (только iPhone). `EngineController`
+запоминает адрес привязки каждого проброшенного порта в
+`forwardedBindAddresses`; при смене `lanAccess` старое правило
+`tcp:<old>:<port>` снимается, новое `tcp:<new>:<port>-:<port>` добавляется, а
+после перезапуска ВМ `hostfwd` собирается заново по живому списку
+контейнеров.
+
+## Редактирование и клон
+
+`editContainer` принимает копию локальной записи (`containerDraft`), валидирует
+её и пересоздаёт Docker-контейнер с тем же id записи: старый контейнер
+удаляется `force=true, volumes=false` (именованные тома в
+`/var/lib/stead/volumes` сохраняются), новая запись получает `state=pending` и
+`dockerID=nil`, затем `syncWithDocker(onlyContainerID:)` создаёт контейнер с
+новыми настройками; если контейнер работал, он запускается снова. При
+выключенной ВМ старое удаление ставится в очередь `PendingDeletes` без
+`removeVolumes`, а пересоздание выполняется при включении ВМ. `cloneContainer`
+копирует настройки под новым именем, снимает публикацию портов (`hostPort=nil`,
+чтобы не конфликтовать с оригиналом) и пока использует те же тома.

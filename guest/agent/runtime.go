@@ -110,7 +110,7 @@ func (a *Agent) setupBridgeLocked() error {
 func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
 	if mc.NetMode != "bridge" {
 		mc.IP = "127.0.0.1"
-		a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, mc.IP)
+		a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, mc.IP, mc.ExtraHosts)
 		return nil
 	}
 	if !a.bridgeUp {
@@ -125,7 +125,7 @@ func (a *Agent) ensureContainerNetworkLocked(mc *managedContainer) error {
 		a.usedIPs[mc.ID] = ip
 	}
 	mc.IP = ip
-	a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, ip)
+	a.writeContainerFiles(mc.ID, mc.Name, mc.NetMode, ip, mc.ExtraHosts)
 
 	if mc.NetNS == "" {
 		mc.NetNS = "st-" + mc.ID[:8]
@@ -295,8 +295,9 @@ func proxyServe(listener net.Listener, target string) {
 
 // restoreState решает, что делать с контейнером при старте гостя: вернуть
 // состояние created/exited и не запускать или поставить в очередь автозапуска.
-// При выключенном containers.autoStart ни один контейнер не запускается, но
-// все метаданные загружаются и видны Docker API.
+// Автостарт — параметр каждого контейнера (`AutoStart`): если он включён,
+// контейнер поднимается вместе с движком, кроме явно остановленного
+// пользователем или ни разу не запускавшегося (`created`).
 func restoreState(desired, restartPolicy string, autoStart bool) (state string, shouldStart bool) {
 	if desired == "" {
 		desired = "running"
@@ -304,9 +305,9 @@ func restoreState(desired, restartPolicy string, autoStart bool) (state string, 
 	switch {
 	case desired == "created":
 		return "created", false
-	case !autoStart:
+	case desired == "stopped":
 		return "exited", false
-	case desired == "stopped" || restartPolicy == "no":
+	case !autoStart:
 		return "exited", false
 	default:
 		return "created", true
@@ -348,18 +349,45 @@ func (a *Agent) restoreContainers() {
 		created, _ := strconv.ParseInt(info.Labels["stead.created"], 10, 64)
 		mc := &managedContainer{
 			ID:            c.ID(),
+			State:         "created",
+			Created:       created,
+			Desired:       info.Labels["stead.desired"],
+			NetNS:         info.Labels["stead.netns"],
+			NetMode:       info.Labels["stead.netmode"],
+			StartedAt:     info.Labels["stead.started_at"],
+			FinishedAt:    info.Labels["stead.finished_at"],
+			AutoStart:     info.Labels["stead.auto_start"] == "1",
+			RestartPolicy: info.Labels["stead.restart"],
 			Name:          info.Labels["stead.name"],
 			ImageRef:      info.Labels["stead.image"],
 			Ports:         trimPortsJSON(info.Labels["stead.ports"]),
-			RestartPolicy: info.Labels["stead.restart"],
-			Desired:       info.Labels["stead.desired"],
-			NetMode:       info.Labels["stead.netmode"],
-			NetNS:         info.Labels["stead.netns"],
-			State:         "created",
-			Created:       created,
+			Labels:        map[string]string{},
+			RestartMaxRetries: func() int {
+				n, _ := strconv.Atoi(info.Labels["stead.restart_max"])
+				return n
+			}(),
+			RestartCount: func() int {
+				n, _ := strconv.Atoi(info.Labels["stead.restart_count"])
+				return n
+			}(),
+		}
+		if cfg, ok := parseContainerConfig(info.Labels); ok {
+			mc.applyConfig(cfg)
+			if cfg.AutoStart {
+				mc.AutoStart = true
+			}
+			if mc.RestartPolicy == "" {
+				mc.RestartPolicy = "no"
+			}
 		}
 		if mc.Name == "" {
 			mc.Name = c.ID()[:12]
+		}
+		if mc.ImageRef == "" {
+			mc.ImageRef = info.Labels["stead.image"]
+		}
+		if len(mc.Ports) == 0 {
+			mc.Ports = trimPortsJSON(info.Labels["stead.ports"])
 		}
 		if mc.NetMode == "" {
 			mc.NetMode = "bridge"
@@ -368,16 +396,25 @@ func (a *Agent) restoreContainers() {
 			mc.NetNS = "st-" + mc.ID[:8]
 		}
 		if mc.RestartPolicy == "" {
-			mc.RestartPolicy = "unless-stopped"
+			mc.RestartPolicy = "no"
 		}
 		if mc.Desired == "" {
 			mc.Desired = "running"
+		}
+		if mc.LogConfig.Type == "" {
+			mc.LogConfig = LogConfigSpec{Type: "json-file"}
+		}
+		if mc.Hostname == "" {
+			mc.Hostname = shortHostname(mc.Name)
+		}
+		if code, err := strconv.Atoi(info.Labels["stead.exit_code"]); err == nil {
+			mc.ExitCode = code
 		}
 		a.mu.Lock()
 		a.containers[mc.ID] = mc
 		a.mu.Unlock()
 		loaded++
-		state, shouldStart := restoreState(mc.Desired, mc.RestartPolicy, configContainersAutoStart)
+		state, shouldStart := restoreState(mc.Desired, mc.RestartPolicy, mc.AutoStart)
 		mc.State = state
 		if !shouldStart {
 			continue
@@ -387,12 +424,9 @@ func (a *Agent) restoreContainers() {
 	// Метаданные всех контейнеров загружены — список Docker API теперь честный.
 	// Автозапуск ниже может идти десятки секунд и список не блокирует.
 	a.markContainersLoaded()
-	if !configContainersAutoStart {
-		say("автозапуск контейнеров выключен (containers.autoStart=false): загружено %d, запущено 0", loaded)
-		return
-	}
 	sort.Slice(items, func(i, j int) bool { return items[i].created < items[j].created })
 	if len(items) == 0 {
+		say("автозапуск контейнеров: загружено %d, запускать нечего", loaded)
 		return
 	}
 	workers := configRestoreWorkers
@@ -413,6 +447,7 @@ func (a *Agent) restoreContainers() {
 		go func() {
 			defer wg.Done()
 			for item := range jobs {
+				a.resetRestartCount(item.mc)
 				already, err := a.startContainer(item.mc)
 				if err != nil {
 					log.Printf("автозапуск %s: %v", item.mc.Name, err)
@@ -448,7 +483,15 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 		a.mu.Unlock()
 		return true, nil
 	}
+	mc.Stopping = false
+	mc.Restarting = false
 	a.mu.Unlock()
+	if err := a.checkStartPortConflict(mc); err != nil {
+		return false, err
+	}
+	if err := ensureMountDirs(mc.Mounts); err != nil {
+		return false, err
+	}
 
 	container, err := a.client.LoadContainer(a.ctx, mc.ID)
 	if err != nil {
@@ -466,7 +509,7 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a.writeContainerFiles(mc.ID, mc.Name, netMode, ip)
+	a.writeContainerFiles(mc.ID, mc.Name, netMode, ip, mc.ExtraHosts)
 
 	dir := filepath.Join(steadContainerDir, mc.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -500,6 +543,8 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 	mc.Log = logFile
 	mc.State = "created"
 	mc.ExitCode = 0
+	mc.Restarting = false
+	mc.Stopping = false
 	a.mu.Unlock()
 	if err := task.Start(a.ctx); err != nil {
 		a.mu.Lock()
@@ -515,13 +560,20 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 	a.mu.Lock()
 	mc.State = "running"
 	mc.Desired = "running"
+	mc.StartedAt = nowRFC3339Nano()
+	mc.FinishedAt = ""
+	startedAt := mc.StartedAt
 	a.mu.Unlock()
 	if err := a.startProxies(mc); err != nil {
 		_ = task.Kill(a.ctx, syscall.SIGKILL)
 		logFile.Close()
 		return false, err
 	}
-	_, _ = container.SetLabels(a.ctx, map[string]string{"stead.desired": "running"})
+	_, _ = container.SetLabels(a.ctx, map[string]string{
+		"stead.desired":     "running",
+		"stead.started_at":  startedAt,
+		"stead.finished_at": "",
+	})
 	mc.Desired = "running"
 
 	go a.waitTask(mc, task, statusC)
@@ -565,10 +617,23 @@ func (a *Agent) finishTask(mc *managedContainer, task containerd.Task, code *int
 		return
 	}
 	mc.Task = nil
-	mc.State = "exited"
+	finishedAt := nowRFC3339Nano()
+	mc.FinishedAt = finishedAt
 	if code != nil {
 		mc.ExitCode = *code
 	}
+	exitCode := mc.ExitCode
+	restartCount := mc.RestartCount
+	restart := shouldRestartAfterExit(mc.RestartPolicy, exitCode, restartCount, mc.RestartMaxRetries, mc.Desired, mc.Stopping)
+	if restart {
+		mc.RestartCount = restartCount + 1
+		mc.Restarting = true
+		mc.State = "restarting"
+	} else {
+		mc.Restarting = false
+		mc.State = "exited"
+	}
+	newCount := mc.RestartCount
 	logFile := mc.Log
 	mc.Log = nil
 	taskIO := mc.IO
@@ -583,10 +648,156 @@ func (a *Agent) finishTask(mc *managedContainer, task containerd.Task, code *int
 		_ = logFile.Close()
 	}
 	a.closeProxies(mc.ID)
+	a.updateContainerLabel(mc, "stead.finished_at", finishedAt)
+	a.updateContainerLabel(mc, "stead.exit_code", strconv.Itoa(exitCode))
+	a.updateContainerLabel(mc, "stead.restart_count", strconv.Itoa(newCount))
+	if restart {
+		say("контейнер %s завершился с кодом %d — перезапуск %d/%s (%s)", mc.Name, exitCode, newCount, restartLimitText(mc.RestartPolicy, mc.RestartMaxRetries), mc.RestartPolicy)
+		a.scheduleRestart(mc, newCount)
+	}
+}
+
+func restartLimitText(policy string, maxRetries int) string {
+	if policy != "on-failure" {
+		return "∞"
+	}
+	if maxRetries == 0 {
+		return "∞"
+	}
+	return strconv.Itoa(maxRetries)
+}
+
+// shouldRestartAfterExit решает, перезапускать ли контейнер после выхода
+// процесса. Явная остановка (Stopping или Desired=stopped) перезапуск
+// отменяет; on-failure реагирует только на ненулевой код и считает попытки
+// до MaximumRetryCount (0 — без ограничения); always/unless-stopped
+// перезапускают при любом коде, пока контейнер не остановлен пользователем.
+func shouldRestartAfterExit(policy string, exitCode, restartCount, maxRetries int, desired string, stopping bool) bool {
+	if stopping || desired == "stopped" {
+		return false
+	}
+	switch policy {
+	case "always", "unless-stopped":
+		return true
+	case "on-failure":
+		if exitCode == 0 {
+			return false
+		}
+		if maxRetries > 0 && restartCount >= maxRetries {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+var restartBackoffBase = 500 * time.Millisecond
+
+const restartBackoffCap = 30 * time.Second
+
+func restartBackoff(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := restartBackoffBase
+	for i := 1; i < attempt; i++ {
+		delay *= 2
+		if delay >= restartBackoffCap {
+			return restartBackoffCap
+		}
+	}
+	if delay > restartBackoffCap {
+		return restartBackoffCap
+	}
+	return delay
+}
+
+func (a *Agent) updateContainerLabel(mc *managedContainer, key, value string) {
+	container, err := a.client.LoadContainer(a.ctx, mc.ID)
+	if err != nil {
+		return
+	}
+	if _, err := container.SetLabels(a.ctx, map[string]string{key: value}); err != nil {
+		log.Printf("метка %s %s: %v", key, mc.Name, err)
+	}
+}
+
+func (a *Agent) resetRestartCount(mc *managedContainer) {
+	a.mu.Lock()
+	mc.RestartCount = 0
+	a.mu.Unlock()
+	a.updateContainerLabel(mc, "stead.restart_count", "0")
+}
+
+func (a *Agent) cancelRestart(mc *managedContainer) {
+	a.mu.Lock()
+	mc.Stopping = true
+	mc.Restarting = false
+	if mc.State == "restarting" {
+		mc.State = "exited"
+	}
+	a.mu.Unlock()
+}
+
+func (a *Agent) scheduleRestart(mc *managedContainer, attempt int) {
+	delay := restartBackoff(attempt)
+	go func() {
+		time.Sleep(delay)
+		a.mu.Lock()
+		if a.containers[mc.ID] != mc || !mc.Restarting || mc.Stopping || mc.Desired == "stopped" || mc.State == "running" {
+			if mc.State == "restarting" {
+				mc.State = "exited"
+			}
+			mc.Restarting = false
+			a.mu.Unlock()
+			return
+		}
+		mc.Stopping = false
+		a.mu.Unlock()
+		if _, err := a.startContainer(mc); err != nil {
+			log.Printf("перезапуск %s: %v", mc.Name, err)
+			a.mu.Lock()
+			if a.containers[mc.ID] != mc || mc.Stopping || mc.Desired == "stopped" {
+				mc.Restarting = false
+				if mc.State == "restarting" {
+					mc.State = "exited"
+				}
+				a.mu.Unlock()
+				return
+			}
+			policy := mc.RestartPolicy
+			count := mc.RestartCount
+			maxRetries := mc.RestartMaxRetries
+			retry := policy == "always" || policy == "unless-stopped" ||
+				(policy == "on-failure" && (maxRetries == 0 || count < maxRetries))
+			if retry {
+				mc.RestartCount = count + 1
+				mc.Restarting = true
+				mc.State = "restarting"
+				nextCount := mc.RestartCount
+				a.mu.Unlock()
+				a.updateContainerLabel(mc, "stead.restart_count", strconv.Itoa(nextCount))
+				a.scheduleRestart(mc, nextCount)
+				return
+			}
+			mc.Restarting = false
+			mc.State = "exited"
+			a.mu.Unlock()
+			say("контейнер %s не перезапущен: %v", mc.Name, err)
+			return
+		}
+		say("контейнер %s перезапущен (попытка %d)", mc.Name, attempt)
+	}()
 }
 
 func (a *Agent) stopContainer(mc *managedContainer, timeout time.Duration, setDesiredStopped bool) error {
 	a.mu.Lock()
+	mc.Stopping = true
+	mc.Restarting = false
+	if mc.State == "restarting" {
+		mc.State = "exited"
+	}
 	task := mc.Task
 	state := mc.State
 	a.mu.Unlock()

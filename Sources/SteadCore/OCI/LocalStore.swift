@@ -15,6 +15,97 @@ public enum LocalContainerState: String, Codable, Sendable {
     case failed
 }
 
+/// Монтирование тома в контейнер: каталог тома на `data.img`
+/// (`/var/lib/stead/volumes/<volumeName>`) попадает в `containerPath`.
+public struct ContainerMount: Codable, Equatable, Hashable, Sendable {
+    public var volumeName: String
+    public var containerPath: String
+    public var readOnly: Bool
+
+    public init(volumeName: String, containerPath: String, readOnly: Bool = false) {
+        self.volumeName = volumeName
+        self.containerPath = containerPath
+        self.readOnly = readOnly
+    }
+}
+
+/// Публикация порта контейнера на телефоне. `hostPort == nil` — порт только
+/// объявлен внутри контейнера, без проброса на телефон.
+public struct PortMapping: Codable, Equatable, Hashable, Sendable {
+    public var hostPort: Int?
+    public var containerPort: Int
+    public var `protocol`: String
+
+    public init(hostPort: Int? = nil, containerPort: Int, protocol: String = "tcp") {
+        self.hostPort = hostPort
+        self.containerPort = containerPort
+        self.protocol = `protocol`.lowercased()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case hostPort, containerPort, `protocol`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
+        containerPort = try container.decode(Int.self, forKey: .containerPort)
+        `protocol` = (try container.decodeIfPresent(String.self, forKey: .protocol) ?? "tcp").lowercased()
+    }
+}
+
+/// Политика перезапуска контейнера (как в Docker, но с явным `mode`).
+public enum ContainerRestartMode: String, Codable, CaseIterable, Sendable {
+    case no
+    case onFailure = "on-failure"
+    case always
+    case unlessStopped = "unless-stopped"
+}
+
+public struct ContainerRestartPolicy: Codable, Equatable, Sendable {
+    public var mode: ContainerRestartMode
+    public var maxRetries: Int
+
+    public init(mode: ContainerRestartMode = .no, maxRetries: Int = 0) {
+        self.mode = mode
+        self.maxRetries = max(0, maxRetries)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case mode, maxRetries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try container.decodeIfPresent(ContainerRestartMode.self, forKey: .mode) ?? .no
+        maxRetries = max(0, try container.decodeIfPresent(Int.self, forKey: .maxRetries) ?? 0)
+    }
+}
+
+/// Настройки журнала контейнера (драйвер и ротация). Сама ротация — в агенте.
+public struct ContainerLogConfig: Codable, Equatable, Sendable {
+    public var driver: String
+    public var maxSize: String?
+    public var maxFile: Int?
+
+    public init(driver: String = "json-file", maxSize: String? = nil, maxFile: Int? = nil) {
+        self.driver = driver
+        self.maxSize = maxSize
+        self.maxFile = maxFile
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case driver, maxSize, maxFile
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        driver = try container.decodeIfPresent(String.self, forKey: .driver) ?? "json-file"
+        maxSize = try container.decodeIfPresent(String.self, forKey: .maxSize)
+        maxFile = try container.decodeIfPresent(Int.self, forKey: .maxFile)
+    }
+}
+
 /// Контейнер, которым владеет приложение. Даже когда Docker выключен, запись
 /// о контейнере хранится на iPhone и видна в списке; `dockerID` появляется
 /// после импорта образа и создания контейнера в Docker.
@@ -36,6 +127,31 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     public var state: LocalContainerState
     public var error: String?
     public var createdAt: Date
+    /// Тома, смонтированные в контейнер. В Docker уходят `HostConfig.Mounts`.
+    public var mounts: [ContainerMount]
+    /// Опубликованные порты контейнера (несколько на контейнер).
+    public var ports: [PortMapping]
+    /// Доступ к опубликованным портам из локальной сети (`0.0.0.0`);
+    /// `false` — только с этого iPhone (`127.0.0.1`).
+    public var lanAccess: Bool
+    /// Запускать вместе с движком (при старте ВМ).
+    public var autoStart: Bool
+    /// Политика перезапуска при сбое/остановке.
+    public var restartPolicy: ContainerRestartPolicy
+    /// Лимит памяти контейнера в мегабайтах; `nil` — без лимита.
+    public var memoryLimitMB: Int?
+    /// Лимит CPU в nanoCPUs (1 CPU = 1_000_000_000); `nil` — без лимита.
+    public var nanoCpus: Int64?
+    /// Пользователь контейнера (`User` в OCI spec); пустая строка — из образа.
+    public var user: String
+    /// Привилегированный контейнер.
+    public var privileged: Bool
+    /// Пользовательские метки контейнера.
+    public var labels: [String: String]
+    /// Группа/сеть контейнера (заполняется в блоке сетей).
+    public var groupID: String?
+    /// Настройки журнала (драйвер, ротация).
+    public var logConfig: ContainerLogConfig
 
     public init(
         id: String = UUID().uuidString,
@@ -50,7 +166,19 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         dockerID: String? = nil,
         state: LocalContainerState = .pending,
         error: String? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        mounts: [ContainerMount] = [],
+        ports: [PortMapping] = [],
+        lanAccess: Bool = true,
+        autoStart: Bool = false,
+        restartPolicy: ContainerRestartPolicy = ContainerRestartPolicy(),
+        memoryLimitMB: Int? = nil,
+        nanoCpus: Int64? = nil,
+        user: String = "",
+        privileged: Bool = false,
+        labels: [String: String] = [:],
+        groupID: String? = nil,
+        logConfig: ContainerLogConfig = ContainerLogConfig()
     ) {
         self.id = id
         self.name = name
@@ -65,6 +193,26 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.state = state
         self.error = error
         self.createdAt = createdAt
+        self.mounts = mounts
+        self.ports = ports
+        self.lanAccess = lanAccess
+        self.autoStart = autoStart
+        self.restartPolicy = restartPolicy
+        self.memoryLimitMB = memoryLimitMB
+        self.nanoCpus = nanoCpus
+        self.user = user
+        self.privileged = privileged
+        self.labels = labels
+        self.groupID = groupID
+        self.logConfig = logConfig
+    }
+
+    /// Публикация портов с учётом старых записей: если `ports` пуст, берём
+    /// пару `containerPort`/`hostPort` (один TCP-порт).
+    public var effectivePorts: [PortMapping] {
+        if !ports.isEmpty { return ports }
+        guard let containerPort else { return [] }
+        return [PortMapping(hostPort: hostPort, containerPort: containerPort, protocol: "tcp")]
     }
 
     public var displayName: String {
@@ -83,6 +231,8 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, imageReference, command, arguments, environment, containerPort, hostPort, shmSizeBytes
         case dockerID, state, error, createdAt
+        case mounts, ports, lanAccess, autoStart, restartPolicy, memoryLimitMB, nanoCpus
+        case user, privileged, labels, groupID, logConfig
     }
 
     public init(from decoder: Decoder) throws {
@@ -101,6 +251,111 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         error = try container.decodeIfPresent(String.self, forKey: .error)
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
             ?? Date(timeIntervalSince1970: 0)
+        mounts = try container.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
+        ports = try container.decodeIfPresent([PortMapping].self, forKey: .ports) ?? []
+        lanAccess = try container.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? true
+        autoStart = try container.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
+        restartPolicy = try container.decodeIfPresent(ContainerRestartPolicy.self, forKey: .restartPolicy)
+            ?? ContainerRestartPolicy()
+        memoryLimitMB = try container.decodeIfPresent(Int.self, forKey: .memoryLimitMB)
+        nanoCpus = try container.decodeIfPresent(Int64.self, forKey: .nanoCpus)
+        user = try container.decodeIfPresent(String.self, forKey: .user) ?? ""
+        privileged = try container.decodeIfPresent(Bool.self, forKey: .privileged) ?? false
+        labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        groupID = try container.decodeIfPresent(String.self, forKey: .groupID)
+        logConfig = try container.decodeIfPresent(ContainerLogConfig.self, forKey: .logConfig)
+            ?? ContainerLogConfig()
+    }
+}
+
+/// Проверка портов и конфликтов между контейнерами.
+public enum ContainerPortRules {
+    public static let allowedProtocols: Set<String> = ["tcp"]
+
+    /// Проверить порты одного контейнера: диапазоны, протокол, служебные
+    /// порты и дубли внутри контейнера. `nil` — всё верно.
+    public static func validationError(
+        ports: [PortMapping],
+        reservedPorts: Set<Int> = [],
+        reservedDescription: String? = nil
+    ) -> String? {
+        var seen = Set<String>()
+        for mapping in ports {
+            guard (1...65535).contains(mapping.containerPort) else {
+                return "порт контейнера должен быть от 1 до 65535"
+            }
+            let proto = mapping.protocol.lowercased()
+            guard allowedProtocols.contains(proto) else {
+                return "протокол порта \(mapping.protocol) пока не поддерживается (только tcp)"
+            }
+            guard let hostPort = mapping.hostPort else { continue }
+            guard (1024...65535).contains(hostPort) else {
+                return "порт телефона должен быть от 1024 до 65535"
+            }
+            if reservedPorts.contains(hostPort) {
+                if let reservedDescription, !reservedDescription.isEmpty {
+                    return "порт \(hostPort) занят служебными портами Docker (\(reservedDescription))"
+                }
+                return "порт \(hostPort) занят служебным портом"
+            }
+            let key = "\(hostPort)/\(proto)"
+            if !seen.insert(key).inserted {
+                return "порт \(hostPort)/\(proto) указан дважды"
+            }
+        }
+        return nil
+    }
+
+    /// Контейнеры, с которыми у `ports` совпадает опубликованный порт (не
+    /// учитывая `excludingID`). Возвращает описания конфликтов.
+    public static func conflicts(
+        ports: [PortMapping],
+        against containers: [(id: String, name: String, ports: [PortMapping])],
+        excludingID: String? = nil
+    ) -> [String] {
+        var messages: [String] = []
+        let wanted = ports.compactMap { mapping -> (key: String, port: Int)? in
+            guard let hostPort = mapping.hostPort else { return nil }
+            return ("\(hostPort)/\(mapping.protocol.lowercased())", hostPort)
+        }
+        for other in containers where other.id != excludingID {
+            for mapping in other.ports {
+                guard let hostPort = mapping.hostPort else { continue }
+                let key = "\(hostPort)/\(mapping.protocol.lowercased())"
+                if let match = wanted.first(where: { $0.key == key }) {
+                    messages.append("порт \(match.port) уже занят контейнером «\(other.name.isEmpty ? String(other.id.prefix(12)) : other.name)»")
+                }
+            }
+        }
+        return messages
+    }
+
+    /// Занятые опубликованные порты по Docker-контейнерам: `(hostPort, proto)`.
+    public static func occupiedHostPorts(
+        containers: [DockerContainer],
+        excludingID: String? = nil
+    ) -> [(port: Int, name: String)] {
+        var result: [(port: Int, name: String)] = []
+        for container in containers where container.isRunning && container.id != excludingID {
+            for port in container.publicPorts {
+                result.append((port, container.displayName))
+            }
+        }
+        return result
+    }
+
+    /// Понятная ошибка занятости порта для запуска контейнера.
+    public static func startConflict(
+        ports: [PortMapping],
+        occupied: [(port: Int, name: String)]
+    ) -> String? {
+        for mapping in ports {
+            guard let hostPort = mapping.hostPort else { continue }
+            if let clash = occupied.first(where: { $0.port == hostPort && $0.name != "" }) {
+                return "порт \(hostPort) уже занят контейнером «\(clash.name)»"
+            }
+        }
+        return nil
     }
 }
 
@@ -209,17 +464,50 @@ public enum ContainerCommandLine {
 
 /// Удаления, которые не дошли до Docker, пока он был выключен. Выполняются
 /// при первом подключении к Docker и только после успеха снимаются.
+public struct PendingRename: Codable, Equatable, Sendable {
+    public var containerID: String
+    public var name: String
+
+    public init(containerID: String, name: String) {
+        self.containerID = containerID
+        self.name = name
+    }
+}
+
 public struct PendingDeletes: Codable, Equatable, Sendable {
     public var containerIDs: [String]
     public var imageReferences: [String]
+    /// Контейнеры, при удалении которых нужно убрать и тома (`v=1`).
+    public var removeVolumes: [String]
+    /// Отложенные переименования контейнеров, созданных при выключенной ВМ.
+    public var renames: [PendingRename]
 
-    public init(containerIDs: [String] = [], imageReferences: [String] = []) {
+    public init(
+        containerIDs: [String] = [],
+        imageReferences: [String] = [],
+        removeVolumes: [String] = [],
+        renames: [PendingRename] = []
+    ) {
         self.containerIDs = containerIDs
         self.imageReferences = imageReferences
+        self.removeVolumes = removeVolumes
+        self.renames = renames
     }
 
     public var isEmpty: Bool {
-        containerIDs.isEmpty && imageReferences.isEmpty
+        containerIDs.isEmpty && imageReferences.isEmpty && renames.isEmpty
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case containerIDs, imageReferences, removeVolumes, renames
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        containerIDs = try container.decodeIfPresent([String].self, forKey: .containerIDs) ?? []
+        imageReferences = try container.decodeIfPresent([String].self, forKey: .imageReferences) ?? []
+        removeVolumes = try container.decodeIfPresent([String].self, forKey: .removeVolumes) ?? []
+        renames = try container.decodeIfPresent([PendingRename].self, forKey: .renames) ?? []
     }
 }
 
@@ -595,9 +883,18 @@ public enum CatalogMerge {
                 case .failed: stateLabel = "ошибка"
                 }
                 var details = [container.imageReference]
-                if let host = container.hostPort {
-                    details.append("порт \(host)→\(container.containerPort.map(String.init) ?? "?")")
+                let publishedPorts = container.effectivePorts.compactMap { mapping in
+                    mapping.hostPort.map { "\($0)→\(mapping.containerPort)/\(mapping.protocol)" }
                 }
+                if !publishedPorts.isEmpty {
+                    details.append("порты \(publishedPorts.joined(separator: ", "))")
+                } else if let first = container.effectivePorts.first {
+                    details.append("порт \(first.containerPort)/\(first.protocol) без публикации")
+                }
+                if !container.mounts.isEmpty {
+                    details.append("тома \(container.mounts.map(\.volumeName).joined(separator: ", "))")
+                }
+                if container.autoStart { details.append("автозапуск") }
                 if let shm = container.shmSizeBytes {
                     details.append("shm \(shm / 1_048_576) МБ")
                 }
