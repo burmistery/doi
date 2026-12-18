@@ -4,15 +4,16 @@ import SteadCore
 // Корневой экран приложения Stead: экран запуска ядра, экран ошибки и
 // вкладки макета (`docs/design/stead-ui.html`). Канон дизайнера — 5 вкладок
 // без подписей: Приложения, Библиотека, Помощник (центральная), Хранилище,
-// Профиль. Помощник и Хранилище ждут бэкенд (этапы 2 и 8), пока 3 вкладки.
+// Профиль. Помощник (LLM) ждёт бэкенд, пока 4 вкладки.
 
 enum SteadTab: Hashable, CaseIterable {
-    case apps, library, settings
+    case apps, library, storage, settings
 
     var glyph: Glyph {
         switch self {
         case .apps: return .box
         case .library: return .grid
+        case .storage: return .db
         case .settings: return .sliders
         }
     }
@@ -21,6 +22,7 @@ enum SteadTab: Hashable, CaseIterable {
         switch self {
         case .apps: return "Приложения"
         case .library: return "Библиотека"
+        case .storage: return "Хранилище"
         case .settings: return "Профиль"
         }
     }
@@ -105,12 +107,36 @@ struct MainTabs: View {
                     AppsScreen(tab: $tab)
                 case .library:
                     LibraryScreen(tab: $tab)
+                case .storage:
+                    StorageTabScreen()
                 case .settings:
                     SettingsScreen()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             SteadTabBar(tab: $tab)
+        }
+    }
+}
+
+struct StorageTabScreen: View {
+    @State private var path: [AppRoute] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            VolumesScreen(path: $path, rootTitle: "Хранилище", showDeviceFree: true)
+                .navigationDestination(for: AppRoute.self) { route in
+                    switch route {
+                    case .volumeFiles(let volume, let directory):
+                        VolumeFilesScreen(volume: volume, path: directory, pathStack: $path)
+                    case .volumeEdit(let volume, let file):
+                        VolumeEditorScreen(volume: volume, path: file, pathStack: $path)
+                    case .diagnostics:
+                        DiagnosticsScreen()
+                    default:
+                        EmptyView()
+                    }
+                }
         }
     }
 }

@@ -8,6 +8,8 @@ import DockerAPIKit
 struct VolumesScreen: View {
     @EnvironmentObject private var controller: EngineController
     @Binding var path: [AppRoute]
+    var rootTitle: String = "Тома"
+    var showDeviceFree: Bool = false
 
     @State private var showCreate = false
     @State private var newName = ""
@@ -23,6 +25,15 @@ struct VolumesScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                if showDeviceFree {
+                    HStack {
+                        Text(deviceFreeCaption)
+                            .font(SteadFont.caption)
+                            .foregroundStyle(SteadColors.label2)
+                        Spacer()
+                    }
+                    .padding(.top, 4)
+                }
                 if controller.volumesLoading && volumes.isEmpty {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -108,7 +119,7 @@ struct VolumesScreen: View {
             .padding(.bottom, 32)
         }
         .scrollIndicators(.hidden)
-        .navigationTitle("Тома")
+        .navigationTitle(rootTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task { await controller.loadVolumes() }
         .refreshable { await controller.loadVolumes() }
@@ -129,6 +140,14 @@ struct VolumesScreen: View {
         } message: {
             Text("Данные в томе будут потеряны. Если том использует запущенное приложение, удаление не пройдёт.")
         }
+    }
+
+    private var deviceFreeCaption: String {
+        guard let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let capacity = values.volumeAvailableCapacityForImportantUsage, capacity > 0 else {
+            return "Тома данных ваших приложений"
+        }
+        return "Свободно на iPhone: \(SteadFormat.bytes(capacity))"
     }
 
     private func volumeSubtitle(_ volume: DockerVolume) -> String {
