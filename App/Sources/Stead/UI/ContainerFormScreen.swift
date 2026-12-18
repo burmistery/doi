@@ -64,11 +64,19 @@ struct ContainerFormScreen: View {
                     advancedFields
                 }
                 if let text = localError ?? controller.operationError, !text.isEmpty {
-                    Text(text)
-                        .font(SteadFont.caption)
-                        .foregroundStyle(SteadColors.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 12)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(text)
+                            .font(SteadFont.caption)
+                            .foregroundStyle(SteadColors.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let prompt = controller.registrySignIn {
+                            Button(prompt.title) {
+                                path.append(.registries)
+                            }
+                            .buttonStyle(SoftSmallButtonStyle())
+                        }
+                    }
+                    .padding(.top, 12)
                 }
                 if controller.operationBusy {
                     HStack(spacing: 8) {
@@ -485,6 +493,7 @@ struct HelpBadge: View {
         case "command": return "Команда"
         case "restart": return "Политика перезапуска"
         case "data": return "Данные"
+        case "registry-token": return "Токен реестра"
         default: return help
         }
     }
@@ -505,6 +514,8 @@ struct HelpBadge: View {
             return "Политика перезапуска: «При сбое» перезапускает при ошибке, «Всегда» и «Пока запущено» — после остановки контейнера или перезапуска Docker."
         case "data":
             return "Том Docker хранит данные контейнера в папке на iPhone. При удалении приложения том остаётся."
+        case "registry-token":
+            return "Токен Docker Hub: Account settings → Security → New access token. Вход поднимает лимит бесплатных скачиваний. Для своего реестра — пароль или токен доступа. Токен хранится в связке ключей и больше не показывается."
         default:
             return ""
         }

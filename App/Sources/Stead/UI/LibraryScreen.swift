@@ -50,12 +50,20 @@ struct LibraryScreen: View {
                         operationBanner
                     }
                     if let error = controller.operationError, !error.isEmpty {
-                        Text(error)
-                            .font(SteadFont.caption)
-                            .foregroundStyle(SteadColors.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                            .padding(.top, 10)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(error)
+                                .font(SteadFont.caption)
+                                .foregroundStyle(SteadColors.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let prompt = controller.registrySignIn {
+                                Button(prompt.title) {
+                                    path.append(.registries)
+                                }
+                                .buttonStyle(SoftSmallButtonStyle())
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.top, 10)
                     }
 
                     SectionLabel(text: "Готовые приложения")
@@ -72,6 +80,21 @@ struct LibraryScreen: View {
                             }
                         }
                     }
+
+                    SectionLabel(text: "Реестры")
+                    Button {
+                        path.append(.registries)
+                    } label: {
+                        TiledRow(
+                            glyph: .cloud,
+                            tint: .blue,
+                            title: "Реестры и входы",
+                            subtitle: registriesSubtitle,
+                            chevron: true
+                        ) { EmptyView() }
+                    }
+                    .buttonStyle(.plain)
+                    .steadCard()
 
                     if !otherInstalled.isEmpty || !installed.isEmpty {
                         SectionLabel(text: "Образы на iPhone", second: true)
@@ -116,6 +139,10 @@ struct LibraryScreen: View {
                     EngineLogScreen()
                 case .appIcon:
                     AppIconScreen()
+                case .registries:
+                    RegistriesScreen(path: $path)
+                case .registry(let host):
+                    RegistryFormScreen(path: $path, existingDisplayHost: host)
                 case .about:
                     AboutScreen()
                 }
@@ -148,6 +175,14 @@ struct LibraryScreen: View {
         .padding(12)
         .steadCard()
         .padding(.top, 10)
+    }
+
+    private var registriesSubtitle: String {
+        if let hub = controller.registryAccounts.first(where: { $0.isDockerHub }) {
+            let others = controller.registryAccounts.count - 1
+            return others > 0 ? "Docker Hub · \(hub.login) и ещё \(others)" : "Docker Hub · \(hub.login)"
+        }
+        return controller.registryAccounts.isEmpty ? "Docker Hub и свои реестры" : "Своих реестров: \(controller.registryAccounts.count)"
     }
 
     private func isInstalled(_ entry: AppCatalog.CatalogEntry) -> Bool {

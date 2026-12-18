@@ -38,6 +38,10 @@ struct SettingsScreen: View {
                     EngineLogScreen()
                 case .appIcon:
                     AppIconScreen()
+                case .registries:
+                    RegistriesScreen(path: $path)
+                case .registry(let host):
+                    RegistryFormScreen(path: $path, existingDisplayHost: host)
                 case .about:
                     AboutScreen()
                 case .create(let image, let name):

@@ -14,6 +14,8 @@ enum AppRoute: Hashable {
     case about
     case imageDetail(String)
     case appIcon
+    case registries
+    case registry(String?)
 }
 
 /// Одна строка приложения: контейнер приложения (локальная запись) и живое
@@ -178,6 +180,10 @@ struct AppsScreen: View {
             EngineLogScreen()
         case .appIcon:
             AppIconScreen()
+        case .registries:
+            RegistriesScreen(path: $path)
+        case .registry(let host):
+            RegistryFormScreen(path: $path, existingDisplayHost: host)
         case .about:
             AboutScreen()
         case .imageDetail(let reference):
