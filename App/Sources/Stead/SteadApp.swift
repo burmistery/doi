@@ -10,7 +10,6 @@ struct SteadApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(controller)
-                .preferredColorScheme(.dark)
                 .onAppear { controller.startOnAppear() }
                 .onChange(of: controller.keepsScreenAwake, initial: true) { _, awake in
                     UIApplication.shared.isIdleTimerDisabled = awake

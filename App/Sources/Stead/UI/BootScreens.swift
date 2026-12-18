@@ -1,0 +1,308 @@
+import SwiftUI
+import SteadCore
+
+// Экраны запуска ядра и ошибки запуска (макет 5.1 и 5.3), журнал ядра и лог
+// контейнера.
+
+struct BootView: View {
+    @EnvironmentObject private var controller: EngineController
+    @State private var showLog = false
+    @State private var startDate = Date()
+
+    private struct Step {
+        let title: String
+        let matches: (EnginePhase) -> Bool
+    }
+
+    private var restoring: Bool { controller.status.phase == .restoring }
+
+    private var steps: [Step] {
+        [
+            Step(title: "Проверил окружение", matches: { $0 != .preparing && $0 != .idle }),
+            Step(title: "Запустил Linux", matches: { $0 == .waitingDocker || $0 == .booting || $0 == .savingGolden }),
+            Step(title: restoring ? "Восстанавливаю ядро" : "Запускаю Docker", matches: { $0 == .waitingDocker || $0 == .savingGolden }),
+            Step(title: "Проверяю готовность", matches: { _ in false })
+        ]
+    }
+
+    private func activeIndex(_ phase: EnginePhase) -> Int {
+        switch phase {
+        case .preparing: return 0
+        case .restoring: return 0
+        case .booting: return 1
+        case .waitingDocker: return 2
+        case .savingGolden: return 3
+        case .idle, .ready, .failed: return steps.count
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 20)
+            GlyphTile(glyph: .box, tint: .blue, size: .lg)
+                .scaleEffect(1.25)
+                .padding(.bottom, 18)
+            Text(restoring ? "Восстанавливаю ядро" : "Запускаю ядро")
+                .font(SteadFont.headline)
+                .foregroundStyle(SteadColors.label)
+            Text(restoring ? "Из сохранённого снимка" : "Обычно это занимает пару секунд")
+                .font(SteadFont.sub)
+                .foregroundStyle(SteadColors.label2)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
+
+            VStack(spacing: 0) {
+                let current = activeIndex(controller.status.phase)
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    HStack(spacing: 12) {
+                        stepMark(done: index < current && !(index == 0 && controller.status.phase == .preparing) || isDone(index: index, current: current, phase: controller.status.phase))
+                            .frame(width: 22, height: 22)
+                        Text(step.title)
+                            .font(SteadFont.body)
+                            .foregroundStyle(index <= current ? SteadColors.label : SteadColors.label2)
+                        Spacer()
+                        if index <= current, controller.status.phase == .savingGolden, index == 3 {
+                            Text("Готовлю снимок ядра")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(SteadColors.label2)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
+                    if index < steps.count - 1 {
+                        ListDivider()
+                    }
+                }
+            }
+            .steadCard()
+
+            Text("Первый запуск дольше обычного")
+                .font(.system(size: 12))
+                .foregroundStyle(SteadColors.label2)
+                .padding(.top, 14)
+
+            Button("Показать журнал") {
+                showLog = true
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .padding(.top, 14)
+
+            Spacer(minLength: 20)
+        }
+        .padding(.horizontal, 26)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $showLog) {
+            EngineLogScreen()
+                .environmentObject(controller)
+        }
+    }
+
+    private func isDone(index: Int, current: Int, phase: EnginePhase) -> Bool {
+        if phase == .savingGolden { return index < 3 }
+        if phase == .preparing { return index < 0 }
+        if phase == .restoring { return index < current || (index == 0 && current > 0) }
+        return index < current
+    }
+
+    @ViewBuilder
+    private func stepMark(done: Bool) -> some View {
+        ZStack {
+            if done {
+                Circle().fill(SteadColors.green.opacity(0.18))
+                Image(systemName: Glyph.check.systemName)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(SteadColors.green)
+            } else {
+                Circle().strokeBorder(SteadColors.label3, lineWidth: 1.5)
+                ProgressView()
+                    .controlSize(.mini)
+            }
+        }
+    }
+}
+
+struct EngineErrorView: View {
+    @EnvironmentObject private var controller: EngineController
+    @State private var showLog = false
+
+    private var humanMessage: String {
+        let detail = controller.status.detail.lowercased()
+        if detail.contains("memory") || detail.contains("памят") || detail.contains("mem") {
+            return "Не хватило памяти: системе не удалось запустить виртуальную машину. Закройте другие приложения и попробуйте снова."
+        }
+        return controller.status.detail.isEmpty
+            ? "Ядро не удалось запустить. Попробуйте ещё раз — подробности в журнале."
+            : "Ядро не удалось запустить. Попробуйте ещё раз — подробности в журнале."
+    }
+
+    private var codeLine: String {
+        let detail = controller.status.detail.lowercased()
+        let code = (detail.contains("memory") || detail.contains("памят")) ? "E_MEM" : "E_ENGINE"
+        return "Код \(code) · подробности в журнале"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 20)
+            ZStack {
+                Circle().fill(SteadColors.red.opacity(0.14)).frame(width: 86, height: 86)
+                Image(systemName: Glyph.warn.systemName)
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(SteadColors.red)
+            }
+            .padding(.bottom, 18)
+            Text("Ядро не запустилось")
+                .font(SteadFont.headline)
+                .foregroundStyle(SteadColors.label)
+            Text(humanMessage)
+                .font(SteadFont.sub)
+                .foregroundStyle(SteadColors.label2)
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
+            Text(codeLine)
+                .font(SteadFont.monoSmall)
+                .foregroundStyle(SteadColors.label2)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SteadColors.bg3, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.top, 14)
+
+            Button("Повторить") {
+                controller.toggleVM()
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .padding(.top, 20)
+
+            Button("Показать журнал") {
+                showLog = true
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .padding(.top, 10)
+
+            Spacer(minLength: 20)
+        }
+        .padding(.horizontal, 26)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $showLog) {
+            EngineLogScreen()
+                .environmentObject(controller)
+        }
+    }
+}
+
+/// Журнал ядра (5.22): текущий запуск и прошлые сеансы.
+struct EngineLogScreen: View {
+    @EnvironmentObject private var controller: EngineController
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    let text = controller.viewedText.isEmpty ? controller.logText : controller.viewedText
+                    if text.isEmpty {
+                        Text("Журнал пуст — ядро ещё не запускалось")
+                            .font(SteadFont.sub)
+                            .foregroundStyle(SteadColors.label2)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60)
+                    } else {
+                        Text(text)
+                            .font(SteadFont.monoSmall)
+                            .foregroundStyle(SteadColors.label2)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                        Color.clear.frame(height: 1).id("engine-log-bottom")
+                    }
+                }
+                .background(SteadColors.bg)
+                .onChange(of: controller.viewedText) { _, _ in
+                    proxy.scrollTo("engine-log-bottom", anchor: .bottom)
+                }
+            }
+            .navigationTitle("Журнал ядра")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Закрыть") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Текущий запуск") { controller.viewSession(nil) }
+                        ForEach(controller.sessions) { session in
+                            Button(Self.sessionTitle(session)) { controller.viewSession(session.url) }
+                        }
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                    Button {
+                        controller.copyViewed()
+                    } label: {
+                        Image(systemName: controller.copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .accessibilityLabel("Копировать журнал")
+                }
+            }
+        }
+    }
+
+    private static func sessionTitle(_ session: SessionSummary) -> String {
+        formatter.string(from: session.startedAt)
+    }
+
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd.MM HH:mm:ss"
+        return formatter
+    }()
+}
+
+/// Лог контейнера из Docker (stdout+stderr), обновляется, пока лист открыт.
+struct ContainerLogsSheet: View {
+    @EnvironmentObject private var controller: EngineController
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if controller.containerLogsLoading {
+                            ProgressView("Читаю лог…")
+                        }
+                        if let error = controller.containerLogsError {
+                            Text(error)
+                                .font(SteadFont.caption)
+                                .foregroundStyle(SteadColors.orange)
+                        }
+                        if !controller.containerLogsLoading || !controller.containerLogsText.isEmpty {
+                            Text(controller.containerLogsText)
+                                .font(SteadFont.monoSmall)
+                                .foregroundStyle(SteadColors.label)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Color.clear.frame(height: 1).id("container-log-bottom")
+                        }
+                    }
+                    .padding(14)
+                }
+                .background(SteadColors.bg)
+                .onChange(of: controller.containerLogsText) { _, _ in
+                    guard controller.containerLogsVisible else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo("container-log-bottom", anchor: .bottom)
+                    }
+                }
+            }
+            .navigationTitle(controller.containerLogsTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { controller.containerLogsVisible = false }
+                }
+            }
+        }
+    }
+}
