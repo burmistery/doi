@@ -109,6 +109,42 @@ public enum StateDisk {
         }
     }
 
+    /// Увеличить разреженный raw-диск (например `data.img`) до `bytes`.
+    /// Уменьшение запрещено: данные гостя не должны потеряться. Файл
+    /// расширяется через ftruncate, новые блоки не аллоцируются (sparse).
+    @discardableResult
+    public static func resize(_ url: URL, toBytes target: UInt64) throws -> UInt64 {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: url.path) else {
+            throw StateDiskError.write("диск \(url.lastPathComponent) не найден")
+        }
+        do {
+            let handle = try FileHandle(forUpdating: url)
+            defer { try? handle.close() }
+            let current = try handle.seekToEnd()
+            if target < current {
+                throw StateDiskError.write("нельзя уменьшить \(url.lastPathComponent): \(current) → \(target) байт")
+            }
+            if target > current {
+                try handle.truncate(atOffset: target)
+            }
+            return try handle.seekToEnd()
+        } catch let error as StateDiskError {
+            throw error
+        } catch {
+            throw StateDiskError.write("расширение \(url.lastPathComponent): \(error)")
+        }
+    }
+
+    /// Увеличить диск до размера в гигабайтах (1 ГБ = 1024³ байт).
+    @discardableResult
+    public static func resize(_ url: URL, toGB gigabytes: Int) throws -> UInt64 {
+        guard gigabytes > 0, gigabytes <= 4096 else {
+            throw StateDiskError.write("недопустимый размер диска: \(gigabytes) ГБ")
+        }
+        return try resize(url, toBytes: UInt64(gigabytes) * 1024 * 1024 * 1024)
+    }
+
     /// Похож ли файл на наш служебный qcow2 (магия, версия и заголовок).
     public static func hasValidHeader(_ url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }

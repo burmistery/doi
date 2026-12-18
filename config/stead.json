@@ -53,6 +53,7 @@
     "controlListen": "0.0.0.0:2376",
     "agentBinary": "stead-agent",
     "restoreWorkers": 4,
-    "fsckEpoch": 1
+    "fsckEpoch": 1,
+    "swapMB": 4096
   }
 }

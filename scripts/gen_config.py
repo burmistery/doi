@@ -87,6 +87,7 @@ public enum SteadConfig {{
         public static let agentBinary = {swift_string(guest["agentBinary"])}
         public static let restoreWorkers = {to_int(guest["restoreWorkers"])}
         public static let fsckEpoch = {to_int(guest["fsckEpoch"])}
+        public static let swapMB = {to_int(guest["swapMB"])}
     }}
 }}
 """
@@ -114,6 +115,7 @@ public enum SteadConfig {{
         ("configLogMaxTotalMB", to_int(logs["maxTotalMB"])),
         ("configAgentBinary", json.dumps(guest["agentBinary"])),
         ("configRestoreWorkers", str(to_int(guest["restoreWorkers"]))),
+        ("configGuestSwapMB", str(to_int(guest["swapMB"]))),
     ]
     width = max(len(name) for name, _ in go_items)
     go_consts = "\n".join(f"\t{name.ljust(width)} = {value}" for name, value in go_items)

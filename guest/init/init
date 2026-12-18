@@ -201,6 +201,34 @@ else
     say "ошибка: нет диска данных $STEAD_DATA_DEVICE"
 fi
 
+# Если iPhone расширил data.img («Расширить до 32 ГБ»), ФС меньше устройства —
+# ext4 расширяется online, диск уже смонтирован.
+resize_data_fs() {
+    fs_blocks="$(dumpe2fs -h "$STEAD_DATA_DEVICE" 2>/dev/null | awk -F: '$1 == "Block count" {gsub(/ /, "", $2); print $2; exit}')"
+    fs_block_size="$(dumpe2fs -h "$STEAD_DATA_DEVICE" 2>/dev/null | awk -F: '$1 == "Block size" {gsub(/ /, "", $2); print $2; exit}')"
+    sectors="$(cat /sys/class/block/vdb/size 2>/dev/null || echo 0)"
+    if [ -z "$fs_blocks" ] || [ -z "$fs_block_size" ] || [ "$sectors" -eq 0 ]; then
+        return 0
+    fi
+    need="$(awk -v fb="$fs_blocks" -v bs="$fs_block_size" -v sec="$sectors" \
+        'BEGIN { print (fb * bs < sec * 512) ? 1 : 0 }')"
+    if [ "$need" -eq 0 ]; then
+        return 0
+    fi
+    say "resize2fs $STEAD_DATA_DEVICE: ФС меньше устройства — расширяю online"
+    resize2fs "$STEAD_DATA_DEVICE" >/tmp/resize-data.log 2>&1
+    rc=$?
+    msg="$(tr '\n' ' ' </tmp/resize-data.log | tr -s ' ')"
+    if [ "$rc" -eq 0 ]; then
+        say "resize2fs $STEAD_DATA_DEVICE: $msg"
+    else
+        say "resize2fs $STEAD_DATA_DEVICE: код $rc: $msg"
+    fi
+}
+if [ "$data_mounted" -eq 1 ]; then
+    resize_data_fs
+fi
+
 # Эпоха проверки images.img лежит в data.img: отсутствие файла или другое
 # значение — повод один раз сделать принудительный e2fsck -f -p (check_fs выше
 # на чистой ФС с расхождением битмапы и дескриптора возвращает 0, ничего не

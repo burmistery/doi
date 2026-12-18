@@ -262,6 +262,12 @@ type Agent struct {
 	networkNext  int
 	proxyLocks   sync.Mutex
 	proxies      map[string][]net.Listener
+	execMu       sync.Mutex
+	execs        map[string]*execSession
+	attachMu     sync.Mutex
+	attachSubs   map[string]map[int]chan []byte
+	attachStdin  map[string]*io.PipeWriter
+	attachNext   int
 
 	logsMu sync.Mutex
 	events *eventStore
@@ -286,10 +292,14 @@ func main() {
 		usedIPs:         make(map[string]string),
 		networkIPs:      make(map[string]map[string]string),
 		proxies:         make(map[string][]net.Listener),
+		execs:           make(map[string]*execSession),
+		attachSubs:      make(map[string]map[int]chan []byte),
+		attachStdin:     make(map[string]*io.PipeWriter),
 	}
 	a.events = newEventStore(stateDir)
 	finalizeInterruptedSessions(stateDir)
 	go a.runLogMaintenance()
+	go ensureSwap()
 	a.initNetwork()
 
 	// Docker API начинает отвечать сразу, не дожидаясь автозапуска
@@ -438,32 +448,49 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/images/create" && r.Method == http.MethodPost:
 		a.handlePullImage(w, r)
 	case path == "/images/load" && r.Method == http.MethodPost:
-		dockerError(w, http.StatusNotImplemented,
-			"импорт образа выполняется на iPhone (OCI) и раскладывается в images.img без Dockerd")
+		a.handleImageLoad(w, r)
+	case path == "/build" && r.Method == http.MethodPost:
+		a.handleBuild(w, r)
+	case path == "/images/prune" && r.Method == http.MethodPost:
+		a.handleImagePrune(w, r)
+	case (path == "/images/get" || path == "/images/save") && r.Method == http.MethodGet:
+		a.handleImageSave(w, r, nil)
+	case strings.HasPrefix(path, "/images/"):
+		if r.Method == http.MethodDelete {
+			id := strings.TrimPrefix(path, "/images/")
+			a.handleRemoveImage(w, id)
+		} else {
+			a.handleImagesAction(w, r)
+		}
 	case path == "/events":
 		a.handleEvents(w, r)
 	case path == "/volumes" || path == "/volumes/create" || strings.HasPrefix(path, "/volumes/"):
 		a.handleVolumes(w, r)
 	case path == "/networks" || path == "/networks/create" || strings.HasPrefix(path, "/networks/"):
 		a.handleNetworks(w, r)
+	case path == "/info" && r.Method == http.MethodGet:
+		a.handleSystemInfo(w, r)
+	case path == "/system/df" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+		a.handleSystemDF(w, r)
 	case path == "/_stead/events":
 		a.handleSteadEvents(w, r)
 	case path == "/_stead/logs":
 		a.handleSteadLogs(w, r)
 	case path == "/_stead/logs/prune":
 		a.handleSteadLogsPrune(w, r)
-	case strings.HasPrefix(path, "/images/") && r.Method == http.MethodDelete:
-		id := strings.TrimPrefix(path, "/images/")
-		a.handleRemoveImage(w, id)
 	case path == "/containers/json" && r.Method == http.MethodGet:
 		a.handleListContainers(w, r)
 	case path == "/containers/create" && r.Method == http.MethodPost:
 		a.handleCreateContainer(w, r)
+	case path == "/_stead/resize":
+		a.handleGuestResize(w, r)
 	case path == "/_stead/quiesce" && r.Method == http.MethodPost:
 		a.quiesceAll()
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	case strings.HasPrefix(path, "/containers/"):
 		a.handleContainerAction(w, r)
+	case strings.HasPrefix(path, "/exec/"):
+		a.handleExec(w, r)
 	default:
 		dockerError(w, http.StatusNotFound, "not found")
 	}
@@ -867,6 +894,24 @@ func (a *Agent) handleContainerAction(w http.ResponseWriter, r *http.Request) {
 		a.handleInspectContainer(w, id)
 	case action == "rename" && r.Method == http.MethodPost:
 		a.handleRenameContainer(w, r, id)
+	case action == "exec" && r.Method == http.MethodPost:
+		a.handleCreateExec(w, r, id)
+	case action == "attach" && r.Method == http.MethodPost:
+		a.handleContainerAttach(w, r, id)
+	case action == "attach/input" && r.Method == http.MethodPost:
+		a.handleContainerAttachInput(w, r, id)
+	case action == "resize" && r.Method == http.MethodPost:
+		a.handleContainerResize(w, r, id)
+	case action == "pause" && r.Method == http.MethodPost:
+		a.handleContainerPause(w, id)
+	case action == "unpause" && r.Method == http.MethodPost:
+		a.handleContainerUnpause(w, id)
+	case action == "wait" && r.Method == http.MethodPost:
+		a.handleContainerWait(w, r, id)
+	case action == "top" && r.Method == http.MethodGet:
+		a.handleContainerTop(w, id)
+	case action == "commit" && r.Method == http.MethodPost:
+		a.handleContainerCommit(w, r, id)
 	default:
 		dockerError(w, http.StatusNotFound, "unknown container endpoint")
 	}
@@ -910,7 +955,7 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 	state := map[string]any{
 		"Status":     mc.State,
 		"Running":    mc.State == "running",
-		"Paused":     false,
+		"Paused":     mc.State == "paused",
 		"Restarting": mc.Restarting,
 		"OOMKilled":  false,
 		"Dead":       mc.State == "dead",
@@ -1285,6 +1330,15 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 				s.Process = &specs.Process{}
 			}
 			s.Process.Args = append(append([]string{}, entry...), cmdArg...)
+			return nil
+		})
+	}
+	if req.Tty {
+		specOpts = append(specOpts, func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+			if s.Process == nil {
+				s.Process = &specs.Process{}
+			}
+			s.Process.Terminal = true
 			return nil
 		})
 	}

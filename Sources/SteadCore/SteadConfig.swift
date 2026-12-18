@@ -62,5 +62,6 @@ public enum SteadConfig {
         public static let agentBinary = "stead-agent"
         public static let restoreWorkers = 4
         public static let fsckEpoch = 1
+        public static let swapMB = 4096
     }
 }

@@ -134,6 +134,7 @@ enum EngineRunner {
         log: EngineLog,
         clock: ActiveTimeClock,
         monitorSocketPath: String?,
+        plan: ResourcePlan,
         report: @escaping @Sendable (EngineStatus) async -> Void
     ) async -> EngineRunResult {
         var status = EngineStatus(phase: .preparing, detail: "проверяю файлы гостя")
@@ -178,7 +179,7 @@ enum EngineRunner {
         // пока ВМ выключена. Гость не запускается ради подготовки. На первом
         // запуске (без golden) images.img не трогаем: его цель — только снять
         // ранний golden, а образы готовятся при включении ВМ.
-        let golden = store.isUsable(guestIdentity: identity, memoryMB: memoryMB, cpus: cpuCount)
+        let golden = store.isUsable(guestIdentity: identity, memoryMB: plan.memoryMB, cpus: plan.cpus)
         if golden {
             status.phase = .preparing
             status.detail = "готовлю образы на диске iPhone"
@@ -283,8 +284,8 @@ enum EngineRunner {
                 stateDisk: paths.stateWork.path,
                 stateNode: SteadConfig.VM.stateNode,
                 consolePath: paths.consoleLog.path,
-                memoryMB: memoryMB,
-                cpus: cpuCount,
+                memoryMB: plan.memoryMB,
+                cpus: plan.cpus,
                 servicePort: Int(EngineStatus.defaultDockerPort),
                 controlPort: Int(SteadConfig.Ports.hostControl),
                 monitorPort: Int(SteadConfig.Ports.hostMonitor),
@@ -344,6 +345,7 @@ enum EngineRunner {
                 store: store,
                 identity: identity,
                 log: log,
+                plan: plan,
                 progress: { stage in
                     var next = base
                     next.detail = "снимаю золотой снапшот: \(stage)"
@@ -460,6 +462,7 @@ enum EngineRunner {
         store: GoldenSnapshotStore,
         identity: String,
         log: EngineLog,
+        plan: ResourcePlan,
         progress: @escaping @Sendable (String) async -> Void
     ) async -> String? {
         let totalStart = Date()
@@ -530,8 +533,8 @@ enum EngineRunner {
             createdAt: Date(),
             guestIdentity: identity,
             vmstateBytes: vmstateBytes,
-            memoryMB: memoryMB,
-            cpus: cpuCount
+            memoryMB: plan.memoryMB,
+            cpus: plan.cpus
         )
         do {
             try store.writeMeta(meta, to: staging)
@@ -867,6 +870,63 @@ final class EngineController: ObservableObject {
     @Published var containerGroups: [LocalGroup] = []
     @Published var groupsKnown = false
     @Published var groupsError: String?
+    /// Терминал контейнера (exec): вывод, ввод, размер TTY.
+    @Published var terminalActive = false
+    @Published var terminalRunning = false
+    @Published var terminalContainerName = ""
+    @Published var terminalOutput = ""
+    @Published var terminalError: String?
+    @Published var terminalExitCode: Int?
+    private var terminalSession: DockerExecTerminal?
+    private var terminalOutputTask: Task<Void, Never>?
+    /// Сборка образа по Dockerfile в гостевом Docker.
+    @Published var imageBuildActive = false
+    @Published var imageBuildLog = ""
+    @Published var imageBuildError: String?
+    @Published var imageBuildResultID: String?
+    /// Инспекция/теги/очистка/сохранение/загрузка образов.
+    @Published var imageInspectDetails: [String: DockerImageInspect] = [:]
+    @Published var imageInspectError: String?
+    @Published var imageActionError: String?
+    @Published var imageSaveProgress: Int64 = 0
+    @Published var lastPrunedBytes: Int64 = 0
+    @Published var lastPrunedImages: [String] = []
+    /// Сводка движка и использование диска.
+    @Published var systemInfo: DockerSystemInfo?
+    @Published var systemInfoLoading = false
+    @Published var systemInfoError: String?
+    @Published var diskUsage: DockerDiskUsage?
+    @Published var diskUsageLoading = false
+    @Published var diskUsageError: String?
+    /// Процессы контейнера (`top`) и результат ожидания остановки.
+    @Published var containerProcesses: DockerContainerTop?
+    @Published var containerProcessesError: String?
+    @Published var lastContainerWaitCode: Int?
+    @Published var lastCommittedImageID: String?
+    /// Автоматически выбранные ресурсы ВМ (память, vCPU, swap в госте).
+    @Published var plannedMemoryMB: Int = SteadConfig.VM.memoryMB
+    @Published var plannedCPUs: Int = SteadConfig.VM.cpus
+    @Published var swapMB: Int = SteadConfig.Guest.swapMB
+    /// Диагностика: готовый zip-архив для сохранения/отправки.
+    @Published var diagnosticsBundleURL: URL?
+    @Published var diagnosticsError: String?
+    @Published var diagnosticsBuilding = false
+    /// Рецепт: ошибка импорта/экспорта (текст для экрана).
+    @Published var recipeError: String?
+    /// Диск данных: размер, операция расширения и сброса движка.
+    @Published var dataDiskSizeBytes: Int64 = 0
+    @Published var dataDiskResizeActive = false
+    @Published var dataDiskResizeError: String?
+    @Published var engineResetActive = false
+    /// Каталог Docker Hub: статические категории и закэшированные образы.
+    @Published var catalogRepositories: [String: [CatalogRepository]] = [:]
+    @Published var catalogLoading = false
+    @Published var catalogOffline = false
+    @Published var catalogError: String?
+    @Published var catalogUpdatedAt: Date?
+    let catalogCategories: [CatalogCategory] = DockerHubCatalog.categories
+    private let catalogClient: DockerHubCatalogClient
+    let resources: ResourcePlan
 
     let paths: SteadPaths
     private let templates: GuestTemplates?
@@ -933,8 +993,15 @@ final class EngineController: ObservableObject {
         self.assets = assets
         store = GoldenSnapshotStore(paths: paths)
         localStore = LocalStore(root: paths.storeDir)
+        let plan = ResourcePlanner.current()
+        resources = plan
+        plannedMemoryMB = plan.memoryMB
+        plannedCPUs = plan.cpus
+        swapMB = plan.swapMB
+        catalogClient = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: paths.root))
 
         log.info("app", "\(SteadConfig.App.displayName) запущен")
+        log.info("engine", "ресурсы ВМ (авто): \(plan.memoryMB) МБ RAM, \(plan.cpus) vCPU, swap \(plan.swapMB) МБ (tb-size \(SteadConfig.VM.tbSizeMB) МБ)")
         do {
             try localStore.prepare()
         } catch {
@@ -1693,7 +1760,7 @@ final class EngineController: ObservableObject {
                 return
             }
             let identity = assets.guestIdentity(templates: templates)
-            guard store.isUsable(guestIdentity: identity, memoryMB: EngineRunner.memoryMB, cpus: EngineRunner.cpuCount) else {
+            guard store.isUsable(guestIdentity: identity, memoryMB: resources.memoryMB, cpus: resources.cpus) else {
                 let message = "золотой снапшот не готов — перезапустите приложение"
                 status.fail(message)
                 failPendingStart(message)
@@ -1792,7 +1859,7 @@ final class EngineController: ObservableObject {
         clock.reset()
         nonisolated(unsafe) let engine = instance
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
+        log.info("engine", "ресурсы ВМ: \(plannedMemoryMB) МБ RAM, \(plannedCPUs) vCPU, swap \(swapMB) МБ, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
         log.info("memory", "память приложения до восстановления ВМ: \(Self.footprintMB()) МБ")
         log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -3785,7 +3852,7 @@ final class EngineController: ObservableObject {
         lastLoggedContainersSignature = nil
         let log = self.log
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(EngineRunner.memoryMB) МБ RAM, \(EngineRunner.cpuCount) vCPU, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
+        log.info("engine", "ресурсы ВМ: \(plannedMemoryMB) МБ RAM, \(plannedCPUs) vCPU, swap \(swapMB) МБ, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
         log.info("memory", "память приложения до запуска ВМ: \(EngineController.footprintMB()) МБ")
 
         let paths = self.paths
@@ -3795,6 +3862,7 @@ final class EngineController: ObservableObject {
         let handle = self.handle
         let clock = self.clock
         let monitorSocketPath = self.monitorSocketPath
+        let plan = self.resources
         clock.reset()
         Task.detached(priority: .userInitiated) { [weak self] in
             let report: @Sendable (EngineStatus) async -> Void = { status in
@@ -3810,6 +3878,7 @@ final class EngineController: ObservableObject {
                 log: log,
                 clock: clock,
                 monitorSocketPath: monitorSocketPath,
+                plan: plan,
                 report: report
             )
             await MainActor.run {
@@ -3947,5 +4016,900 @@ final class EngineController: ObservableObject {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             await MainActor.run { self?.copied = false }
         }
+    }
+}
+
+// MARK: - Терминал, сборка образов и расширенные операции Docker
+
+@MainActor
+extension EngineController {
+    // MARK: Терминал (exec)
+
+    /// Запустить терминал в контейнере (по умолчанию `/bin/sh` с TTY).
+    /// Вывод дополнительно приходит в `onOutput`, полный текст — в
+    /// `terminalOutput`; `nil` — успех, иначе текст ошибки.
+    @discardableResult
+    func startTerminal(
+        containerID: String,
+        command: [String] = ["/bin/sh"],
+        tty: Bool = true,
+        rows: Int = 24,
+        cols: Int = 80,
+        onOutput: (@Sendable (Data) -> Void)? = nil
+    ) async -> String? {
+        closeTerminal()
+        guard status.isReady, handle.current != nil else {
+            let message = "Включите ВМ: терминал работает внутри гостевого Docker"
+            terminalError = message
+            return message
+        }
+        let resolved: String
+        if let local = localContainers.first(where: { $0.id == containerID || $0.dockerID == containerID || $0.name == containerID }) {
+            guard let dockerID = local.dockerID, !dockerID.isEmpty else {
+                let message = "Контейнер «\(local.displayName)» ещё не создан в Docker"
+                terminalError = message
+                return message
+            }
+            resolved = dockerID
+            terminalContainerName = local.displayName
+        } else {
+            resolved = containerID
+            terminalContainerName = containerID
+        }
+        let actualCommand = command.isEmpty ? ["/bin/sh"] : command
+        do {
+            let session = try await dockerClient.startExecStream(
+                containerID: resolved,
+                command: actualCommand,
+                tty: tty,
+                rows: tty ? rows : nil,
+                cols: tty ? cols : nil
+            )
+            terminalSession = session
+            terminalActive = true
+            terminalRunning = true
+            terminalOutput = ""
+            terminalError = nil
+            terminalExitCode = nil
+            terminalOutputTask = Task { [weak self] in
+                for await chunk in session.output {
+                    onOutput?(chunk)
+                    guard let self else { break }
+                    self.terminalOutput += String(decoding: chunk, as: UTF8.self)
+                    if self.terminalOutput.count > 200_000 {
+                        self.terminalOutput = String(self.terminalOutput.suffix(200_000))
+                    }
+                }
+                guard let self else { return }
+                if let info = try? await session.inspect() {
+                    self.terminalExitCode = info.exitCode
+                    self.terminalRunning = info.running
+                } else {
+                    self.terminalRunning = false
+                }
+                if let message = session.errorMessage, !message.isEmpty {
+                    self.terminalError = message
+                }
+                if self.terminalSession === session {
+                    self.terminalActive = false
+                }
+            }
+            return nil
+        } catch {
+            let message = String(describing: error)
+            terminalError = message
+            terminalActive = false
+            terminalRunning = false
+            return message
+        }
+    }
+
+    /// Запустить терминал в контейнере из строки списка.
+    @discardableResult
+    func startTerminal(
+        for row: ContainerRow,
+        command: [String] = ["/bin/sh"],
+        tty: Bool = true,
+        rows: Int = 24,
+        cols: Int = 80,
+        onOutput: (@Sendable (Data) -> Void)? = nil
+    ) async -> String? {
+        guard status.isReady, handle.current != nil else {
+            let message = "Включите ВМ: терминал работает внутри гостевого Docker"
+            terminalError = message
+            return message
+        }
+        guard let dockerID = row.dockerID, !dockerID.isEmpty else {
+            let message = "Контейнер «\(row.displayName)» ещё не создан в Docker"
+            terminalError = message
+            return message
+        }
+        let result = await startTerminal(
+            containerID: dockerID,
+            command: command,
+            tty: tty,
+            rows: rows,
+            cols: cols,
+            onOutput: onOutput
+        )
+        if result == nil { terminalContainerName = row.displayName }
+        return result
+    }
+
+    /// Отправить ввод в терминал (UTF-8).
+    @discardableResult
+    func sendTerminalInput(_ text: String) async -> String? {
+        await sendTerminalInput(Data(text.utf8))
+    }
+
+    /// Отправить ввод в терминал (байты).
+    @discardableResult
+    func sendTerminalInput(_ data: Data) async -> String? {
+        guard let session = terminalSession else { return "Терминал не запущен" }
+        do {
+            try await session.send(data)
+            return nil
+        } catch {
+            let message = String(describing: error)
+            terminalError = message
+            return message
+        }
+    }
+
+    /// Изменить размер TTY активного терминала.
+    @discardableResult
+    func resizeTerminal(rows: Int, cols: Int) async -> String? {
+        guard let session = terminalSession else { return "Терминал не запущен" }
+        do {
+            try await session.resize(rows: rows, cols: cols)
+            return nil
+        } catch {
+            let message = String(describing: error)
+            terminalError = message
+            return message
+        }
+    }
+
+    /// Закрыть терминал; процесс exec завершается, вывод остаётся в
+    /// `terminalOutput` до следующего запуска.
+    func closeTerminal() {
+        terminalOutputTask?.cancel()
+        terminalOutputTask = nil
+        terminalSession?.close()
+        terminalSession = nil
+        terminalActive = false
+        terminalRunning = false
+    }
+
+    /// Дождаться завершения контейнера и записать код возврата в
+    /// `lastContainerWaitCode` (`nil` — ошибка, её текст возвращается).
+    @discardableResult
+    func waitForContainerExit(_ row: ContainerRow) async -> String? {
+        guard canOperate else { return "Включите ВМ: ожидание контейнера работает в гостевом Docker" }
+        guard let id = row.dockerID else { return "Контейнер «\(row.displayName)» ещё не создан в Docker" }
+        do {
+            let code = try await dockerClient.waitContainer(id: id)
+            lastContainerWaitCode = code
+            refreshDocker(reason: "остановка контейнера \(row.displayName)")
+            return nil
+        } catch {
+            return String(describing: error)
+        }
+    }
+
+    /// Поставить контейнер на паузу.
+    @discardableResult
+    func pauseContainer(_ row: ContainerRow) async -> String? {
+        guard canOperate else { return "Включите ВМ: пауза контейнера работает в гостевом Docker" }
+        guard let id = row.dockerID else { return "Контейнер «\(row.displayName)» ещё не создан в Docker" }
+        do {
+            try await dockerClient.pauseContainer(id: id)
+            log.info("контейнеры", "контейнер \(row.displayName) поставлен на паузу")
+            refreshDocker(reason: "пауза контейнера \(row.displayName)")
+            return nil
+        } catch {
+            return String(describing: error)
+        }
+    }
+
+    /// Снять контейнер с паузы.
+    @discardableResult
+    func unpauseContainer(_ row: ContainerRow) async -> String? {
+        guard canOperate else { return "Включите ВМ: пауза контейнера работает в гостевом Docker" }
+        guard let id = row.dockerID else { return "Контейнер «\(row.displayName)» ещё не создан в Docker" }
+        do {
+            try await dockerClient.unpauseContainer(id: id)
+            log.info("контейнеры", "контейнер \(row.displayName) возобновлён")
+            refreshDocker(reason: "возобновление контейнера \(row.displayName)")
+            return nil
+        } catch {
+            return String(describing: error)
+        }
+    }
+
+    /// Список процессов контейнера (`GET /containers/<id>/top`).
+    @discardableResult
+    func loadContainerProcesses(_ row: ContainerRow) async -> String? {
+        guard canOperate else { return "Включите ВМ: список процессов работает в гостевом Docker" }
+        guard let id = row.dockerID else { return "Контейнер «\(row.displayName)» ещё не создан в Docker" }
+        do {
+            containerProcesses = try await dockerClient.containerTop(id: id)
+            containerProcessesError = nil
+            return nil
+        } catch {
+            let message = String(describing: error)
+            containerProcessesError = message
+            return message
+        }
+    }
+
+    /// Создать образ из файловой системы контейнера (`docker commit`).
+    /// При успехе `lastCommittedImageID` содержит id нового образа.
+    @discardableResult
+    func commitContainer(
+        _ row: ContainerRow,
+        repo: String,
+        tag: String = "latest",
+        comment: String? = nil,
+        author: String? = nil
+    ) async -> String? {
+        guard canOperate else { return "Включите ВМ: коммит контейнера работает в гостевом Docker" }
+        let cleanRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanRepo.isEmpty else { return "Укажите имя образа (repo)" }
+        guard let id = row.dockerID else { return "Контейнер «\(row.displayName)» ещё не создан в Docker" }
+        do {
+            let digest = try await dockerClient.commitContainer(
+                id: id,
+                repo: cleanRepo,
+                tag: tag,
+                comment: comment,
+                author: author
+            )
+            lastCommittedImageID = digest
+            imageActionError = nil
+            log.info("образы", "создан образ \(cleanRepo):\(tag) из контейнера \(row.displayName)")
+            refreshDocker(reason: "коммит контейнера \(row.displayName)")
+            return nil
+        } catch {
+            let message = String(describing: error)
+            imageActionError = message
+            return message
+        }
+    }
+
+    // MARK: Сборка образов
+
+    /// Собрать образ из каталога с Dockerfile (контекст упаковывается в tar
+    /// и уходит в `POST /build` гостевого агента). `imageBuildLog` обновляется
+    /// построчно; `imageBuildResultID` — id собранного образа.
+    @discardableResult
+    func buildImage(
+        directory: URL,
+        tags: [String],
+        dockerfile: String = "Dockerfile",
+        buildArgs: [String: String] = [:]
+    ) async -> String? {
+        await performBuild(tags: tags) { client, progress in
+            try await client.buildImage(
+                directory: directory,
+                tags: tags,
+                dockerfile: dockerfile,
+                buildArgs: buildArgs,
+                progress: progress
+            )
+        }
+    }
+
+    /// Собрать образ из файлов контекста (`[путь: содержимое]`).
+    @discardableResult
+    func buildImage(
+        files: [String: Data],
+        tags: [String],
+        dockerfile: String = "Dockerfile",
+        buildArgs: [String: String] = [:]
+    ) async -> String? {
+        await performBuild(tags: tags) { client, progress in
+            try await client.buildImage(
+                files: files,
+                tags: tags,
+                dockerfile: dockerfile,
+                buildArgs: buildArgs,
+                progress: progress
+            )
+        }
+    }
+
+    /// Собрать образ из готового tar-контекста.
+    @discardableResult
+    func buildImage(
+        contextTar: URL,
+        tags: [String],
+        dockerfile: String = "Dockerfile",
+        buildArgs: [String: String] = [:]
+    ) async -> String? {
+        await performBuild(tags: tags) { client, progress in
+            try await client.buildImage(
+                contextTar: contextTar,
+                tags: tags,
+                dockerfile: dockerfile,
+                buildArgs: buildArgs,
+                progress: progress
+            )
+        }
+    }
+
+    private func performBuild(
+        tags: [String],
+        operation: (DockerClient, @escaping @Sendable (String) -> Void) async throws -> DockerBuildResult
+    ) async -> String? {
+        guard status.isReady, handle.current != nil else {
+            let message = "Включите ВМ: сборка выполняется в гостевом Docker"
+            imageBuildError = message
+            return message
+        }
+        guard !imageBuildActive else { return "Сборка образа уже идёт" }
+        guard !tags.isEmpty else {
+            imageBuildError = "Укажите тег образа"
+            return imageBuildError
+        }
+        imageBuildActive = true
+        imageBuildLog = ""
+        imageBuildError = nil
+        imageBuildResultID = nil
+        defer { imageBuildActive = false }
+        let client = dockerClient
+        do {
+            let result = try await operation(client) { [weak self] line in
+                Task { @MainActor [weak self] in
+                    self?.imageBuildLog += line + "\n"
+                    if let self, self.imageBuildLog.count > 300_000 {
+                        self.imageBuildLog = String(self.imageBuildLog.suffix(300_000))
+                    }
+                }
+            }
+            imageBuildLog = result.log
+            imageBuildResultID = result.imageID
+            log.info("образы", "образ \(tags.first ?? "") собран: \(result.imageID.prefix(19))")
+            refreshDocker(reason: "сборка образа")
+            return nil
+        } catch {
+            let message = (error as? DockerBuildError)?.description ?? String(describing: error)
+            imageBuildError = message
+            imageBuildLog += "\nОШИБКА: " + message + "\n"
+            log.warn("образы", "сборка не удалась: \(message)")
+            return message
+        }
+    }
+
+    // MARK: Образы: инспекция, теги, очистка, сохранение и загрузка
+
+    @discardableResult
+    func inspectImage(_ nameOrID: String) async -> String? {
+        guard canOperate else { return "Включите ВМ: инспекция образа работает в гостевом Docker" }
+        do {
+            let details = try await dockerClient.inspectImage(name: nameOrID)
+            imageInspectDetails[nameOrID] = details
+            imageInspectError = nil
+            return nil
+        } catch {
+            let message = String(describing: error)
+            imageInspectError = message
+            return message
+        }
+    }
+
+    @discardableResult
+    func tagImage(name: String, repo: String, tag: String = "latest") async -> String? {
+        guard canOperate else { return "Включите ВМ: тег образа работает в гостевом Docker" }
+        let cleanRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanRepo.isEmpty else { return "Укажите repo" }
+        do {
+            try await dockerClient.tagImage(name: name, repo: cleanRepo, tag: tag)
+            imageActionError = nil
+            log.info("образы", "образу \(name) поставлен тег \(cleanRepo):\(tag)")
+            refreshDocker(reason: "тег образа")
+            return nil
+        } catch {
+            let message = String(describing: error)
+            imageActionError = message
+            return message
+        }
+    }
+
+    @discardableResult
+    func pruneImages() async -> String? {
+        guard canOperate else { return "Включите ВМ: очистка образов работает в гостевом Docker" }
+        do {
+            let result = try await dockerClient.pruneImages()
+            lastPrunedBytes = result.spaceReclaimed
+            lastPrunedImages = result.deleted
+            imageActionError = nil
+            log.info("образы", "очистка: удалено \(result.deleted.count), освобождено \(result.spaceReclaimed) Б")
+            refreshDocker(reason: "очистка образов")
+            return nil
+        } catch {
+            let message = String(describing: error)
+            imageActionError = message
+            return message
+        }
+    }
+
+    /// Сохранить образы в OCI image layout tar (файл пишется потоково,
+    /// прогресс — в `imageSaveProgress`).
+    @discardableResult
+    func saveImages(names: [String], to url: URL) async -> String? {
+        guard canOperate else { return "Включите ВМ: сохранение образов работает в гостевом Docker" }
+        guard !names.isEmpty else { return "Не выбраны образы" }
+        imageSaveProgress = 0
+        do {
+            try await dockerClient.saveImages(names: names, to: url) { [weak self] bytes in
+                Task { @MainActor in self?.imageSaveProgress = bytes }
+            }
+            imageActionError = nil
+            log.info("образы", "сохранено образов: \(names.count) → \(url.lastPathComponent)")
+            return nil
+        } catch {
+            let message = String(describing: error)
+            imageActionError = message
+            return message
+        }
+    }
+
+    /// Загрузить образы из OCI-архива (`POST /images/load`).
+    @discardableResult
+    func loadImage(fileAt url: URL) async -> String? {
+        guard canOperate else { return "Включите ВМ: загрузка образов работает в гостевом Docker" }
+        do {
+            try await dockerClient.loadImage(fileAt: url)
+            imageActionError = nil
+            log.info("образы", "образы загружены из \(url.lastPathComponent)")
+            refreshDocker(reason: "загрузка образов")
+            return nil
+        } catch {
+            let message = String(describing: error)
+            imageActionError = message
+            return message
+        }
+    }
+
+    // MARK: Система (info/df)
+
+    func refreshSystemInfo() {
+        Task { await loadSystemInfo() }
+    }
+
+    func loadSystemInfo() async {
+        guard status.isReady, handle.current != nil else {
+            systemInfoError = nil
+            return
+        }
+        systemInfoLoading = true
+        defer { systemInfoLoading = false }
+        do {
+            systemInfo = try await dockerClient.systemInfo()
+            systemInfoError = nil
+        } catch {
+            systemInfoError = String(describing: error)
+        }
+    }
+
+    func refreshDiskUsage() {
+        Task { await loadDiskUsage() }
+    }
+
+    func loadDiskUsage() async {
+        guard status.isReady, handle.current != nil else {
+            diskUsageError = nil
+            return
+        }
+        diskUsageLoading = true
+        defer { diskUsageLoading = false }
+        do {
+            diskUsage = try await dockerClient.diskUsage()
+            diskUsageError = nil
+        } catch {
+            diskUsageError = String(describing: error)
+        }
+    }
+}
+
+// MARK: - Рецепт, диагностика, каталог и расширение диска
+
+@MainActor
+extension EngineController {
+    // MARK: Рецепт
+
+    /// Экспортировать контейнер в текст рецепта (`compact` — для QR/буфера,
+    /// `standard` — читаемый JSON). Секреты окружения вырезаются по умолчанию.
+    func exportRecipe(
+        for row: ContainerRow,
+        format: RecipeFormat = .compact,
+        includeSecrets: Bool = false
+    ) -> String? {
+        let container: LocalContainer?
+        if let localID = row.localID {
+            container = localContainers.first { $0.id == localID }
+        } else {
+            container = localContainers.first { $0.dockerID == row.dockerID && row.dockerID != nil }
+        }
+        guard let container else {
+            recipeError = "Контейнер «\(row.displayName)» не найден в локальном хранилище"
+            return nil
+        }
+        do {
+            let text = try ContainerRecipe(container: container, includeSecrets: includeSecrets).encode(to: format)
+            recipeError = nil
+            return text
+        } catch {
+            recipeError = String(describing: error)
+            return nil
+        }
+    }
+
+    /// Экспортировать группу со всеми её контейнерами.
+    func exportRecipe(
+        for group: LocalGroup,
+        format: RecipeFormat = .compact,
+        includeSecrets: Bool = false
+    ) -> String? {
+        let members = localContainers.filter { $0.groupID == group.name }
+        guard !members.isEmpty else {
+            recipeError = "В группе «\(group.name)» нет контейнеров"
+            return nil
+        }
+        do {
+            let text = try ContainerRecipe(group: group, containers: members, includeSecrets: includeSecrets).encode(to: format)
+            recipeError = nil
+            return text
+        } catch {
+            recipeError = String(describing: error)
+            return nil
+        }
+    }
+
+    /// Импортировать рецепт из текста (стандартный JSON или `stead1:…`).
+    /// Контейнеры сохраняются локально в состоянии `pending`, группа
+    /// создаётся при необходимости; при работающем Docker идёт синхронизация.
+    @discardableResult
+    func importRecipe(_ text: String) async -> String? {
+        let recipe: ContainerRecipe
+        do {
+            recipe = try ContainerRecipe.parse(from: text)
+        } catch {
+            let message = String(describing: error)
+            recipeError = message
+            return message
+        }
+        var list = (try? localStore.containers()) ?? localContainers
+        var groups = (try? localStore.groups()) ?? containerGroups
+        let existingNames = Set(list.map(\.name))
+        let imported = recipe.makeLocalContainers()
+        var groupResult: String?
+        if let group = imported.group, !groups.contains(where: { $0.name == group.name }) {
+            if status.isReady, handle.current != nil {
+                if let error = await createGroup(name: group.name) {
+                    recipeError = error
+                    return error
+                }
+                groups = containerGroups
+            } else {
+                groups.append(group)
+                groups.sort { $0.name < $1.name }
+                do {
+                    try localStore.saveGroups(groups)
+                } catch {
+                    let message = String(describing: error)
+                    recipeError = message
+                    return message
+                }
+                containerGroups = groups
+                groupsKnown = true
+            }
+        }
+        var added: [LocalContainer] = []
+        for var container in imported.containers {
+            if existingNames.contains(container.name) {
+                groupResult = "Контейнер «\(container.name)» уже есть — переименуйте его или удалите старый"
+                recipeError = groupResult
+                return groupResult
+            }
+            container.name = Self.uniqueRecipeContainerName(base: container.name, existing: existingNames.union(Set(added.map(\.name))))
+            added.append(container)
+            list.append(container)
+        }
+        do {
+            try localStore.saveContainers(list)
+        } catch {
+            let message = String(describing: error)
+            recipeError = message
+            return message
+        }
+        loadLocalState()
+        recipeError = nil
+        log.info("рецепт", "импортировано контейнеров: \(added.count)\(recipe.group.map { ", группа \($0)" } ?? "")")
+        if canOperate {
+            syncWithDocker(reason: "импорт рецепта")
+        }
+        return groupResult
+    }
+
+    private static func uniqueRecipeContainerName(base: String, existing: Set<String>) -> String {
+        var name = base
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        name = String(name.unicodeScalars.map { safe.contains($0) ? Character($0) : "-" })
+        if name.isEmpty { name = "container" }
+        if name.count > 64 { name = String(name.prefix(64)) }
+        if !existing.contains(name) { return name }
+        var suffix = 2
+        while true {
+            let tail = "-\(suffix)"
+            let head = String(name.prefix(max(1, 64 - tail.count)))
+            let candidate = head + tail
+            if !existing.contains(candidate) { return candidate }
+            suffix += 1
+        }
+    }
+
+    // MARK: Диагностика
+
+    /// Собрать zip с диагностикой (журнал движка, сессии, qemu/console,
+    /// состояние, версия, модель устройства, реестры без токенов) и вернуть
+    /// путь к готовому файлу. Готовый URL также лежит в `diagnosticsBundleURL`.
+    @discardableResult
+    func makeDiagnosticsBundle() -> URL? {
+        guard !diagnosticsBuilding else { return diagnosticsBundleURL }
+        diagnosticsBuilding = true
+        diagnosticsError = nil
+        defer { diagnosticsBuilding = false }
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let infoMap: [String: String] = [
+            "app": SteadConfig.App.displayName,
+            "bundleID": SteadConfig.App.bundleID,
+            "version": version,
+            "build": build,
+            "deviceModel": DiagnosticsInfo.deviceModel(),
+            "osVersion": DiagnosticsInfo.osVersion(),
+            "enginePhase": status.phase.rawValue,
+            "engineDetail": status.detail,
+            "plannedMemoryMB": String(plannedMemoryMB),
+            "plannedCPUs": String(plannedCPUs),
+            "swapMB": String(swapMB),
+            "dataDiskBytes": String(GuestAssets.fileSize(paths.dataDisk)),
+            "imagesDiskBytes": String(GuestAssets.fileSize(paths.imagesDisk)),
+            "masterDiskBytes": String(GuestAssets.fileSize(paths.guestDisk)),
+            "goldenPresent": store.filesPresent ? "yes" : "no",
+            "registryAccounts": registryAccounts.map(\.displayHost).joined(separator: ", "),
+        ]
+        let statusText = [
+            "phase=\(status.phase.rawValue)",
+            "detail=\(status.detail)",
+            "source=\(status.source?.rawValue ?? "-")",
+            "dockerPort=\(status.dockerPort)",
+            "busy=\(busy)",
+            "operationBusy=\(operationBusy)",
+            "containers=\(localContainers.count)",
+            "images=\(localImages.count)",
+        ].joined(separator: "\n")
+        let bundle = DiagnosticsBundle.collect(
+            engineLog: log.currentText(),
+            qemuLog: paths.qemuLog,
+            consoleLog: paths.consoleLog,
+            sessionsDirectory: paths.logsDir,
+            statusText: statusText,
+            info: infoMap,
+            registryAccounts: registryAccounts
+        )
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let directory = paths.root.appendingPathComponent("Diagnostics", isDirectory: true)
+        let url = directory.appendingPathComponent("stead-diagnostics-\(formatter.string(from: Date())).zip")
+        do {
+            try bundle.writeZip(to: url)
+            diagnosticsBundleURL = url
+            log.info("диагностика", "собран архив \(url.lastPathComponent): \(bundle.files.count) файлов, \(bundle.totalBytes) Б")
+            return url
+        } catch {
+            diagnosticsError = String(describing: error)
+            log.warn("диагностика", "архив не собран: \(diagnosticsError ?? "")")
+            return nil
+        }
+    }
+
+    func clearDiagnosticsBundle() {
+        diagnosticsBundleURL = nil
+        diagnosticsError = nil
+    }
+
+    // MARK: Каталог Docker Hub
+
+    /// Загрузить категорию каталога: свежий кэш, сеть или офлайн-фолбэк.
+    func loadCatalog(categoryID: String, refresh: Bool = false) async {
+        guard let category = DockerHubCatalog.category(id: categoryID) else {
+            catalogError = "Неизвестная категория «\(categoryID)»"
+            return
+        }
+        await loadCatalog(category: category, refresh: refresh)
+    }
+
+    func loadCatalog(category: CatalogCategory, refresh: Bool = false) async {
+        catalogLoading = true
+        defer { catalogLoading = false }
+        let result = await catalogClient.load(category: category, refresh: refresh)
+        catalogRepositories[category.id] = result.repositories
+        catalogOffline = result.offline
+        catalogError = result.error
+        if let cache = await catalogClient.readCache() {
+            catalogUpdatedAt = cache.updatedAt
+        }
+    }
+
+    /// Поднять каталог из кэша без сети (категории доступны всегда).
+    func loadCachedCatalog() async {
+        if let cache = await catalogClient.readCache() {
+            catalogRepositories = cache.repositories
+            catalogUpdatedAt = cache.updatedAt
+            catalogOffline = false
+            catalogError = nil
+        } else {
+            catalogRepositories = [:]
+            catalogUpdatedAt = nil
+            catalogOffline = true
+            catalogError = nil
+        }
+    }
+
+    // MARK: Диск данных, golden и сброс движка
+
+    /// Перечитать размер `data.img` с диска.
+    func refreshDataDiskSize() {
+        dataDiskSizeBytes = GuestAssets.fileSize(paths.dataDisk)
+    }
+
+    /// Остановить QEMU и сбросить состояние приложения для пересоздания
+    /// движка/снимка. Возвращает текст ошибки, если QEMU не удалось снять.
+    private func stopEngineForReset() -> String? {
+        monitorTask?.cancel()
+        monitorTask = nil
+        restoreRefreshTask?.cancel()
+        restoreRefreshTask = nil
+        foregroundRefreshTask?.cancel()
+        foregroundRefreshTask = nil
+        if let instance = handle.current {
+            if QEMU.isAlive(instance) {
+                _ = QEMU.pause(instance)
+                let rc = QEMU.stop(instance)
+                if rc != 0, QEMU.isAlive(instance) {
+                    return "QEMU не остановился: \(QEMU.lastError)"
+                }
+            }
+            handle.set(nil)
+            handle.stopConsole()
+        }
+        forwardedPorts = []
+        forwardedBindAddresses = [:]
+        warnedForwardPorts.removeAll()
+        lastLoggedImagesSignature = nil
+        lastLoggedContainersSignature = nil
+        pendingStartContainerID = nil
+        dockerImages = []
+        dockerImagesKnown = false
+        dockerContainers = []
+        dockerContainersKnown = false
+        markRunningContainersStoppedLocally()
+        busy = false
+        operationBusy = false
+        operationStage = ""
+        readySeconds = nil
+        status = EngineStatus()
+        return nil
+    }
+
+    private func removeGoldenDirectory() {
+        let manager = FileManager.default
+        for url in [paths.goldenDir, paths.snapshotsDir.appendingPathComponent("golden.tmp", isDirectory: true)] {
+            try? manager.removeItem(at: url)
+        }
+        try? manager.removeItem(at: paths.stateWork)
+    }
+
+    /// Ждать окончания запуска/остановки движка.
+    private func waitForEngineIdle(timeout: TimeInterval) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while (busy || operationBusy) && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+    }
+
+    /// Пересоздать золотой снимок: остановить ВМ, удалить golden и заново
+    /// пройти холодную загрузку (новый снимок снимется автоматически).
+    @discardableResult
+    func recreateGoldenSnapshot() async -> String? {
+        guard !busy, !operationBusy, !engineResetActive else {
+            return "Дождитесь завершения текущей операции"
+        }
+        guard templates != nil else { return "В сборке нет гостевых файлов" }
+        engineResetActive = true
+        defer { engineResetActive = false }
+        if let error = stopEngineForReset() {
+            return error
+        }
+        log.info("golden", "пересоздаю золотой снимок (сброс движка)")
+        removeGoldenDirectory()
+        launch()
+        await waitForEngineIdle(timeout: EngineRunner.coldTimeout + 180)
+        if status.phase == .failed {
+            return "Золотой снимок не пересоздан: \(status.detail)"
+        }
+        if status.phase != .ready {
+            return "Не дождался готовности движка после сброса"
+        }
+        return nil
+    }
+
+    /// Сбросить движок и пересоздать золотой снимок (кнопка «Сбросить движок»).
+    @discardableResult
+    func resetEngine() async -> String? {
+        await recreateGoldenSnapshot()
+    }
+
+    /// Расширить `data.img` до `gigabytes` гигабайт, пересоздать golden и
+    /// сбросить движок; после старта гость расширяет файловую систему
+    /// (`resize2fs /dev/vdb`), `dataDiskSizeBytes` получает новый размер.
+    @discardableResult
+    func extendDataDisk(toGB gigabytes: Int) async -> String? {
+        guard !busy, !operationBusy, !dataDiskResizeActive else {
+            return "Дождитесь завершения текущей операции"
+        }
+        guard gigabytes > 0, gigabytes <= 4096 else {
+            return "Недопустимый размер диска: \(gigabytes) ГБ"
+        }
+        guard templates != nil else { return "В сборке нет гостевых файлов" }
+        let target = UInt64(gigabytes) * 1024 * 1024 * 1024
+        let current = GuestAssets.fileSize(paths.dataDisk)
+        guard UInt64(max(0, current)) < target else {
+            return "Диск данных уже не меньше \(gigabytes) ГБ"
+        }
+        dataDiskResizeActive = true
+        dataDiskResizeError = nil
+        defer { dataDiskResizeActive = false }
+        if let error = stopEngineForReset() {
+            dataDiskResizeError = error
+            return error
+        }
+        let oldMB = current / (1024 * 1024)
+        do {
+            let newBytes = try StateDisk.resize(paths.dataDisk, toBytes: target)
+            dataDiskSizeBytes = Int64(newBytes)
+            log.info("диск", "data.img расширен: \(oldMB) МБ → \(newBytes / (1024 * 1024)) МБ; золотой снимок пересоздаётся")
+        } catch {
+            let message = String(describing: error)
+            dataDiskResizeError = message
+            log.error("диск", "расширение data.img не удалось: \(message)")
+            return message
+        }
+        removeGoldenDirectory()
+        log.info("golden", "золотой снимок пересоздаю под новый размер data.img")
+        launch()
+        await waitForEngineIdle(timeout: EngineRunner.coldTimeout + 180)
+        if status.phase == .failed {
+            let message = "Диск расширен, но ВМ не запустилась: \(status.detail)"
+            dataDiskResizeError = message
+            return message
+        }
+        if status.isReady {
+            do {
+                let resized = try await dockerClient.resizeGuestDataDisk()
+                if resized.fsBytes > 0 {
+                    dataDiskSizeBytes = resized.fsBytes
+                }
+                log.info("диск", "гость расширил ФС: \(resized.fsBytes / (1024 * 1024)) МБ (\(resized.device))")
+            } catch {
+                log.warn("диск", "гость не ответил resize2fs: \(error)")
+            }
+        }
+        return nil
     }
 }

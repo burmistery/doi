@@ -366,8 +366,19 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 		}
 	}
 	var taskIO cio.IO
+	var stdinR io.Reader
+	if mc.OpenStdin || mc.AttachStdin || mc.Tty {
+		pr, pw := io.Pipe()
+		stdinR = pr
+		a.storeContainerStdin(mc.ID, pw)
+	}
+	outWriter := &containerOutputWriter{a: a, id: mc.ID, log: logWriter}
 	creator := func(cid string) (cio.IO, error) {
-		ioCreate := cio.NewCreator(cio.WithStreams(nil, logWriter, logWriter), cio.WithFIFODir("/run/containerd/fifo"))
+		streamOpts := []cio.Opt{cio.WithStreams(stdinR, outWriter, outWriter), cio.WithFIFODir("/run/containerd/fifo")}
+		if mc.Tty {
+			streamOpts = append(streamOpts, cio.WithTerminal)
+		}
+		ioCreate := cio.NewCreator(streamOpts...)
 		var ioErr error
 		taskIO, ioErr = ioCreate(cid)
 		return taskIO, ioErr
@@ -381,6 +392,7 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 	if err != nil {
 		_, _ = task.Delete(a.ctx, containerd.WithProcessKill)
 		removeFailedSession()
+		a.cleanupContainerIO(mc.ID)
 		return false, fmt.Errorf("ожидание задачи: %w", err)
 	}
 	a.mu.Lock()
@@ -442,6 +454,7 @@ func (a *Agent) waitTask(mc *managedContainer, task containerd.Task, statusC <-c
 		code = int(exitCode)
 	}
 	a.deleteTask(task)
+	a.cleanupContainerIO(mc.ID)
 	a.finishTask(mc, task, &code)
 }
 
