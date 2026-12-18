@@ -52,6 +52,18 @@ cmd_ipa() {
     prepare
     mkdir -p "$ROOT/dist"
     info "подписанный .ipa (debug)"
+    # Если на диске есть действующий профиль (прошлый .ipa или готовый .app),
+    # подписываем локально через rcodesign: это не зависит от внешнего
+    # anisette-сервиса xtool. Полная подпись через xtool нужна, когда профиля
+    # нет или он истёк, — тогда xtool запрашивает новый профиль у Apple.
+    if "$ROOT/scripts/sign-ipa.sh" --check >/dev/null 2>&1; then
+        cd "$APP"
+        "$ROOT/scripts/filter-noise.sh" "$XTOOL" dev build -c debug "$@"
+        "$ROOT/scripts/sign-ipa.sh"
+        info "ipa: $ROOT/dist/Stead.ipa"
+        return 0
+    fi
+    info "действующего профиля нет — подпись через xtool (нужен Apple ID)"
     cd "$APP"
     "$ROOT/scripts/filter-noise.sh" "$XTOOL" dev build -c debug -s -i "$@"
     local ipa
