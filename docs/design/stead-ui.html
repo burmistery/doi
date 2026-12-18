@@ -498,7 +498,6 @@ input.sw:checked::after,.switch.on::after{left:22px}
 .btnrow.three .btn svg{width:20px;height:20px}
 /* ---------- springboard (иконки как на домашнем экране) ---------- */
 .spring{display:grid;grid-template-columns:repeat(4,1fr);gap:18px 10px;margin:6px 2px 0}
-.appicon{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
 .ai-main{display:flex;flex-direction:column;align-items:center;gap:6px;background:0;border:0;padding:0;cursor:pointer;font-family:inherit;color:var(--label);min-width:0;width:100%}
 .ai-actions{display:flex;gap:6px;justify-content:center;margin-top:2px;height:26px}
 .aibtn{width:26px;height:26px;border-radius:50%;border:0;padding:0;display:grid;place-items:center;cursor:pointer;flex:none}
@@ -515,9 +514,6 @@ input.sw:checked::after,.switch.on::after{left:22px}
 .ai-folder .ai-tile{background:var(--gcs);box-shadow:inset 0 0 0 2px var(--gc),0 10px 18px -10px rgba(0,0,0,.85);grid-template-columns:1fr 1fr;gap:5px;padding:7px;place-items:center}
 .ai-folder .mini{width:21px;height:21px;border-radius:6px;display:grid;place-items:center;color:#fff}
 .ai-folder .mini .ic{width:13px;height:13px}
-.jiggle .appicon{animation:jiggle .26s infinite alternate ease-in-out}
-.jiggle .appicon:nth-child(2n){animation-delay:-.13s}
-.jiggle .appicon:nth-child(3n){animation-duration:.22s}
 @keyframes jiggle{from{transform:rotate(-1.7deg)}to{transform:rotate(1.7deg)}}
 .springwrap{position:relative}
 .dragfloat{position:absolute;z-index:6;left:16px;top:-10px;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;transform:rotate(-5deg) scale(1.1);filter:drop-shadow(0 22px 18px rgba(0,0,0,.65))}
@@ -912,12 +908,6 @@ body.light .row{color:#111}
 body.light .row .k{color:#111}
 body.light .row .v{color:rgba(60,60,67,.65)}
 body.light .toast{background:rgba(255,255,255,.85);color:#111}
-.appicon-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px 14px;margin-top:14px}
-.appicon{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;background:0;border:0;padding:0;color:var(--label);font:inherit;cursor:pointer}
-.appicon img{width:100%;aspect-ratio:1;border-radius:24px;display:block;box-shadow:0 12px 26px -12px rgba(0,0,0,.7)}
-.appicon .chk{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:50%;display:none;place-items:center;background:var(--blue);color:#fff;font-size:15px;font-weight:700;line-height:1;box-shadow:0 0 0 2px rgba(255,255,255,.92)}
-.appicon.sel .chk{display:grid}
-.appicon .cap{font-size:13px;font-weight:600}
 .reg-row{position:relative}
 .reg-row .tile{flex:none}
 </style>
@@ -1024,7 +1014,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
 
       <div class="navlabel">Система</div>
       <button class="navitem" data-target="settings">Настройки</button>
-      <button class="navitem" data-target="appicon">Иконка приложения</button>
+      <button class="navitem" data-target="about">О программе</button>
       <button class="navitem" data-target="registries">Реестры образов</button>
       <button class="navitem" data-target="registry">Форма реестра</button>
       <button class="navitem" data-target="ipad">iPad</button>
@@ -3078,28 +3068,6 @@ CMD ["python3", "app.py"]</textarea>
             </div>
           </section>
 
-          <!-- ============ APP ICON ============ -->
-          <section class="screen sheetmode" id="s-appicon">
-            <div class="sheet">
-              <div class="grabber"></div>
-              <div class="sheethead">
-                <button class="shclose" data-back><svg class="ic"><use href="#i-x"/></svg></button>
-                <span class="st">Иконка приложения</span>
-                <span style="width:28px"></span>
-              </div>
-              <div class="scroll">
-                <div class="appicon-grid">
-                  <button class="appicon sel" data-appicon="Main" data-icon-src="app-icons/final/icon-a-cosmos-gold.svg" data-icon-name="Основная">
-                    <img src="app-icons/final/icon-a-cosmos-gold.svg" alt="Основная"><span class="chk">✓</span><span class="cap">Основная</span>
-                  </button>
-                  <button class="appicon" data-appicon="SteadFirst" data-icon-src="app-icons/SteadFirst.svg" data-icon-name="первая версия" data-first-edition="1">
-                    <img src="app-icons/SteadFirst.svg" alt="первая версия"><span class="chk">✓</span><span class="cap">первая версия</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
-
           <!-- ============ REGISTRIES ============ -->
           <section class="screen" id="s-registries">
             <div class="scroll">
@@ -3209,10 +3177,6 @@ CMD ["python3", "app.py"]</textarea>
 
               <div class="secl">Приложение</div>
               <div class="list">
-                <div class="row plain tap" data-goto="appicon">
-                  <span class="k">Иконка приложения</span>
-                  <span class="v" style="display:flex;align-items:center;gap:8px"><img id="settingsIconPreview" src="app-icons/final/icon-a-cosmos-gold.svg" alt="" style="width:28px;height:28px;border-radius:7px;display:block"><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
-                </div>
                 <div class="row plain" onclick="var s=this.querySelector('.switch');if(s)s.classList.toggle('on')"><span class="k">Тактильная отдача</span><span class="switch on" id="hapticsSwitch"></span></div>
                 <div class="row plain tap" data-act="open-ios-settings"><span class="k" style="color:var(--blue)">Открыть настройки iOS</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
               </div>
@@ -3267,14 +3231,6 @@ CMD ["python3", "app.py"]</textarea>
             </div>
           </div>
 
-          <div class="modalback" id="iconChangedModal">
-            <div class="modalcard" style="width:272px;text-align:center">
-              <h3 style="display:block;text-align:center;font-size:17px;line-height:1.3">Вы сменили значок приложения «Stead»</h3>
-              <div class="mrow">
-                <button data-modal-close style="font-weight:600">OK</button>
-              </div>
-            </div>
-          </div>
           <div class="modalback" id="regDelModal">
             <div class="modalcard">
               <h3>Удалить реестр?</h3>
@@ -3423,7 +3379,6 @@ CMD ["python3", "app.py"]</textarea>
     portbusy: ["", "Ошибка запуска · порт занят", "Ошибка запуска при занятом порте с кнопкой «Изменить порт»."],
     nospace: ["", "Недостаточно места", "Блокирующая ошибка до старта скачивания при нехватке места на iPhone, переход в «Хранилище»."],
     ingerror: ["", "Импорт · образ не найден", "Ошибка импорта, когда образа нет локально и скачать его нельзя: переход в Библиотеку или ввод другого образа."],
-    appicon: ["", "Иконка приложения", "Основная иконка (icon-a-cosmos-gold) и подарочная «первая версия» (SteadFirst) — только у кого есть отметка первой версии; выбранная с галочкой; тап меняет иконку сразу, системное подтверждение iOS «Вы сменили значок приложения „Stead“»."],
     registries: ["", "Реестры образов", "Учётные записи: Docker Hub (вход или «не выполнен вход» с кнопкой «Войти в Docker Hub») и свои реестры (ghcr.io, локальный 10.0.0.5:5000); «+» добавляет реестр, долгое нажатие/контекстное меню — удалить."],
     registry: ["", "Реестр · вход", "Форма: адрес (ghcr.io, 10.0.0.5:5000, docker.io), логин, токен или пароль (скрытое поле, после сохранения только маска ••••1f2e), «Без TLS (http)» для локальных реестров, «?» про токен Docker Hub, «Сохранить» и «Удалить» с подтверждением."],
     ipad: ["23", "iPad · боковая панель", "Та же модель, адаптивная: сайдбар (ядро всегда внизу), список с группой в цветной рамке и детали рядом. Ложится на iPadOS 18 (sidebarAdaptable)."]
@@ -3437,6 +3392,7 @@ CMD ["python3", "app.py"]</textarea>
   var stageHead = document.getElementById('stage-head');
 
   function setText(id, v){ var el = document.getElementById(id); if (el) el.textContent = v; }
+  function byId(id){ return document.getElementById(id); }
 
   function closePop(){
     var p = document.getElementById('pluspop'), b = document.getElementById('plusback');
@@ -4265,7 +4221,7 @@ CMD ["python3", "app.py"]</textarea>
       '<div class="qrcap" style="margin-top:4px">Подключение из локальной сети</div></div>' +
       '<button class="btn primary" data-conn-close="1" style="width:100%">Готово</button></div>';
     swrap.appendChild(connQR);
-    var cqBox = document.getElementById('connQRBox');
+    var cqBox = byId('connQRBox');
     if (cqBox) drawQR(cqBox, 'http://192.168.1.42:8081');
     var cqBtn = document.getElementById('connQRBtn');
     if (cqBtn) cqBtn.addEventListener('click', function(){
@@ -4380,8 +4336,8 @@ CMD ["python3", "app.py"]</textarea>
     addPop.id = 'addSettingPop';
     addPop.innerHTML = '<div class="aspanel"><div class="ashead"><input id="addSettingSearch" placeholder="Поиск настройки" autocomplete="off"><button data-add-cancel="1">Отмена</button></div><div class="aslist" id="addSettingList"></div></div>';
     swrap.appendChild(addPop);
-    var addSearch = document.getElementById('addSettingSearch');
-    var addList = document.getElementById('addSettingList');
+    var addSearch = byId('addSettingSearch');
+    var addList = byId('addSettingList');
     function renderAddOpts(q){
       q = (q || '').trim().toLowerCase();
       addList.innerHTML = '';
@@ -4798,7 +4754,7 @@ CMD ["python3", "app.py"]</textarea>
       volPop.style.cssText = 'display:none;position:absolute;inset:0;z-index:77;background:rgba(0,0,0,.35);align-items:flex-end;justify-content:center;padding:12px';
       volPop.innerHTML = '<div class="aspanel" style="width:100%;background:rgba(38,38,42,.97);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px"><div style="font-size:16px;font-weight:600;text-align:center">Новый том</div><input id="newVolName" placeholder="Имя тома, например app-data" style="background:rgba(255,255,255,.08);border:0;outline:0;border-radius:12px;padding:11px 12px;color:#fff;font-family:inherit;font-size:15px"><div style="display:flex;gap:8px"><button class="btn secondary" data-vol-close style="flex:1">Отмена</button><button class="btn primary" data-vol-create style="flex:1">Создать</button></div></div>';
       swrap.appendChild(volPop);
-      var vInput = document.getElementById('newVolName');
+      var vInput = byId('newVolName');
       newVolBtn.addEventListener('click', function(){ volPop.style.display = 'flex'; if (vInput){ vInput.value = ''; setTimeout(function(){ vInput.focus(); }, 80); } });
       volPop.addEventListener('click', function(e){
         if (e.target === volPop || (e.target.closest && e.target.closest('[data-vol-close]'))){ volPop.style.display = 'none'; return; }
@@ -4932,18 +4888,18 @@ CMD ["python3", "app.py"]</textarea>
       vfPrompt.addEventListener('click', function(e){
         if (e.target === vfPrompt || (e.target.closest && e.target.closest('[data-vf-cancel]'))){ vfPrompt.style.display = 'none'; return; }
         if (e.target.closest && e.target.closest('[data-vf-ok]')){
-          var inp = document.getElementById('vfPromptInput');
+          var inp = byId('vfPromptInput');
           var val = (inp && inp.value || '').trim();
           vfPrompt.style.display = 'none';
           if (val && vfPromptCb) vfPromptCb(val);
         }
       });
-      var pinp = document.getElementById('vfPromptInput');
+      var pinp = byId('vfPromptInput');
       if (pinp) pinp.addEventListener('keydown', function(e){ if (e.key === 'Enter'){ e.preventDefault(); var ok = vfPrompt.querySelector('[data-vf-ok]'); if (ok) ok.click(); } });
     }
     vfPromptCb = cb;
-    setText('vfPromptTitle', title);
-    var inp = document.getElementById('vfPromptInput');
+    var vfTtl = byId('vfPromptTitle'); if (vfTtl) vfTtl.textContent = title;
+    var inp = byId('vfPromptInput');
     if (inp){ inp.value = initial || ''; inp.placeholder = placeholder || ''; }
     vfPrompt.style.display = 'flex';
     if (inp) setTimeout(function(){ inp.focus(); }, 80);
@@ -4959,11 +4915,11 @@ CMD ["python3", "app.py"]</textarea>
   function vfSetPending(action, name, node){
     vfPending = { action: action, name: name, node: action === 'copy' ? JSON.parse(JSON.stringify(node)) : node, srcParent: vfNode() };
     vfPasteBar.style.display = 'flex';
-    setText('vfPasteText', (action === 'move' ? 'Переместить «' : 'Копировать «') + name + '»');
-    var btn = document.getElementById('vfPasteGo');
+    var vfTxt = byId('vfPasteText'); if (vfTxt) vfTxt.textContent = (action === 'move' ? 'Переместить «' : 'Копировать «') + name + '»';
+    var btn = byId('vfPasteGo');
     if (btn) btn.textContent = action === 'move' ? 'Переместить сюда' : 'Вставить сюда';
   }
-  var vfPasteGo = document.getElementById('vfPasteGo');
+  var vfPasteGo = byId('vfPasteGo');
   if (vfPasteGo) vfPasteGo.addEventListener('click', function(){
     if (!vfPending) return;
     var dest = vfNode(); dest.children = dest.children || {};
@@ -4986,7 +4942,7 @@ CMD ["python3", "app.py"]</textarea>
     vfRender();
     showToast(act === 'move' ? 'Перемещено' : 'Вставлено');
   });
-  var vfPasteCancel = document.getElementById('vfPasteCancel');
+  var vfPasteCancel = byId('vfPasteCancel');
   if (vfPasteCancel) vfPasteCancel.addEventListener('click', vfClearPending);
   document.addEventListener('contextmenu', function(e){
     var cell = e.target.closest && e.target.closest('#s-volfiles .vf-bcell');
@@ -5103,8 +5059,8 @@ CMD ["python3", "app.py"]</textarea>
   function multiSync(){
     if (!multi.screen) return;
     var sel = multiItems().filter(function(i){ return i.classList.contains('sel'); });
-    var c = document.getElementById('mbCount'); if (c) c.textContent = 'Выбрано: ' + sel.length;
-    var d = document.getElementById('mbDel'); if (d){ d.textContent = 'Удалить' + (sel.length ? ' (' + sel.length + ')' : ''); d.disabled = !sel.length; }
+    var c = byId('mbCount'); if (c) c.textContent = 'Выбрано: ' + sel.length;
+    var d = byId('mbDel'); if (d){ d.textContent = 'Удалить' + (sel.length ? ' (' + sel.length + ')' : ''); d.disabled = !sel.length; }
   }
   function startMulti(screen, selector, item){
     endMulti();
@@ -5508,19 +5464,6 @@ CMD ["python3", "app.py"]</textarea>
     });
     filterApps('');
     filterLib('');
-  });
-
-  // ---------- иконка приложения ----------
-  document.querySelectorAll('#s-appicon .appicon').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      if (btn.classList.contains('sel')) return;
-      document.querySelectorAll('#s-appicon .appicon').forEach(function(b){ b.classList.remove('sel'); });
-      btn.classList.add('sel');
-      var pv = document.getElementById('settingsIconPreview');
-      if (pv) pv.src = btn.getAttribute('data-icon-src');
-      var modal = document.getElementById('iconChangedModal');
-      if (modal) modal.style.display = 'flex';
-    });
   });
 
   // ---------- реестры образов ----------
