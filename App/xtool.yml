@@ -22,14 +22,6 @@ resources:
 - Resources/AppIcon60x60@3x.png
 - Resources/AppIcon76x76@2x.png
 - Resources/AppIcon83.5x83.5@2x.png
-# Альтернативные иконки (s-appicon): CFBundleAlternateIcons в
-# Support/Info.template.plist. Генерируются scripts/make-appicon.sh из
-# scripts/appicon.svg и docs/design/app-icons/SteadFirst.svg перед каждой
-# сборкой (App/Resources в .gitignore).
-- Resources/SteadFirst60x60@2x.png
-- Resources/SteadFirst60x60@3x.png
-- Resources/SteadFirst76x76@2x.png
-- Resources/SteadFirst83.5x83.5@2x.png
 # Сведения о сборке: генерируются перед сборкой (scripts/gen-build-info.sh),
 # в git лежит только шаблон Info.template.plist.
 - Resources/build-info.json

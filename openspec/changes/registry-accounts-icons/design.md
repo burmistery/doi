@@ -34,23 +34,22 @@
   `title`, `message`, `isDockerHub`) для кнопки входа; при новом скачивании
   и после успешного сохранения/удаления того же реестра сбрасывается.
 
-## Альтернативные иконки
+## Иконка приложения v1
 
-`App/Support/Info.template.plist` содержит `CFBundleAlternateIcons` в
-`CFBundleIcons` и `CFBundleIcons~ipad` с единственным вариантом `SteadFirst`
-и его `CFBundleIconFiles` (`SteadFirst60x60`, `SteadFirst76x76`,
-`SteadFirst83.5x83.5`); ATS разрешает открытый http (`NSAllowsArbitraryLoads`),
-потому что клиент сам ограничивает http локальными адресами и явным
-переключателем. Основная иконка — `AppIcon` из финального SVG
+Решение владельца 19.12: подарочная альтернативная иконка в v1 не активна.
+Единственная иконка v1 — `AppIcon` из финального SVG
 `docs/design/app-icons/final/icon-a-cosmos-gold.svg` (копия в
-`scripts/appicon.svg`); старые `SteadDark`, `SteadLight`, `SteadNeon` в
-первую версию не входят (решение владельца 18–19.12). `App/xtool.yml`
-перечисляет 4 PNG варианта; так как `App/Resources/*` в `.gitignore`,
-`scripts/make-appicon.sh` рендерит 8 иконок (4 основных и 4 `SteadFirst`), а
-`scripts/ios.sh` перегенерирует их перед каждой сборкой (иначе старые PNG
-остаются в рабочей копии).
+`scripts/appicon.svg`); она основная для всех и считается подарочной за v1.
+`App/Support/Info.template.plist` не содержит `CFBundleAlternateIcons` (только
+`CFBundlePrimaryIcon` в `CFBundleIcons` и `CFBundleIcons~ipad`); ATS разрешает
+открытый http (`NSAllowsArbitraryLoads`), потому что клиент сам ограничивает
+http локальными адресами и явным переключателем. `App/xtool.yml` перечисляет
+4 PNG `AppIcon`; `scripts/make-appicon.sh` рендерит только их (из
+`scripts/appicon.svg`), `scripts/ios.sh` перегенерирует перед каждой сборкой
+(`App/Resources/*` в `.gitignore`). Старые `SteadDark`, `SteadLight`,
+`SteadNeon` не возвращаются; обычные и платные иконки — в v2.
 
-## Отметка «был на первой версии» (иконка SteadFirst)
+## Отметка «был на первой версии» (для иконок v2)
 
 Правило владельца 19.12 (окно по дате отменено): отметка ставится один раз при
 первом запуске сборки из App Store с мажорной версией 1.x и сохраняется
@@ -65,7 +64,7 @@
 key-value, ключ `stead.firstVersion` (`FirstVersionBadge.localDefaultsKey` /
 `iCloudKey`); `EngineController.hasFirstVersion` (published) и
 `markFirstVersionIfNeeded()` (вызывается в `init`, безопасен для `.task` из
-UI). Entitlement `com.apple.developer.ubiquity-kvstore-identifier` лежит в
+UI). В v1 UI отметку не использует — она сохраняется для иконок v2. Entitlement `com.apple.developer.ubiquity-kvstore-identifier` лежит в
 `App/Support/Stead.entitlements`; xtool entitlement-файл не читает, поэтому в
 `App/xtool.yml` его нет; `scripts/sign-ipa.sh` подписывает entitlements из
 профиля Apple и предупреждает, если профиль не содержит iCloud key-value

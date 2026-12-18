@@ -10,16 +10,14 @@
 - [x] 4. `EngineController`: `registryAccounts`, `registrySignIn`,
       `saveRegistryCredential`, `removeRegistryCredential`,
       `refreshRegistryAccounts`, передача Keychain в `downloadImage`
-- [x] 5. `Info.template.plist`: `CFBundleAlternateIcons` с единственным
-      вариантом `SteadFirst` (iPhone/iPad) и `NSAppTransportSecurity` для
-      http; `App/xtool.yml`: 4 PNG варианта; `make-appicon.sh` и `ios.sh`
-      рендерят/проверяют 8 иконок (основная `AppIcon` из финального SVG
-      `icon-a-cosmos-gold.svg` и `SteadFirst`); старые `SteadDark`,
-      `SteadLight`, `SteadNeon` удалены (решение владельца 18–19.12)
+- [x] 5. `Info.template.plist`: `NSAppTransportSecurity` для http и только
+      `CFBundlePrimaryIcon` (без `CFBundleAlternateIcons` — решение владельца
+      19.12); `App/xtool.yml`: 4 PNG `AppIcon`; `make-appicon.sh` рендерит
+      только `AppIcon` из финального SVG `icon-a-cosmos-gold.svg`; старые
+      `SteadDark`, `SteadLight`, `SteadNeon` и `SteadFirst` удалены
 - [x] 6. Сборка `./scripts/ios.sh build` и юнит-тесты `./scripts/test.sh`
 - [ ] 7. Проверка Keychain, входа и http-реестра на iPhone — код и сборка
       готовы, на устройстве не проверено (владелец проверит позже)
-- [x] 8. Иконки первой версии: основная `AppIcon` (финальный SVG
-      `docs/design/app-icons/final/icon-a-cosmos-gold.svg`), альтернативная
-      только `SteadFirst`; в `.app` 8 PNG и plist обеих платформ, сборка
-      зелёная
+- [x] 8. Иконка v1: одна `AppIcon` (финальный SVG
+      `docs/design/app-icons/final/icon-a-cosmos-gold.svg`), в `.app` 4 PNG,
+      в Info.plist нет `CFBundleAlternateIcons`, сборка зелёная

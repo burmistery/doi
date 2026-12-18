@@ -56,21 +56,20 @@
 - **THEN** `RegistryReference.parse` выделяет хост, репозиторий и тег и образ
   скачивается.
 
-### Requirement: Альтернативные иконки приложения
-`Info.template.plist` MUST содержать `CFBundleAlternateIcons` в `CFBundleIcons`
-и `CFBundleIcons~ipad` с единственным вариантом `SteadFirst`, а `xtool.yml`
-MUST включать 4 его PNG-файла; основная иконка `AppIcon` MUST собираться из
-финального SVG `docs/design/app-icons/final/icon-a-cosmos-gold.svg`, старые
-варианты `SteadDark`, `SteadLight`, `SteadNeon` в первую версию не входят.
+### Requirement: Иконка приложения без альтернативных вариантов
+В v1 у приложения MUST быть одна иконка `AppIcon` из финального SVG
+`docs/design/app-icons/final/icon-a-cosmos-gold.svg`; `CFBundleAlternateIcons`
+в Info.plist MUST отсутствовать, а `App/xtool.yml` MUST перечислять только 4
+PNG основной иконки. Альтернативные иконки (обычные и платные) появятся в v2;
+старые `SteadDark`, `SteadLight`, `SteadNeon` не возвращаются.
 
-#### Scenario: Вариант в plist и ресурсах
+#### Scenario: Один набор иконок в plist и бандле
 - **WHEN** приложение собрано
-- **THEN** в Info.plist обеих платформ есть вариант `SteadFirst` с
-  `CFBundleIconFiles` (`SteadFirst60x60`, `SteadFirst76x76`,
-  `SteadFirst83.5x83.5`), в `.app` лежат 4 PNG основной иконки и 4 PNG
-  `SteadFirst`, а старых ключей нет.
+- **THEN** в Info.plist нет `CFBundleAlternateIcons`, в бандле только
+  `AppIcon60x60@2x`, `AppIcon60x60@3x`, `AppIcon76x76@2x`,
+  `AppIcon83.5x83.5@2x`, `supportsAlternateIcons == false`.
 
 #### Scenario: Чистая копия без PNG
-- **WHEN** в `App/Resources` нет PNG вариантов
-- **THEN** сборка сама рендерит их `scripts/make-appicon.sh` из
-  `docs/design/app-icons/*.svg` без ошибок.
+- **WHEN** в `App/Resources` нет PNG
+- **THEN** сборка сама рендерит 4 PNG `AppIcon` через
+  `scripts/make-appicon.sh` из `scripts/appicon.svg` без ошибок.

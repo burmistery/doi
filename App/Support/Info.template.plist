@@ -19,21 +19,6 @@
             <key>CFBundleIconName</key>
             <string>AppIcon</string>
         </dict>
-        <!-- Альтернативные иконки (s-appicon): PNG-файлы генерируются
-             scripts/make-appicon.sh из docs/design/app-icons/*.svg и входят в
-             ресурсы приложения (App/xtool.yml). -->
-        <key>CFBundleAlternateIcons</key>
-        <dict>
-            <key>SteadFirst</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadFirst60x60</string>
-                    <string>SteadFirst76x76</string>
-                    <string>SteadFirst83.5x83.5</string>
-                </array>
-            </dict>
-        </dict>
     </dict>
     <key>CFBundleIcons~ipad</key>
     <dict>
@@ -47,20 +32,6 @@
             </array>
             <key>CFBundleIconName</key>
             <string>AppIcon</string>
-        </dict>
-        <!-- Альтернативные иконки для iPad: те же имена вариантов и файлы, что
-             и для iPhone. -->
-        <key>CFBundleAlternateIcons</key>
-        <dict>
-            <key>SteadFirst</key>
-            <dict>
-                <key>CFBundleIconFiles</key>
-                <array>
-                    <string>SteadFirst60x60</string>
-                    <string>SteadFirst76x76</string>
-                    <string>SteadFirst83.5x83.5</string>
-                </array>
-            </dict>
         </dict>
     </dict>
     <key>CFBundleShortVersionString</key>

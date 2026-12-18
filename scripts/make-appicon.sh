@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
 # Сборка иконок приложения Stead из SVG.
 #
-# Основная — scripts/appicon.svg (копия docs/design/app-icons/final/icon-a-cosmos-gold.svg);
-# альтернативная — docs/design/app-icons/SteadFirst.svg. Пишет непрозрачные PNG
+# Единственная иконка v1 — scripts/appicon.svg (копия
+# docs/design/app-icons/final/icon-a-cosmos-gold.svg). Пишет непрозрачные PNG
 # (8-bit RGB, без альфы — iOS скругляет углы сам) в App/Resources:
 #   AppIcon60x60@2x.png, AppIcon60x60@3x.png,
 #   AppIcon76x76@2x.png, AppIcon83.5x83.5@2x.png
-# и для каждого варианта <Name>:
-#   <Name>60x60@2x.png, <Name>60x60@3x.png,
-#   <Name>76x76@2x.png, <Name>83.5x83.5@2x.png
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SVG="$ROOT/scripts/appicon.svg"
-ALT_DIR="$ROOT/docs/design/app-icons"
 RES="${STEAD_APPICON_OUT:-$ROOT/App/Resources}"
 TMP="$(mktemp -d -t stead-appicon-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
@@ -58,6 +54,5 @@ emit_icon() {
 
 mkdir -p "$RES"
 emit_icon "AppIcon" "$SVG" "#0B0714"
-emit_icon "SteadFirst" "$ALT_DIR/SteadFirst.svg" "#0A0715"
 
 echo "иконки собраны: $RES"
