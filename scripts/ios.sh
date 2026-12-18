@@ -38,7 +38,9 @@ prepare() {
         SteadLight60x60@2x.png SteadLight60x60@3x.png \
         SteadLight76x76@2x.png SteadLight83.5x83.5@2x.png \
         SteadNeon60x60@2x.png SteadNeon60x60@3x.png \
-        SteadNeon76x76@2x.png SteadNeon83.5x83.5@2x.png; do
+        SteadNeon76x76@2x.png SteadNeon83.5x83.5@2x.png \
+        SteadFirst60x60@2x.png SteadFirst60x60@3x.png \
+        SteadFirst76x76@2x.png SteadFirst83.5x83.5@2x.png; do
         [ -f "$ROOT/App/Resources/$icon" ] || missing=1
     done
     [ "$missing" = 0 ] || "$ROOT/scripts/make-appicon.sh"

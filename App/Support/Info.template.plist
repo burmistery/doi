@@ -51,6 +51,15 @@
                     <string>SteadNeon83.5x83.5</string>
                 </array>
             </dict>
+            <key>SteadFirst</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array>
+                    <string>SteadFirst60x60</string>
+                    <string>SteadFirst76x76</string>
+                    <string>SteadFirst83.5x83.5</string>
+                </array>
+            </dict>
         </dict>
     </dict>
     <key>CFBundleIcons~ipad</key>
@@ -95,6 +104,15 @@
                     <string>SteadNeon60x60</string>
                     <string>SteadNeon76x76</string>
                     <string>SteadNeon83.5x83.5</string>
+                </array>
+            </dict>
+            <key>SteadFirst</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array>
+                    <string>SteadFirst60x60</string>
+                    <string>SteadFirst76x76</string>
+                    <string>SteadFirst83.5x83.5</string>
                 </array>
             </dict>
         </dict>

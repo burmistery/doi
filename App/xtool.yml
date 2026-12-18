@@ -33,6 +33,10 @@ resources:
 - Resources/SteadNeon60x60@3x.png
 - Resources/SteadNeon76x76@2x.png
 - Resources/SteadNeon83.5x83.5@2x.png
+- Resources/SteadFirst60x60@2x.png
+- Resources/SteadFirst60x60@3x.png
+- Resources/SteadFirst76x76@2x.png
+- Resources/SteadFirst83.5x83.5@2x.png
 # Сведения о сборке: генерируются перед сборкой (scripts/gen-build-info.sh),
 # в git лежит только шаблон Info.template.plist.
 - Resources/build-info.json

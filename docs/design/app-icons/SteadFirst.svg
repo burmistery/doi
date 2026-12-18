@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#17102B"/>
+      <stop offset="0.5" stop-color="#0A0715"/>
+      <stop offset="1" stop-color="#020106"/>
+    </linearGradient>
+    <radialGradient id="nebula-purple" cx="0.78" cy="0.2" r="0.62">
+      <stop offset="0" stop-color="#8B5CF6" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#5B21B6" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="nebula-teal" cx="0.12" cy="0.86" r="0.58">
+      <stop offset="0" stop-color="#22D3EE" stop-opacity="0.26"/>
+      <stop offset="0.55" stop-color="#0E7490" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aura" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFB84D" stop-opacity="0.42"/>
+      <stop offset="0.52" stop-color="#D9822B" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="milky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#A78BFA" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#E9D5FF" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#67E8F9" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFF9E4"/>
+      <stop offset="0.5" stop-color="#FFDC82"/>
+      <stop offset="1" stop-color="#F0AD33"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F8C95E"/>
+      <stop offset="1" stop-color="#B46810"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#D18B22"/>
+      <stop offset="1" stop-color="#6A3404"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFF9E8" stop-opacity="0.92"/>
+      <stop offset="0.5" stop-color="#FFE39B" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#FFE39B" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFF8E1"/>
+      <stop offset="0.3" stop-color="#FFD66B"/>
+      <stop offset="0.65" stop-color="#E59A2B"/>
+      <stop offset="1" stop-color="#8C5211"/>
+    </linearGradient>
+    <linearGradient id="ringfront" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8C5211"/>
+      <stop offset="0.22" stop-color="#FFD66B"/>
+      <stop offset="0.52" stop-color="#FFF6D8"/>
+      <stop offset="0.8" stop-color="#F0AD33"/>
+      <stop offset="1" stop-color="#8C5211"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#67E8F9" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#C4B5FD" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#C4B5FD" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0.38" cy="0.32" r="0.78">
+      <stop offset="0" stop-color="#3B2408"/>
+      <stop offset="1" stop-color="#0B0502"/>
+    </radialGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#FFE08A"/>
+    </linearGradient>
+    <path id="st4" d="M0 -20 L4.6 -4.6 L20 0 L4.6 4.6 L0 20 L-4.6 4.6 L-20 0 L-4.6 -4.6 Z"/>
+    <path id="st4s" d="M0 -12 L3 -3 L12 0 L3 3 L0 12 L-3 3 L-12 0 L-3 -3 Z"/>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="#5B21B6" opacity="0.20" transform="rotate(-28 512 512)"/>
+  <rect x="-200" y="-140" width="1424" height="280" fill="url(#milky)" transform="rotate(-28 512 512)"/>
+  <rect width="1024" height="1024" fill="url(#nebula-purple)"/>
+  <rect width="1024" height="1024" fill="url(#nebula-teal)"/>
+  <circle cx="512" cy="516" r="430" fill="url(#aura)"/>
+
+  <!-- звёздное небо: 20 точек + 3 маленьких и 3 больших звезды -->
+  <circle cx="118" cy="118" r="5" fill="#FFFFFF" opacity="0.85"/>
+  <circle cx="210" cy="92" r="3" fill="#C4B5FD" opacity="0.7"/>
+  <circle cx="304" cy="136" r="4" fill="#FFFFFF" opacity="0.55"/>
+  <circle cx="402" cy="88" r="2.6" fill="#A5F3FC" opacity="0.6"/>
+  <circle cx="602" cy="104" r="4.5" fill="#FFFFFF" opacity="0.75"/>
+  <circle cx="712" cy="78" r="3" fill="#FDE68A" opacity="0.65"/>
+  <circle cx="902" cy="150" r="5.5" fill="#FFFFFF" opacity="0.85"/>
+  <circle cx="948" cy="252" r="3.4" fill="#C4B5FD" opacity="0.7"/>
+  <circle cx="886" cy="432" r="4.2" fill="#FFFFFF" opacity="0.6"/>
+  <circle cx="946" cy="708" r="5" fill="#FFFFFF" opacity="0.7"/>
+  <circle cx="864" cy="834" r="3.4" fill="#FDE68A" opacity="0.65"/>
+  <circle cx="744" cy="924" r="4.4" fill="#FFFFFF" opacity="0.65"/>
+  <circle cx="612" cy="888" r="2.8" fill="#A5F3FC" opacity="0.6"/>
+  <circle cx="492" cy="952" r="4" fill="#FFFFFF" opacity="0.55"/>
+  <circle cx="362" cy="900" r="3.2" fill="#C4B5FD" opacity="0.65"/>
+  <circle cx="236" cy="944" r="4.8" fill="#FFFFFF" opacity="0.7"/>
+  <circle cx="128" cy="860" r="3.2" fill="#FDE68A" opacity="0.6"/>
+  <circle cx="86" cy="604" r="4.2" fill="#FFFFFF" opacity="0.6"/>
+  <circle cx="146" cy="468" r="2.8" fill="#A5F3FC" opacity="0.55"/>
+  <circle cx="86" cy="318" r="3.6" fill="#FFFFFF" opacity="0.5"/>
+  <use href="#st4" transform="translate(796 148) scale(2.5)" fill="url(#spark)"/>
+  <use href="#st4" transform="translate(170 742) scale(1.55)" fill="url(#spark)" opacity="0.92"/>
+  <use href="#st4" transform="translate(906 596) scale(1.1)" fill="url(#spark)" opacity="0.85"/>
+  <use href="#st4s" transform="translate(118 236) scale(0.95)" fill="#FFFFFF" opacity="0.7"/>
+  <use href="#st4s" transform="translate(668 894) scale(0.9)" fill="#A5F3FC" opacity="0.65"/>
+  <use href="#st4s" transform="translate(892 792) scale(0.75)" fill="#FDE68A" opacity="0.7"/>
+
+  <!-- орбитальное кольцо причала (задняя часть) -->
+  <g transform="translate(512 516) rotate(-22)">
+    <ellipse rx="486" ry="198" fill="none" stroke="url(#orbit)" stroke-width="6"/>
+    <ellipse rx="452" ry="178" fill="none" stroke="url(#ring)" stroke-width="18"/>
+    <rect x="-18" y="-186" width="36" height="26" rx="9" fill="url(#ring)"/>
+    <rect x="-18" y="160" width="36" height="26" rx="9" fill="url(#ring)"/>
+  </g>
+
+  <!-- куб-модуль станции -->
+  <polygon points="512,190 806,356 512,522 218,356" fill="url(#top)"/>
+  <polygon points="218,356 512,522 512,838 218,672" fill="url(#left)"/>
+  <polygon points="806,356 512,522 512,838 806,672" fill="url(#right)"/>
+  <polygon points="512,190 806,356 512,522 218,356" fill="none" stroke="url(#edge)" stroke-width="9"/>
+  <polyline points="218,672 512,838 806,672" fill="none" stroke="#FFE7A6" stroke-opacity="0.32" stroke-width="8"/>
+  <line x1="512" y1="522" x2="512" y2="838" stroke="#FFE7A6" stroke-opacity="0.26" stroke-width="7"/>
+
+  <!-- передняя дуга кольца и причальные узлы -->
+  <g transform="translate(512 516) rotate(-22)">
+    <path d="M-452 0 A452 178 0 0 0 452 0" fill="none" stroke="url(#ringfront)" stroke-width="18"/>
+    <circle cx="-452" cy="0" r="34" fill="#0B0714" stroke="url(#ring)" stroke-width="14"/>
+    <circle cx="-452" cy="0" r="12" fill="#FFF6D8"/>
+    <circle cx="452" cy="0" r="34" fill="#0B0714" stroke="url(#ring)" stroke-width="14"/>
+    <circle cx="452" cy="0" r="12" fill="#FFF6D8"/>
+    <circle cx="0" cy="178" r="30" fill="#0B0714" stroke="url(#ringfront)" stroke-width="13"/>
+    <circle cx="0" cy="178" r="10" fill="#FFF6D8"/>
+  </g>
+
+  <!-- ядро станции: двойная звезда -->
+  <circle cx="512" cy="540" r="122" fill="url(#core)"/>
+  <circle cx="512" cy="540" r="122" fill="none" stroke="url(#ring)" stroke-width="18"/>
+  <circle cx="512" cy="540" r="82" fill="none" stroke="#FFD66B" stroke-opacity="0.45" stroke-width="8"/>
+  <path d="M512 466 L536 516 L586 540 L536 564 L512 614 L488 564 L438 540 L488 516 Z" fill="url(#spark)"/>
+  <path d="M512 508 L518 534 L544 540 L518 546 L512 572 L506 546 L480 540 L506 534 Z" fill="#FFFFFF" opacity="0.9"/>
+</svg>
