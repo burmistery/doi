@@ -112,6 +112,8 @@ button{font-family:inherit}
 .device[data-dev="duo"] .tabbar .tab{flex:none;width:48px;height:48px;flex-direction:column;justify-content:center;gap:0;padding:0;border-radius:24px}
 .device[data-dev="duo"] .tabbar .tab span{display:none}
 .device[data-dev="duo"] .tabbar .tab svg{width:25px;height:25px;stroke-width:2.1}
+.device[data-dev="duo"] .tabbar .tab.ai-tab{transform:none}
+.device[data-dev="duo"] .tabbar .tab.ai-tab svg{width:26px;height:26px}
 .devswitch{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 .devswitch button{font-family:inherit;font-size:12px;font-weight:600;padding:7px 12px;border-radius:14px;border:0;cursor:pointer;color:#b9b9c1;background:rgba(255,255,255,.07);box-shadow:inset 0 .5px 0 rgba(255,255,255,.14);transition:background .15s ease,color .15s ease}
 .devswitch button.on{color:#fff;background:rgba(10,132,255,.38);box-shadow:inset 0 .5px 0 rgba(255,255,255,.3),inset 0 0 0 .5px rgba(10,132,255,.6)}
@@ -158,7 +160,10 @@ button{font-family:inherit}
 .iconbtn.ghost{background:transparent}
 .iconbtn.small{width:28px;height:28px}
 .iconbtn svg{width:18px;height:18px}
-.iconbtn.accent{background:var(--blue)}
+.iconbtn.accent{width:40px;height:40px;border-radius:20px;color:#fff;background:rgba(255,255,255,.06);backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);-webkit-backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);box-shadow:inset 0 1px 1px rgba(255,255,255,.45),inset 0 0 0 .5px rgba(255,255,255,.12),inset 0 -2px 4px rgba(255,255,255,.12),0 14px 30px -12px rgba(0,0,0,.75)}
+.iconbtn.accent svg{width:18px;height:18px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))}
+.iconbtn.accent:hover{filter:brightness(1.25)}
+.iconbtn.accent:active{transform:scale(.93)}
 .glass{background:rgba(44,44,50,.55);backdrop-filter:blur(22px) saturate(1.5);-webkit-backdrop-filter:blur(22px) saturate(1.5);box-shadow:inset 0 .5px 0 rgba(255,255,255,.3),inset 0 0 0 .5px rgba(255,255,255,.08),0 10px 26px -12px rgba(0,0,0,.65)}
 #s-apps .head-actions .iconbtn{width:40px;height:40px;border-radius:20px;color:#fff;background:rgba(255,255,255,.06);backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);-webkit-backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);box-shadow:inset 0 1px 1px rgba(255,255,255,.45),inset 0 0 0 .5px rgba(255,255,255,.12),inset 0 -2px 4px rgba(255,255,255,.12),0 14px 30px -12px rgba(0,0,0,.75)}
 #s-apps .head-actions .iconbtn svg{width:18px;height:18px}
@@ -341,11 +346,18 @@ button{font-family:inherit}
 .swipe .row{position:relative;transform:translateX(-156px);background:var(--bg2);border-radius:18px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.05)}
 
 /* ---------- tabbar ---------- */
-.tabbar{position:absolute;left:26px;right:26px;bottom:20px;height:62px;border-radius:31px;display:flex;align-items:center;justify-content:space-around;padding:0 8px;overflow:hidden;background:rgba(255,255,255,.06);backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);-webkit-backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);box-shadow:inset 0 1px 1px rgba(255,255,255,.45),inset 0 0 0 .5px rgba(255,255,255,.12),inset 0 -2px 4px rgba(255,255,255,.12),0 14px 30px -12px rgba(0,0,0,.75),0 26px 50px -22px rgba(0,0,0,.6);z-index:20}
+.tabbar{position:absolute;left:26px;right:26px;bottom:20px;height:62px;border-radius:31px;display:flex;align-items:center;justify-content:space-around;padding:0 8px;overflow:visible;background:rgba(255,255,255,.06);backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);-webkit-backdrop-filter:blur(16px) saturate(2.3) brightness(1.14) contrast(1.1);box-shadow:inset 0 1px 1px rgba(255,255,255,.45),inset 0 0 0 .5px rgba(255,255,255,.12),inset 0 -2px 4px rgba(255,255,255,.12),0 14px 30px -12px rgba(0,0,0,.75),0 26px 50px -22px rgba(0,0,0,.6);z-index:20}
 .tabbar::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(72% 125% at 22% -32%,rgba(255,255,255,.4),rgba(255,255,255,0) 64%),radial-gradient(90% 125% at 80% 140%,rgba(140,200,255,.22),rgba(255,255,255,0) 62%),linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,0) 36%)}
 .tabbar::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 1px 7px -2px rgba(255,150,220,.28),inset 0 -2px 8px -3px rgba(100,180,255,.32),inset 0 0 0 .5px rgba(255,255,255,.07)}
 .tabbar .tab{position:relative;z-index:1;flex:1;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:7px;border-radius:24px;height:46px;background:0;border:0;color:#dadae2;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:0 4px;text-shadow:0 1px 3px rgba(0,0,0,.7)}
-.tabbar .tab svg{width:21px;height:21px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.tabbar .tab span{display:none}
+.tabbar .tab svg{width:24px;height:24px}
+.tabbar .tab.ai-tab{flex:0 0 52px;width:52px;height:52px;border-radius:50%;padding:0;margin:0 12px;transform:translateY(-7px);color:#fff;background:linear-gradient(140deg,#6fd6ff,#0a84ff 46%,#bf5af2);box-shadow:0 0 0 1px rgba(255,255,255,.4),inset 0 1px 2px rgba(255,255,255,.7),inset 0 -2px 4px rgba(0,0,0,.18),0 8px 22px -4px rgba(10,132,255,.75),0 0 26px rgba(191,90,242,.55)}
+.tabbar .tab.ai-tab svg{width:27px;height:27px}
+.tabbar .tab.ai-tab.active{background:linear-gradient(140deg,#7fdcff,#0a84ff 44%,#c77bff);box-shadow:0 0 0 1.5px rgba(255,255,255,.65),inset 0 1px 2px rgba(255,255,255,.85),0 10px 26px -4px rgba(10,132,255,.9),0 0 34px rgba(191,90,242,.75)}
+.tabbar .tab.ai-tab::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1px solid rgba(255,255,255,.28);pointer-events:none}
+.tabbar .tab svg{width:24px;height:24px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.tabbar .tab.ai-tab svg{width:27px;height:27px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.35))}
 .tabbar .tab.active{color:#fff;background:rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(255,255,255,.15),inset 0 0 0 .5px rgba(255,255,255,.1),0 6px 12px -5px rgba(0,0,0,.55)}
 
 /* ---------- sheets ---------- */
@@ -377,6 +389,8 @@ button{font-family:inherit}
 /* ---------- logs & terminal ---------- */
 .navbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0 12px;position:relative;min-height:38px}
 .navbar .back{display:flex;align-items:center;gap:0;background:0;border:0;color:var(--blue);font-size:16px;cursor:pointer;padding:4px 2px;white-space:nowrap}
+.navbar .back.iconback{width:36px;height:36px;justify-content:center;padding:0;border-radius:50%;flex:none}
+.navbar .back.iconback svg{width:22px;height:22px}
 .navbar .back svg{width:20px;height:20px}
 .navtitle{position:absolute;left:50%;transform:translateX(-50%);font-size:16px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis}
 .navacts{display:flex;gap:2px}
@@ -721,6 +735,129 @@ button.blk-cell{cursor:pointer}
   .navlabel{width:100%;margin-top:12px}
   .device{transform:scale(.86);transform-origin:top center;margin-bottom:-110px}
 }
+.dchk{width:22px;height:22px;border-radius:7px;border:1.5px solid rgba(255,255,255,.28);flex:none;display:inline-block;margin-right:12px;position:relative;box-sizing:border-box}
+.ai-fab{display:none;position:absolute;right:20px;bottom:100px;z-index:15;align-items:center;gap:8px;height:46px;padding:0 16px 0 13px;border-radius:23px;border:0;color:#fff;font-family:inherit;font-size:14.5px;font-weight:600;cursor:pointer;background:linear-gradient(135deg,rgba(10,132,255,.6),rgba(191,90,242,.55));backdrop-filter:blur(16px) saturate(1.8);-webkit-backdrop-filter:blur(16px) saturate(1.8);box-shadow:inset 0 1px 1px rgba(255,255,255,.45),inset 0 0 0 .5px rgba(255,255,255,.16),0 14px 30px -12px rgba(0,0,0,.6)}
+.ai-fab svg{width:20px;height:20px}
+.device[data-dev="duo"] .ai-fab{right:auto;left:20px}
+.ai-wrap{display:flex;flex-direction:column;padding:62px 16px 12px;height:100%}
+.ai-scroll{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-bottom:10px}
+.msg{max-width:88%;padding:11px 14px;border-radius:18px;font-size:14.5px;line-height:1.38}
+.msg.user{align-self:flex-end;background:var(--blue);color:#fff;border-bottom-right-radius:6px}
+.msg.bot{align-self:flex-start;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.1);border-bottom-left-radius:6px}
+body.light .msg.bot{background:rgba(255,255,255,.78);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.07);color:#111}
+.ai-sugg{display:flex;gap:8px;flex-wrap:wrap}
+.ai-sugg button{padding:8px 12px;border-radius:16px;background:rgba(255,255,255,.09);border:0;color:#fff;font-family:inherit;font-size:13px;cursor:pointer}
+body.light .ai-sugg button{background:rgba(255,255,255,.75);color:#111;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.07)}
+.ai-inputbar{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.08);border-radius:22px;padding:6px 6px 6px 16px;box-shadow:inset 0 .5px 0 rgba(255,255,255,.16);margin-bottom:92px;flex:none}
+.vol-detail{padding:10px 14px 14px;display:flex;flex-direction:column;gap:7px}
+.vol-detail .vfile{display:flex;justify-content:space-between;font-size:13.5px;color:var(--label2);padding:3px 2px}
+.vol-detail .vol-del{margin-top:6px;align-self:flex-start}
+.vol-row .chev{transition:transform .2s ease}
+.vol-item.open .vol-row .chev{transform:rotate(90deg)}
+.vf-path{font-family:var(--mono);font-size:12.5px;color:var(--label2);padding:2px 4px 12px;word-break:break-all}
+.vf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:15px 10px}
+.vf-bcell{cursor:pointer;text-align:center}
+.vf-square{position:relative;aspect-ratio:1;border-radius:16px;display:grid;place-items:center;background-image:linear-gradient(160deg,#64D2FF,#0A84FF);box-shadow:inset 0 1px 1px rgba(255,255,255,.45),inset 0 0 0 .5px rgba(255,255,255,.18),0 8px 16px -8px rgba(0,0,0,.55)}
+.vf-bcell[data-vf-file] .vf-square{background-image:linear-gradient(160deg,#70E2E8,#0C8A94)}
+.vf-square svg{width:46px;height:46px;color:#fff}
+.vf-name{font-size:11.5px;font-weight:500;margin-top:5px;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.vf-size{font-size:10.5px;color:var(--label2);margin-top:1px}
+.vf-pastebar{position:absolute;left:16px;right:16px;bottom:22px;z-index:25;display:none;align-items:center;gap:8px;padding:9px 10px 9px 16px;border-radius:20px;background:rgba(38,38,42,.96);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:#fff;font-size:13px;font-weight:600;box-shadow:0 16px 36px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.12)}
+body.light .vf-pastebar{background:rgba(255,255,255,.96);color:#111;box-shadow:0 16px 36px rgba(0,0,0,.22)}
+#s-voledit .scroll{display:flex;flex-direction:column;height:100%;overflow:hidden;padding-bottom:12px}
+#s-voledit .navbar,#s-voledit .vf-path{flex:none}
+#s-voledit #veText{flex:none;height:auto;min-height:48px;max-height:calc(var(--sh,852px) - 170px);resize:none;overflow-y:auto;margin-bottom:0!important}
+#s-voledit .footnote{display:none}
+.vf-item .tile{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;background:rgba(255,255,255,.08)}
+body.light .vf-item .tile{background:rgba(0,0,0,.06)}
+.vf-item .tile svg{width:18px;height:18px;color:var(--label2)}
+.pbadge{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:8px;margin-left:6px;background:rgba(255,255,255,.1);color:var(--label2);vertical-align:middle;white-space:nowrap}
+.pbadge.ok{background:rgba(48,209,88,.18);color:#30d158}
+.pbadge.bad{background:rgba(255,69,58,.18);color:#ff453a}
+.expbadge{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#ff9f0a;background:rgba(255,159,10,.16);border-radius:8px;padding:3px 8px;margin-top:4px}
+.warnbox{margin:8px 0 0;padding:11px 13px;border-radius:14px;background:rgba(255,159,10,.12);box-shadow:inset 0 0 0 1px rgba(255,159,10,.3);font-size:13px;line-height:1.4}
+.warnbox .wt{font-weight:600;color:var(--orange)}
+.warnbox .ws{color:var(--label2);margin-top:3px;font-size:12.5px}
+.warnbox .wbrow{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}
+.modalback{position:absolute;inset:0;z-index:90;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;padding:12px}
+.modalcard{width:100%;background:rgba(38,38,42,.98);border-radius:22px;padding:18px;color:#fff;box-shadow:0 24px 60px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.45}
+.modalcard h3{margin:0;font-size:17px;font-weight:700}
+.modalcard .mrow{display:flex;gap:8px;margin-top:4px}
+.modalcard .mrow button{flex:1;border:0;border-radius:14px;padding:11px 12px;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12);color:#fff}
+.modalcard .mrow button.danger{background:var(--red);color:#fff}
+body.light .modalcard{background:rgba(255,255,255,.98);color:#111}
+body.light .modalcard .mrow button{background:rgba(0,0,0,.07);color:#111}
+body.light .modalcard .mrow button.danger{background:var(--red);color:#fff}
+body.light .warnbox{background:rgba(255,159,10,.16)}
+body.light .pbadge{background:rgba(0,0,0,.06)}
+body.light .pbadge.ok{background:rgba(36,138,61,.14);color:#248a3d}
+body.light .pbadge.bad{background:rgba(215,0,21,.12);color:#d70015}
+.vf-dl{margin-left:auto;border:0;background:rgba(255,255,255,.12);color:inherit;border-radius:12px;padding:6px 10px;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;flex:none}
+body.light .vf-dl{background:rgba(0,0,0,.07)}
+#vfPrompt{display:none;position:absolute;inset:0;z-index:78;background:rgba(0,0,0,.35);align-items:center;justify-content:center;padding:20px}
+#vfPrompt .vfcard{width:100%;background:rgba(38,38,42,.97);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+#vfPrompt .vfcard input{background:rgba(255,255,255,.08);border:0;outline:0;border-radius:12px;padding:11px 12px;color:#fff;font-family:inherit;font-size:15px}
+#vfPrompt .vfcard .vfbrow{display:flex;gap:8px}
+body.light #vfPrompt .vfcard{background:rgba(255,255,255,.98)}
+body.light #vfPrompt .vfcard input{background:rgba(0,0,0,.06);color:#111}
+.selmode .bcell{position:relative}
+.selmode .bcell::after{content:'';position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.9);background:rgba(0,0,0,.35);z-index:14;pointer-events:none;box-sizing:border-box}
+.selmode .bcell.sel::after{content:'✓';background:var(--blue);border-color:#fff;color:#fff;font-size:14px;font-weight:700;display:grid;place-items:center;line-height:1}
+.selmode .bcell.sel .block{outline:2px solid var(--blue);outline-offset:2px}
+.selmode .vol-item.sel .vol-row,.selmode .inst-card.sel{box-shadow:inset 0 0 0 2px var(--blue)}
+.selmode .inst-card{position:relative}
+.selmode .inst-card::after,.selmode .vol-item .vol-row::after{content:'';position:absolute;top:50%;right:12px;margin-top:-12px;width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.9);background:rgba(0,0,0,.35);z-index:14;pointer-events:none;box-sizing:border-box}
+.selmode .inst-card::after{right:10px}
+.selmode .inst-card.sel::after,.selmode .vol-item.sel .vol-row::after{content:'✓';background:var(--blue);border-color:#fff;color:#fff;font-size:14px;font-weight:700;display:grid;place-items:center;line-height:1}
+.selmode .inst-card .libtag{display:none}
+.selmode .vol-item .vol-row{position:relative}
+.selmode .vol-item .vol-row .chev{opacity:0}
+#multiBar{position:absolute;left:20px;right:20px;bottom:96px;z-index:30;display:none;align-items:center;gap:8px;padding:9px 10px 9px 16px;border-radius:22px;background:rgba(38,38,42,.96);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 18px 40px rgba(0,0,0,.55),inset 0 0 0 .5px rgba(255,255,255,.12);color:#fff;font-size:14px;font-weight:600}
+#multiBar .mbcount{flex:1}
+#multiBar button{border:0;border-radius:16px;padding:8px 12px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12);color:#fff}
+#multiBar button.mbdel{background:var(--red);color:#fff}
+#multiBar button.mbdel[disabled]{opacity:.45}
+body.light #multiBar{background:rgba(255,255,255,.96);color:#111;box-shadow:0 18px 40px rgba(0,0,0,.25),inset 0 0 0 .5px rgba(0,0,0,.08)}
+body.light #multiBar button{background:rgba(0,0,0,.07);color:#111}
+body.light #multiBar button.mbdel{background:var(--red);color:#fff}
+body.light .ai-inputbar{background:rgba(255,255,255,.85);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08)}
+.ai-inputbar input{flex:1;background:0;border:0;outline:0;color:inherit;font-family:inherit;font-size:15px;min-width:0}
+.ai-send{width:38px;height:38px;border-radius:50%;border:0;background:var(--blue);color:#fff;display:grid;place-items:center;cursor:pointer;flex:none}
+.ai-card{margin-top:8px;padding:10px;border-radius:14px;background:rgba(255,255,255,.08);display:flex;gap:10px;align-items:center}
+body.light .ai-card{background:rgba(0,0,0,.05)}
+.ai-grow{flex:1;min-width:0}
+.ai-card b{font-size:14px}
+.ai-card small{display:block;font-size:12px;opacity:.7}
+.drow.sel .dchk{background:var(--blue);border-color:var(--blue)}
+.drow.sel .dchk::after{content:'';position:absolute;left:6px;top:3px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.drow{cursor:pointer}
+#advSettingsList{overflow-x:hidden}
+#advSettingsList .row{background:var(--bg2);touch-action:pan-y}
+body.light .dchk{border-color:rgba(60,60,67,.32)}
+body.light #advSettingsList .row{background:rgba(255,255,255,.72)}
+/* ---------- help popover & add-setting ---------- */
+.qhelp{width:18px;height:18px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:var(--label2);font-size:11px;font-weight:700;line-height:18px;padding:0;margin-left:5px;cursor:pointer;vertical-align:1px;flex:none}
+body.light .qhelp{background:rgba(0,0,0,.08);color:rgba(60,60,67,.7)}
+#helpPop{position:absolute;z-index:78;max-width:232px;background:rgba(44,44,46,.96);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-radius:14px;padding:10px 12px;font-size:12.5px;line-height:1.4;color:#fff;box-shadow:0 18px 40px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.14);display:none}
+#helpPop b{font-weight:600}
+#helpPop a{color:#5ac8fa;display:block;margin-top:6px;text-decoration:none;font-weight:600}
+body.light #helpPop{background:rgba(255,255,255,.96);color:#111;box-shadow:0 18px 40px rgba(0,0,0,.25),inset 0 0 0 .5px rgba(0,0,0,.08)}
+body.light #helpPop a{color:#0a84ff}
+#addSettingPop{display:none;position:absolute;inset:0;z-index:76;background:rgba(0,0,0,.35);align-items:flex-end;justify-content:center;padding:12px}
+#addSettingPop .aspanel{width:100%;background:rgba(38,38,42,.97);border-radius:20px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.6),inset 0 0 0 .5px rgba(255,255,255,.1);display:flex;flex-direction:column;max-height:70%}
+#addSettingPop .ashead{display:flex;align-items:center;gap:10px;padding:12px 12px 8px}
+#addSettingPop input{flex:1;min-width:0;background:rgba(255,255,255,.08);border:0;outline:0;border-radius:12px;padding:10px 12px;color:#fff;font-family:inherit;font-size:15px}
+#addSettingPop input::placeholder{color:rgba(235,235,245,.4)}
+#addSettingPop .ashead button{background:0;border:0;color:var(--blue);font-family:inherit;font-size:15px;padding:8px 4px;cursor:pointer;flex:none}
+#addSettingPop .aslist{overflow-y:auto;padding:4px 0 8px}
+#addSettingPop .asopt{display:block;width:100%;text-align:left;background:0;border:0;border-top:.5px solid rgba(255,255,255,.08);color:#fff;font-family:inherit;font-size:15px;padding:13px 16px;cursor:pointer}
+#addSettingPop .asopt:hover{background:rgba(255,255,255,.06)}
+#addSettingPop .asopt small{display:block;color:rgba(235,235,245,.5);font-size:12px;margin-top:2px}
+body.light #addSettingPop .aspanel{background:rgba(255,255,255,.97);box-shadow:0 24px 60px rgba(0,0,0,.25)}
+body.light #addSettingPop input{background:rgba(0,0,0,.06);color:#111}
+body.light #addSettingPop .asopt{color:#111;border-top-color:rgba(0,0,0,.08)}
+body.light #addSettingPop .asopt small{color:rgba(60,60,67,.55)}
+
 /* ---------- light theme ---------- */
 body.light{background:#e4e9f6;background-image:radial-gradient(760px 480px at 82% -6%,rgba(14,165,233,.34),transparent 62%),radial-gradient(700px 520px at 6% 104%,rgba(255,80,140,.28),transparent 62%),radial-gradient(520px 420px at 48% 60%,rgba(64,200,224,.16),transparent 66%),radial-gradient(480px 380px at 10% 30%,rgba(255,159,10,.2),transparent 64%);color:#000}
 body.light .panel{border-right-color:rgba(0,0,0,.08)}
@@ -758,7 +895,7 @@ body.light .tabbar .tab{color:rgba(60,60,67,.72);text-shadow:none}
 body.light .tabbar .tab.active{color:#000;background:rgba(255,255,255,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 6px 12px -6px rgba(0,0,0,.25)}
 body.light .searchbox{background:rgba(255,255,255,.65);box-shadow:inset 0 .5px 0 rgba(255,255,255,.9),inset 0 0 0 .5px rgba(0,0,0,.08)}
 body.light .qinput{color:#000}
-body.light #s-apps .head-actions .estrip,body.light #s-apps .head-actions .iconbtn,body.light .estrip{background:rgba(255,255,255,.6);color:#1c1c1e;box-shadow:inset 0 1px 1px rgba(255,255,255,.9),inset 0 0 0 .5px rgba(0,0,0,.08),0 10px 24px -14px rgba(0,0,0,.3)}
+body.light #s-apps .head-actions .estrip,body.light #s-apps .head-actions .iconbtn,body.light .iconbtn.accent,body.light .estrip{background:rgba(255,255,255,.6);color:#1c1c1e;box-shadow:inset 0 1px 1px rgba(255,255,255,.9),inset 0 0 0 .5px rgba(0,0,0,.08),0 10px 24px -14px rgba(0,0,0,.3)}
 body.light .estrip .chev{color:rgba(60,60,67,.6)}
 body.light .statusbar .time{color:#000}
 body.light .statusbar .sb-right{color:#000}
@@ -787,6 +924,8 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
   <symbol id="i-term" viewBox="0 0 24 24"><rect x="2.8" y="4.2" width="18.4" height="15.6" rx="3"/><path d="m7.6 9.4 3 2.7-3 2.7"/><path d="M13 15h3.8"/></symbol>
   <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3h6.5L18 7.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M13.5 3v4.5H18"/><path d="M9 12.5h6M9 16.5h4"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7.5h8M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="14.7" cy="7.5" r="2.2"/><circle cx="9" cy="16.5" r="2.2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.4" r="3.6"/><path d="M4.8 20.2c.6-3.6 3.5-5.6 7.2-5.6s6.6 2 7.2 5.6"/></symbol>
+  <symbol id="i-ai" viewBox="0 0 24 24"><path d="M11 3.5l1.7 4.6 4.6 1.7-4.6 1.7L11 16.1l-1.7-4.6-4.6-1.7 4.6-1.7L11 3.5Z" fill="currentColor" stroke="none"/><path d="M18.6 14.8l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15.5V3.6"/><path d="m8.2 7.2 3.8-3.8 3.8 3.8"/><path d="M5.5 12.5v7a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-7"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a.6.6 0 0 0 .92.5l10-6.4a.6.6 0 0 0 0-1l-10-6.4a.6.6 0 0 0-.92.5Z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="5.5" width="3.6" height="13" rx="1.2"/><rect x="13.4" y="5.5" width="3.6" height="13" rx="1.2"/></symbol>
@@ -927,7 +1066,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <div class="list steps">
                 <div class="row"><span class="step done"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Проверил окружение</span><span class="time">0,1 с</span></div>
                 <div class="row"><span class="step done"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Запустил Linux</span><span class="time">0,4 с</span></div>
-                <div class="row"><span class="step active"><span class="spin"></span></span><span class="t">Запускаю Docker</span><span class="time">1,6 с</span></div>
+                <div class="row"><span class="step active"><span class="spin"></span></span><span class="t">Запускаю движок</span><span class="time">1,6 с</span></div>
                 <div class="row dim"><span class="step todo"></span><span class="t">Проверяю готовность</span></div>
               </div>
               <p class="footnote">Первый запуск дольше обычного: готовлю снимок движка. В следующий раз он поднимется быстрее.</p>
@@ -1048,6 +1187,14 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               </div>
 
               <div class="secl">Остановлены</div>
+              <div class="card flat" style="margin-bottom:12px;box-shadow:inset 0 0 0 1px rgba(255,69,58,.35)">
+                <div class="t" style="font-size:15px;font-weight:700;color:var(--red)">Приложение остановлено: телефону не хватило памяти</div>
+                <div class="sub" style="white-space:normal;margin-top:4px">Движок был остановлен системой — посмотрите, что можно сделать, или отправьте отчёт об ошибке</div>
+                <div class="btnrow" style="margin-top:10px">
+                  <button class="btn soft small" data-goto="crash">Что можно сделать</button>
+                  <button class="btn secondary small" id="crashReportInline">Отправить отчёт</button>
+                </div>
+              </div>
               <div class="bgrid">
                 <div class="bcell">
                   <div class="block" style="--bc:255,126,165">
@@ -1124,8 +1271,6 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               </div>
 
               <div class="qempty" id="qempty" hidden>Ничего не найдено<br>Попробуйте другое название</div>
-
-              <p class="footnote" style="text-align:left;margin:18px 4px 0;line-height:1.5">Название — под блоком. Внутри квадратного блока четыре зоны: иконка, статус, включение/выключение, открытие в браузере. Группа выделена толстой цветной рамкой, квадратными мини-иконками без обводки и точкой состояния по центру (без порта); её ↗ неактивна — открывать приложения нужно внутри папки. Долгое нажатие на блок — быстрое меню; зажать и потянуть — перетаскивание. <span data-goto="drag" style="color:var(--blue);cursor:pointer;white-space:nowrap">Показать перетаскивание</span></p>
             </div>
 
             <nav class="tabbar">
@@ -1178,7 +1323,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
           <section class="screen" id="s-detail">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Приложения</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Веб-сервер</span>
                 <button class="iconbtn ghost" data-goto="appmenu"><svg class="ic fill"><use href="#i-ellipsis"/></svg></button>
               </div>
@@ -1189,7 +1334,8 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                   <div class="grow">
                     <div style="font-size:21px;font-weight:700;letter-spacing:-.022em">Веб-сервер</div>
                     <div style="display:flex;align-items:center;gap:7px;margin-top:4px;font-size:13px;color:var(--green);font-weight:600"><span class="dot ok live"></span>Работает 2 ч 14 мин</div>
-                    <div class="heroaddr" style="margin:6px 0 0;text-align:left">http://192.168.1.42:8081</div>
+                    <div class="heroaddr" style="margin:6px 0 0;text-align:left" id="detailAddr">http://192.168.1.42:8081</div>
+                    <div class="sub" id="detailAddrSub" style="font-size:12px;margin-top:3px">доступно в локальной сети</div>
                   </div>
                 </div>
                 <p class="herodesc">Отдаёт веб-страницы по адресу ниже. Откройте в браузере, чтобы посмотреть сайт.</p>
@@ -1217,9 +1363,23 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <div class="list">
                 <div class="row plain"><span class="k">Образ</span><span class="v mono">nginx:1.27</span></div>
                 <div class="row plain"><span class="k">Адрес</span><span class="v mono">192.168.1.42:8081 → 80</span></div>
+                <div class="row plain tap" id="detailLanRow">
+                  <span class="k">Доступ</span>
+                  <span class="v" style="display:flex;align-items:center;gap:6px"><span id="detailLanVal">всем в локальной сети</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
+                </div>
+                <div class="row plain tap" data-goto="edit">
+                  <span class="k">Запуск</span>
+                  <span class="v" style="display:flex;align-items:center;gap:6px">вручную<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
+                </div>
+                <div class="row plain"><span class="k">Порт</span><span class="v" id="detailPortVal">8081 · свободен</span></div>
                 <div class="row plain"><span class="k">Группа</span><span class="v">Нет</span></div>
                 <div class="row plain"><span class="k">Данные</span><span class="v">web-data → /usr/share/nginx/html</span></div>
               </div>
+              <div class="chips" id="detailDemoChips" style="margin-top:10px">
+                <button class="chip on" data-detail-state="normal">Обычное состояние</button>
+                <button class="chip" data-detail-state="busy">Порт 8080 занят</button>
+              </div>
+              <p class="caption-line">Приложения работают, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, они останавливаются до возврата.</p>
               <div class="note">
                 <svg class="ic"><use href="#i-group"/></svg>
                 <span>Приложению нужны соседи по группе, например база? На главном экране долго нажмите значок и перетащите его на группу — тогда всё будет запускаться и останавливаться вместе.</span>
@@ -1252,7 +1412,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <div class="advbody" id="adv-detail" hidden>
                 <div class="list">
                   <div class="row plain"><span class="k">ID</span><span class="v mono">7c1e44b0a9d2</span></div>
-                  <div class="row plain"><span class="k">Имя в Docker</span><span class="v mono">steady-web</span></div>
+                  <div class="row plain"><span class="k">Служебное имя</span><span class="v mono">steady-web</span></div>
                   <div class="row plain"><span class="k">Создан</span><span class="v">15 дек, 14:02</span></div>
                   <div class="row plain"><span class="k">Переменные</span><span class="v">1 · TZ</span></div>
                   <div class="row plain"><span class="k">Перезапуск</span><span class="v mono">on-failure:3</span></div>
@@ -1303,7 +1463,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
           <section class="screen" id="s-logs">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Назад</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Журнал</span>
                 <div class="navacts">
                   <button class="iconbtn ghost"><svg class="ic"><use href="#i-search"/></svg></button>
@@ -1311,12 +1471,22 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                 </div>
               </div>
 
-              <div class="logtools">
+              <div class="secl" style="padding-top:8px">Сеансы</div>
+              <div class="chips" id="logSessions">
+                <button class="chip on" data-session="3">Сеанс 3 · сегодня 14:02 · 2 ч 14 мин</button>
+                <button class="chip" data-session="2">Сеанс 2 · сегодня 11:48 · 0 ч 03 мин</button>
+                <button class="chip" data-session="1">Сеанс 1 · вчера 19:10 · 0 ч 41 мин</button>
+              </div>
+              <div class="card flat" style="margin-top:10px;display:flex;gap:18px;flex-wrap:wrap">
+                <div><div class="sub">Начало</div><div class="t" style="font-size:14px" id="logStart">сегодня 14:02</div></div>
+                <div><div class="sub">Длительность</div><div class="t" style="font-size:14px" id="logDur">2 ч 14 мин</div></div>
+                <div><div class="sub">Код выхода</div><div class="t" style="font-size:14px" id="logExit">работает</div></div>
+              </div>
+              <div class="logtools" style="margin-top:12px">
                 <span class="livepill"><span class="dot ok live"></span>Обновляется</span>
                 <div class="chips" style="margin-top:0">
                   <button class="chip on">Всё</button>
                   <button class="chip">Ошибки</button>
-                  <button class="chip">Время</button>
                 </div>
               </div>
 
@@ -1326,6 +1496,11 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                 <button class="btn secondary"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
                 <button class="btn soft" data-goto="terminal"><svg class="ic"><use href="#i-term"/></svg>Терминал</button>
               </div>
+              <div class="btnrow" style="margin-top:8px">
+                <button class="btn secondary" id="logClearSession">Очистить этот сеанс</button>
+                <button class="btn soft" id="logClearAll">Очистить все журналы</button>
+              </div>
+              <p class="footnote">Показываются все строки выбранного сеанса. Старые сеансы удаляются автоматически: 7 дней · не больше 200 МБ.</p>
             </div>
           </section>
 
@@ -1333,14 +1508,14 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
           <section class="screen" id="s-terminal">
             <div class="scroll" style="display:flex;flex-direction:column;padding-bottom:20px">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Назад</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Терминал</span>
                 <button class="iconbtn ghost"><svg class="ic fill"><use href="#i-ellipsis"/></svg></button>
               </div>
 
               <div class="term"><div class="ln"><span class="pr">/ # </span>ls</div><div class="out">bin  dev  etc  home  lib  media  mnt  opt  proc  root  run  sbin  srv  sys  tmp  usr  var</div><div class="ln"><span class="pr">/ # </span>df -h</div><div class="out">Filesystem      Size   Used   Avail   Use%   Mounted on
 /dev/vda1       24.0G  1.9G   21.0G    8%   /
-/dev/vdb1       24.0G  340M   23.5G    2%   /var/lib/docker</div><div class="ln"><span class="pr">/ # </span>cat /etc/os-release</div><div class="out">NAME="Alpine Linux"
+/dev/vdb1       24.0G  340M   23.5G    2%   /var/lib/steady</div><div class="ln"><span class="pr">/ # </span>cat /etc/os-release</div><div class="out">NAME="Alpine Linux"
 VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><div class="out">PID   USER     TIME  COMMAND
 1     root     0:00  /sbin/init
 412   root     0:04  apache2 -D FOREGROUND
@@ -1369,10 +1544,10 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 <div class="head-row">
                   <div class="grow">
                     <h1 class="lt">Библиотека</h1>
-                    <p class="head-sub">Готовые приложения — устанавливаются в один тап</p>
+                    <p class="head-sub">Образы — из них вы создаёте свои приложения</p>
                   </div>
                   <div class="head-actions">
-                    <button class="iconbtn accent" data-pop="plus"><svg class="ic"><use href="#i-plus"/></svg></button>
+                    <button class="iconbtn accent" id="libPlusBtn"><svg class="ic"><use href="#i-plus"/></svg></button>
                   </div>
                 </div>
               </header>
@@ -1384,95 +1559,119 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               </div>
               <div class="qempty" id="libqempty" hidden>Ничего не найдено<br>Попробуйте другое название</div>
 
-              <div class="card tap" data-goto="group" style="display:flex;align-items:center;gap:12px;margin-top:16px;box-shadow:inset 0 0 0 1.5px rgba(64,200,224,.55)">
-                <span class="tile g-teal"><svg class="ic"><use href="#i-group"/></svg></span>
-                <div class="grow">
-                  <div class="t">Мониторинг</div>
-                  <div class="sub">Portainer + Uptime Kuma · 2 приложения вместе</div>
-                  <div class="sub2">Устанавливаются в один тап и видят друг друга</div>
+              <button class="toggle" id="installedToggle" style="margin-top:14px">
+                <span class="ticon"><svg class="ic"><use href="#i-layers"/></svg></span>
+                <span class="grow">Установленные образы<span class="tsub">3 образа · 1,7 ГБ</span></span>
+                <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+              </button>
+              <div id="installedWrap" hidden>
+                <div class="card inst-card" data-image-detail="nextcloud" data-tag="29" data-used-by="Домашнее облако" style="display:flex;align-items:center;gap:12px;padding:13px 14px;margin-top:8px;box-shadow:inset 0 0 0 1px rgba(52,199,89,.3)">
+                  <span class="tile g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
+                  <div class="grow"><div class="t mono" style="font-size:14px">nextcloud:29</div><div class="sub">Установлен · 1,18 ГБ<span class="pbadge ok">linux/arm64</span></div></div>
+                  <span class="libtag">установлен</span>
                 </div>
-                <button class="btn soft small">Установить</button>
+                <div class="card inst-card" data-image-detail="nginx" data-tag="1.27" data-used-by="Веб-сервер" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
+                  <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
+                  <div class="grow"><div class="t mono" style="font-size:14px">nginx:1.27</div><div class="sub">Установлен · 61 МБ<span class="pbadge ok">linux/arm64</span></div></div>
+                  <span class="libtag">установлен</span>
+                </div>
+                <div class="card inst-card" data-image-detail="postgres" data-tag="16" data-used-by="База данных" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
+                  <span class="tile g-green"><svg class="ic"><use href="#i-db"/></svg></span>
+                  <div class="grow"><div class="t mono" style="font-size:14px">postgres:16</div><div class="sub">Установлен · 428 МБ<span class="pbadge ok">linux/arm64</span></div></div>
+                  <span class="libtag">установлен</span>
+                </div>
               </div>
 
               <div class="chips">
                 <button class="chip on">Все</button>
-                <button class="chip">Хранилища</button>
                 <button class="chip">Веб</button>
                 <button class="chip">Базы данных</button>
+                <button class="chip">Хранилища</button>
                 <button class="chip">Разработка</button>
+                <button class="chip">ОС</button>
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
                 <div class="grow">
-                  <div class="t">Домашнее облако</div>
-                  <div class="sub">Nextcloud · файлы и фото</div>
-                  <div class="sub2">1,2 ГБ</div>
+                  <div class="t mono" style="font-size:14px">nextcloud:29</div>
+                  <div class="sub">Образ · файлы и фото<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="sub2">1,18 ГБ · 12 слоёв</div>
                 </div>
-                <button class="btn soft small" data-goto="install">Установить</button>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-purple"><svg class="ic"><use href="#i-box"/></svg></span>
                 <div class="grow">
-                  <div class="t">Панель управления</div>
-                  <div class="sub">Portainer · контейнеры, тома и сети в браузере</div>
-                  <div class="sub2">85 МБ · можно в группу «Мониторинг»</div>
+                  <div class="t mono" style="font-size:14px">portainer/portainer-ce</div>
+                  <div class="sub">Образ · панель управления контейнерами<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="sub2">85 МБ</div>
                 </div>
-                <button class="btn soft small" data-goto="install">Установить</button>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
                 <div class="grow">
-                  <div class="t">Веб-сервер</div>
-                  <div class="sub">nginx · страницы и сайты</div>
+                  <div class="t mono" style="font-size:14px">nginx:1.27</div>
+                  <div class="sub">Образ · веб-сервер и статические сайты<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">61 МБ</div>
                 </div>
-                <button class="btn soft small" data-goto="installp">Установить</button>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-dark"><svg class="ic"><use href="#i-term"/></svg></span>
                 <div class="grow">
-                  <div class="t">Терминал</div>
-                  <div class="sub">Alpine Linux · консоль в один тап<span class="libtag">терминал</span></div>
+                  <div class="t mono" style="font-size:14px">alpine:3.20</div>
+                  <div class="sub">Образ · минимальная ОС, терминал<span class="libtag">терминал</span><span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">8 МБ</div>
                 </div>
-                <button class="btn soft small" data-goto="shellapp">Установить</button>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-green"><svg class="ic"><use href="#i-db"/></svg></span>
                 <div class="grow">
-                  <div class="t">База данных</div>
-                  <div class="sub">PostgreSQL 16 · для приложений</div>
+                  <div class="t mono" style="font-size:14px">postgres:16</div>
+                  <div class="sub">Образ · база данных PostgreSQL<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">428 МБ</div>
                 </div>
-                <button class="btn soft small" data-goto="install">Установить</button>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-orange"><svg class="ic"><use href="#i-term"/></svg></span>
                 <div class="grow">
-                  <div class="t">Мои скрипты</div>
-                  <div class="sub">Python 3.12 · терминал</div>
+                  <div class="t mono" style="font-size:14px">python:3.12</div>
+                  <div class="sub">Образ · скрипты и разработка<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">349 МБ</div>
                 </div>
-                <button class="btn soft small" data-goto="install">Установить</button>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-teal"><svg class="ic"><use href="#i-folder"/></svg></span>
                 <div class="grow">
-                  <div class="t">Файловый архив</div>
-                  <div class="sub">MinIO · S3-совместимое хранилище</div>
+                  <div class="t mono" style="font-size:14px">minio/minio</div>
+                  <div class="sub">Образ · S3-совместимое хранилище<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">112 МБ</div>
                 </div>
-                <button class="btn soft small" data-goto="install">Установить</button>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
-              <p class="footnote">Каталог: Docker Hub. Для загрузки нужно подключение к интернету.</p>
+              <div class="card" data-image-detail="legacy" data-tag="1.0" style="display:flex;align-items:center;gap:12px;padding:13px 14px;opacity:.85">
+                <span class="tile g-gray"><svg class="ic"><use href="#i-box"/></svg></span>
+                <div class="grow">
+                  <div class="t mono" style="font-size:14px">legacy-admin:1.0</div>
+                  <div class="sub">Образ · старая панель управления<span class="pbadge bad">linux/amd64</span></div>
+                  <div class="sub2" style="color:var(--orange)">Не запустится на iPhone: нужна сборка под arm64</div>
+                </div>
+                <button class="btn secondary small" disabled style="opacity:.45;cursor:not-allowed">Недоступно</button>
+              </div>
+
+              <p class="footnote">Образы загружаются из публичного каталога. Приложение создаётся из образа: имя, порт, данные и настройки. Однажды скачанный образ используется повторно и без интернета. Для iPhone подходят только образы linux/arm64.</p>
             </div>
             <nav class="tabbar">
               <button class="tab" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
@@ -1489,7 +1688,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               </header>
               <div class="banner">
                 <svg class="ic"><use href="#i-wifioff"/></svg>
-                <div class="grow"><b>Нет подключения к интернету</b><br>Каталог недоступен. Установленные приложения работают.</div>
+                <div class="grow"><b>Нет подключения к интернету</b><br>Каталог образов недоступен. Ваши приложения работают.</div>
               </div>
               <button class="btn secondary small" style="margin-top:10px">Повторить</button>
 
@@ -1497,13 +1696,13 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="list">
                 <div class="row tiled">
                   <span class="tile g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
-                  <div class="grow"><div class="t">Домашнее облако</div><div class="sub">Nextcloud · 1,2 ГБ</div></div>
-                  <span class="state off">Установлено</span>
+                  <div class="grow"><div class="t mono" style="font-size:14px">nextcloud:29</div><div class="sub">образ · 1,18 ГБ</div></div>
+                  <span class="state off">Скачан</span>
                 </div>
                 <div class="row tiled">
                   <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
-                  <div class="grow"><div class="t">Веб-сервер</div><div class="sub">nginx · 61 МБ</div></div>
-                  <span class="state off">Установлено</span>
+                  <div class="grow"><div class="t mono" style="font-size:14px">nginx:1.27</div><div class="sub">образ · 61 МБ</div></div>
+                  <span class="state off">Скачан</span>
                 </div>
               </div>
 
@@ -1543,7 +1742,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <div class="row plain"><span class="k">Имя</span><input class="input" value="Домашнее облако"></div>
                   <div class="row plain"><span class="k">Порт</span><input class="input" value="8080"></div>
                 </div>
-                <p class="caption-line">Адрес приложения: <span class="mono">http://localhost:8080</span></p>
+                <p class="caption-line">Адрес приложения: <span class="mono">http://192.168.1.42:8080</span> · доступно в локальной сети</p>
+                <p class="caption-line">Свободно на iPhone: 1,8 ГБ</p>
                 <div class="list" style="margin-top:12px">
                   <div class="row plain">
                     <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Открыть после установки</div></div>
@@ -1551,7 +1751,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   </div>
                 </div>
                 <button class="btn primary" style="margin-top:20px" data-goto="installp">Установить</button>
-                <p class="footnote">Скачается 1,2 ГБ. Нужен интернет.</p>
+                <p class="footnote">Скачается 1,2 ГБ. Нужен интернет. <span data-goto="nospace" style="color:var(--blue);cursor:pointer">Показать, что будет при нехватке места</span></p>
               </div>
             </div>
           </section>
@@ -1573,12 +1773,13 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                     <div class="sub" style="font-size:13.5px">Nextcloud 29 · 1,2 ГБ</div>
                   </div>
                 </div>
+                <p class="caption-line" style="text-align:center">Свободно на iPhone: 1,8 ГБ</p>
                 <div class="card">
                   <div class="prow"><span>Скачиваю образ</span><span class="pp">42%</span></div>
                   <div class="pbar"><i style="width:42%"></i></div>
                   <div class="psub">512 МБ из 1,2 ГБ · осталось около 40 секунд</div>
                 </div>
-                <p class="hintline" style="text-align:center">Можно свернуть Stead — установка продолжится, пока приложение открыто.</p>
+                <p class="hintline" style="text-align:center">Установка идёт, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, она приостановится.</p>
                 <button class="btn secondary" style="margin-top:16px">Отменить</button>
               </div>
             </div>
@@ -1588,39 +1789,37 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
           <section class="screen" id="s-create">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back>Отмена</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Новое приложение</span>
                 <button class="navdone">Запустить</button>
               </div>
 
               <div class="secl">Основа</div>
               <div class="list">
-                <div class="row plain"><span class="k">Образ</span><span class="v mono">nginx:alpine</span></div>
-                <div class="row plain"><span class="k">Имя</span><input class="input" value="мой-сайт"></div>
+                <div class="row plain"><span class="k">Образ</span><span class="v mono" id="createImage">nginx:alpine</span></div>
+                <div class="row plain"><span class="k">Имя</span><input class="input" id="createName" value="мой-сайт"></div>
               </div>
-
-              <div class="secl">Группа</div>
-              <div class="list">
-                <div class="row plain tap">
-                  <span class="k">Группа</span>
-                  <span class="v" style="display:flex;align-items:center;gap:6px">Нет<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
-                </div>
-                <div class="row plain tap" data-goto="newgroup"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Создать группу…</span></div>
-              </div>
-              <p class="caption-line">Приложения одной группы запускаются вместе и видят друг друга по именам.</p>
 
               <div class="secl">Доступ</div>
               <div class="list">
                 <div class="row plain">
                   <span class="k">Порт</span>
-                  <span class="v" style="display:flex;align-items:center"><input class="input tiny" value="8080"><span class="sepd">→</span><input class="input tiny" value="80"></span>
+                  <span class="v" style="display:flex;align-items:center"><input class="input tiny" id="createPort" value="8080"><span class="sepd">→</span><input class="input tiny" value="80"></span>
                 </div>
                 <div class="row plain">
                   <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Открыть в браузере после запуска</div></div>
                   <span class="switch on"></span>
                 </div>
               </div>
-              <p class="caption-line">Адрес: <span class="mono">http://localhost:8080</span></p>
+              <div class="warnbox" id="createPortWarn">
+                <div class="wt">Порт 8080 уже занят приложением «Веб-сервер»</div>
+                <div class="ws">Если оставить 8080, одновременно приложения работать не смогут — запускать придётся по очереди</div>
+                <div class="wbrow">
+                  <button class="btn soft small" id="createPickPort">Выбрать свободный порт (8091)</button>
+                  <button class="btn secondary small" id="createKeepPort">Оставить 8080</button>
+                </div>
+              </div>
+              <p class="caption-line" id="createAddrLine">Адрес: <span class="mono">http://192.168.1.42:8080</span> · доступно в локальной сети</p>
 
               <div class="secl">Данные</div>
               <div class="list">
@@ -1642,13 +1841,21 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
 
               <button class="toggle" data-toggle="adv-create">
                 <span class="ticon"><svg class="ic"><use href="#i-sliders"/></svg></span>
-                <span class="grow">Расширенные настройки<span class="tsub">сеть, DNS, перезапуск, лимиты, привилегии</span></span>
+                <span class="grow">Расширенные настройки</span>
                 <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </button>
               <div class="advbody" id="adv-create" hidden>
                 <div class="list">
                   <div class="row plain">
                     <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Интерактивный режим</div><div class="sub" style="white-space:normal">Приложение открывается как терминал: ввод с клавиатуры, TTY</div></div>
+                    <span class="switch"></span>
+                  </div>
+                  <div class="row plain">
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div><div class="sub" style="white-space:normal">Другие устройства не смогут открыть приложение. Подключиться можно будет только с этого iPhone по адресу localhost:&lt;порт&gt;</div></div>
+                    <span class="switch on" id="createLanSwitch"></span>
+                  </div>
+                  <div class="row plain">
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с движком</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда движок запустится</div></div>
                     <span class="switch"></span>
                   </div>
                   <div class="row plain"><span class="k">Команда</span><span class="v mono">/bin/sh</span></div>
@@ -1661,7 +1868,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <div class="row plain"><span class="k">Пользователь</span><span class="v">по умолчанию</span></div>
                   <div class="row plain"><span class="k">Привилегированный режим</span><span class="switch"></span></div>
                 </div>
-                <button class="btn ghost" style="margin-top:10px">Вставить команду <span class="mono" style="font-size:11px">docker run …</span></button>
+                <button class="btn ghost" style="margin-top:10px">Вставить параметры запуска</button>
               </div>
               <p class="footnote">«Запустить» создаст контейнер и сразу его запустит.</p>
             </div>
@@ -1679,14 +1886,23 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                 <span style="width:28px"></span>
               </div>
               <div class="scroll">
-                <div class="qrcard" style="flex-direction:column;align-items:center;text-align:center;gap:14px;padding:22px 18px">
-                  <div class="qrbox" data-qr="stead-recipe-nextcloud-29" style="width:212px;height:212px;padding:12px"></div>
-                  <div>
-                    <div style="font-size:16px;font-weight:600">Домашнее облако</div>
-                    <div class="qrcap" style="margin-top:4px">Получатель наведёт камеру: «+» → «Сканировать QR»</div>
+                <div id="qrNormal">
+                  <div class="qrcard" style="flex-direction:column;align-items:center;text-align:center;gap:14px;padding:22px 18px">
+                    <div class="qrbox" data-qr="stead-recipe-nextcloud-29" style="width:212px;height:212px;padding:12px"></div>
+                    <div>
+                      <div style="font-size:16px;font-weight:600">Домашнее облако</div>
+                      <div class="qrcap" style="margin-top:4px">Получатель наведёт камеру: «+» → «Сканировать QR»</div>
+                    </div>
                   </div>
+                  <p class="caption-line" style="text-align:center;margin-top:10px">Только рецепт · 4 КБ · образ получатель скачает из каталога</p>
                 </div>
-                <p class="caption-line" style="text-align:center;margin-top:10px">Только рецепт · 4 КБ · образ получатель скачает из каталога</p>
+                <div id="qrLanOff" hidden>
+                  <div class="card flat" style="text-align:center;padding:18px">
+                    <div class="t" style="font-size:17px;font-weight:700">Доступ только с этого iPhone</div>
+                    <p class="herodesc" style="margin:8px 0 0">QR-код бессмысленен: приложение слушает только localhost и не видно другим устройствам. Разрешите доступ из локальной сети, чтобы делиться рецептом и открывать приложение с других устройств.</p>
+                  </div>
+                  <button class="btn primary" id="qrAllowLan" style="margin-top:14px">Разрешить доступ из локальной сети</button>
+                </div>
               </div>
             </div>
           </section>
@@ -1757,6 +1973,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
 
                 <button class="btn primary" style="height:52px;margin-top:18px" data-goto="installp">Установить</button>
                 <button class="btn ghost" style="margin-top:8px">Показать состав файла</button>
+                <p class="footnote">Если образа нет на устройстве и скачать его не удалось, импорт остановится с ошибкой. <span data-goto="ingerror" style="color:var(--blue);cursor:pointer">Образ не найден</span></p>
               </div>
             </div>
           </section>
@@ -1834,7 +2051,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
           <section class="screen" id="s-edit">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back>Отмена</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Изменить</span>
                 <button class="navdone on">Сохранить</button>
               </div>
@@ -1849,27 +2066,19 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
 
               <div class="secl">Основное</div>
               <div class="list">
-                <div class="row plain"><span class="k">Имя</span><input class="input" value="Веб-сервер"></div>
+                <div class="row plain"><span class="k">Имя <button class="qhelp" data-help="name">?</button></span><input class="input" value="Веб-сервер"></div>
                 <div class="row plain">
-                  <span class="k">Порт</span>
-                  <span class="v" style="display:flex;align-items:center"><input class="input tiny" value="8081"><span class="sepd">→</span><input class="input tiny" value="80"></span>
+                  <span class="k">Порт <button class="qhelp" data-help="port">?</button></span>
+                  <span class="v" style="display:flex;align-items:center"><input class="input tiny" id="editPort" value="8081"><span class="sepd">→</span><input class="input tiny" value="80"></span>
                 </div>
               </div>
-              <p class="caption-line">Адрес для подключения: <span class="mono">http://192.168.1.42:8081</span></p>
-
-              <div class="secl">Группа</div>
-              <div class="list">
-                <div class="row plain tap">
-                  <span class="k">Группа</span>
-                  <span class="v" style="display:flex;align-items:center;gap:6px">Нет<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
-                </div>
-                <div class="row plain tap" data-goto="newgroup"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Создать группу…</span></div>
-              </div>
-              <p class="caption-line">В группу приложение добавляется перетаскиванием на главном экране; группа запускается целиком.</p>
+              <p class="caption-line" id="editAddrLine">Адрес для подключения: <span class="mono">http://192.168.1.42:8081</span> · доступно в локальной сети</p>
+              <p class="caption-line">Порт 8081 свободен. Если указать занятый порт, приложения с ним нельзя будет запускать одновременно.</p>
 
               <div class="secl">Данные</div>
               <div class="list">
                 <div class="row plain tap">
+                  <span class="k">Данные <button class="qhelp" data-help="data">?</button></span>
                   <span class="v mono" style="font-size:12.5px">web-data → /usr/share/nginx/html</span>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
@@ -1879,43 +2088,39 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="secl">Переменные окружения</div>
               <div class="list">
                 <div class="row plain tap">
+                  <span class="k">Переменные <button class="qhelp" data-help="env">?</button></span>
                   <span class="v mono" style="font-size:12.5px">TZ=Europe/Moscow</span>
                   <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
                 </div>
                 <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Добавить переменную…</span></div>
               </div>
 
-              <div class="secl">Поделиться</div>
-              <div class="list">
-                <div class="row plain tap" data-goto="sharemenu">
-                  <span class="k">Поделиться контейнером</span>
-                  <span class="v" style="display:flex;align-items:center;gap:6px">Рецепт 4 КБ<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
-                </div>
-                <div class="row plain tap" id="shareAddrRow">
-                  <span class="k">Поделиться адресом для подключения</span>
-                  <span class="v" style="display:flex;align-items:center;gap:6px"><span class="mono" style="font-size:12px">192.168.1.42:8081</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span>
-                </div>
-              </div>
-
               <button class="toggle" data-toggle="adv-edit">
                 <span class="ticon"><svg class="ic"><use href="#i-sliders"/></svg></span>
-                <span class="grow">Расширенные настройки<span class="tsub">команда, TTY, сеть, DNS, перезапуск, лимиты, пользователь</span></span>
+                <span class="grow">Расширенные настройки</span>
                 <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </button>
               <div class="advbody" id="adv-edit" hidden>
-                <div class="list">
+                <div class="list" id="advSettingsList">
                   <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Интерактивный режим</div><div class="sub" style="white-space:normal">Открывается как терминал: ввод с клавиатуры, TTY</div></div>
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Интерактивный режим <button class="qhelp" data-help="tty">?</button></div><div class="sub" style="white-space:normal">Открывается как терминал: ввод с клавиатуры, TTY</div></div>
                     <span class="switch"></span>
                   </div>
-                  <div class="row plain"><span class="k">Команда</span><span class="v mono">nginx -g 'daemon off;'</span></div>
-                  <div class="row plain"><span class="k">Терминал (TTY)</span><span class="v">выключен</span></div>
-                  <div class="row plain"><span class="k">Перезапуск</span><span class="v">при сбое</span></div>
-                  <div class="row plain"><span class="k">Сеть</span><span class="v mono">bridge</span></div>
-                  <div class="row plain"><span class="k">DNS</span><span class="v">по умолчанию</span></div>
-                  <div class="row plain"><span class="k">Лимит памяти</span><span class="v">нет</span></div>
-                  <div class="row plain"><span class="k">Лимит процессора</span><span class="v">нет</span></div>
-                  <div class="row plain"><span class="k">Пользователь</span><span class="v">по умолчанию</span></div>
+                  <div class="row plain">
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ из локальной сети</div><div class="sub" style="white-space:normal">Другие устройства не смогут открыть приложение. Подключиться можно будет только с этого iPhone по адресу localhost:&lt;порт&gt;</div></div>
+                    <span class="switch on" id="editLanSwitch"></span>
+                  </div>
+                  <div class="row plain">
+                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запускать вместе с движком</div><div class="sub" style="white-space:normal">Приложение поднимется само, когда движок запустится</div></div>
+                    <span class="switch"></span>
+                  </div>
+                  <div class="row plain"><span class="k">Команда <button class="qhelp" data-help="command">?</button></span><span class="v mono">nginx -g 'daemon off;'</span></div>
+                  <div class="row plain"><span class="k">Перезапуск <button class="qhelp" data-help="restart">?</button></span><span class="v">при сбое</span></div>
+                  <div class="row plain tap" id="editLogRow"><span class="k">Журнал</span><span class="v" style="font-size:12.5px;color:var(--label2)">4,2 МБ · 6 сеансов · Очистить</span></div>
+                  <div class="row plain tap" id="addSettingRow">
+                    <span class="k" style="color:var(--blue);font-weight:500">Добавить настройку…</span>
+                    <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+                  </div>
                 </div>
               </div>
 
@@ -1981,6 +2186,12 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <button class="btn soft small" data-goto="found">Добавить</button>
                 </div>
                 <p class="footnote">Камера недоступна? Код можно вставить из буфера или набрать вручную.</p>
+                <div class="note" style="margin-top:12px">
+                  <svg class="ic"><use href="#i-warn"/></svg>
+                  <span>Доступ к камере запрещён. Разрешите его в Настройках, чтобы сканировать QR-коды.</span>
+                </div>
+                <button class="btn secondary" style="margin-top:10px">Открыть Настройки</button>
+                <p class="caption-line">Код распознан, но образа нет на устройстве и скачать его нельзя? <span data-goto="ingerror" style="color:var(--blue);cursor:pointer;font-weight:600">Образ не найден</span></p>
               </div>
             </div>
           </section>
@@ -2003,7 +2214,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   </div>
                 </div>
 
-                <div class="mono" style="margin-top:14px;font-size:11px;color:var(--label2);background:#08090b;border-radius:12px;padding:10px 12px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);white-space:pre-wrap;word-break:break-word">docker run -d -p 8080:80 -e TZ=Europe/Moscow nginx:alpine</div>
+                <div class="mono" style="margin-top:14px;font-size:11px;color:var(--label2);background:#08090b;border-radius:12px;padding:10px 12px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);white-space:pre-wrap;word-break:break-word">nginx -g 'daemon off;'  ·  порт 8080 → 80  ·  TZ=Europe/Moscow</div>
 
                 <div class="list" style="margin-top:12px">
                   <div class="row plain"><span class="k">Образ</span><span class="v mono">nginx:alpine</span></div>
@@ -2022,6 +2233,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
 
                 <button class="btn primary" style="margin-top:16px">Добавить приложение</button>
                 <button class="btn ghost" style="margin-top:8px" data-goto="create">Открыть вручную</button>
+                <p class="caption-line">Образа нет на устройстве и скачать его нельзя? <span data-goto="ingerror" style="color:var(--blue);cursor:pointer;font-weight:600">Образ не найден</span></p>
               </div>
             </div>
           </section>
@@ -2030,7 +2242,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
           <section class="screen" id="s-drag">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back>Отмена</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Приложения</span>
                 <button class="navdone on" data-goto="apps">Готово</button>
               </div>
@@ -2107,7 +2319,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
           <section class="screen" id="s-shellapp">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Приложения</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Терминал</span>
                 <button class="iconbtn ghost" data-goto="appmenu"><svg class="ic fill"><use href="#i-ellipsis"/></svg></button>
               </div>
@@ -2175,7 +2387,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="advbody" id="adv-shell" hidden>
                 <div class="list">
                   <div class="row plain"><span class="k">ID</span><span class="v mono">b83d10f6c4a1</span></div>
-                  <div class="row plain"><span class="k">Имя в Docker</span><span class="v mono">steady-shell</span></div>
+                  <div class="row plain"><span class="k">Служебное имя</span><span class="v mono">steady-shell</span></div>
                   <div class="row plain"><span class="k">Терминал (TTY)</span><span class="v">включён</span></div>
                   <div class="row plain"><span class="k">stdin открыт</span><span class="v">да</span></div>
                   <div class="row plain"><span class="k">Размер окна</span><span class="v mono">120 × 30</span></div>
@@ -2198,7 +2410,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
           <section class="screen" id="s-ttyapp">
             <div class="scroll" style="display:flex;flex-direction:column;padding-bottom:18px">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Приложения</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Терминал</span>
                 <button class="iconbtn ghost" style="color:var(--red)" title="Остановить"><svg class="ic fill"><use href="#i-stop"/></svg></button>
               </div>
@@ -2422,7 +2634,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
           <section class="screen" id="s-enginelog">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Назад</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Журнал движка</span>
                 <div class="navacts">
                   <button class="iconbtn ghost" title="Сеансы"><svg class="ic"><use href="#i-rotate"/></svg></button>
@@ -2441,7 +2653,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <button class="chip">Гость</button>
               </div>
 
-              <div class="logbox"><div class="ln"><span class="ts">14:20:01.014</span><span class="hl">движок</span> · Stead 0.5 (412), iOS 18.2</div><div class="ln"><span class="ts">14:20:01.120</span><span class="hl">гость</span> · проверяю образ: vmlinuz и guest.img на месте</div><div class="ln"><span class="ts">14:20:01.480</span><span class="hl">снимок</span> · восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</div><div class="ln ok"><span class="ts">14:20:02.210</span><span class="hl">снимок</span> · восстановление 0,73 с, ВМ возобновлена</div><div class="ln"><span class="ts">14:20:02.240</span><span class="hl">движок</span> · жду ответа Docker на 127.0.0.1:23750</div><div class="ln"><span class="ts">14:20:02.402</span><span class="hl">linux</span> · alpine 3.20, порт 23750 слушает</div><div class="ln ok"><span class="ts">14:20:03.410</span><span class="hl">движок</span> · Docker ответил за 1,2 с (из снимка), снимать снапшот не нужно</div><div class="ln"><span class="ts">14:21:10.008</span><span class="hl">движок</span> · приложение «Веб-сервер» запущено</div><div class="ln warn"><span class="ts">14:21:53.771</span><span class="hl">linux</span> · медленный ответ guest-api: 340 мс</div><div class="ln"><span class="ts">14:23:02.515</span><span class="hl">движок</span> · применена настройка «DNS по умолчанию»</div></div>
+              <div class="logbox"><div class="ln"><span class="ts">14:20:01.014</span><span class="hl">движок</span> · Stead 0.5 (412), iOS 18.2</div><div class="ln"><span class="ts">14:20:01.120</span><span class="hl">гость</span> · проверяю образ: vmlinuz и guest.img на месте</div><div class="ln"><span class="ts">14:20:01.480</span><span class="hl">снимок</span> · восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</div><div class="ln ok"><span class="ts">14:20:02.210</span><span class="hl">снимок</span> · восстановление 0,73 с, ВМ возобновлена</div><div class="ln"><span class="ts">14:20:02.240</span><span class="hl">движок</span> · жду ответа движка на 127.0.0.1:23750</div><div class="ln"><span class="ts">14:20:02.402</span><span class="hl">linux</span> · alpine 3.20, порт 23750 слушает</div><div class="ln ok"><span class="ts">14:20:03.410</span><span class="hl">движок</span> · движок ответил за 1,2 с (из снимка), снимать снапшот не нужно</div><div class="ln"><span class="ts">14:21:10.008</span><span class="hl">движок</span> · приложение «Веб-сервер» запущено</div><div class="ln warn"><span class="ts">14:21:53.771</span><span class="hl">linux</span> · медленный ответ guest-api: 340 мс</div><div class="ln"><span class="ts">14:23:02.515</span><span class="hl">движок</span> · применена настройка «DNS по умолчанию»</div></div>
 
               <div class="btnrow" style="margin-top:12px">
                 <button class="btn secondary"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
@@ -2455,7 +2667,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
           <section class="screen" id="s-enginesettings">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Назад</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Движок</span>
                 <span style="width:36px"></span>
               </div>
@@ -2470,20 +2682,22 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                   <span class="dot ok"></span>
                 </div>
                 <div class="btnrow" style="margin-top:12px">
-                  <button class="btn secondary" style="padding:10px 8px;font-size:14px"><svg class="ic"><use href="#i-rotate"/></svg>Перезапустить</button>
+                  <button class="btn secondary" style="padding:10px 8px;font-size:14px" data-goto="started"><svg class="ic"><use href="#i-rotate"/></svg>Перезапустить</button>
                   <button class="btn secondary" style="padding:10px 8px;font-size:14px" data-goto="enginelog"><svg class="ic"><use href="#i-doc"/></svg>Журнал</button>
                 </div>
               </div>
+              <p class="caption-line" data-goto="crash" style="cursor:pointer;color:var(--orange);font-weight:600">Состояние «Движок остановлен системой» — что можно сделать и отчёт об ошибке →</p>
 
               <div class="secl">Ресурсы</div>
               <div class="list">
                 <div class="row plain"><span class="k">Память</span><span class="v">2 ГБ</span></div>
               </div>
-              <div class="seg">
+              <div class="seg" id="memSeg">
                 <button>1 ГБ</button>
                 <button class="on">2 ГБ</button>
-                <button>4 ГБ</button>
+                <button disabled title="Недоступно на этом iPhone" style="opacity:.4;cursor:not-allowed">4 ГБ</button>
               </div>
+              <p class="caption-line">4 ГБ — недоступно на этом iPhone: телефон не даст столько памяти приложению.</p>
               <div class="list" style="margin-top:12px">
                 <div class="row plain"><span class="k">Процессоры</span><span class="v">3</span></div>
               </div>
@@ -2493,34 +2707,41 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <button class="on">3</button>
                 <button>4</button>
               </div>
+              <p class="caption-line">Память и процессоры применяются после пересоздания снимка движка.</p>
               <div class="list" style="margin-top:12px">
                 <div class="row plain"><span class="k">Диск данных</span><span class="v">24 ГБ · занято 340 МБ</span></div>
                 <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Расширить до 32 ГБ…</span></div>
               </div>
-              <p class="caption-line">Изменения применятся после перезапуска движка.</p>
+              <p class="caption-line">Расширение диска идёт с пересозданием снимка и перезапуском движка.</p>
+              <div class="list" style="margin-top:12px">
+                <div class="row plain"><span class="k">Хранить журналы</span><span class="v">7 дней · не больше 200 МБ</span></div>
+              </div>
+              <p class="caption-line">Старые сеансы журналов удаляются автоматически.</p>
 
               <div class="secl">Сеть и доступ</div>
               <div class="list">
-                <div class="row plain"><span class="k">Docker API</span><span class="v mono">127.0.0.1:23750</span></div>
+                <div class="row plain"><span class="k">API движка</span><span class="v mono">127.0.0.1:23750</span></div>
                 <div class="row plain"><span class="k">DNS по умолчанию</span><span class="v">как у устройства</span></div>
-                <div class="row plain"><span class="k">Доступ извне</span><span class="v">выключен</span></div>
+                <div class="row plain"><span class="k">Доступ из локальной сети</span><span class="v" style="color:var(--green)">порты приложений</span></div>
               </div>
-              <p class="caption-line">API и порты приложений доступны только этому устройству — ничего не открыто в сеть.</p>
+              <p class="caption-line">Порты приложений доступны из локальной сети. Пока Stead открыт на экране, приложения видны другим устройствам в этой же сети по адресу телефона. API движка и управление движком — только с этого устройства (127.0.0.1).</p>
+              <p class="caption-line">Приложения работают, пока Stead открыт на экране. Если свернуть Stead или заблокировать экран, они останавливаются до возврата.</p>
+              <p class="caption-line">Stead использует локальную сеть, чтобы приложения были доступны другим устройствам.</p>
 
               <div class="secl">Снимок движка</div>
               <div class="list">
                 <div class="row plain"><span class="k">Состояние</span><span class="v">готов · 180 МБ · 12 дек</span></div>
-                <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Пересоздать снимок</span></div>
-                <div class="row plain tap"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Сбросить снимок</span><span class="v" style="font-size:12.5px;color:var(--label2)">запуск будет дольше</span></div>
+                <div class="row plain tap" id="snapRecreate"><span style="color:var(--blue);font-size:14.5px;font-weight:500">Пересоздать</span></div>
               </div>
+              <p class="caption-line">Снимок пересоздаётся заново; приложения, образы и данные остаются на месте. Это нужно, чтобы применить память и процессоры.</p>
 
               <div class="list" style="margin-top:14px">
-                <div class="row tiled tap">
+                <div class="row tiled tap" id="resetEngineRow">
                   <span class="tile sm g-red"><svg class="ic"><use href="#i-trash"/></svg></span>
-                  <div class="grow"><div class="t" style="font-size:15.5px;color:var(--red)">Сбросить движок</div><div class="sub">Удалит все приложения, образы и данные на устройстве</div></div>
+                  <div class="grow"><div class="t" style="font-size:15.5px;color:var(--red)">Сбросить движок</div><div class="sub">Сбросит состояние ВМ и пересоздаст снимок — приложения, образы и данные пропадут</div></div>
                 </div>
               </div>
-              <p class="footnote">Docker Engine 27 · Alpine Linux 3.20 · Stead 0.5 (412)</p>
+              <p class="footnote">Stead 0.5 (412) · Alpine Linux 3.20</p>
             </div>
           </section>
 
@@ -2528,7 +2749,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
           <section class="screen" id="s-images">
             <div class="scroll">
               <div class="navbar">
-                <button class="back" data-back><svg class="ic"><use href="#i-back"/></svg>Настройки</button>
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Расширенное</span>
                 <span style="width:36px"></span>
               </div>
@@ -2549,8 +2770,9 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
 
               <div style="display:flex;gap:8px;margin-top:14px">
                 <button class="btn soft small">Загрузить образ…</button>
-                <button class="btn secondary small">Очистить…</button>
+                <button class="btn secondary small" id="imgCleanBtn">Очистить…</button>
               </div>
+              <p class="caption-line">Свободно на iPhone: 1,8 ГБ</p>
 
               <div class="secl">5 образов · 2,2 ГБ</div>
               <div class="list">
@@ -2600,25 +2822,430 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
             </div>
           </section>
 
+          <!-- ============ DATA / IMAGES & STORAGE ============ -->
+          <section class="screen" id="s-data">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">Образы и данные</span>
+                <button class="navdone" id="dataSelectAll" style="opacity:1">Выбрать все</button>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+                <button class="btn secondary small" id="dataDelSelected"><svg class="ic"><use href="#i-trash"/></svg>Удалить выбранное</button>
+                <button class="btn soft small" id="dataDelUnused">Удалить неиспользуемые</button>
+              </div>
+              <p class="caption-line">Свободно на iPhone: 1,8 ГБ</p>
+
+              <div class="secl">Образы</div>
+              <div class="list" id="dataListImages">
+                <div class="row tiled drow" data-used="1">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t mono" style="font-size:13.5px;font-weight:600">nextcloud:29</div><div class="sub mono" style="font-size:11px">1,18 ГБ · используется: «Домашнее облако»</div></div>
+                </div>
+                <div class="row tiled drow" data-used="1">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t mono" style="font-size:13.5px;font-weight:600">postgres:16</div><div class="sub mono" style="font-size:11px">428 МБ · используется: «База данных»</div></div>
+                </div>
+                <div class="row tiled drow" data-used="1">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t mono" style="font-size:13.5px;font-weight:600">nginx:1.27</div><div class="sub mono" style="font-size:11px">61 МБ · используется: «Веб-сервер»</div></div>
+                </div>
+                <div class="row tiled drow" data-used="0">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t mono" style="font-size:13.5px;font-weight:600">python:3.12</div><div class="sub mono" style="font-size:11px">349 МБ · <span style="color:var(--orange)">не используется</span></div></div>
+                </div>
+                <div class="row tiled drow" data-used="0">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t mono" style="font-size:13.5px;font-weight:600;color:var(--label2)">&lt;none&gt;:&lt;none&gt;</div><div class="sub mono" style="font-size:11px">214 МБ · <span style="color:var(--orange)">не используется</span></div></div>
+                </div>
+              </div>
+
+              <div class="secl">Данные и тома</div>
+              <div class="list" id="dataListVols">
+                <div class="row tiled drow" data-used="1">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t" style="font-size:15px">web-data</div><div class="sub">340 МБ · данные «Веб-сервер»</div></div>
+                </div>
+                <div class="row tiled drow" data-used="0">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t" style="font-size:15px">pgdata-old</div><div class="sub">1,2 ГБ · <span style="color:var(--orange)">не используется</span></div></div>
+                </div>
+                <div class="row tiled drow" data-used="0">
+                  <span class="dchk"></span>
+                  <div class="grow"><div class="t" style="font-size:15px">build-cache</div><div class="sub">90 МБ · <span style="color:var(--orange)">не используется</span></div></div>
+                </div>
+              </div>
+              <p class="hintline">Отметьте строки вручную и нажмите «Удалить выбранное» или «Выбрать все». «Удалить неиспользуемые» очистит образы и тома, которые не принадлежат ни одному приложению.</p>
+            </div>
+          </section>
+
+          <!-- ============ NEW IMAGE (Dockerfile / Compose) ============ -->
+          <section class="screen" id="s-build">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">Новый образ</span>
+                <button class="navdone on" id="buildRun">Собрать</button>
+              </div>
+              <div class="expbadge" style="margin:12px 0 0">Эксперимент</div>
+              <p class="caption-line">Сборка на телефоне может занять много времени; образы только linux/arm64.</p>
+              <div class="list" style="margin-top:12px">
+                <div class="row plain"><span class="k">Название образа</span><input class="input" id="buildName" value="memo-notes"></div>
+              </div>
+              <div class="chips" style="margin-top:12px">
+                <button class="chip on" data-build-mode="dockerfile">Dockerfile</button>
+                <button class="chip" data-build-mode="compose">Compose</button>
+              </div>
+              <textarea id="buildCode" class="mono" spellcheck="false" style="width:100%;height:230px;margin-top:10px;background:#0c0c10;color:#e9e9ee;border:0;border-radius:16px;padding:12px;font-size:12px;line-height:1.45;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.1);resize:none;box-sizing:border-box">FROM alpine:3.20
+RUN apk add --no-cache python3
+COPY app.py /app/app.py
+WORKDIR /app
+EXPOSE 8000
+CMD ["python3", "app.py"]</textarea>
+              <p class="footnote">Образ сохранится в библиотеке — из него можно создать приложение с портом, данными и настройками.</p>
+            </div>
+          </section>
+
+          <!-- ============ ABOUT ============ -->
+          <section class="screen" id="s-about">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">О программе</span>
+                <span style="width:28px"></span>
+              </div>
+              <div class="card flat" style="margin-top:12px">
+                <div class="t" style="font-size:19px;font-weight:700">Stead</div>
+                <div class="sub">Версия 0.5 (412)</div>
+              </div>
+              <div class="list" style="margin-top:12px">
+                <div class="row plain"><span class="k">Версия</span><span class="v">0.5 (412)</span></div>
+                <div class="row plain"><span class="k">Движок контейнеров</span><span class="v">Docker Engine 27</span></div>
+                <div class="row plain"><span class="k">Гостевая система</span><span class="v">Alpine Linux 3.20</span></div>
+                <div class="row plain"><span class="k">Устройство</span><span class="v">iPhone</span></div>
+                <div class="row plain"><span class="k">Доступ из локальной сети</span><span class="v" style="color:var(--green)">порты приложений</span></div>
+              </div>
+              <p class="caption-line">Порты приложений доступны из локальной сети, пока Stead открыт на экране. API движка — только с этого устройства (127.0.0.1).</p>
+              <p class="caption-line">Локальный API движка 127.0.0.1:23750 · поддерживается подмножество команд Docker API</p>
+              <p class="footnote">Stead запускает контейнеры в локальной виртуальной машине на устройстве. Docker Engine и Docker — товарные знаки Docker, Inc. Полная техническая информация находится только здесь.</p>
+            </div>
+          </section>
+
+          <!-- ============ AI ASSISTANT ============ -->
+          <section class="screen" id="s-ai">
+            <div class="ai-wrap">
+              <div class="navbar" style="margin-bottom:6px">
+                <span style="width:64px"></span>
+                <span class="navtitle" style="display:flex;flex-direction:column;align-items:center;gap:2px"><span>Помощник</span><span class="expbadge" style="margin-top:0">Эксперимент</span></span>
+                <span style="width:64px"></span>
+              </div>
+              <div class="ai-scroll" id="aiScroll">
+                <div class="card flat" style="display:flex;align-items:center;gap:10px;padding:11px 13px;margin-bottom:10px">
+                  <span class="tile sm g-purple"><svg class="ic"><use href="#i-sliders"/></svg></span>
+                  <div class="grow"><div class="t" style="font-size:14px">Модель не настроена</div><div class="sub" style="white-space:normal">Укажите провайдера и ключ — без ключа помощник недоступен</div></div>
+                  <button class="btn soft small" data-goto="aisettings">Настроить</button>
+                </div>
+                <div class="msg bot">Привет! Я помогу с приложениями: найду образ по описанию, создам приложение, соберу образ из Dockerfile или Compose. Чем заняться?</div>
+                <div class="ai-sugg">
+                  <button data-ai-q="Найди образ для заметок с веб-интерфейсом">Найти образ для заметок</button>
+                  <button data-ai-q="Создай приложение из nginx:1.27 на порту 8080">Создать приложение</button>
+                  <button data-ai-q="Собери образ из Dockerfile">Собрать образ из Dockerfile</button>
+                </div>
+                <div class="msg user">Найди образ для заметок с веб-интерфейсом</div>
+                <div class="msg bot">Нашёл подходящий образ:<div class="ai-card"><div class="ai-grow"><b>memos</b><small>Заметки с веб-интерфейсом · 28 МБ</small></div><button class="btn soft small" data-goto="create">Создать</button></div></div>
+              </div>
+              <div class="ai-inputbar">
+                <input id="aiInput" placeholder="Напишите, что нужно сделать…" autocomplete="off">
+                <button class="ai-send" id="aiSend" title="Отправить"><svg class="ic"><use href="#i-arrow-up"/></svg></button>
+              </div>
+            </div>
+            <nav class="tabbar"></nav>
+          </section>
+
+          <!-- ============ VOLUMES ============ -->
+          <section class="screen" id="s-volumes">
+            <div class="scroll with-tabbar">
+              <header class="large-head">
+                <div class="head-row">
+                  <div class="grow">
+                    <h1 class="lt">Хранилище</h1>
+                    <p class="head-sub">Тома данных ваших приложений</p>
+                  </div>
+                  <div class="head-actions">
+                    <button class="iconbtn accent" id="newVolBtn" title="Создать том"><svg class="ic"><use href="#i-plus"/></svg></button>
+                  </div>
+                </div>
+              </header>
+              <p class="caption-line" style="padding-top:8px">Свободно на iPhone: 1,8 ГБ · Журналы: 4,2 МБ</p>
+              <div class="secl">Тома</div>
+              <div class="list" id="volList">
+                <div class="vol-item">
+                  <div class="row tiled tap vol-row">
+                    <span class="tile sm g-blue"><svg class="ic"><use href="#i-drive"/></svg></span>
+                    <div class="grow"><div class="t">web-data</div><div class="sub">340 МБ · «Веб-сервер»</div></div>
+                    <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+                  </div>
+                  <div class="vol-detail" hidden>
+                    <div class="vfile"><span>index.html</span><span class="mono">12 КБ</span></div>
+                    <div class="vfile"><span>style.css</span><span class="mono">3 КБ</span></div>
+                    <div class="vfile"><span>img/logo.png</span><span class="mono">48 КБ</span></div>
+                    <button class="btn secondary small vol-del"><svg class="ic"><use href="#i-trash"/></svg>Удалить том</button>
+                  </div>
+                </div>
+                <div class="vol-item">
+                  <div class="row tiled tap vol-row">
+                    <span class="tile sm g-green"><svg class="ic"><use href="#i-drive"/></svg></span>
+                    <div class="grow"><div class="t">pgdata</div><div class="sub">428 МБ · «База данных»</div></div>
+                    <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+                  </div>
+                  <div class="vol-detail" hidden>
+                    <div class="vfile"><span>PG_VERSION</span><span class="mono">3 Б</span></div>
+                    <div class="vfile"><span>base/16384/</span><span class="mono">402 МБ</span></div>
+                    <div class="vfile"><span>pg_wal/</span><span class="mono">26 МБ</span></div>
+                    <button class="btn secondary small vol-del"><svg class="ic"><use href="#i-trash"/></svg>Удалить том</button>
+                  </div>
+                </div>
+                <div class="vol-item">
+                  <div class="row tiled tap vol-row">
+                    <span class="tile sm g-gray"><svg class="ic"><use href="#i-drive"/></svg></span>
+                    <div class="grow"><div class="t" style="color:var(--label2)">pgdata-old</div><div class="sub">1,2 ГБ · <span style="color:var(--orange)">не используется</span></div></div>
+                    <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+                  </div>
+                  <div class="vol-detail" hidden>
+                    <div class="vfile"><span>PG_VERSION</span><span class="mono">3 Б</span></div>
+                    <div class="vfile"><span>base/</span><span class="mono">1,1 ГБ</span></div>
+                    <button class="btn secondary small vol-del"><svg class="ic"><use href="#i-trash"/></svg>Удалить том</button>
+                  </div>
+                </div>
+                <div class="vol-item">
+                  <div class="row tiled tap vol-row">
+                    <span class="tile sm g-gray"><svg class="ic"><use href="#i-drive"/></svg></span>
+                    <div class="grow"><div class="t" style="color:var(--label2)">build-cache</div><div class="sub">90 МБ · <span style="color:var(--orange)">не используется</span></div></div>
+                    <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+                  </div>
+                  <div class="vol-detail" hidden>
+                    <div class="vfile"><span>cache/</span><span class="mono">90 МБ</span></div>
+                    <button class="btn secondary small vol-del"><svg class="ic"><use href="#i-trash"/></svg>Удалить том</button>
+                  </div>
+                </div>
+              </div>
+              <p class="hintline">Тап по тому — открыть файлы: папки, чтение и правка, создание файлов и загрузка из iPhone. Долгое нажатие — меню удаления. «+» создаёт новый том.</p>
+            </div>
+            <nav class="tabbar"></nav>
+          </section>
+
+          <!-- ============ IMAGE DETAIL ============ -->
+          <section class="screen" id="s-image">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle" id="imgTitle">nextcloud:29</span>
+                <span style="width:28px"></span>
+              </div>
+              <div class="card flat" style="margin-top:12px">
+                <div class="t" id="imgHead" style="font-size:19px;font-weight:700">Nextcloud</div>
+                <div class="sub" id="imgSub">Образ · 1,18 ГБ · 12 слоёв</div>
+                <p class="herodesc" id="imgDesc" style="margin-top:10px"></p>
+              </div>
+              <div class="secl">Тег</div>
+              <div class="chips" id="imgTags"></div>
+              <div class="list" style="margin-top:10px">
+                <div class="row plain"><span class="k">Свой тег</span><input class="input" id="imgCustomTag" placeholder="например 29-apache"></div>
+              </div>
+              <div class="secl">О образе</div>
+              <div class="list">
+                <div class="row plain"><span class="k">Размер</span><span class="v" id="imgSize">1,18 ГБ</span></div>
+                <div class="row plain"><span class="k">Слоёв</span><span class="v" id="imgLayers">12</span></div>
+                <div class="row plain"><span class="k">Загрузок</span><span class="v" id="imgPulls">1,2 млрд</span></div>
+                <div class="row plain"><span class="k">Платформа</span><span class="v" id="imgPlatform">linux/arm64</span></div>
+              </div>
+              <p class="caption-line"><a id="imgDocs" href="#" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:none;font-weight:600">Страница образа в каталоге ↗</a></p>
+              <button class="btn primary" id="imgCreate" style="margin-top:16px"><svg class="ic"><use href="#i-plus"/></svg>Создать приложение</button>
+              <p class="footnote">Приложение создаётся из образа: имя, порт, данные и настройки. Выбранный тег: <span class="mono" id="imgChosenTag">latest</span></p>
+            </div>
+          </section>
+
+          <!-- ============ VOLUME FILES ============ -->
+          <section class="screen" id="s-volfiles">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle" id="vfTitle">web-data</span>
+                <button class="iconbtn accent" id="vfPlusBtn" title="Добавить"><svg class="ic"><use href="#i-plus"/></svg></button>
+              </div>
+              <div class="vf-path" id="vfPath">/web-data</div>
+              <div class="vf-grid" id="vfList"></div>
+              <p class="hintline">Тап по папке — открыть, по текстовому файлу — редактировать. Долгое нажатие — экспорт, копировать, переместить, переименовать, удалить. «+» — новая папка, файл или импорт.</p>
+            </div>
+          </section>
+
+          <!-- ============ VOLUME FILE EDITOR ============ -->
+          <section class="screen" id="s-voledit">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle" id="veTitle">index.html</span>
+                <button class="navdone on" id="veSave">Сохранить</button>
+              </div>
+              <div class="vf-path" id="vePath">/web-data/index.html</div>
+              <textarea id="veText" class="mono" spellcheck="false" style="width:100%;height:320px;margin-top:10px;background:#0c0c10;color:#e9e9ee;border:0;border-radius:16px;padding:12px;font-size:12px;line-height:1.45;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.1);resize:none;box-sizing:border-box"></textarea>
+              <p class="footnote">Файл хранится в томе и сразу доступен приложению.</p>
+            </div>
+          </section>
+
+          <!-- ============ ENGINE STARTED (автостарт) ============ -->
+          <section class="screen" id="s-started">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">Движок запущен</span>
+                <span style="width:36px"></span>
+              </div>
+              <div class="card flat" style="margin-top:12px">
+                <div class="t" style="font-size:19px;font-weight:700">Движок запущен</div>
+                <p class="herodesc" style="margin-top:8px">Приложения с включённым автостартом поднялись сами. Остальные ждут команды — «Открыть Stead» не значит, что всё уже работает.</p>
+              </div>
+              <div class="secl">Остановлены</div>
+              <div class="list" id="startedList">
+                <div class="row tiled">
+                  <span class="tile sm g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
+                  <div class="grow"><div class="t" style="font-size:15px">Домашнее облако</div><div class="sub">nextcloud:29 · автозапуск выключен</div></div>
+                  <span class="state off">Остановлено</span>
+                </div>
+                <div class="row tiled">
+                  <span class="tile sm g-green"><svg class="ic"><use href="#i-db"/></svg></span>
+                  <div class="grow"><div class="t" style="font-size:15px">База данных</div><div class="sub">postgres:16 · автозапуск выключен</div></div>
+                  <span class="state off">Остановлено</span>
+                </div>
+              </div>
+              <p class="caption-line">Включить «Запускать вместе с движком» можно в расширенных настройках приложения.</p>
+              <button class="btn primary" id="startAllBtn" style="margin-top:14px">Запустить все</button>
+            </div>
+          </section>
+
+          <!-- ============ PORT BUSY ERROR ============ -->
+          <section class="screen" id="s-portbusy">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">Ошибка запуска</span>
+                <span style="width:36px"></span>
+              </div>
+              <div class="card flat" style="text-align:center;padding:20px;margin-top:12px">
+                <span class="tile lg g-orange" style="margin:0 auto 12px"><svg class="ic"><use href="#i-warn"/></svg></span>
+                <div class="t" style="font-size:18px;font-weight:700">Порт 8080 занят приложением «Веб-сервер»</div>
+                <p class="herodesc" style="margin-top:8px">Остановите его или измените порт</p>
+              </div>
+              <button class="btn primary" data-goto="edit" style="margin-top:14px">Изменить порт</button>
+              <button class="btn secondary" data-back style="margin-top:8px">Назад</button>
+              <p class="caption-line">Если порт занят системным приложением на телефоне — текст: «Порт 8080 занят другим приложением на телефоне. Выберите другой».</p>
+            </div>
+          </section>
+
+          <!-- ============ NO SPACE ERROR ============ -->
+          <section class="screen" id="s-nospace">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">Недостаточно места</span>
+                <span style="width:36px"></span>
+              </div>
+              <div class="card flat" style="text-align:center;padding:20px;margin-top:12px">
+                <span class="tile lg g-orange" style="margin:0 auto 12px"><svg class="ic"><use href="#i-warn"/></svg></span>
+                <div class="t" style="font-size:18px;font-weight:700">Недостаточно места</div>
+                <p class="herodesc" style="margin-top:8px">Недостаточно места: нужно 1,2 ГБ, свободно 400 МБ. Удалите ненужные приложения или образы</p>
+              </div>
+              <button class="btn primary" data-goto="volumes" style="margin-top:14px">Открыть Хранилище</button>
+              <button class="btn secondary" data-back style="margin-top:8px">Назад</button>
+            </div>
+          </section>
+
+          <!-- ============ CRASH / EMERGENCY STOP ============ -->
+          <section class="screen" id="s-crash">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">Приложение остановлено</span>
+                <span style="width:36px"></span>
+              </div>
+              <div class="card flat" style="margin-top:12px">
+                <div class="t" style="font-size:18px;font-weight:700;color:var(--red)">Приложение остановлено: телефону не хватило памяти</div>
+                <p class="herodesc" style="margin-top:8px">Движок был остановлен системой. Данные и настройки приложения сохранены.</p>
+              </div>
+              <div class="secl">Что можно сделать</div>
+              <button class="btn primary" id="crashRestart">Запустить снова</button>
+              <button class="btn secondary" data-goto="enginesettings" style="margin-top:8px">Уменьшить память движка</button>
+              <div class="note" style="margin-top:10px">
+                <svg class="ic"><use href="#i-warn"/></svg>
+                <span>Закройте другие приложения на iPhone, чтобы освободить память, затем запустите приложение снова.</span>
+              </div>
+              <button class="btn secondary" id="crashReport" style="margin-top:12px">Отправить отчёт об ошибке</button>
+              <p class="footnote">Отчёт собирает журнал движка и сеансы контейнеров; состав можно посмотреть до отправки.</p>
+            </div>
+          </section>
+
+          <!-- ============ IMPORT: IMAGE NOT FOUND ============ -->
+          <section class="screen" id="s-ingerror">
+            <div class="scroll">
+              <div class="navbar">
+                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+                <span class="navtitle">Импорт</span>
+                <span style="width:36px"></span>
+              </div>
+              <div class="card flat" style="text-align:center;padding:20px;margin-top:12px">
+                <span class="tile lg g-orange" style="margin:0 auto 12px"><svg class="ic"><use href="#i-warn"/></svg></span>
+                <div class="t" style="font-size:18px;font-weight:700">Образ foo/bar:1.2 не найден</div>
+                <p class="herodesc" style="margin-top:8px">Образ foo/bar:1.2 не найден. Скачать его не удалось. Добавьте образ вручную в Библиотеке («Загрузить образ…») и повторите импорт.</p>
+              </div>
+              <button class="btn primary" data-goto="library" style="margin-top:14px">Открыть Библиотеку</button>
+              <button class="btn secondary" data-back style="margin-top:8px">Ввести другой образ</button>
+              <p class="caption-line">Если образ уже есть на устройстве, импорт продолжается без запроса сети.</p>
+            </div>
+          </section>
+
+          <!-- ============ AI SETTINGS ============ -->
+          <section class="screen sheetmode" id="s-aisettings">
+            <div class="sheet">
+              <div class="grabber"></div>
+              <div class="sheethead">
+                <button class="shclose" data-back><svg class="ic"><use href="#i-x"/></svg></button>
+                <span class="st">Помощник</span>
+                <span style="width:28px"></span>
+              </div>
+              <div class="scroll">
+                <div class="list" style="margin-top:0">
+                  <div class="row plain tap"><span class="k">Провайдер</span><span class="v" style="display:flex;align-items:center;gap:6px">Не выбран<span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
+                  <div class="row plain"><span class="k">Ключ</span><input class="input" type="password" placeholder="sk-…" autocomplete="off"></div>
+                </div>
+                <p class="caption-line">Без ключа помощник недоступен. Ключ хранится в связке ключей устройства. Запросы отправляются только по кнопке; данные контейнеров не передаются без вашего согласия.</p>
+                <button class="btn primary" id="aiSaveSettings" style="margin-top:14px">Сохранить</button>
+                <div class="expbadge" style="margin-top:14px">Эксперимент</div>
+              </div>
+            </div>
+          </section>
+
           <!-- ============ SETTINGS ============ -->
           <section class="screen" id="s-settings">
             <div class="scroll with-tabbar">
               <header class="large-head">
-                <h1 class="lt">Настройки</h1>
+                <h1 class="lt">Профиль</h1>
               </header>
+              <div class="card flat" style="display:flex;align-items:center;gap:13px">
+                <span class="tile g-indigo" style="border-radius:50%"><svg class="ic"><use href="#i-user"/></svg></span>
+                <div class="grow">
+                  <div class="t" style="font-size:17px;font-weight:700">Владелец</div>
+                  <div class="sub">Аккаунта нет — всё хранится только на этом iPhone</div>
+                </div>
+              </div>
+              <div class="list" style="margin-top:12px">
+                <div class="row plain"><span class="k">Имя устройства</span><input class="input" value="iPhone Владельца"></div>
+              </div>
 
               <div class="secl" style="padding-top:12px">Движок</div>
-              <div class="list">
-                <div class="row tiled tap" data-goto="enginesettings">
-                  <span class="tile sm g-green"><svg class="ic"><use href="#i-box"/></svg></span>
-                  <div class="grow">
-                    <div class="t" style="font-size:15.5px">Работает</div>
-                    <div class="sub">Запущен 1,2 с назад</div>
-                  </div>
-                  <span class="dot ok"></span>
-                </div>
-                <div class="row plain tap"><span class="k" style="color:var(--blue)">Перезапустить движок</span></div>
-                <div class="row plain tap" data-goto="enginelog"><span class="k" style="color:var(--blue)">Журнал движка</span></div>
+              <div class="estrip" data-goto="enginesettings" role="button" aria-label="Движок работает — параметры" style="margin-top:4px;padding:13px 16px;font-size:15px;gap:10px">
+                <span class="dot ok"></span>
+                <span style="flex:1">Движок работает</span>
+                <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </div>
 
               <div class="secl">Хранилище</div>
@@ -2634,9 +3261,6 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <div class="lg-row"><span><i class="lgd" style="background:var(--purple)"></i>Снимок движка</span><span class="lgv">180 МБ</span></div>
                 <div class="lg-row"><span><i class="lgd" style="background:#8e8e93"></i>Журналы</span><span class="lgv">12 МБ</span></div>
               </div>
-              <div class="list" style="margin-top:12px">
-                <div class="row plain tap"><span class="k" style="color:var(--blue)">Очистить…</span><span class="v" style="font-size:13px;color:var(--label2)">можно освободить 214 МБ</span></div>
-              </div>
 
               <div class="secl">Вид</div>
               <div class="list">
@@ -2648,16 +3272,16 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
 
               <button class="toggle" data-toggle="adv-settings">
                 <span class="ticon"><svg class="ic"><use href="#i-sliders"/></svg></span>
-                <span class="grow">Расширенные настройки<span class="tsub">образы, тома, сети и сборки, DNS, движок, API, реестры, события</span></span>
+                <span class="grow">Расширенные настройки<span class="tsub">DNS, движок, API, реестры, события</span></span>
                 <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </button>
               <div class="advbody" id="adv-settings" hidden>
                 <div class="list">
-                  <div class="row plain tap" data-goto="images"><span class="k" style="color:var(--blue)">Образы, тома, сети и сборки</span><span class="v" style="font-size:13px;color:var(--label2)">5 образов · 1,9 ГБ</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
                   <div class="row plain tap" data-goto="enginesettings"><span class="k" style="color:var(--blue)">Параметры движка</span><span class="v" style="font-size:13px;color:var(--label2)">3 CPU · 2 ГБ</span></div>
                   <div class="row plain tap"><span class="k">DNS</span><span class="v" style="font-size:13px;color:var(--label2)">по умолчанию</span></div>
                   <div class="row plain tap"><span class="k" style="color:var(--blue)">Реестры и учётные записи</span></div>
-                  <div class="row plain tap"><span class="k" style="color:var(--blue)">События Docker</span></div>
+                  <div class="row plain tap"><span class="k" style="color:var(--blue)">События</span></div>
+                  <div class="row plain tap" data-goto="about"><span class="k" style="color:var(--blue)">О программе</span><span class="v" style="font-size:13px;color:var(--label2)">0.5 (412)</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
                 </div>
                 <div class="card">
                   <div style="display:flex;justify-content:space-between;align-items:center">
@@ -2665,14 +3289,11 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                     <span class="v mono">127.0.0.1:23750</span>
                   </div>
                   <button class="btn soft small" style="margin-top:12px">Скопировать адрес</button>
-                  <p class="footnote" style="text-align:left;margin:10px 0 0">Docker API работает, пока Stead открыт. Порт доступен только этому устройству.</p>
+                  <p class="footnote" style="text-align:left;margin:10px 0 0">Локальный API работает, пока Stead открыт. Порт доступен только этому устройству.</p>
                 </div>
               </div>
 
-              <div class="list" style="margin-top:12px">
-                <div class="row plain tap"><span class="k" style="color:var(--red)">Сбросить снимок движка</span></div>
-              </div>
-              <p class="footnote">Stead 0.5 (412) · Docker Engine 27 · Alpine Linux</p>
+              <p class="footnote">Stead 0.5 (412) · Alpine Linux</p>
             </div>
             <nav class="tabbar">
               <button class="tab" data-goto="apps"><svg class="ic"><use href="#i-box"/></svg><span>Приложения</span></button>
@@ -2680,6 +3301,38 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               <button class="tab active" data-goto="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Настройки</span></button>
             </nav>
           </section>
+
+          <div class="modalback" id="resetEngineModal">
+            <div class="modalcard">
+              <h3>Сбросить движок?</h3>
+              <div>Состояние ВМ и снимок будут удалены и созданы заново: приложения, образы и данные пропадут</div>
+              <div class="mrow">
+                <button data-modal-close>Отмена</button>
+                <button class="danger" id="resetConfirm">Сбросить и пересоздать</button>
+              </div>
+            </div>
+          </div>
+          <div class="modalback" id="imageDelModal">
+            <div class="modalcard">
+              <h3>Удалить образ?</h3>
+              <div id="imageDelText">На этом образе: «Домашнее облако». Они будут остановлены и удалены</div>
+              <div class="mrow">
+                <button data-modal-close>Отмена</button>
+                <button class="danger" id="imageDelConfirm">Удалить образ и приложения</button>
+              </div>
+            </div>
+          </div>
+          <div class="modalback" id="reportModal">
+            <div class="modalcard">
+              <h3>Отчёт об ошибке</h3>
+              <div>В отчёт войдут:</div>
+              <div style="font-size:13px;color:var(--label2);line-height:1.6">• версия Stead 0.5 (412) и модель iPhone<br>• журнал движка · 12 МБ<br>• журналы сеансов контейнеров · 6 сеансов<br>• состояние ВМ и последние ошибки</div>
+              <div class="mrow">
+                <button data-modal-close>Отмена</button>
+                <button id="reportSend">Отправить</button>
+              </div>
+            </div>
+          </div>
 
           <div class="homebar"></div>
         </div>
@@ -2775,7 +3428,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
   "use strict";
   var META = {
     enginelog: ["", "Журнал движка", "Отдельный экран: фильтры «Всё / Движок / Linux / Снимок / Гость», живая лента с миллисекундами, «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
-    enginesettings: ["", "Параметры движка", "Ресурсы (память 1/2/4 ГБ, процессоры 1–4, диск данных), сеть и доступ (Docker API только на устройстве, DNS по умолчанию, доступ извне выключен), снимок движка (пересоздать/сбросить) и «Сбросить движок» с предупреждением. Всё с пометкой, что применятся после перезапуска."],
+    enginesettings: ["", "Параметры движка", "Ресурсы (память 1/2/4 ГБ, процессоры 1–4, диск данных), сеть и доступ (локальный API только на устройстве, DNS по умолчанию, доступ извне выключен), снимок движка (пересоздать/сбросить) и «Сбросить движок» с предупреждением. Всё с пометкой, что применятся после перезапуска."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
     ttyapp: ["", "Терминал · сессия", "Полноэкранная сессия, подключённая к самому приложению: живая плашка «Сеанс подключён», вывод, добавочные клавиши (Esc, Ctrl, Tab, стрелки), строка ввода. «Приложения» — отсоединиться, приложение продолжает работать; красная кнопка — остановить."],
@@ -2800,13 +3453,27 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
     offline: ["15", "Библиотека · нет сети", "Офлайн ничего не ломает: установленные приложения работают, каталог честно говорит, что недоступен, и предлагает «Повторить». Добавление по QR или из буфера продолжает работать."],
     install: ["16", "Установка · форма", "Одна кнопка и два вопроса, на которые уже даны разумные ответы: имя и порт. «Открыть после установки» включено."],
     installp: ["17", "Установка · прогресс", "Вместо бесконечной крутилки — сколько скачано, сколько осталось и оценка времени. Отмена в любой момент."],
-    create: ["18", "Новое приложение", "Форма запуска: основа, имя, группа, доступ, данные, переменные. Интерактивный режим, сеть, DNS, перезапуск, лимиты, привилегии, TTY и «вставить docker run» — под кнопкой «Расширенные настройки»."],
+    create: ["18", "Новое приложение", "Форма запуска: основа, имя, группа, доступ, данные, переменные. Интерактивный режим, сеть, DNS, перезапуск, лимиты, привилегии, TTY и «вставить параметры запуска» — под кнопкой «Расширенные настройки»."],
     sharemenu: ["19", "Поделиться · маленькое меню", "Всплывает рядом с кнопкой «Поделиться»: заголовок «Домашнее облако · рецепт 4 КБ» и две строки — «Показать QR-код» (лист с QR) и «Отправить файл…» (родной лист iOS). QR нельзя встроить в системный лист — поэтому сначала выбор."],
     qr: ["20", "QR-код рецепта", "Большой QR-код на светлой карточке: получатель наводит камеру: «+» → «Сканировать QR». Только рецепт, 4 КБ, без образа."],
     share: ["21", "Лист iOS «Поделиться»", "Настоящий UIActivityViewController: AirDrop / Сообщения / Почта / Файлы. Только рецепт, 4 КБ, без образа. Никаких собственных действий внутри листа."],
     import: ["20", "Файл .stead из Файлов или AirDrop", "Когда .stead открывают в Stead не через «+», а из Файлов/AirDrop: видно, что внутри и сколько места понадобится. Ошибки «не хватает места» и «файл повреждён» — с конкретными действиями."],
     images: ["21", "Расширенное · образы, тома, сети, сборки", "Экран открывается из «Настроек» → «Расширенные настройки». Сегменты «Образы · Тома · Сети · Сборки», размеры, число слоёв, digest. Групповые сети видны в «Сетях». Массовый выбор долгим нажатием, «Очистить» с оценкой освобождаемого места."],
-    settings: ["22", "Настройки", "Движок, хранилище с наглядной диаграммой и предстоящей очисткой. Всё продвинутое — образы/тома/сети/сборки, параметры движка, DNS, реестры, события, API-адрес — под кнопкой «Расширенные настройки»."],
+    data: ["", "Образы и данные", "Управление хранилищем: отметка вручную, «Выбрать все», удаление выбранного и отдельно «Удалить неиспользуемые» образы и тома."],
+    build: ["", "Новый образ", "Сборка образа из Dockerfile или Compose: название, редактор, «Собрать». Образ попадает в библиотеку и используется для создания приложений."],
+    about: ["", "О программе", "Скрытый раздел с техническими подробностями: версия, движок контейнеров, гостевая система."],
+    ai: ["", "ИИ-помощник", "Чат, через который помощник управляет приложением: поиск образов по описанию, создание приложений, сборка образов из Dockerfile и Compose. Подсказки-действия и кнопки подтверждения."],
+    settings: ["22", "Профиль", "Профиль владельца и настройки: движок, хранилище с наглядной диаграммой и очисткой, оформление. Всё продвинутое — образы и данные, параметры движка, DNS, реестры, события, API-адрес, о программе — под кнопкой «Расширенные настройки»."],
+    volumes: ["23", "Хранилище · тома", "Список томов данных: занятое место, к какому приложению подключён. Тап по тому открывает файлы тома. Долгое нажатие — выбрать несколько и удалить. «+» создаёт новый том."],
+    volfiles: ["", "Том · файлы", "Просмотр файлов тома: хождение по папкам, чтение и правка файлов, создание папок и текстовых файлов, загрузка из iPhone и скачивание."],
+    voledit: ["", "Том · файл", "Чтение и редактирование текстового файла с сохранением в том и кнопкой «Скачать в iPhone»."],
+    image: ["", "Образ · описание", "Страница образа как в каталоге: описание, теги с возможностью вписать свой, размер, слои, загрузки, платформа, ссылка на страницу. Кнопка «Создать приложение» переносит выбранный образ и тег в форму создания."],
+    started: ["", "Движок запущен · автостарт", "Состояние после включения движка: приложения без автостарта остановлены, кнопка «Запустить все»."],
+    portbusy: ["", "Ошибка запуска · порт занят", "Ошибка запуска при занятом порте с кнопкой «Изменить порт»."],
+    nospace: ["", "Недостаточно места", "Блокирующая ошибка до старта скачивания при нехватке места на iPhone, переход в «Хранилище»."],
+    crash: ["", "Аварийная остановка", "Приложение остановлено из-за нехватки памяти: «Запустить снова», «Уменьшить память движка», подсказка закрыть другие приложения и отчёт об ошибке."],
+    ingerror: ["", "Импорт · образ не найден", "Ошибка импорта, когда образа нет локально и скачать его нельзя: переход в Библиотеку или ввод другого образа."],
+    aisettings: ["", "Помощник · настройка", "Провайдер и ключ модели; без ключа помощник недоступен. Запросы только по кнопке, данные не передаются без согласия."],
     ipad: ["23", "iPad · боковая панель", "Та же модель, адаптивная: сайдбар (движок всегда внизу), список с группой в цветной рамке и детали рядом. Ложится на iPadOS 18 (sidebarAdaptable)."]
   };
 
@@ -2850,6 +3517,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
     stageHead.classList.toggle('wide', isIpad);
 
     navs.forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-target') === id); });
+    if (typeof updateTabs === 'function') updateTabs(id);
 
     var m = META[id] || ["", "", ""];
     setText('scr-n', String(screens.indexOf(target) + 1));
@@ -3079,6 +3747,20 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
       go(nt);
       return;
     }
+    var qact = e.target.closest && e.target.closest('.qmenu [data-qact]');
+    if (qact){
+      var act = qact.getAttribute('data-qact');
+      closeQuick();
+      if (act === 'multi' && ctxScreen && ctxSelector){
+        if (typeof startMulti === 'function') startMulti(ctxScreen, ctxSelector, quickTarget && quickTarget.closest(ctxSelector));
+      } else if (act === 'delete' && quickTarget){
+        if (quickTarget.classList && quickTarget.classList.contains('inst-card') && requestImageDelete([quickTarget])) return;
+        var rmCell = quickTarget.closest && quickTarget.closest('.bcell');
+        if (rmCell) rmCell.remove(); else quickTarget.remove();
+        showToast('Удалено');
+      }
+      return;
+    }
     var g = e.target.closest('[data-goto]');
     if (g){
       var gid = g.getAttribute('data-goto');
@@ -3103,7 +3785,8 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
     '<button data-goto="edit">Настройки контейнера <svg class="ic"><use href="#i-pencil"/></svg></button>' +
     '<button data-goto="clone">Клонировать <svg class="ic"><use href="#i-copy"/></svg></button>' +
     '<button data-goto="sharemenu">Поделиться <svg class="ic"><use href="#i-share"/></svg></button>' +
-    '<button class="red">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>';
+    '<button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>' +
+    '<button class="red" data-qact="delete">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>';
   var GROUP_ITEMS = '<button data-goto="group">Открыть папку <svg class="ic"><use href="#i-chev"/></svg></button>' +
     '<button>Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>' +
     '<button data-goto="group">Настройки группы <svg class="ic"><use href="#i-pencil"/></svg></button>' +
@@ -3118,10 +3801,12 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
     var b = document.querySelector('.qback');
     if (b && b.parentNode) b.parentNode.removeChild(b);
   }
+  var quickTarget = null, ctxScreen = null, ctxSelector = null;
   function showQuick(blk, kind){
     closeQuick();
     var scr = blk.closest('.screen');
     if (!scr) return;
+    quickTarget = blk; ctxScreen = scr; ctxSelector = '.bcell:not(.addcell)';
     var r = blk.getBoundingClientRect(), sr = scr.getBoundingClientRect();
     var back = document.createElement('div');
     back.className = 'qback';
@@ -3243,8 +3928,12 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
   }
   function filterLib(query){
     var q = (query || '').trim().toLowerCase();
-    var cards = document.querySelectorAll('#s-library .scroll > .card');
+    var cards = document.querySelectorAll('#s-library .scroll .card');
+    var wrap = document.getElementById('installedWrap');
+    var toggle = document.getElementById('installedToggle');
     var visible = 0;
+    if (wrap) wrap.hidden = !q && wrap.getAttribute('data-open') !== '1';
+    if (toggle) toggle.classList.toggle('open', !!q || (wrap && wrap.getAttribute('data-open') === '1'));
     cards.forEach(function(c){
       var t = c.querySelector('.t');
       var name = t ? t.textContent.toLowerCase() : '';
@@ -3623,6 +4312,1043 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
     connQR.addEventListener('click', function(e){
       if (e.target === connQR || (e.target.closest && e.target.closest('[data-conn-close]'))) connQR.style.display = 'none';
     });
+
+    var HELPS = {
+      name: ['Имя', 'Понятное название приложения — видно на главном экране и в списках.', 'https://docs.docker.com/reference/cli/docker/container/run/#name'],
+      port: ['Порт', 'Внешний порт на устройстве → порт внутри контейнера. Нужен, чтобы открыть приложение в браузере или подключиться из локальной сети.', 'https://docs.docker.com/reference/cli/docker/container/run/#publish'],
+      data: ['Данные', 'Папка на устройстве, которая подключается внутрь контейнера. Файлы сохраняются между перезапусками.', 'https://docs.docker.com/reference/cli/docker/container/run/#volume'],
+      env: ['Переменные окружения', 'Пары КЛЮЧ=значение, которые передаются приложению при запуске — например, часовой пояс или пароль.', 'https://docs.docker.com/reference/cli/docker/container/run/#env'],
+      tty: ['Интерактивный режим', 'Приложение открывается как терминал: можно вводить команды. Аналог -i -t.', 'https://docs.docker.com/reference/cli/docker/container/run/#interactive'],
+      command: ['Команда', 'Команда, которая запускается внутри контейнера вместо заданной в образе.', 'https://docs.docker.com/reference/cli/docker/container/run/#command'],
+      restart: ['Перезапуск', 'Что делать при остановке или сбое: не перезапускать, при сбое или всегда.', 'https://docs.docker.com/reference/cli/docker/container/run/#restart-policies'],
+      dns: ['DNS', 'Серверы имён для контейнера вместо системных.', 'https://docs.docker.com/reference/cli/docker/container/run/#dns'],
+      network: ['Сеть', 'Какой сетью подключён контейнер: bridge — обычная изолированная сеть по умолчанию.', 'https://docs.docker.com/reference/cli/docker/container/run/#network'],
+      memory: ['Лимит памяти', 'Максимальная память для контейнера; если превысит — будет остановлен.', 'https://docs.docker.com/reference/cli/docker/container/run/#memory'],
+      cpu: ['Лимит процессора', 'Сколько процессора может занимать контейнер.', 'https://docs.docker.com/reference/cli/docker/container/run/#cpu'],
+      user: ['Пользователь', 'От чьего имени работать внутри контейнера: по умолчанию — из образа.', 'https://docs.docker.com/reference/cli/docker/container/run/#user']
+    };
+    var helpPop = document.createElement('div');
+    helpPop.id = 'helpPop';
+    swrap.appendChild(helpPop);
+    swrap.addEventListener('click', function(e){
+      var hb = e.target.closest && e.target.closest('.qhelp');
+      if (hb){
+        e.stopPropagation();
+        var h = HELPS[hb.getAttribute('data-help')];
+        if (!h) return;
+        helpPop.innerHTML = '<b>' + h[0] + '</b><br>' + h[1] + '<a href="' + h[2] + '" target="_blank" rel="noopener">Подробнее ↗</a>';
+        helpPop.style.display = 'block';
+        var sr = swrap.getBoundingClientRect(), br = hb.getBoundingClientRect();
+        var w = Math.min(232, sr.width - 24);
+        var x = br.left - sr.left + br.width / 2;
+        helpPop.style.width = w + 'px';
+        helpPop.style.left = Math.max(12, Math.min(x - w / 2, sr.width - w - 12)) + 'px';
+        helpPop.style.top = (br.bottom - sr.top + 8) + 'px';
+        return;
+      }
+      if (!e.target.closest || !e.target.closest('#helpPop')) helpPop.style.display = 'none';
+    });
+
+    function docUrl(a){ return 'https://docs.docker.com/reference/cli/docker/container/run/' + (a || ''); }
+    var ADD_OPTS = [
+      {k:'dns', label:'DNS', val:'по умолчанию', desc:'Серверы имён для контейнера вместо системных.', doc:'#dns'},
+      {k:'network', label:'Сеть', val:'bridge', desc:'Какой сетью подключён контейнер.', doc:'#network'},
+      {k:'memory', label:'Лимит памяти', val:'нет', desc:'Максимальная память для контейнера.', doc:'#memory'},
+      {k:'cpu', label:'Лимит процессора', val:'нет', desc:'Сколько процессора может занимать контейнер.', doc:'#cpu'},
+      {k:'user', label:'Пользователь', val:'по умолчанию', desc:'От чьего имени работать внутри контейнера.', doc:'#user'},
+      {k:'hostname', label:'Имя хоста', val:'по умолчанию', desc:'Сетевое имя контейнера.', doc:'#hostname'},
+      {k:'domainname', label:'Домен', val:'по умолчанию', desc:'Доменное имя контейнера.', doc:'#domainname'},
+      {k:'add-host', label:'Дополнительные хосты', val:'нет', desc:'Сопоставления «имя → IP» для контейнера.', doc:'#add-host'},
+      {k:'dns-search', label:'Поиск DNS', val:'нет', desc:'Суффиксы доменов для поиска имён.', doc:'#dns-search'},
+      {k:'dns-option', label:'Опции DNS', val:'нет', desc:'Дополнительные параметры DNS-запросов.', doc:'#dns-option'},
+      {k:'entrypoint', label:'Точка входа', val:'по умолчанию', desc:'Программа, которая запускается внутри контейнера вместо заданной в образе.', doc:'#entrypoint'},
+      {k:'workdir', label:'Рабочая папка', val:'по умолчанию', desc:'Папка внутри контейнера, с которой начинается работа.', doc:'#workdir'},
+      {k:'label', label:'Метки', val:'нет', desc:'Пары ключ=значение для описания и группировки контейнера.', doc:'#label'},
+      {k:'env-file', label:'Файл переменных', val:'нет', desc:'Файл со списком переменных окружения.', doc:'#env-file'},
+      {k:'tmpfs', label:'Временные файлы (tmpfs)', val:'нет', desc:'Папка в оперативной памяти — данные не пишутся на диск.', doc:'#tmpfs'},
+      {k:'read-only', label:'Только чтение', val:'выкл', desc:'Файловая система контейнера доступна только для чтения.', doc:'#read-only'},
+      {k:'privileged', label:'Привилегированный режим', val:'выкл', desc:'Контейнер получает расширенные права хоста.', doc:'#privileged'},
+      {k:'init', label:'Процесс-надзиратель', val:'выкл', desc:'Запускает init-процесс для корректной обработки сигналов и зомби-процессов.', doc:'#init'},
+      {k:'rm', label:'Удалять после остановки', val:'выкл', desc:'Удаляет контейнер и его данные после остановки.', doc:'#rm'},
+      {k:'shm-size', label:'Размер /dev/shm', val:'64m', desc:'Размер общей памяти устройства /dev/shm.', doc:'#shm-size'},
+      {k:'pids-limit', label:'Лимит процессов', val:'нет', desc:'Максимальное число процессов в контейнере.', doc:'#pids-limit'},
+      {k:'ulimit', label:'Ограничения ulimit', val:'по умолчанию', desc:'Ограничения ресурсов для процессов контейнера.', doc:'#ulimit'},
+      {k:'cap-add', label:'Возможности +', val:'нет', desc:'Добавить ядерные возможности сверх стандартных.', doc:'#cap-add'},
+      {k:'cap-drop', label:'Возможности −', val:'нет', desc:'Убрать ядерные возможности.', doc:'#cap-drop'},
+      {k:'security-opt', label:'Параметры безопасности', val:'по умолчанию', desc:'Настройки защиты: seccomp, AppArmor, SELinux.', doc:'#security-opt'},
+      {k:'device', label:'Устройства', val:'нет', desc:'Подключить устройство хоста внутрь контейнера.', doc:'#device'},
+      {k:'group-add', label:'Дополнительные группы', val:'нет', desc:'Группы пользователей, в которые входит контейнер.', doc:'#group-add'},
+      {k:'sysctl', label:'Параметры ядра', val:'нет', desc:'Настройки sysctl для контейнера.', doc:'#sysctl'},
+      {k:'platform', label:'Платформа', val:'авто', desc:'Архитектура образа: amd64 или arm64.', doc:'#platform'},
+      {k:'mac-address', label:'MAC-адрес', val:'авто', desc:'Сетевой MAC-адрес контейнера.', doc:'#mac-address'},
+      {k:'ip', label:'IP-адрес', val:'авто', desc:'Сетевой адрес контейнера в сети.', doc:'#ip'},
+      {k:'ip6', label:'IPv6-адрес', val:'авто', desc:'Адрес контейнера в сети IPv6.', doc:'#ip6'},
+      {k:'network-alias', label:'Псевдонимы сети', val:'нет', desc:'Дополнительные имена контейнера в сети.', doc:'#network-alias'},
+      {k:'publish-all', label:'Публиковать все порты', val:'выкл', desc:'Открыть наружу все порты, указанные в образе.', doc:'#publish-all'},
+      {k:'health-cmd', label:'Проверка здоровья', val:'нет', desc:'Команда проверки, работает ли приложение внутри.', doc:'#health-cmd'},
+      {k:'health-interval', label:'Интервал проверки', val:'0s', desc:'Как часто выполнять проверку здоровья.', doc:'#health-interval'},
+      {k:'health-timeout', label:'Таймаут проверки', val:'0s', desc:'Сколько ждать ответа проверки здоровья.', doc:'#health-timeout'},
+      {k:'health-retries', label:'Попыток проверки', val:'3', desc:'Сколько неудач подряд считать нездоровым.', doc:'#health-retries'},
+      {k:'stop-signal', label:'Сигнал остановки', val:'SIGTERM', desc:'Сигнал, которым останавливать приложение.', doc:'#stop-signal'},
+      {k:'stop-timeout', label:'Таймаут остановки', val:'0s', desc:'Сколько ждать перед принудительной остановкой.', doc:'#stop-timeout'},
+      {k:'log-driver', label:'Драйвер журнала', val:'json-file', desc:'Куда писать журнал приложения.', doc:'#log-driver'},
+      {k:'log-opt', label:'Настройки журнала', val:'нет', desc:'Параметры драйвера журнала.', doc:'#log-opt'},
+      {k:'oom-kill-disable', label:'Не убивать при нехватке памяти', val:'выкл', desc:'Отключить принудительную остановку при нехватке памяти.', doc:'#oom-kill-disable'},
+      {k:'memory-swap', label:'Лимит swap', val:'нет', desc:'Сколько swap-памяти доступно контейнеру.', doc:'#memory-swap'},
+      {k:'cpuset', label:'Ядра процессора', val:'все', desc:'На каких ядрах процессора может работать контейнер.', doc:'#cpuset'},
+      {k:'cpu-shares', label:'Вес процессора', val:'0', desc:'Относительная доля процессорного времени.', doc:'#cpu-shares'},
+      {k:'storage-opt', label:'Параметры хранилища', val:'нет', desc:'Дополнительные настройки драйвера хранилища.', doc:'#storage-opt'},
+      {k:'volume-driver', label:'Драйвер томов', val:'local', desc:'Драйвер для подключения томов.', doc:'#volume-driver'},
+      {k:'volumes-from', label:'Тома из контейнера', val:'нет', desc:'Подключить тома из другого контейнера.', doc:'#volumes-from'},
+      {k:'mount', label:'Монтирование', val:'нет', desc:'Подключить том или папку.', doc:'#mount'},
+      {k:'gpus', label:'Графические ускорители', val:'нет', desc:'Доступ к GPU на хосте.', doc:'#gpus'},
+      {k:'runtime', label:'Среда выполнения', val:'по умолчанию', desc:'Какой движок исполняет контейнер.', doc:'#runtime'},
+      {k:'isolation', label:'Изоляция', val:'по умолчанию', desc:'Технология изоляции контейнера.', doc:'#isolation'},
+      {k:'link', label:'Связь с контейнером', val:'нет', desc:'Старый способ связать контейнеры по имени.', doc:'#link'},
+      {k:'cidfile', label:'Файл ID контейнера', val:'нет', desc:'Сохранить идентификатор контейнера в файл.', doc:'#cidfile'},
+      {k:'annotate', label:'Аннотации', val:'нет', desc:'Дополнительные метаданные контейнера.', doc:'#annotate'}
+    ];
+    ADD_OPTS.forEach(function(o){
+      if (!HELPS[o.k]) HELPS[o.k] = [o.label, o.desc, docUrl(o.doc)];
+    });
+    var addPop = document.createElement('div');
+    addPop.id = 'addSettingPop';
+    addPop.innerHTML = '<div class="aspanel"><div class="ashead"><input id="addSettingSearch" placeholder="Поиск настройки" autocomplete="off"><button data-add-cancel="1">Отмена</button></div><div class="aslist" id="addSettingList"></div></div>';
+    swrap.appendChild(addPop);
+    var addSearch = document.getElementById('addSettingSearch');
+    var addList = document.getElementById('addSettingList');
+    function renderAddOpts(q){
+      q = (q || '').trim().toLowerCase();
+      addList.innerHTML = '';
+      ADD_OPTS.forEach(function(o){
+        if (q && o.label.toLowerCase().indexOf(q) < 0) return;
+        var b = document.createElement('button');
+        b.className = 'asopt';
+        b.setAttribute('data-add-key', o.k);
+        b.innerHTML = o.label + '<small>' + (HELPS[o.k] ? HELPS[o.k][1] : '') + '</small>';
+        addList.appendChild(b);
+      });
+    }
+    var addRow = document.getElementById('addSettingRow');
+    if (addRow) addRow.addEventListener('click', function(){
+      renderAddOpts('');
+      if (addSearch) addSearch.value = '';
+      addPop.style.display = 'flex';
+      if (addSearch) setTimeout(function(){ addSearch.focus(); }, 80);
+    });
+    if (addSearch) addSearch.addEventListener('input', function(){ renderAddOpts(addSearch.value); });
+    addPop.addEventListener('click', function(e){
+      if (e.target === addPop || (e.target.closest && e.target.closest('[data-add-cancel]'))){ addPop.style.display = 'none'; return; }
+      var opt = e.target.closest && e.target.closest('[data-add-key]');
+      if (!opt) return;
+      var k = opt.getAttribute('data-add-key');
+      var o = ADD_OPTS.filter(function(x){ return x.k === k; })[0];
+      if (!o) return;
+      var list = document.getElementById('advSettingsList');
+      var row = document.createElement('div');
+      row.className = 'row plain';
+      row.innerHTML = '<span class="k">' + o.label + ' <button class="qhelp" data-help="' + o.k + '">?</button></span><span class="v' + (o.k === 'network' ? ' mono' : '') + '">' + o.val + '</span>';
+      if (list && addRow) list.insertBefore(row, addRow);
+      addPop.style.display = 'none';
+    });
+  }
+
+  // ---------- доработки UX: свитчи, доступ, порт, сброс, журналы, отчёты ----------
+  var pendingImgDel = [], pendingImgCtx = null;
+  function requestImageDelete(els){
+    var used = els.filter(function(el){ return el.getAttribute && el.getAttribute('data-used-by'); });
+    if (!used.length) return false;
+    pendingImgDel = els;
+    pendingImgCtx = null;
+    var names = used.map(function(el){ return '«' + el.getAttribute('data-used-by') + '»'; }).join(', ');
+    setText('imageDelText', 'На этом образе: ' + names + '. Они будут остановлены и удалены');
+    var m = document.getElementById('imageDelModal'); if (m) m.style.display = 'flex';
+    return true;
+  }
+  document.querySelectorAll('[data-modal-close]').forEach(function(b){
+    b.addEventListener('click', function(){ var m = b.closest('.modalback'); if (m) m.style.display = 'none'; });
+  });
+  document.querySelectorAll('.modalback').forEach(function(m){
+    m.addEventListener('click', function(e){ if (e.target === m) m.style.display = 'none'; });
+  });
+  var imageDelConfirm = document.getElementById('imageDelConfirm');
+  if (imageDelConfirm) imageDelConfirm.addEventListener('click', function(){
+    var modal = document.getElementById('imageDelModal'); if (modal) modal.style.display = 'none';
+    var n = pendingImgDel.length;
+    pendingImgDel.forEach(function(i){ i.remove(); });
+    pendingImgDel = [];
+    var cbReset = document.getElementById('imageDelConfirm'); if (cbReset) cbReset.textContent = 'Удалить образ и приложения';
+    showToast(n ? (pendingImgCtx === 'unused' ? 'Неиспользуемые удалены' : 'Образ и приложения удалены') : 'Удалено');
+    if (typeof multi !== 'undefined' && multi.screen && pendingImgCtx === 'multi'){
+      if (!multiItems().length) endMulti(); else multiSync();
+    }
+  });
+
+  document.addEventListener('click', function(e){
+    var sw = e.target.closest && e.target.closest('.switch');
+    if (sw && !sw.disabled){
+      sw.classList.toggle('on');
+      if (sw.id === 'editLanSwitch' || sw.id === 'createLanSwitch'){
+        lanAllowed = sw.classList.contains('on');
+        applyLanState(sw.id);
+      }
+      if (sw.closest('#s-create,#s-edit')) return;
+      return;
+    }
+    var seg = e.target.closest && e.target.closest('.seg button');
+    if (seg && !seg.disabled && !seg.hasAttribute('disabled')){
+      var p = seg.closest('.seg');
+      p.querySelectorAll('button').forEach(function(b){ if (b !== seg) b.classList.remove('on'); });
+      seg.classList.add('on');
+    }
+  });
+
+  var lanAllowed = true;
+  function applyLanState(skipSwitch){
+    var val = document.getElementById('detailLanVal');
+    if (val) val.textContent = lanAllowed ? 'всем в локальной сети' : 'только с этого iPhone';
+    var addr = document.getElementById('detailAddr');
+    if (addr) addr.textContent = lanAllowed ? 'http://192.168.1.42:8081' : 'http://localhost:8081';
+    var sub = document.getElementById('detailAddrSub');
+    if (sub) sub.textContent = lanAllowed ? 'доступно в локальной сети' : 'только с этого iPhone';
+    var cn = document.getElementById('qrNormal'), co = document.getElementById('qrLanOff');
+    if (cn) cn.hidden = !lanAllowed;
+    if (co) co.hidden = lanAllowed;
+    var ls = document.getElementById('editLanSwitch');
+    if (ls && skipSwitch !== 'editLanSwitch') ls.classList.toggle('on', lanAllowed);
+    var cs = document.getElementById('createLanSwitch');
+    if (cs && skipSwitch !== 'createLanSwitch') cs.classList.toggle('on', lanAllowed);
+    var ea = document.getElementById('editAddrLine');
+    if (ea) ea.innerHTML = 'Адрес для подключения: <span class="mono">' + (lanAllowed ? 'http://192.168.1.42:8081' : 'http://localhost:8081') + '</span> · ' + (lanAllowed ? 'доступно в локальной сети' : 'только с этого iPhone');
+  }
+  var detailLanRow = document.getElementById('detailLanRow');
+  if (detailLanRow) detailLanRow.addEventListener('click', function(){
+    lanAllowed = !lanAllowed;
+    applyLanState();
+    showToast(lanAllowed ? 'Доступ из локальной сети включён' : 'Доступ только с этого iPhone');
+  });
+  var qrAllowLan = document.getElementById('qrAllowLan');
+  if (qrAllowLan) qrAllowLan.addEventListener('click', function(){
+    lanAllowed = true; applyLanState(); showToast('Доступ из локальной сети разрешён');
+  });
+  document.addEventListener('click', function(e){
+    var qb = e.target.closest && e.target.closest('#connQRBtn');
+    if (qb && !lanAllowed){
+      e.preventDefault(); e.stopPropagation();
+      applyLanState(); go('qr');
+    }
+  }, true);
+
+  var createPickPort = document.getElementById('createPickPort');
+  if (createPickPort) createPickPort.addEventListener('click', function(){
+    var ci = document.getElementById('createPort'); if (ci) ci.value = '8091';
+    var warn = document.getElementById('createPortWarn'); if (warn) warn.hidden = true;
+    var cl = document.getElementById('createAddrLine');
+    if (cl) cl.innerHTML = 'Адрес: <span class="mono">http://192.168.1.42:8091</span> · доступно в локальной сети';
+    showToast('Выбран свободный порт 8091');
+  });
+  var createKeepPort = document.getElementById('createKeepPort');
+  if (createKeepPort) createKeepPort.addEventListener('click', function(){ go('portbusy'); });
+
+  var resetEngineRow = document.getElementById('resetEngineRow');
+  if (resetEngineRow) resetEngineRow.addEventListener('click', function(){
+    var m = document.getElementById('resetEngineModal'); if (m) m.style.display = 'flex';
+  });
+  var resetConfirm = document.getElementById('resetConfirm');
+  if (resetConfirm) resetConfirm.addEventListener('click', function(){
+    var m = document.getElementById('resetEngineModal'); if (m) m.style.display = 'none';
+    showToast('Движок сброшен, снимок пересоздаётся');
+    setTimeout(function(){ go('apps'); }, 450);
+  });
+  var snapRecreate = document.getElementById('snapRecreate');
+  if (snapRecreate) snapRecreate.addEventListener('click', function(){
+    showToast('Снимок пересоздаётся…');
+    setTimeout(function(){ showToast('Снимок пересоздан'); }, 600);
+  });
+
+  var logTabMeta = { '3': ['сегодня 14:02', '2 ч 14 мин', 'работает'], '2': ['сегодня 11:48', '0 ч 03 мин', '0'], '1': ['вчера 19:10', '0 ч 41 мин', '0'] };
+  document.querySelectorAll('#logSessions .chip').forEach(function(ch){
+    ch.addEventListener('click', function(){
+      document.querySelectorAll('#logSessions .chip').forEach(function(c){ c.classList.remove('on'); });
+      ch.classList.add('on');
+      var meta = logTabMeta[ch.getAttribute('data-session')] || [];
+      setText('logStart', meta[0] || ''); setText('logDur', meta[1] || ''); setText('logExit', meta[2] || '');
+    });
+  });
+  var logBoxEl = document.querySelector('#s-logs .logbox');
+  var logClearSession = document.getElementById('logClearSession');
+  if (logClearSession) logClearSession.addEventListener('click', function(){
+    if (logBoxEl) logBoxEl.innerHTML = '<div class="ln"><span class="ts">—</span>Журнал этого сеанса очищен</div>';
+    showToast('Сеанс очищен');
+  });
+  var logClearAll = document.getElementById('logClearAll');
+  if (logClearAll) logClearAll.addEventListener('click', function(){
+    if (logBoxEl) logBoxEl.innerHTML = '<div class="ln"><span class="ts">—</span>Журналы очищены</div>';
+    document.querySelectorAll('#logSessions .chip').forEach(function(c, i){ c.classList.toggle('on', i === 0); });
+    showToast('Все журналы очищены');
+  });
+
+  var editLogRow = document.getElementById('editLogRow');
+  if (editLogRow) editLogRow.addEventListener('click', function(){ showToast('Журнал приложения очищен'); });
+
+  var imgCleanBtn = document.getElementById('imgCleanBtn');
+  if (imgCleanBtn) imgCleanBtn.addEventListener('click', function(){
+    var els = Array.prototype.slice.call(document.querySelectorAll('#s-library .inst-card[data-used-by]'));
+    pendingImgDel = els; pendingImgCtx = 'clean';
+    if (els.length >= 2){
+      setText('imageDelText', 'На этом образе: «Веб-сервер», «Домашнее облако». Они будут остановлены и удалены');
+      var m = document.getElementById('imageDelModal'); if (m) m.style.display = 'flex';
+    } else {
+      showToast('Неиспользуемые образы удалены');
+    }
+  });
+
+  var crashRestart = document.getElementById('crashRestart');
+  if (crashRestart) crashRestart.addEventListener('click', function(){ showToast('Приложение запускается'); go('apps'); });
+  var crashReport = document.getElementById('crashReport');
+  if (crashReport) crashReport.addEventListener('click', function(){
+    var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
+  });
+  var reportSend = document.getElementById('reportSend');
+  if (reportSend) reportSend.addEventListener('click', function(){
+    var m = document.getElementById('reportModal'); if (m) m.style.display = 'none';
+    showToast('Отчёт отправлен');
+  });
+  var startAllBtn = document.getElementById('startAllBtn');
+  if (startAllBtn) startAllBtn.addEventListener('click', function(){
+    go('apps'); showToast('Запущено приложений: 2');
+  });
+  var aiSaveSettings = document.getElementById('aiSaveSettings');
+  if (aiSaveSettings) aiSaveSettings.addEventListener('click', function(){
+    back(); showToast('Настройки помощника сохранены');
+  });
+
+  // демо-состояние детали: порт занят / обычное
+  document.querySelectorAll('#detailDemoChips .chip').forEach(function(ch){
+    ch.addEventListener('click', function(){
+      document.querySelectorAll('#detailDemoChips .chip').forEach(function(c){ c.classList.remove('on'); });
+      ch.classList.add('on');
+      var pv = document.getElementById('detailPortVal');
+      if (pv){
+        if (ch.getAttribute('data-detail-state') === 'busy'){
+          pv.textContent = '8080 · занят приложением «Веб-сервер»';
+          pv.style.color = 'var(--orange)';
+        } else {
+          pv.textContent = '8081 · свободен';
+          pv.style.color = '';
+        }
+      }
+    });
+  });
+  var crashReportInline = document.getElementById('crashReportInline');
+  if (crashReportInline) crashReportInline.addEventListener('click', function(){
+    var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
+  });
+
+  var TAB_DEFS = [['apps','Приложения','i-box'],['library','Библиотека','i-grid'],['ai','Помощник','i-ai'],['volumes','Хранилище','i-drive'],['settings','Профиль','i-user']];
+  function updateTabs(id){
+    var act = id === 'empty' ? 'apps' : id === 'offline' ? 'library' : id;
+    document.querySelectorAll('.tabbar').forEach(function(nav){
+      nav.querySelectorAll('.tab').forEach(function(b){
+        b.classList.toggle('active', b.getAttribute('data-goto') === act);
+      });
+    });
+  }
+  document.querySelectorAll('.tabbar').forEach(function(nav){
+    nav.innerHTML = TAB_DEFS.map(function(t){
+      var ai = t[0] === 'ai';
+      return '<button class="tab' + (ai ? ' ai-tab' : '') + '" data-goto="' + t[0] + '" title="' + t[1] + '" aria-label="' + t[1] + '"><svg class="ic"><use href="#' + t[2] + '"/></svg></button>';
+    }).join('');
+  });
+
+  var volList = document.getElementById('volList');
+  if (volList){
+    volList.addEventListener('click', function(e){
+      var del = e.target.closest && e.target.closest('.vol-del');
+      if (del){
+        var it = del.closest('.vol-item');
+        if (it) it.remove();
+        showToast('Том удалён');
+        return;
+      }
+      var row = e.target.closest && e.target.closest('.vol-row');
+      if (!row) return;
+      var item = row.closest('.vol-item');
+      var nmEl = item && item.querySelector('.t');
+      openVolumeFileBrowser(nmEl ? nmEl.textContent.trim() : 'web-data');
+    });
+    var newVolBtn = document.getElementById('newVolBtn');
+    if (newVolBtn && swrap){
+      var volPop = document.createElement('div');
+      volPop.id = 'volPop';
+      volPop.style.cssText = 'display:none;position:absolute;inset:0;z-index:77;background:rgba(0,0,0,.35);align-items:flex-end;justify-content:center;padding:12px';
+      volPop.innerHTML = '<div class="aspanel" style="width:100%;background:rgba(38,38,42,.97);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px"><div style="font-size:16px;font-weight:600;text-align:center">Новый том</div><input id="newVolName" placeholder="Имя тома, например app-data" style="background:rgba(255,255,255,.08);border:0;outline:0;border-radius:12px;padding:11px 12px;color:#fff;font-family:inherit;font-size:15px"><div style="display:flex;gap:8px"><button class="btn secondary" data-vol-close style="flex:1">Отмена</button><button class="btn primary" data-vol-create style="flex:1">Создать</button></div></div>';
+      swrap.appendChild(volPop);
+      var vInput = document.getElementById('newVolName');
+      newVolBtn.addEventListener('click', function(){ volPop.style.display = 'flex'; if (vInput){ vInput.value = ''; setTimeout(function(){ vInput.focus(); }, 80); } });
+      volPop.addEventListener('click', function(e){
+        if (e.target === volPop || (e.target.closest && e.target.closest('[data-vol-close]'))){ volPop.style.display = 'none'; return; }
+        if (e.target.closest && e.target.closest('[data-vol-create]')){
+          var nm = ((vInput && vInput.value) || '').trim() || 'new-data';
+          var item = document.createElement('div');
+          item.className = 'vol-item open';
+          var safe = nm.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+          item.innerHTML = '<div class="row tiled tap vol-row"><span class="tile sm g-blue"><svg class="ic"><use href="#i-drive"/></svg></span><div class="grow"><div class="t">' + safe + '</div><div class="sub">0 Б · пустой</div></div><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div><div class="vol-detail"><div class="vfile"><span>Том пуст</span><span class="mono">0 Б</span></div><button class="btn secondary small vol-del"><svg class="ic"><use href="#i-trash"/></svg>Удалить том</button></div>';
+          volList.appendChild(item);
+          if (typeof VOL_FS !== 'undefined' && VOL_FS) VOL_FS[nm] = { type: 'dir', children: {} };
+          volPop.style.display = 'none';
+          showToast('Том «' + nm + '» создан');
+        }
+      });
+    }
+  }
+
+  var VOL_FS = {
+    'web-data': { type: 'dir', children: {
+      'index.html': { type: 'file', size: '12 КБ', text: '<!doctype html>\n<html>\n<head><title>Мой сайт</title></head>\n<body>\n  <h1>Привет!</h1>\n</body>\n</html>' },
+      'style.css': { type: 'file', size: '3 КБ', text: 'body { font-family: system-ui; margin: 40px; }\nh1 { color: #0a84ff; }' },
+      'img': { type: 'dir', children: {
+        'logo.png': { type: 'file', size: '48 КБ', binary: true, text: '' }
+      }}
+    }},
+    'pgdata': { type: 'dir', children: {
+      'PG_VERSION': { type: 'file', size: '3 Б', text: '16' },
+      'base': { type: 'dir', children: { '16384': { type: 'dir', children: {} } } },
+      'pg_wal': { type: 'dir', children: {} },
+      'pg_tblspc': { type: 'dir', children: { 'link': { type: 'file', size: 'символическая ссылка', special: 'link', binary: true } } },
+      'dev': { type: 'dir', children: { 'sda': { type: 'file', size: 'блочное устройство', special: 'block', binary: true } } }
+    }},
+    'pgdata-old': { type: 'dir', children: {
+      'PG_VERSION': { type: 'file', size: '3 Б', text: '15' },
+      'base': { type: 'dir', children: {} }
+    }},
+    'build-cache': { type: 'dir', children: { 'cache': { type: 'dir', children: {} } } }
+  };
+  var vfVol = 'web-data', vfPath = [], vfFileName = '';
+  function vfNode(){
+    var n = VOL_FS[vfVol] || (VOL_FS[vfVol] = { type: 'dir', children: {} });
+    vfPath.forEach(function(p){ if (n.children && n.children[p]) n = n.children[p]; });
+    return n;
+  }
+  function vfRender(){
+    var node = vfNode();
+    var list = document.getElementById('vfList');
+    var pt = document.getElementById('vfPath');
+    var tt = document.getElementById('vfTitle');
+    if (tt) tt.textContent = vfVol;
+    if (pt) pt.textContent = '/' + [vfVol].concat(vfPath).join('/');
+    if (!list) return;
+    list.innerHTML = '';
+    var keys = Object.keys(node.children || {});
+    keys.sort(function(a, b){
+      var da = node.children[a].type === 'dir', db = node.children[b].type === 'dir';
+      if (da !== db) return da ? -1 : 1;
+      return a.localeCompare(b);
+    });
+    if (!keys.length){
+      list.innerHTML = '<p class="hintline" style="text-align:center;margin:18px 0;grid-column:1/-1">Папка пуста</p>';
+      return;
+    }
+    keys.forEach(function(k){
+      var e = node.children[k], isDir = e.type === 'dir';
+      var div = document.createElement('div');
+      div.className = 'vf-bcell';
+      div.setAttribute(isDir ? 'data-vf-dir' : 'data-vf-file', k);
+      var safe = k.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      div.innerHTML = '<div class="vf-square"><svg class="ic"><use href="#' + (isDir ? 'i-folder' : 'i-doc') + '"/></svg></div>' +
+        '<div class="vf-name">' + safe + '</div>' +
+        (isDir ? '' : '<div class="vf-size">' + (e.size || '—') + '</div>');
+      if (!isDir && e.binary) div.setAttribute('data-vf-binary', '1');
+      list.appendChild(div);
+    });
+  }
+  function openVolumeFileBrowser(name){
+    vfVol = name; vfPath = []; vfFileName = '';
+    if (!VOL_FS[name]) VOL_FS[name] = { type: 'dir', children: {} };
+    vfRender();
+    go('volfiles');
+  }
+  function openVolumeFile(name){
+    var node = vfNode().children[name];
+    if (!node || node.type !== 'file' || node.binary) return;
+    vfFileName = name;
+    setText('veTitle', name);
+    setText('vePath', '/' + [vfVol].concat(vfPath, [name]).join('/'));
+    var ta = document.getElementById('veText');
+    if (ta){
+      ta.value = node.text || '';
+      ta.style.height = 'auto';
+      ta.style.height = Math.max(ta.scrollHeight, 48) + 'px';
+    }
+    go('voledit');
+    setTimeout(function(){
+      var tv = document.getElementById('veText');
+      if (tv){ tv.style.height = 'auto'; tv.style.height = Math.max(tv.scrollHeight, 48) + 'px'; }
+    }, 0);
+  }
+  var vfList = document.getElementById('vfList');
+  if (vfList){
+    vfList.addEventListener('click', function(e){
+      var row = e.target.closest && e.target.closest('.vf-bcell');
+      if (!row) return;
+      var dir = row.getAttribute('data-vf-dir');
+      if (dir){ vfPath.push(dir); vfRender(); return; }
+      var file = row.getAttribute('data-vf-file');
+      if (file){
+        var nd = vfNode().children[file];
+        if (nd && (nd.binary || nd.special)){ showToast('Этот файл нельзя открыть'); return; }
+        openVolumeFile(file);
+      }
+    });
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('#s-volfiles .navbar .back');
+    if (b && vfPath.length){
+      e.preventDefault(); e.stopPropagation();
+      vfPath.pop(); vfRender();
+    }
+  }, true);
+  var vfPrompt = null, vfPromptCb = null;
+  function askVfName(title, placeholder, cb, initial){
+    if (!vfPrompt){
+      vfPrompt = document.createElement('div');
+      vfPrompt.id = 'vfPrompt';
+      vfPrompt.innerHTML = '<div class="vfcard"><div style="font-size:16px;font-weight:600;text-align:center" id="vfPromptTitle"></div><input id="vfPromptInput" autocomplete="off"><div class="vfbrow"><button class="btn secondary" data-vf-cancel style="flex:1">Отмена</button><button class="btn primary" data-vf-ok style="flex:1">Создать</button></div></div>';
+      swrap.appendChild(vfPrompt);
+      vfPrompt.addEventListener('click', function(e){
+        if (e.target === vfPrompt || (e.target.closest && e.target.closest('[data-vf-cancel]'))){ vfPrompt.style.display = 'none'; return; }
+        if (e.target.closest && e.target.closest('[data-vf-ok]')){
+          var inp = document.getElementById('vfPromptInput');
+          var val = (inp && inp.value || '').trim();
+          vfPrompt.style.display = 'none';
+          if (val && vfPromptCb) vfPromptCb(val);
+        }
+      });
+      var pinp = document.getElementById('vfPromptInput');
+      if (pinp) pinp.addEventListener('keydown', function(e){ if (e.key === 'Enter'){ e.preventDefault(); var ok = vfPrompt.querySelector('[data-vf-ok]'); if (ok) ok.click(); } });
+    }
+    vfPromptCb = cb;
+    setText('vfPromptTitle', title);
+    var inp = document.getElementById('vfPromptInput');
+    if (inp){ inp.value = initial || ''; inp.placeholder = placeholder || ''; }
+    vfPrompt.style.display = 'flex';
+    if (inp) setTimeout(function(){ inp.focus(); }, 80);
+  }
+  var vfCtxName = '', vfCtxIsDir = false, vfPending = null;
+  var vfScreenEl = document.getElementById('s-volfiles');
+  var vfPasteBar = document.createElement('div');
+  vfPasteBar.id = 'vfPasteBar';
+  vfPasteBar.className = 'vf-pastebar';
+  vfPasteBar.innerHTML = '<span class="vf-pbtext" id="vfPasteText" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button id="vfPasteGo" style="border:0;background:var(--blue);color:#fff;border-radius:14px;padding:8px 12px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;flex:none">Вставить сюда</button><button id="vfPasteCancel" style="border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:14px;padding:8px 12px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;flex:none">Отмена</button>';
+  if (vfScreenEl) vfScreenEl.appendChild(vfPasteBar);
+  function vfClearPending(){ vfPending = null; vfPasteBar.style.display = 'none'; }
+  function vfSetPending(action, name, node){
+    vfPending = { action: action, name: name, node: action === 'copy' ? JSON.parse(JSON.stringify(node)) : node, srcParent: vfNode() };
+    vfPasteBar.style.display = 'flex';
+    setText('vfPasteText', (action === 'move' ? 'Переместить «' : 'Копировать «') + name + '»');
+    var btn = document.getElementById('vfPasteGo');
+    if (btn) btn.textContent = action === 'move' ? 'Переместить сюда' : 'Вставить сюда';
+  }
+  var vfPasteGo = document.getElementById('vfPasteGo');
+  if (vfPasteGo) vfPasteGo.addEventListener('click', function(){
+    if (!vfPending) return;
+    var dest = vfNode(); dest.children = dest.children || {};
+    if (vfPending.action === 'move' && vfPending.srcParent === dest){
+      vfClearPending(); showToast('Уже в этой папке'); return;
+    }
+    var nm = vfPending.name;
+    if (vfPending.action === 'move' && vfPending.srcParent && vfPending.srcParent.children){
+      delete vfPending.srcParent.children[vfPending.name];
+    }
+    if (dest.children[nm]){
+      var dot = nm.lastIndexOf('.');
+      var base = dot > 0 ? nm.slice(0, dot) : nm, ext = dot > 0 ? nm.slice(dot) : '';
+      var i = 2; while (dest.children[base + ' ' + i + ext]) i++;
+      nm = base + ' ' + i + ext;
+    }
+    dest.children[nm] = vfPending.action === 'copy' ? JSON.parse(JSON.stringify(vfPending.node)) : vfPending.node;
+    var act = vfPending.action;
+    vfClearPending();
+    vfRender();
+    showToast(act === 'move' ? 'Перемещено' : 'Вставлено');
+  });
+  var vfPasteCancel = document.getElementById('vfPasteCancel');
+  if (vfPasteCancel) vfPasteCancel.addEventListener('click', vfClearPending);
+  document.addEventListener('contextmenu', function(e){
+    var cell = e.target.closest && e.target.closest('#s-volfiles .vf-bcell');
+    if (!cell) return;
+    e.preventDefault();
+    var scr = document.getElementById('s-volfiles');
+    vfCtxName = cell.getAttribute('data-vf-dir') || cell.getAttribute('data-vf-file') || '';
+    vfCtxIsDir = !!cell.getAttribute('data-vf-dir');
+    var html = (vfCtxIsDir ? '' : '<button data-vf-act="export">Экспорт <svg class="ic"><use href="#i-share"/></svg></button>') +
+      '<button data-vf-act="copy">Копировать <svg class="ic"><use href="#i-copy"/></svg></button>' +
+      '<button data-vf-act="move">Переместить <svg class="ic"><use href="#i-arrow-ne"/></svg></button>' +
+      '<button data-vf-act="rename">Переименовать <svg class="ic"><use href="#i-pencil"/></svg></button>' +
+      '<button class="red" data-vf-act="delete">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>';
+    showCtxMenu(cell.querySelector('.vf-square'), html, scr);
+  });
+  document.addEventListener('click', function(e){
+    var a = e.target.closest && e.target.closest('[data-vf-act]');
+    if (!a) return;
+    var act = a.getAttribute('data-vf-act');
+    closeQuick();
+    if (act === 'export'){ showToast('Файл экспортирован в «Файлы»'); return; }
+    if (act === 'copy' || act === 'move'){
+      var nd = vfNode().children[vfCtxName];
+      if (nd) vfSetPending(act, vfCtxName, nd);
+      return;
+    }
+    if (act === 'delete'){
+      var n = vfNode(); if (n.children) delete n.children[vfCtxName];
+      vfRender(); showToast('Удалено'); return;
+    }
+    if (act === 'rename'){
+      askVfName('Переименовать', 'новое имя', function(nm){
+        var n2 = vfNode(); if (!n2.children || !n2.children[vfCtxName]) return;
+        var old = vfCtxName;
+        var obj = n2.children[old]; delete n2.children[old]; n2.children[nm] = obj;
+        vfCtxName = nm; vfRender(); showToast('Переименовано');
+      }, vfCtxName);
+    }
+  });
+  var vfPlusHtml = '<button data-vf-new="folder">Новая папка <svg class="ic"><use href="#i-folder"/></svg></button>' +
+    '<button data-vf-new="file">Новый файл <svg class="ic"><use href="#i-doc"/></svg></button>' +
+    '<button data-vf-new="upload">Импорт <svg class="ic"><use href="#i-arrow-ne"/></svg></button>';
+  var vfPlusBtn = document.getElementById('vfPlusBtn');
+  if (vfPlusBtn) vfPlusBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    var scr = document.getElementById('s-volfiles');
+    showCtxMenu(vfPlusBtn, vfPlusHtml, scr);
+  });
+  document.addEventListener('click', function(e){
+    var nb = e.target.closest && e.target.closest('[data-vf-new]');
+    if (!nb) return;
+    var kind = nb.getAttribute('data-vf-new');
+    closeQuick();
+    if (kind === 'folder'){
+      askVfName('Новая папка', 'имя папки', function(nm){
+        var n = vfNode(); n.children = n.children || {};
+        n.children[nm] = { type: 'dir', children: {} };
+        vfRender(); showToast('Папка «' + nm + '» создана');
+      });
+    } else if (kind === 'file'){
+      askVfName('Новый файл', 'имя.txt', function(nm){
+        var n = vfNode(); n.children = n.children || {};
+        n.children[nm] = { type: 'file', size: '0 Б', text: '' };
+        vfRender(); showToast('Файл «' + nm + '» создан');
+      });
+    } else if (kind === 'upload'){
+      vfFileInput.click();
+    }
+  });
+  var vfFileInput = document.createElement('input');
+  vfFileInput.type = 'file';
+  vfFileInput.multiple = true;
+  vfFileInput.style.display = 'none';
+  if (swrap) swrap.appendChild(vfFileInput);
+  vfFileInput.addEventListener('change', function(){
+    var files = Array.prototype.slice.call(vfFileInput.files || []);
+    if (!files.length) return;
+    var n = vfNode(); n.children = n.children || {};
+    var TEXT_RE = /\.(txt|md|json|html?|css|js|mjs|ts|yml|yaml|xml|csv|log|conf|ini|sh|py|env|sql)$/i;
+    files.forEach(function(f){
+      var kb = Math.max(1, Math.round(f.size / 1024));
+      if (TEXT_RE.test(f.name)) n.children[f.name] = { type: 'file', size: kb + ' КБ', text: '(файл добавлен из iPhone: ' + f.name + ')' };
+      else n.children[f.name] = { type: 'file', size: kb + ' КБ', binary: true };
+    });
+    vfRender();
+    showToast(files.length === 1 ? 'Файл добавлен в том' : 'Добавлено файлов: ' + files.length);
+    vfFileInput.value = '';
+  });
+  var veSave = document.getElementById('veSave');
+  var veTa = document.getElementById('veText');
+  if (veTa) veTa.addEventListener('input', function(){
+    veTa.style.height = 'auto';
+    veTa.style.height = Math.max(veTa.scrollHeight, 48) + 'px';
+  });
+  if (veSave) veSave.addEventListener('click', function(){
+    var node = vfNode().children[vfFileName];
+    var ta = document.getElementById('veText');
+    if (node && node.text !== undefined && ta){
+      node.text = ta.value;
+      node.size = Math.max(1, Math.round(ta.value.length / 1024 * 10) / 10) + ' КБ';
+      if (ta.value.length < 60) node.size = Math.max(1, ta.value.length) + ' Б';
+    }
+    showToast('Файл сохранён');
+    vfRender();
+    back();
+  });
+  var veDownload = document.getElementById('veDownload');
+  if (veDownload) veDownload.addEventListener('click', function(){ showToast('Файл сохранён в «Файлы»'); });
+
+  var multi = { screen: null, selector: null };
+  var multiBar = document.createElement('div');
+  multiBar.id = 'multiBar';
+  multiBar.innerHTML = '<span class="mbcount" id="mbCount">Выбрано: 0</span><button id="mbAll">Выбрать все</button><button id="mbDel" class="mbdel">Удалить</button><button id="mbCancel">Отмена</button>';
+  if (swrap) swrap.appendChild(multiBar);
+  function multiItems(){ return multi.screen ? Array.prototype.slice.call(multi.screen.querySelectorAll(multi.selector)) : []; }
+  function multiSync(){
+    if (!multi.screen) return;
+    var sel = multiItems().filter(function(i){ return i.classList.contains('sel'); });
+    var c = document.getElementById('mbCount'); if (c) c.textContent = 'Выбрано: ' + sel.length;
+    var d = document.getElementById('mbDel'); if (d){ d.textContent = 'Удалить' + (sel.length ? ' (' + sel.length + ')' : ''); d.disabled = !sel.length; }
+  }
+  function startMulti(screen, selector, item){
+    endMulti();
+    multi.screen = screen; multi.selector = selector;
+    screen.classList.add('selmode');
+    if (item) item.classList.add('sel');
+    multiBar.style.display = 'flex';
+    multiSync();
+  }
+  function endMulti(){
+    if (multi.screen) multi.screen.classList.remove('selmode');
+    multi.screen = null; multi.selector = null;
+    multiBar.style.display = 'none';
+  }
+  multiBar.addEventListener('click', function(e){
+    if (e.target.closest('#mbCancel')){ endMulti(); return; }
+    if (e.target.closest('#mbAll')){
+      var items = multiItems();
+      var all = items.length && items.every(function(i){ return i.classList.contains('sel'); });
+      items.forEach(function(i){ i.classList.toggle('sel', !all); });
+      multiSync(); return;
+    }
+    if (e.target.closest('#mbDel')){
+      var sel = multiItems().filter(function(i){ return i.classList.contains('sel'); });
+      if (requestImageDelete(sel)) return;
+      sel.forEach(function(i){ i.remove(); });
+      showToast(sel.length ? 'Удалено: ' + sel.length : 'Ничего не выбрано');
+      if (!multiItems().length) endMulti(); else multiSync();
+    }
+  });
+  document.addEventListener('click', function(e){
+    if (!multi.screen) return;
+    if (e.target.closest && e.target.closest('#multiBar')) return;
+    var it = e.target.closest && e.target.closest(multi.selector);
+    if (it && multi.screen.contains(it)){
+      e.preventDefault(); e.stopPropagation();
+      it.classList.toggle('sel'); multiSync();
+    }
+  }, true);
+
+  function showCtxMenu(anchor, html, scr){
+    closeQuick();
+    var r = anchor.getBoundingClientRect(), sr = scr.getBoundingClientRect();
+    var back = document.createElement('div'); back.className = 'qback';
+    var m = document.createElement('div'); m.className = 'qmenu qpop'; m.innerHTML = html;
+    scr.appendChild(back); scr.appendChild(m);
+    var w = Math.min(236, sr.width - 16); m.style.width = w + 'px';
+    var left = Math.max(8, Math.min(r.left - sr.left + r.width / 2 - w / 2, sr.width - w - 8));
+    var top = r.bottom - sr.top + 8; m.style.left = left + 'px'; m.style.top = top + 'px';
+    var mh = m.offsetHeight;
+    if (top + mh > sr.height - 12){ m.style.top = Math.max(12, r.top - sr.top - mh - 8) + 'px'; m.style.transformOrigin = 'bottom center'; } else m.style.transformOrigin = 'top center';
+  }
+  var CTX_ITEMS = '<button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>' +
+    '<button class="red" data-qact="delete">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>';
+  document.addEventListener('contextmenu', function(e){
+    var vr = e.target.closest && e.target.closest('#s-volumes .vol-row');
+    if (vr){
+      e.preventDefault();
+      var scr = document.getElementById('s-volumes');
+      quickTarget = vr.closest('.vol-item'); ctxScreen = scr; ctxSelector = '.vol-item';
+      showCtxMenu(vr, CTX_ITEMS, scr);
+      return;
+    }
+    var ic = e.target.closest && e.target.closest('#s-library .inst-card');
+    if (ic){
+      e.preventDefault();
+      var scr2 = document.getElementById('s-library');
+      quickTarget = ic; ctxScreen = scr2; ctxSelector = '.inst-card';
+      showCtxMenu(ic, CTX_ITEMS, scr2);
+    }
+  });
+
+  var instWrap = document.getElementById('installedWrap');
+  var instToggle = document.getElementById('installedToggle');
+  if (instToggle && instWrap){
+    instToggle.addEventListener('click', function(){
+      var open = instWrap.getAttribute('data-open') === '1';
+      instWrap.setAttribute('data-open', open ? '0' : '1');
+      instWrap.hidden = open;
+      instToggle.classList.toggle('open', !open);
+    });
+  }
+
+  var IMG_INFO = {
+    nextcloud: { head: 'Nextcloud', defTag: '29', tags: ['29', '28', 'latest'], size: '1,18 ГБ', layers: '12', pulls: '1,2 млрд', docs: 'https://hub.docker.com/_/nextcloud', desc: 'Личный облачный диск: файлы, фото, календарь и контакты. Веб-интерфейс и приложения для iOS, Android и компьютера.' },
+    portainer: { head: 'Portainer CE', defTag: 'latest', tags: ['latest', '2.21', 'lts'], size: '85 МБ', layers: '6', pulls: '1,1 млрд', docs: 'https://hub.docker.com/r/portainer/portainer-ce', desc: 'Панель управления приложениями в браузере: списки, логи, тома и сети на одном экране.' },
+    nginx: { head: 'nginx', defTag: '1.27', tags: ['1.27', '1.26', 'alpine', 'latest'], size: '61 МБ', layers: '8', pulls: '10 млрд', docs: 'https://hub.docker.com/_/nginx', desc: 'Веб-сервер и обратный прокси: отдаёт статические сайты и перенаправляет запросы к другим приложениям.' },
+    alpine: { head: 'Alpine Linux', defTag: '3.20', tags: ['3.20', '3.19', 'latest'], size: '8 МБ', layers: '1', pulls: '10 млрд', docs: 'https://hub.docker.com/_/alpine', desc: 'Минимальная операционная система. Подходит как основа для терминала и небольших скриптов.' },
+    postgres: { head: 'PostgreSQL', defTag: '16', tags: ['16', '15', '17', 'latest'], size: '428 МБ', layers: '9', pulls: '1,5 млрд', docs: 'https://hub.docker.com/_/postgres', desc: 'База данных с открытым исходным кодом. Хранит данные приложений в томе, переживает перезапуски.' },
+    python: { head: 'Python', defTag: '3.12', tags: ['3.12', '3.11', 'slim', 'alpine'], size: '349 МБ', layers: '9', pulls: '1,8 млрд', docs: 'https://hub.docker.com/_/python', desc: 'Среда выполнения Python для скриптов, ботов и небольших сервисов.' },
+    minio: { head: 'MinIO', defTag: 'latest', tags: ['latest', 'RELEASE.2025', 'RELEASE.2024'], size: '112 МБ', layers: '4', pulls: '1,4 млрд', docs: 'https://hub.docker.com/r/minio/minio', desc: 'Объектное хранилище, совместимое с S3: файлы, резервные копии и медиа.' },
+    memos: { head: 'Memos', defTag: 'latest', tags: ['latest', '0.24', '0.23'], size: '28 МБ', layers: '3', pulls: '400 млн', docs: 'https://hub.docker.com/r/neosmemo/memos', desc: 'Заметки с веб-интерфейсом: быстрые записи, теги, поиск и приватность.' },
+    legacy: { head: 'Legacy Admin', defTag: '1.0', tags: ['1.0'], size: '220 МБ', layers: '5', pulls: '2 млн', platform: 'linux/amd64', docs: 'https://hub.docker.com', desc: 'Старая панель управления. Собрана только под linux/amd64 — на iPhone не запустится, нужна сборка под arm64.' }
+  };
+  var currentImage = 'nextcloud', currentTag = '29';
+  function openImageDetail(key, tag){
+    var info = IMG_INFO[key];
+    if (!info){ info = { head: key, defTag: 'latest', tags: ['latest'], size: '—', layers: '—', pulls: '—', docs: 'https://hub.docker.com', desc: 'Образ из каталога.' }; }
+    tag = tag || info.defTag || info.tags[0] || 'latest';
+    currentImage = key; currentTag = tag;
+    setText('imgTitle', key + ':' + tag);
+    setText('imgHead', info.head || key);
+    setText('imgSub', 'Образ · ' + info.size + ' · ' + info.layers + ' слоёв');
+    setText('imgDesc', info.desc);
+    setText('imgSize', info.size); setText('imgLayers', info.layers); setText('imgPulls', info.pulls);
+    setText('imgPlatform', info.platform || 'linux/arm64');
+    var imgCreateBtnUpd = document.getElementById('imgCreate');
+    if (imgCreateBtnUpd){
+      if (info.platform === 'linux/amd64'){ imgCreateBtnUpd.disabled = true; imgCreateBtnUpd.style.opacity = '.45'; imgCreateBtnUpd.textContent = 'Не запустится на iPhone: нужна сборка под arm64'; }
+      else { imgCreateBtnUpd.disabled = false; imgCreateBtnUpd.style.opacity = ''; imgCreateBtnUpd.innerHTML = '<svg class="ic"><use href="#i-plus"/></svg>Создать приложение'; }
+    }
+    setText('imgChosenTag', tag);
+    var docs = document.getElementById('imgDocs'); if (docs && info.docs) docs.href = info.docs;
+    var tagsEl = document.getElementById('imgTags');
+    if (tagsEl){
+      tagsEl.innerHTML = '';
+      var arr = info.tags.slice(); if (arr.indexOf(tag) < 0) arr.unshift(tag);
+      arr.forEach(function(t){
+        var b = document.createElement('button'); b.className = 'chip' + (t === tag ? ' on' : ''); b.textContent = t;
+        b.setAttribute('data-img-tag', t); tagsEl.appendChild(b);
+      });
+    }
+    var ct = document.getElementById('imgCustomTag'); if (ct) ct.value = '';
+  }
+  function setCreateImage(key, tag){
+    var info = IMG_INFO[key] || {};
+    var full = key + ':' + (tag || info.defTag || 'latest');
+    var ci = document.getElementById('createImage'); if (ci) ci.textContent = full;
+    var cn = document.getElementById('createName'); if (cn) cn.value = key;
+  }
+  var CAT_ORDER = ['nextcloud', 'portainer', 'nginx', 'alpine', 'postgres', 'python', 'minio', 'legacy'];
+  document.querySelectorAll('#s-library .scroll > .card').forEach(function(c, i){
+    var key = CAT_ORDER[i]; if (!key) return;
+    var info = IMG_INFO[key] || {};
+    c.setAttribute('data-image-detail', key);
+    c.setAttribute('data-tag', info.defTag || 'latest');
+    c.style.cursor = 'pointer';
+  });
+  var imageScreen = document.getElementById('s-image');
+  if (imageScreen){
+    imageScreen.addEventListener('click', function(e){
+      var chip = e.target.closest && e.target.closest('[data-img-tag]');
+      if (chip) openImageDetail(currentImage, chip.getAttribute('data-img-tag'));
+    });
+    var imgCustom = document.getElementById('imgCustomTag');
+    if (imgCustom) imgCustom.addEventListener('input', function(){
+      var info = IMG_INFO[currentImage] || {};
+      var tag = imgCustom.value.trim() || info.defTag || 'latest';
+      currentTag = tag;
+      setText('imgTitle', currentImage + ':' + tag);
+      setText('imgChosenTag', tag);
+      var tagsEl = document.getElementById('imgTags');
+      if (tagsEl) tagsEl.querySelectorAll('.chip').forEach(function(c){ c.classList.toggle('on', c.getAttribute('data-img-tag') === tag); });
+    });
+    var imgCreateBtn = document.getElementById('imgCreate');
+    if (imgCreateBtn) imgCreateBtn.addEventListener('click', function(){
+      var ct = document.getElementById('imgCustomTag');
+      var tag = (ct && ct.value.trim()) || currentTag;
+      setCreateImage(currentImage, tag);
+      go('create');
+    });
+  }
+  document.addEventListener('click', function(e){
+    if (multi.screen) return;
+    var mc = e.target.closest && e.target.closest('[data-goto="create"]');
+    if (mc && !mc.closest('#s-library')){
+      var mci = document.getElementById('createImage'); if (mci) mci.textContent = 'nginx:alpine';
+      var mcn = document.getElementById('createName'); if (mcn) mcn.value = 'мой-сайт';
+    }
+    var cbtn = e.target.closest && e.target.closest('#s-library .btn[data-goto="create"]');
+    if (cbtn){
+      e.stopPropagation();
+      var cd = cbtn.closest('[data-image-detail]');
+      if (cd) setCreateImage(cd.getAttribute('data-image-detail'), cd.getAttribute('data-tag'));
+      go('create');
+      return;
+    }
+    var card = e.target.closest && e.target.closest('#s-library [data-image-detail]');
+    if (card){
+      e.stopPropagation();
+      openImageDetail(card.getAttribute('data-image-detail'), card.getAttribute('data-tag'));
+      go('image');
+    }
+  }, true);
+
+  var libPlusBtn = document.getElementById('libPlusBtn');
+  var BUILD_SAMPLES = {
+    dockerfile: "FROM alpine:3.20\nRUN apk add --no-cache python3\nCOPY app.py /app/app.py\nWORKDIR /app\nEXPOSE 8000\nCMD [\"python3\", \"app.py\"]",
+    compose: "services:\n  app:\n    image: nginx:1.27\n    ports:\n      - \"8080:80\"\n    volumes:\n      - ./site:/usr/share/nginx/html"
+  };
+  function setBuildMode(m){
+    var ta = document.getElementById('buildCode');
+    if (ta) ta.value = BUILD_SAMPLES[m] || '';
+    var bscr = document.getElementById('s-build');
+    if (bscr) bscr.querySelectorAll('[data-build-mode]').forEach(function(c){ c.classList.toggle('on', c.getAttribute('data-build-mode') === m); });
+  }
+  if (libPlusBtn && swrap){
+    var libBack = document.createElement('div');
+    libBack.style.cssText = 'display:none;position:absolute;inset:0;z-index:76;background:rgba(0,0,0,.12)';
+    var imgMenu = document.createElement('div');
+    imgMenu.id = 'imgPlusMenu';
+    imgMenu.style.cssText = 'display:none;position:absolute;z-index:77;right:16px;top:108px;width:236px';
+    imgMenu.innerHTML = '<div class="qmenu"><div class="qhead">Новый образ</div>' +
+      '<button data-build-open="dockerfile">Из Dockerfile <svg class="ic"><use href="#i-layers"/></svg></button>' +
+      '<button data-build-open="compose">Из Compose <svg class="ic"><use href="#i-layers"/></svg></button></div>';
+    swrap.appendChild(libBack);
+    swrap.appendChild(imgMenu);
+    libPlusBtn.addEventListener('click', function(e){ e.stopPropagation(); imgMenu.style.display = 'block'; libBack.style.display = 'block'; });
+    libBack.addEventListener('click', function(){ imgMenu.style.display = 'none'; libBack.style.display = 'none'; });
+    imgMenu.addEventListener('click', function(e){
+      var b = e.target.closest && e.target.closest('[data-build-open]');
+      if (!b) return;
+      setBuildMode(b.getAttribute('data-build-open'));
+      imgMenu.style.display = 'none'; libBack.style.display = 'none';
+      go('build');
+    });
+  }
+  var buildScreen = document.getElementById('s-build');
+  if (buildScreen){
+    buildScreen.addEventListener('click', function(e){
+      var cm = e.target.closest && e.target.closest('[data-build-mode]');
+      if (cm) setBuildMode(cm.getAttribute('data-build-mode'));
+    });
+    var brBtn = document.getElementById('buildRun');
+    if (brBtn) brBtn.addEventListener('click', function(){
+      var nm = document.getElementById('buildName');
+      var name = ((nm && nm.value) || 'образ').trim();
+      showToast('Собираю образ «' + name + '»…');
+      setTimeout(function(){ go('library'); }, 700);
+    });
+  }
+
+  var appsScreen = document.getElementById('s-apps');
+  if (appsScreen && !appsScreen.querySelector('.ai-fab')){
+    var fab = document.createElement('button');
+    fab.className = 'ai-fab';
+    fab.setAttribute('data-goto', 'ai');
+    fab.innerHTML = '<svg class="ic"><use href="#i-ai"/></svg>Помощник';
+    appsScreen.appendChild(fab);
+  }
+  var aiScreen = document.getElementById('s-ai');
+  if (aiScreen){
+    var aiScroll = document.getElementById('aiScroll');
+    var aiInput = document.getElementById('aiInput');
+    var aiPush = function(cls, html){
+      var d = document.createElement('div');
+      d.className = 'msg ' + cls; d.innerHTML = html;
+      aiScroll.appendChild(d); aiScroll.scrollTop = aiScroll.scrollHeight;
+    };
+    var aiReply = function(q){
+      var t = q.toLowerCase();
+      if (t.indexOf('dockerfile') >= 0 || t.indexOf('compose') >= 0 || t.indexOf('собер') >= 0)
+        return 'Открываю редактор образа — можно вставить Dockerfile или Compose и собрать.<div class="ai-card"><div class="ai-grow"><b>Новый образ</b><small>Dockerfile или Compose</small></div><button class="btn soft small" data-goto="build">Открыть</button></div>';
+      if (t.indexOf('найд') >= 0 || t.indexOf('поиск') >= 0 || t.indexOf('образ') >= 0)
+        return 'Нашёл подходящий образ:<div class="ai-card"><div class="ai-grow"><b>' + (t.indexOf('замет') >= 0 ? 'memos' : 'nginx:1.27') + '</b><small>' + (t.indexOf('замет') >= 0 ? 'Заметки с веб-интерфейсом · 28 МБ' : 'Веб-сервер · 61 МБ') + '</small></div><button class="btn soft small" data-goto="create">Создать</button></div>';
+      if (t.indexOf('созд') >= 0 || t.indexOf('контейнер') >= 0 || t.indexOf('приложен') >= 0)
+        return 'Подготовил приложение.<div class="ai-card"><div class="ai-grow"><b>Веб-сервер</b><small>nginx:1.27 · порт 8080 → 80</small></div><button class="btn soft small" data-goto="create">Создать</button></div>';
+      return 'Понял. Могу найти образ по описанию, создать приложение из образа или собрать образ из Dockerfile/Compose — скажите, что сделать.';
+    };
+    var aiSubmit = function(text){
+      var q = (text || '').trim(); if (!q) return;
+      aiPush('user', q.replace(/&/g, '&amp;').replace(/</g, '&lt;'));
+      if (aiInput) aiInput.value = '';
+      setTimeout(function(){ aiPush('bot', aiReply(q)); }, 400);
+    };
+    var aiSend = document.getElementById('aiSend');
+    if (aiSend) aiSend.addEventListener('click', function(){ aiSubmit(aiInput && aiInput.value); });
+    if (aiInput) aiInput.addEventListener('keydown', function(e){ if (e.key === 'Enter'){ e.preventDefault(); aiSubmit(aiInput.value); } });
+    aiScreen.addEventListener('click', function(e){
+      var s = e.target.closest && e.target.closest('[data-ai-q]');
+      if (s) aiSubmit(s.getAttribute('data-ai-q'));
+    });
+    if (aiScroll) aiScroll.scrollTop = aiScroll.scrollHeight;
+  }
+
+  var dataScreen = document.getElementById('s-data');
+  if (dataScreen){
+    var dataRows = function(){ return Array.prototype.slice.call(dataScreen.querySelectorAll('.drow')); };
+    var syncData = function(){
+      var sel = dataRows().filter(function(r){ return r.classList.contains('sel'); });
+      var ds = document.getElementById('dataDelSelected');
+      if (ds) ds.style.opacity = sel.length ? '1' : '.45';
+    };
+    dataScreen.addEventListener('click', function(e){
+      var r = e.target.closest && e.target.closest('.drow');
+      if (!r) return;
+      r.classList.toggle('sel');
+      syncData();
+    });
+    var selAllBtn = document.getElementById('dataSelectAll');
+    if (selAllBtn) selAllBtn.addEventListener('click', function(){
+      var rows = dataRows();
+      var all = rows.length && rows.every(function(r){ return r.classList.contains('sel'); });
+      rows.forEach(function(r){ r.classList.toggle('sel', !all); });
+      selAllBtn.textContent = all ? 'Выбрать все' : 'Снять выбор';
+      syncData();
+    });
+    var delSelBtn = document.getElementById('dataDelSelected');
+    if (delSelBtn) delSelBtn.addEventListener('click', function(){
+      var sel = dataRows().filter(function(r){ return r.classList.contains('sel'); });
+      var used = sel.filter(function(r){ return r.getAttribute('data-used') === '1'; });
+      if (used.length){
+        pendingImgDel = sel; pendingImgCtx = 'data';
+        var names = used.map(function(r){
+          var s = r.querySelector('.sub'); var m = (s ? s.textContent : '').match(/«([^»]+)»/);
+          var t = r.querySelector('.t');
+          return '«' + (m ? m[1] : (t ? t.textContent.trim() : 'приложение')) + '»';
+        }).join(', ');
+        setText('imageDelText', 'На этом образе: ' + names + '. Они будут остановлены и удалены');
+        var cb = document.getElementById('imageDelConfirm'); if (cb) cb.textContent = 'Удалить образ и приложения';
+        var dm = document.getElementById('imageDelModal'); if (dm) dm.style.display = 'flex';
+        return;
+      }
+      sel.forEach(function(r){ r.remove(); });
+      if (selAllBtn) selAllBtn.textContent = 'Выбрать все';
+      showToast(sel.length ? 'Удалено: ' + sel.length : 'Ничего не выбрано');
+      syncData();
+    });
+    var delUnusedBtn = document.getElementById('dataDelUnused');
+    if (delUnusedBtn) delUnusedBtn.addEventListener('click', function(){
+      var un = dataRows().filter(function(r){ return r.getAttribute('data-used') === '0'; });
+      if (!un.length){ showToast('Неиспользуемых нет'); return; }
+      pendingImgDel = un; pendingImgCtx = 'unused';
+      setText('imageDelText', 'Будут удалены неиспользуемые образы и тома. Занятые приложениями образы не затрагиваются.');
+      var cb = document.getElementById('imageDelConfirm'); if (cb) cb.textContent = 'Удалить неиспользуемые';
+      var dm = document.getElementById('imageDelModal'); if (dm) dm.style.display = 'flex';
+    });
+    syncData();
+  }
+
+  var advSettings = document.getElementById('advSettingsList');
+  if (advSettings){
+    var swStartX = 0, swStartY = 0, swRow = null, swActive = false;
+    advSettings.addEventListener('pointerdown', function(e){
+      var r = e.target.closest && e.target.closest('.row');
+      if (!r || r.id === 'addSettingRow' || (e.target.closest && e.target.closest('.qhelp'))) return;
+      swRow = r; swStartX = e.clientX; swStartY = e.clientY; swActive = true; r.style.transition = 'none';
+      try { r.setPointerCapture(e.pointerId); } catch(_e){}
+    });
+    advSettings.addEventListener('pointermove', function(e){
+      if (!swActive || !swRow) return;
+      var dx = e.clientX - swStartX, dy = e.clientY - swStartY;
+      if (dx < 0 && Math.abs(dx) > Math.abs(dy)) swRow.style.transform = 'translateX(' + Math.max(dx, -120) + 'px)';
+    });
+    var endSwipe = function(e){
+      if (!swActive || !swRow) return;
+      swActive = false;
+      var r = swRow, dx = (e.clientX || swStartX) - swStartX; swRow = null;
+      r.style.transition = 'transform .2s ease, opacity .2s ease';
+      if (dx < -80){
+        r.style.transform = 'translateX(-110%)'; r.style.opacity = '0';
+        setTimeout(function(){ r.remove(); }, 200);
+      } else { r.style.transform = ''; }
+    };
+    advSettings.addEventListener('pointerup', endSwipe);
+    advSettings.addEventListener('pointercancel', endSwipe);
   }
 
   function openPullSearch(id, inputId){
