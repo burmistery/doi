@@ -496,4 +496,30 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertFalse(container.privileged)
         XCTAssertEqual(container.logConfig.driver, "json-file")
     }
+
+    func testOldContainersFileLoadsAndSavesInCurrentFormat() throws {
+        let store = LocalStore(root: root)
+        try store.prepare()
+        let old = """
+        [{"id":"old-id","name":"legacy","imageReference":"nginx:alpine",
+          "command":["nginx"],"containerPort":80,"hostPort":8080,
+          "state":"running","createdAt":"2026-12-18T10:00:00Z"}]
+        """
+        try Data(old.utf8).write(to: store.containersURL)
+
+        let loaded = try store.containers()
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded[0].ports, [PortMapping(hostPort: 8080, containerPort: 80)])
+
+        let stopped = try store.markRunningContainersStopped()
+        XCTAssertEqual(stopped.containers.count, 1)
+        XCTAssertEqual(stopped.containers[0].state, .exited)
+
+        let rewritten = try Data(contentsOf: store.containersURL)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let roundTrip = try decoder.decode([LocalContainer].self, from: rewritten)
+        XCTAssertEqual(roundTrip, stopped.containers)
+        XCTAssertFalse(String(decoding: rewritten, as: UTF8.self).contains("containerPort\":80"))
+    }
 }

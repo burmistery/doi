@@ -4,6 +4,7 @@
 - [x] 1.1 Удалить глобальный `containers.autoStart` из `config/stead.json`, `scripts/gen_config.py`, сгенерированных `SteadConfig.swift` / `config_gen.go`; `./scripts/gen-config.sh`
 - [x] 1.2 Расширить `LocalContainer`: `mounts`, `ports` (`PortMapping` с `hostPort?`), `lanAccess`, `autoStart`, `restartPolicy`, `memoryLimitMB`, `nanoCpus`, `user`, `privileged`, `labels`, `groupID`, `logConfig`; `ContainerPortRules`; `PendingDeletes.removeVolumes`/`renames`; тесты `ContainerModelTests` и `LocalStoreTests.testLocalContainerDefaults`
 - [x] 1.3 `CatalogMerge` показывает в строке контейнера несколько портов, тома и автозапуск
+- [x] 1.4 Терпимый декод `LocalContainer` и вложенных объектов (`decodeIfPresent`, старый одиночный порт в `ports`); тесты `ContainerModelTests.testDecodeOldRecordUsesDefaultsAndKeepsLegacyPort`, `testDecodeOldNestedObjectsUsesDefaults`, `LocalStoreTests.testOldContainersFileLoadsAndSavesInCurrentFormat`; `./scripts/test.sh` — 68 тестов без падений
 
 ## 2. DockerAPIKit
 - [x] 2.1 `CreateRequest.HostConfig` (монтирования, память, nanoCPUs, privileged, networkMode, extraHosts, logConfig), `user`, `labels`, `autoStart`; `DockerPort.hostIP`; `inspectContainer`, `renameContainer`, `removeContainer(volumes:)`

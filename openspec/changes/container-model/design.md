@@ -2,10 +2,15 @@
 
 ## Модель и хранение
 
-`LocalContainer` и `RecipeContainer` сериализуются в формате v1 строго:
-обязательные поля декодируются без умолчаний, запись/рецепт без них
-отклоняется; миграции старых записей и полей `containerPort`/`hostPort` нет
-(решение владельца 19.12 — v1 ещё не выходила). `ContainerPortRules` проверяет диапазоны,
+`LocalContainer` сериализуется в текущем формате, но декодирование терпимо к
+записям, сделанным до появления новых полей: обязательны только `id` и
+`imageReference`, остальные поля получают значения по умолчанию из `init`
+(`arguments`/`command`/`environment` — `[]`, `lanAccess`/`autoStart` — `false`,
+`restartPolicy`/`logConfig` — умолчания, вложенные `ContainerMount`/
+`PortMapping`/`ContainerRestartPolicy`/`ContainerLogConfig` — тоже с
+умолчаниями). Старый одиночный порт `containerPort`/`hostPort` при отсутствии
+`ports` переносится в `ports` (один TCP-порт). `RecipeContainer` остаётся
+строгим. `ContainerPortRules` проверяет диапазоны,
 дубли внутри контейнера, служебные порты телефона (2375–2377, порты Docker
 API/контроля), протокол `tcp` и конфликты между контейнерами.
 
