@@ -27,17 +27,6 @@ public struct ContainerMount: Codable, Equatable, Hashable, Sendable {
         self.containerPath = containerPath
         self.readOnly = readOnly
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case volumeName, containerPath, readOnly
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        volumeName = try container.decodeIfPresent(String.self, forKey: .volumeName) ?? ""
-        containerPath = try container.decodeIfPresent(String.self, forKey: .containerPath) ?? ""
-        readOnly = try container.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
-    }
 }
 
 /// Публикация порта контейнера на телефоне. `hostPort == nil` — порт только
@@ -61,7 +50,7 @@ public struct PortMapping: Codable, Equatable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hostPort = try container.decodeIfPresent(Int.self, forKey: .hostPort)
         containerPort = try container.decode(Int.self, forKey: .containerPort)
-        `protocol` = (try container.decodeIfPresent(String.self, forKey: .protocol) ?? "tcp").lowercased()
+        `protocol` = try container.decode(String.self, forKey: .protocol).lowercased()
     }
 }
 
@@ -86,8 +75,7 @@ public struct LocalGroup: Codable, Equatable, Sendable, Identifiable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
-        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
-            ?? Date(timeIntervalSince1970: 0)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 }
 
@@ -114,8 +102,8 @@ public struct ContainerRestartPolicy: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        mode = try container.decodeIfPresent(ContainerRestartMode.self, forKey: .mode) ?? .no
-        maxRetries = max(0, try container.decodeIfPresent(Int.self, forKey: .maxRetries) ?? 0)
+        mode = try container.decode(ContainerRestartMode.self, forKey: .mode)
+        maxRetries = max(0, try container.decode(Int.self, forKey: .maxRetries))
     }
 }
 
@@ -137,7 +125,7 @@ public struct ContainerLogConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        driver = try container.decodeIfPresent(String.self, forKey: .driver) ?? "json-file"
+        driver = try container.decode(String.self, forKey: .driver)
         maxSize = try container.decodeIfPresent(String.self, forKey: .maxSize)
         maxFile = try container.decodeIfPresent(Int.self, forKey: .maxFile)
     }
@@ -258,55 +246,31 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         case user, privileged, labels, groupID, logConfig
     }
 
-    private enum LegacyPortKeys: String, CodingKey {
-        case containerPort, hostPort
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
-        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        name = try container.decode(String.self, forKey: .name)
         imageReference = try container.decode(String.self, forKey: .imageReference)
-        command = try container.decodeIfPresent([String].self, forKey: .command) ?? []
-        arguments = try container.decodeIfPresent([String].self, forKey: .arguments) ?? []
-        environment = try container.decodeIfPresent([String].self, forKey: .environment) ?? []
+        command = try container.decode([String].self, forKey: .command)
+        arguments = try container.decode([String].self, forKey: .arguments)
+        environment = try container.decode([String].self, forKey: .environment)
         shmSizeBytes = try container.decodeIfPresent(Int64.self, forKey: .shmSizeBytes)
         dockerID = try container.decodeIfPresent(String.self, forKey: .dockerID)
-        state = try container.decodeIfPresent(LocalContainerState.self, forKey: .state) ?? .pending
+        state = try container.decode(LocalContainerState.self, forKey: .state)
         error = try container.decodeIfPresent(String.self, forKey: .error)
-        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
-            ?? Date(timeIntervalSince1970: 0)
-        mounts = try container.decodeIfPresent([ContainerMount].self, forKey: .mounts) ?? []
-        let decodedPorts = try container.decodeIfPresent([PortMapping].self, forKey: .ports) ?? []
-        if decodedPorts.isEmpty {
-            let legacy = try decoder.container(keyedBy: LegacyPortKeys.self)
-            if let legacyContainerPort = try legacy.decodeIfPresent(Int.self, forKey: .containerPort) {
-                let legacyHostPort = try legacy.decodeIfPresent(Int.self, forKey: .hostPort)
-                ports = [
-                    PortMapping(
-                        hostPort: legacyHostPort,
-                        containerPort: legacyContainerPort,
-                        protocol: "tcp"
-                    )
-                ]
-            } else {
-                ports = decodedPorts
-            }
-        } else {
-            ports = decodedPorts
-        }
-        lanAccess = try container.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? false
-        autoStart = try container.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
-        restartPolicy = try container.decodeIfPresent(ContainerRestartPolicy.self, forKey: .restartPolicy)
-            ?? ContainerRestartPolicy()
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        mounts = try container.decode([ContainerMount].self, forKey: .mounts)
+        ports = try container.decode([PortMapping].self, forKey: .ports)
+        lanAccess = try container.decode(Bool.self, forKey: .lanAccess)
+        autoStart = try container.decode(Bool.self, forKey: .autoStart)
+        restartPolicy = try container.decode(ContainerRestartPolicy.self, forKey: .restartPolicy)
         memoryLimitMB = try container.decodeIfPresent(Int.self, forKey: .memoryLimitMB)
         nanoCpus = try container.decodeIfPresent(Int64.self, forKey: .nanoCpus)
-        user = try container.decodeIfPresent(String.self, forKey: .user) ?? ""
-        privileged = try container.decodeIfPresent(Bool.self, forKey: .privileged) ?? false
-        labels = try container.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+        user = try container.decode(String.self, forKey: .user)
+        privileged = try container.decode(Bool.self, forKey: .privileged)
+        labels = try container.decode([String: String].self, forKey: .labels)
         groupID = try container.decodeIfPresent(String.self, forKey: .groupID)
-        logConfig = try container.decodeIfPresent(ContainerLogConfig.self, forKey: .logConfig)
-            ?? ContainerLogConfig()
+        logConfig = try container.decode(ContainerLogConfig.self, forKey: .logConfig)
     }
 }
 

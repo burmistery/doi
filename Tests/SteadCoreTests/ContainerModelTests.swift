@@ -3,52 +3,15 @@ import DockerAPIKit
 @testable import SteadCore
 
 final class ContainerModelTests: XCTestCase {
-    func testDecodeOldRecordUsesDefaultsAndKeepsLegacyPort() throws {
-        // Старый containers.json без новых полей должен читаться: иначе при
-        // выключенной ВМ список контейнеров пропадает целиком.
+    func testDecodeRejectsRecordWithoutV1Fields() {
+        // Формат v1 строгий: запись без обязательных полей (старый формат с
+        // одиночным портом) не декодируется, миграции нет.
         let json = """
-        [{"id":"old-id","name":"legacy","imageReference":"nginx:alpine","command":["nginx"],
-          "containerPort":80,"hostPort":8080,"state":"exited",
-          "createdAt":"2026-12-18T10:00:00Z"}]
+        {"id":"old-id","name":"legacy","imageReference":"nginx:alpine","command":["nginx"],
+         "arguments":[],"environment":[],"containerPort":80,"hostPort":8080,
+         "state":"exited","createdAt":0}
         """
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let decoded = try decoder.decode([LocalContainer].self, from: Data(json.utf8))
-        XCTAssertEqual(decoded.count, 1)
-        let container = decoded[0]
-        XCTAssertEqual(container.id, "old-id")
-        XCTAssertEqual(container.name, "legacy")
-        XCTAssertEqual(container.command, ["nginx"])
-        XCTAssertEqual(container.arguments, [])
-        XCTAssertEqual(container.environment, [])
-        XCTAssertEqual(container.ports, [PortMapping(hostPort: 8080, containerPort: 80)])
-        XCTAssertEqual(container.mounts, [])
-        XCTAssertFalse(container.lanAccess)
-        XCTAssertFalse(container.autoStart)
-        XCTAssertEqual(container.restartPolicy, ContainerRestartPolicy())
-        XCTAssertEqual(container.user, "")
-        XCTAssertFalse(container.privileged)
-        XCTAssertEqual(container.labels, [:])
-        XCTAssertEqual(container.logConfig, ContainerLogConfig())
-        XCTAssertEqual(container.state, .exited)
-    }
-
-    func testDecodeOldNestedObjectsUsesDefaults() throws {
-        let json = """
-        {"id":"c1","name":"web","imageReference":"nginx:alpine",
-         "mounts":[{"volumeName":"data","containerPath":"/data"}],
-         "ports":[{"hostPort":8080,"containerPort":80}],
-         "restartPolicy":{},"logConfig":{}}
-        """
-        let decoded = try JSONDecoder().decode(LocalContainer.self, from: Data(json.utf8))
-        XCTAssertEqual(
-            decoded.mounts,
-            [ContainerMount(volumeName: "data", containerPath: "/data", readOnly: false)]
-        )
-        XCTAssertEqual(decoded.ports, [PortMapping(hostPort: 8080, containerPort: 80, protocol: "tcp")])
-        XCTAssertEqual(decoded.restartPolicy, ContainerRestartPolicy())
-        XCTAssertEqual(decoded.logConfig, ContainerLogConfig())
-        XCTAssertEqual(decoded.state, .pending)
+        XCTAssertThrowsError(try JSONDecoder().decode(LocalContainer.self, from: Data(json.utf8)))
     }
 
     func testRoundTripWithAllFields() throws {
