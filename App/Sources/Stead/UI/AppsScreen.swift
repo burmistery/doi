@@ -13,7 +13,6 @@ enum AppRoute: Hashable {
     case engineLog
     case about
     case imageDetail(String)
-    case appIcon
     case registries
     case registry(String?)
     case terminal(String)
@@ -254,8 +253,6 @@ struct AppsScreen: View {
             EngineSettingsScreen(path: $path)
         case .engineLog:
             EngineLogScreen()
-        case .appIcon:
-            AppIconScreen()
         case .registries:
             RegistriesScreen(path: $path)
         case .registry(let host):

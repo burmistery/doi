@@ -218,8 +218,6 @@ struct LibraryScreen: View {
                     EngineSettingsScreen(path: $path)
                 case .engineLog:
                     EngineLogScreen()
-                case .appIcon:
-                    AppIconScreen()
                 case .registries:
                     RegistriesScreen(path: $path)
                 case .registry(let host):

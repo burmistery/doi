@@ -36,8 +36,6 @@ struct SettingsScreen: View {
                     EngineSettingsScreen(path: $path)
                 case .engineLog:
                     EngineLogScreen()
-                case .appIcon:
-                    AppIconScreen()
                 case .registries:
                     RegistriesScreen(path: $path)
                 case .registry(let host):
@@ -200,28 +198,6 @@ struct SettingsScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             PlainSectionLabel(text: "Приложение")
             VStack(spacing: 0) {
-                if AppIconOption.supportsAlternateIcons {
-                    Button {
-                        path.append(.appIcon)
-                    } label: {
-                        HStack(spacing: 12) {
-                            iconPreview
-                            Text("Иконка приложения")
-                                .font(SteadFont.body)
-                                .foregroundStyle(SteadColors.label)
-                            Spacer()
-                            Image(systemName: Glyph.chev.systemName)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(SteadColors.label3)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .frame(minHeight: 54)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    ListDivider()
-                }
                 Toggle(isOn: Binding(get: { haptics }, set: { value in
                     haptics = value
                     if value { Haptics.tap() }
@@ -259,23 +235,6 @@ struct SettingsScreen: View {
             .steadCard()
         }
         .padding(.top, 18)
-    }
-
-    private var iconPreview: some View {
-        let option = AppIconOption.option(forAlternate: AppIconOption.currentAlternateName)
-        return Group {
-            if let image = AppIconOption.image(base: option.previewBase) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: Glyph.box.systemName)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(SteadColors.label)
-            }
-        }
-        .frame(width: 32, height: 32)
-        .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
     }
 
     private var aboutCard: some View {
