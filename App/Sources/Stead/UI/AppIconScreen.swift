@@ -3,8 +3,8 @@ import UIKit
 
 // Экран «Иконка приложения» (макет `s-appicon`, требования §1.17):
 // смена иконки нативно через UIApplication.setAlternateIconName.
-// Варианты: стандартная (nil) и три альтернативные (SteadDark, SteadLight,
-// SteadNeon) — файлы PNG в App/Resources и CFBundleAlternateIcons в Info.plist.
+// Варианты: основная (nil) и первая версия знака (SteadFirst) — PNG в
+// App/Resources и CFBundleAlternateIcons в Info.plist.
 
 struct AppIconOption: Identifiable, Equatable {
     let id: String
@@ -14,9 +14,7 @@ struct AppIconOption: Identifiable, Equatable {
 
     static let all: [AppIconOption] = [
         AppIconOption(id: "standard", alternateName: nil, title: "Стандартная", previewBase: "AppIcon60x60"),
-        AppIconOption(id: "dark", alternateName: "SteadDark", title: "Тёмная", previewBase: "SteadDark60x60"),
-        AppIconOption(id: "light", alternateName: "SteadLight", title: "Светлая", previewBase: "SteadLight60x60"),
-        AppIconOption(id: "neon", alternateName: "SteadNeon", title: "Неон", previewBase: "SteadNeon60x60"),
+        AppIconOption(id: "first", alternateName: "SteadFirst", title: "Первая версия", previewBase: "SteadFirst60x60"),
     ]
 
     static func image(base: String) -> UIImage? {
