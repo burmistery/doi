@@ -174,6 +174,13 @@ button{font-family:inherit}
 #s-apps .bgrid + .secl{margin-top:30px;padding-top:26px;position:relative;color:#c8c8d0}
 #s-apps .bgrid + .secl::before{content:'';position:absolute;left:0;right:0;top:0;height:2px;border-radius:1px;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.46) 8%,rgba(255,255,255,.46) 92%,rgba(255,255,255,0));box-shadow:0 0 10px rgba(255,255,255,.12)}
 #s-apps .bgrid + .secl::after{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#6b6b72;margin-left:8px;vertical-align:1px}
+/* s-apps: ядро/Docker выключено — только остановленные приложения, без секции «Работают» и зелёных точек */
+#s-apps.engine-off .bgrid + .secl{margin-top:0;padding-top:20px}
+#s-apps.engine-off .bgrid + .secl::before,
+#s-apps.engine-off .bgrid + .secl::after{display:none}
+#s-apps.engine-off .dot.ok,#s-group.engine-off .dot.ok{background:#6b6b72!important;box-shadow:none!important}
+#s-apps > .gtoast{bottom:96px}
+
 /* ---------- search ---------- */
 [hidden]{display:none!important}
 #appsearch{margin:0;display:flex;align-items:center;gap:10px;max-height:0;opacity:0;overflow:hidden;transition:max-height .3s cubic-bezier(.32,.72,0,1),opacity .2s,margin .3s}
@@ -496,6 +503,23 @@ input.sw:checked::after,.switch.on::after{left:22px}
 .storage-del{width:30px;height:30px;border-radius:15px;background:rgba(255,69,58,.12);color:var(--red);border:0;display:grid;place-items:center;flex:none;cursor:pointer}
 .storage-del svg{width:15px;height:15px}
 .storage-empty{font-size:13px;color:var(--label2);padding:14px;text-align:center}
+#s-storage{position:relative}
+#s-storage.selmode .scroll{padding-bottom:104px}
+#s-storage.selmode .storage-row{cursor:pointer}
+#s-storage.selmode .storage-row .storage-del{display:none}
+#s-storage.selmode .storage-row::after{content:'';width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.9);background:rgba(0,0,0,.28);box-sizing:border-box;flex:none;margin-left:8px;display:grid;place-items:center;color:#fff;font-size:14px;font-weight:700;line-height:1}
+#s-storage.selmode .storage-row.sel::after{content:'✓';background:var(--blue);border-color:#fff}
+#s-storage.selmode .storage-row.sel{background:rgba(10,132,255,.12)}
+body.light #s-storage.selmode .storage-row::after{border-color:rgba(0,0,0,.55);background:rgba(0,0,0,.04);color:#fff}
+body.light #s-storage.selmode .storage-row.sel::after{background:var(--blue);border-color:#fff}
+#storageMultiBar{position:absolute;left:20px;right:20px;bottom:20px;z-index:30;display:none;align-items:center;gap:8px;padding:9px 10px;border-radius:22px;background:rgba(38,38,42,.96);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 18px 40px rgba(0,0,0,.55),inset 0 0 0 .5px rgba(255,255,255,.12)}
+#storageMultiBar button{border:0;border-radius:16px;padding:8px 12px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12);color:#fff;white-space:nowrap}
+#storageMultiBar button.mbdel{background:var(--red);color:#fff}
+#storageMultiBar button.mbdel[disabled]{opacity:.45}
+body.light #storageMultiBar{background:rgba(255,255,255,.96);color:#111;box-shadow:0 18px 40px rgba(0,0,0,.25),inset 0 0 0 .5px rgba(0,0,0,.08)}
+body.light #storageMultiBar button{background:rgba(0,0,0,.07);color:#111}
+body.light #storageMultiBar button.mbdel{background:var(--red);color:#fff}
+
 
 .lgd{width:9px;height:9px;border-radius:3px;display:inline-block;margin-right:7px}
 .lgv{color:var(--label2);font-variant-numeric:tabular-nums}
@@ -882,6 +906,7 @@ body.light #vfPrompt .vfcard input{background:rgba(0,0,0,.06);color:#111}
 .selmode .bcell::after{content:'';position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.9);background:rgba(0,0,0,.35);z-index:14;pointer-events:none;box-sizing:border-box}
 .selmode .bcell.sel::after{content:'✓';background:var(--blue);border-color:#fff;color:#fff;font-size:14px;font-weight:700;display:grid;place-items:center;line-height:1}
 .selmode .bcell.sel .block{outline:2px solid var(--blue);outline-offset:2px}
+.selmode .bcell .blk-grid,.selmode .bcell .bcap{pointer-events:none}
 .selmode .vol-item.sel .vol-row,.selmode .inst-card.sel{box-shadow:inset 0 0 0 2px var(--blue)}
 .selmode .inst-card{position:relative}
 .selmode .inst-card::after,.selmode .vol-item .vol-row::after{content:'';position:absolute;top:50%;right:12px;margin-top:-12px;width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.9);background:rgba(0,0,0,.35);z-index:14;pointer-events:none;box-sizing:border-box}
@@ -890,9 +915,9 @@ body.light #vfPrompt .vfcard input{background:rgba(0,0,0,.06);color:#111}
 .selmode .inst-card .libtag{display:none}
 .selmode .vol-item .vol-row{position:relative}
 .selmode .vol-item .vol-row .chev{opacity:0}
-#multiBar{position:absolute;left:20px;right:20px;bottom:96px;z-index:30;display:none;align-items:center;gap:8px;padding:9px 10px 9px 16px;border-radius:22px;background:rgba(38,38,42,.96);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 18px 40px rgba(0,0,0,.55),inset 0 0 0 .5px rgba(255,255,255,.12);color:#fff;font-size:14px;font-weight:600}
-#multiBar .mbcount{flex:1}
-#multiBar button{border:0;border-radius:16px;padding:8px 12px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12);color:#fff}
+#multiBar{position:absolute;left:20px;right:20px;bottom:96px;z-index:30;display:none;align-items:center;flex-wrap:wrap;gap:6px;padding:9px 10px;border-radius:22px;background:rgba(38,38,42,.96);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 18px 40px rgba(0,0,0,.55),inset 0 0 0 .5px rgba(255,255,255,.12);color:#fff;font-size:14px;font-weight:600}
+#multiBar .mbcount{flex:1 1 100%;font-size:12px;font-weight:600;padding-left:4px}
+#multiBar button{border:0;border-radius:16px;padding:8px 9px;font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12);color:#fff;flex:1 1 auto;white-space:nowrap}
 #multiBar button.mbdel{background:var(--red);color:#fff}
 #multiBar button.mbdel[disabled]{opacity:.45}
 .btn[disabled],.btn.is-disabled,[data-goto="sharemenu"].is-disabled{opacity:.42;cursor:not-allowed;pointer-events:none}
@@ -995,7 +1020,9 @@ body.light .folderwrap>.folder{background:rgba(250,250,255,.62);box-shadow:0 24p
 body.light #s-apps .bgrid + .secl::before{background:linear-gradient(90deg,transparent,rgba(0,0,0,.24) 8%,rgba(0,0,0,.24) 92%,transparent);box-shadow:none}
 body.light .fld-sep{background:linear-gradient(90deg,transparent,rgba(0,0,0,.24) 6%,rgba(0,0,0,.24) 94%,transparent);box-shadow:none}
 #s-group.screen.overlay{background:rgba(0,0,0,.38)}
-#s-group .folderwrap{padding:122px 12px 24px}
+#s-group .scroll{height:100%;overflow-y:auto}
+#s-group .folderwrap{flex:none;min-height:0;height:auto;max-height:calc(var(--sh, 852px) - 24px);overflow-y:auto;padding:122px 12px 24px}
+#s-group .folderwrap>.folder{flex:none;height:auto}
 #s-group .folderwrap>.folder{border-radius:24px;box-shadow:0 28px 60px -20px rgba(0,0,0,.8)}
 .fld-head{gap:10px}
 .fld-ico{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;flex:none;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.16);color:var(--gc,#ff375f)}
@@ -1092,14 +1119,12 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
       <button class="navitem" data-target="ttyapp">Терминал · сессия</button>
       <button class="navitem" data-target="appmenu">Меню действий</button>
       <button class="navitem" data-target="edit">Изменить приложение</button>
-      <button class="navitem" data-target="clone">Клонировать</button>
       <button class="navitem" data-target="logs">Журнал</button>
       <button class="navitem" data-target="terminal">Терминал (exec)</button>
 
       <div class="navlabel">Группы</div>
       <button class="navitem" data-target="group">Папка группы</button>
       <button class="navitem" data-target="newgroup">Новая группа</button>
-      <button class="navitem" data-target="clonegroup">Клонировать группу</button>
       <button class="navitem" data-target="groupmenu">Меню группы</button>
 
       <div class="navlabel">Действия</div>
@@ -1113,9 +1138,6 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
       <button class="navitem" data-target="sharemenu">Поделиться · выбор</button>
       <button class="navitem" data-target="qr">QR-код рецепта</button>
       <button class="navitem" data-target="share">Системный лист «Поделиться»</button>
-
-      <div class="navlabel">Расширенное</div>
-      <button class="navitem" data-target="images">Образы · тома · сети</button>
 
       <div class="navlabel">Система</div>
       <button class="navitem" data-target="settings">Настройки</button>
@@ -1158,7 +1180,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
           <div class="popback" id="plusback"></div>
           <div class="pluspop" id="pluspop">
             <button data-goto="scan"><span class="ppico g-purple"><svg class="ic"><use href="#i-qr"/></svg></span>Сканировать QR</button>
-            <button data-goto="found"><span class="ppico g-blue"><svg class="ic"><use href="#i-clip"/></svg></span>Из буфера</button>
+            <button data-act="paste-buffer"><span class="ppico g-blue"><svg class="ic"><use href="#i-clip"/></svg></span>Из буфера</button>
             <button data-goto="create"><span class="ppico g-dark"><svg class="ic"><use href="#i-pencil"/></svg></span>Вручную</button>
           </div>
 
@@ -2568,7 +2590,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                   <button data-goto="ttyapp">Открыть терминал <svg class="ic"><use href="#i-term"/></svg></button>
                   <button data-goto="volfiles">Файлы <svg class="ic"><use href="#i-folder"/></svg></button>
                   <button data-goto="edit">Настройки контейнера <svg class="ic"><use href="#i-pencil"/></svg></button>
-                  <button data-goto="clone">Клонировать <svg class="ic"><use href="#i-copy"/></svg></button>
+                  <button data-act="clone-app">Клонировать <svg class="ic"><use href="#i-copy"/></svg></button>
                   <button class="share-menu-item" data-goto="sharemenu">Поделиться <svg class="ic"><use href="#i-share"/></svg></button>
                   <button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>
                   <button class="red" data-qact="delete">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>
@@ -2602,117 +2624,11 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                   <button data-goto="group">Открыть папку <svg class="ic"><use href="#i-chev"/></svg></button>
                   <button data-act="stop-group">Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>
                   <button data-goto="group">Настройки группы <svg class="ic"><use href="#i-pencil"/></svg></button>
-                  <button data-goto="clonegroup">Клонировать группу <svg class="ic"><use href="#i-copy"/></svg></button>
+                  <button data-act="clone-group">Клонировать группу <svg class="ic"><use href="#i-copy"/></svg></button>
                   <button class="share-menu-item share-group" data-goto="sharemenu">Поделиться группой <svg class="ic"><use href="#i-share"/></svg></button>
+                  <button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>
                   <button class="red" data-qact="delete">Удалить группу <svg class="ic"><use href="#i-trash"/></svg></button>
                 </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- ============ CLONE APP ============ -->
-          <section class="screen sheetmode" id="s-clone">
-            <div class="sheet">
-              <div class="grabber"></div>
-              <div class="sheethead">
-                <button class="shclose" data-back><svg class="ic"><use href="#i-x"/></svg></button>
-                <span class="st">Клонировать приложение</span>
-                <span style="width:28px"></span>
-              </div>
-              <div class="scroll">
-                <div class="card flat" style="display:flex;align-items:center;gap:12px">
-                  <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
-                  <div class="grow">
-                    <div class="t" style="font-size:16px">Веб-сервер</div>
-                    <div class="sub">nginx:1.27 · 61 МБ · образ уже на устройстве</div>
-                  </div>
-                </div>
-
-                <div class="list" style="margin-top:14px">
-                  <div class="row plain"><span class="k">Имя</span><input class="input" value="Веб-сервер — копия"></div>
-                  <div class="row plain">
-                    <span class="k">Порт</span>
-                    <span class="v" style="display:flex;align-items:center"><input class="input tiny" value="8082"><span class="sepd">→</span><input class="input tiny" value="80"></span>
-                  </div>
-                </div>
-
-                <div class="radio on">
-                  <span class="rr"></span>
-                  <div class="grow">
-                    <div class="rt">Скопировать данные</div>
-                    <div class="rs">Отдельная папка: копия не изменит оригинал</div>
-                  </div>
-                  <span class="rbadge">12 МБ</span>
-                </div>
-                <div class="radio">
-                  <span class="rr"></span>
-                  <div class="grow">
-                    <div class="rt">Общие данные с оригиналом</div>
-                    <div class="rs">Обе версии видят одни и те же файлы</div>
-                  </div>
-                  <span class="rbadge">0 КБ</span>
-                </div>
-
-                <div class="list" style="margin-top:12px">
-                  <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запустить копию сразу</div></div>
-                    <span class="switch on"></span>
-                  </div>
-                </div>
-
-                <button class="btn primary" style="margin-top:16px" data-act="create-copy">Создать копию</button>
-              </div>
-            </div>
-          </section>
-
-          <!-- ============ CLONE GROUP ============ -->
-          <section class="screen sheetmode" id="s-clonegroup">
-            <div class="sheet">
-              <div class="grabber"></div>
-              <div class="sheethead">
-                <button class="shclose" data-back><svg class="ic"><use href="#i-x"/></svg></button>
-                <span class="st">Клонировать группу</span>
-                <span style="width:28px"></span>
-              </div>
-              <div class="scroll">
-                <div class="card flat" style="display:flex;align-items:center;gap:12px;box-shadow:inset 0 0 0 1.5px #ff375f">
-                  <span class="tile g-pink"><svg class="ic"><use href="#i-group"/></svg></span>
-                  <div class="grow">
-                    <div class="t" style="font-size:16px">Домашнее облако</div>
-                    <div class="sub">3 приложения · Nextcloud 29 · образы уже на устройстве</div>
-                  </div>
-                </div>
-
-                <div class="list" style="margin-top:14px">
-                  <div class="row plain"><span class="k">Название</span><input class="input" value="Домашнее облако — копия"></div>
-                  <div class="row plain"><span class="k">Порты</span><span class="v">8082, 5433, 6380</span></div>
-                </div>
-
-                <div class="radio on">
-                  <span class="rr"></span>
-                  <div class="grow">
-                    <div class="rt">Скопировать данные</div>
-                    <div class="rs">У копии свои папки — оригинал не изменится</div>
-                  </div>
-                  <span class="rbadge">+340 МБ</span>
-                </div>
-                <div class="radio">
-                  <span class="rr"></span>
-                  <div class="grow">
-                    <div class="rt">Общие данные с оригиналом</div>
-                    <div class="rs">Две группы видят одни и те же файлы</div>
-                  </div>
-                  <span class="rbadge">0 КБ</span>
-                </div>
-
-                <div class="list" style="margin-top:12px">
-                  <div class="row plain">
-                    <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Запустить копию сразу</div></div>
-                    <span class="switch on"></span>
-                  </div>
-                </div>
-
-                <button class="btn primary" style="margin-top:16px" data-act="create-copy">Создать копию группы</button>
               </div>
             </div>
           </section>
@@ -2771,6 +2687,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
               <div class="chips" id="engineDemoChips" style="margin-top:10px">
                 <button class="chip on" data-engine-state="ok">Обычное состояние</button>
                 <button class="chip" data-engine-state="err">Ошибка памяти</button>
+                <button class="chip" data-engine-state="off">Ядро выключено</button>
               </div>
               <div class="card flat" style="margin-top:10px">
                 <div style="display:flex;align-items:center;gap:12px">
@@ -2929,7 +2846,7 @@ CMD ["python3", "app.py"]</textarea>
               <div class="list" style="margin-top:12px">
                 <div class="row plain"><span class="k">Ядро контейнеров</span><span class="v">Docker Engine 27</span></div>
                 <div class="row plain"><span class="k">Гостевая система</span><span class="v">Alpine Linux 3.20</span></div>
-                <div class="row plain"><span class="k">Устройство</span><span class="v">iPhone</span></div>
+                <div class="row plain"><span class="k">Устройство</span><span class="v" id="aboutDevice">iPhone 16 Pro</span></div>
               </div>
               <p class="caption-line" style="margin-top:10px">Порты приложений доступны только на этом iPhone. Docker API и управление ядром — только с этого устройства (127.0.0.1). Доступ к приложению с других устройств включается в его настройках.</p>
               <p class="footnote">Stead запускает контейнеры в локальной виртуальной машине на устройстве. Docker Engine и Docker — товарные знаки Docker, Inc.</p>
@@ -3300,7 +3217,10 @@ CMD ["python3", "app.py"]</textarea>
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Хранилище</span>
-                <span style="width:36px"></span>
+                <div class="navacts" style="gap:10px">
+                  <button class="navdone on" id="storageSelectBtn">Выбрать</button>
+                  <button class="navdone on" data-back>Готово</button>
+                </div>
               </div>
               <div class="card flat">
                 <div class="sbar">
@@ -3310,30 +3230,7 @@ CMD ["python3", "app.py"]</textarea>
                   <i style="width:1%;background:#8e8e93"></i>
                 </div>
                 <div class="storage-sum" id="storageSummary">Занято 2,4 ГБ из 4 ГБ, свободно 1,6 ГБ</div>
-                <div class="sub" style="margin-top:2px">Образы, контейнеры и тома данных</div>
-              </div>
-
-              <div class="secl">Контейнеры</div>
-              <div class="list" data-storage-list="containers">
-                <div class="row storage-row" data-storage-row data-storage-kind="containers" data-storage-name="Веб-сервер">
-                  <span class="tile sm g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
-                  <div class="grow"><div class="st-name">Веб-сервер</div><div class="st-sub">nginx:1.27 · работает</div></div>
-                  <span class="st-size">24 МБ</span>
-                  <button class="storage-del" data-act="storage-del" data-kind="containers" data-name="Веб-сервер" title="Удалить контейнер" aria-label="Удалить контейнер"><svg class="ic"><use href="#i-trash"/></svg></button>
-                </div>
-                <div class="row storage-row" data-storage-row data-storage-kind="containers" data-storage-name="Домашнее облако">
-                  <span class="tile sm g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
-                  <div class="grow"><div class="st-name">Домашнее облако</div><div class="st-sub">Nextcloud 29 · в группе «Домашнее облако»</div></div>
-                  <span class="st-size">1,18 ГБ</span>
-                  <button class="storage-del" data-act="storage-del" data-kind="containers" data-name="Домашнее облако" title="Удалить контейнер" aria-label="Удалить контейнер"><svg class="ic"><use href="#i-trash"/></svg></button>
-                </div>
-                <div class="row storage-row" data-storage-row data-storage-kind="containers" data-storage-name="Блог">
-                  <span class="tile sm g-pink"><svg class="ic"><use href="#i-globe"/></svg></span>
-                  <div class="grow"><div class="st-name">Блог</div><div class="st-sub">Ghost 5 · остановлен</div></div>
-                  <span class="st-size">180 МБ</span>
-                  <button class="storage-del" data-act="storage-del" data-kind="containers" data-name="Блог" title="Удалить контейнер" aria-label="Удалить контейнер"><svg class="ic"><use href="#i-trash"/></svg></button>
-                </div>
-                <div class="storage-empty" data-storage-empty="containers" hidden>Контейнеров нет</div>
+                <div class="sub" style="margin-top:2px">Образы и тома данных</div>
               </div>
 
               <div class="secl">Образы</div>
@@ -3376,6 +3273,11 @@ CMD ["python3", "app.py"]</textarea>
                 <div class="storage-empty" data-storage-empty="volumes" hidden>Томов нет</div>
               </div>
             </div>
+            <div id="storageMultiBar">
+              <button id="storageAllBtn">Выделить все</button>
+              <button id="storageDelBtn" class="mbdel" disabled>Удалить</button>
+              <button id="storageCancelBtn">Отмена</button>
+            </div>
           </section>
 
           <div class="modalback" id="resetEngineModal">
@@ -3412,8 +3314,8 @@ CMD ["python3", "app.py"]</textarea>
           </div>
           <div class="modalback" id="appDelModal">
             <div class="modalcard">
-              <h3>Удалить приложение?</h3>
-              <div>Приложение будет остановлено и удалено. Образ и данные в томах останутся.</div>
+              <h3 id="appDelTitle">Удалить приложение?</h3>
+              <div id="appDelText">Приложение будет остановлено и удалено. Образ и данные в томах останутся.</div>
               <div class="mrow">
                 <button data-modal-close>Отмена</button>
                 <button class="danger" id="appDelConfirm">Удалить</button>
@@ -3558,24 +3460,22 @@ CMD ["python3", "app.py"]</textarea>
   "use strict";
   var META = {
     enginelog: ["", "Журнал ядра", "Отдельный экран: каждая запись одной строкой как в консоли — время (бирюзовый `40c8e0`), `+прошедшее`, уровень D/I/W/E (debug серый, info зелёный, warning оранжевый, error красный), категория своим цветом, текст подряд с переносом по словам, без колонок. Два выпадающих фильтра: уровень («Все уровни / Debug / Info / Warning / Error») и категория («Все категории / Ядро / Linux / Снимок / Гость / Контейнеры»), применяются вместе. В примерах есть строки уровня D. «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
-    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + отдельный swap-файл 4–8 ГБ, процессоры автоматически — все ядра телефона, диск данных), журналы (хранение 7 дней · 200 МБ), сеть и доступ (DNS; «Порты приложений доступны только на этом iPhone», API ядра — только 127.0.0.1, доступ с других устройств включается у приложения), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением; демо-состояние «Обычное / Ошибка памяти» с отчётом об ошибке."],
+    enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + отдельный swap-файл 4–8 ГБ, процессоры автоматически — все ядра телефона, диск данных), журналы (хранение 7 дней · 200 МБ), сеть и доступ (DNS; «Порты приложений доступны только на этом iPhone», API ядра — только 127.0.0.1, доступ с других устройств включается у приложения), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением; демо-состояния «Обычное / Ошибка памяти / Ядро выключено» с отчётом об ошибке. В состоянии «выключено» и при ошибке s-apps показывает только остановленные приложения без зелёных точек и секции «Работают», индикаторы ядра не зелёные; после запуска состояние приложений восстанавливается."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
     ttyapp: ["", "Терминал · сессия", "Полноэкранная сессия, подключённая к самому приложению: живая плашка «Сеанс подключён», вывод, добавочные клавиши (Esc, Ctrl, Tab, стрелки), строка ввода. «Приложения» — отсоединиться, приложение продолжает работать; красная кнопка — остановить."],
-    appmenu: ["", "Быстрое меню приложения", "Открывается долгим нажатием на блок: открыть в браузере, остановить, открыть терминал (интерактивный режим — здесь же), настройки контейнера, клонировать, поделиться, удалить. Основной режим — браузер."],
-    groupmenu: ["", "Меню действий группы", "Открывается долгим нажатием на блок группы: открыть папку, запустить/остановить группу целиком, настройки группы, клонировать, поделиться, изменить состав (перетаскиванием), удалить."],
-    clone: ["", "Клонировать приложение", "Копия приложения: имя, автоматически свободный порт, данные — копия или общие с оригиналом, «запустить сразу». Образ не скачивается заново. Копия — отдельная строка со своими настройками."],
-    clonegroup: ["", "Клонировать группу", "Копия всей группы: новое имя, автоматически свободные порты, данные — копия или общие, «запустить сразу». Сеть у группы одна общая, её имя пользователю не показывается. Оригинал не затрагивается."],
+    appmenu: ["", "Быстрое меню приложения", "Открывается долгим нажатием на блок: открыть в браузере, остановить, открыть терминал, файлы, настройки контейнера, клонировать (data-act, копия сразу с именем «оригинал-1»), поделиться, выбрать несколько, удалить (с подтверждением). Экрана ввода имени копии нет."],
+    groupmenu: ["", "Меню действий группы", "Открывается долгим нажатием на блок группы: открыть папку, запустить/остановить группу целиком, настройки группы, клонировать группу (data-act, копия сразу «оригинал-1»), поделиться, выбрать несколько, удалить группу (с подтверждением: удаляются группа и её приложения)."],
     boot: ["1", "Запуск ядра", "Первый запуск — четыре понятных шага вместо процентов. Кнопка «Показать журнал» всегда рядом и отвечает на вопрос «что оно так долго». Восстановление из снимка показывается теми же шагами: «Восстанавливаю ядро»."],
     error: ["2", "Ошибка ядра", "Человеческое объяснение, что случилось и что сделать дальше. Машинный код — компактной строкой, подробности — в журнале, а не на экране."],
-    apps: ["3", "Приложения · блоки", "Квадратные виджеты в стиле iOS, название — под блоком, цветной фон в тон иконки у каждого. Иконочная зона единообразна: у приложения цветная плитка 68 pt, у группы — сетка 2×2 мини-иконок ≈28 pt с полем 4 pt = зазором 4 pt (не больше трёх), четвёртая ячейка справа снизу — утопленный счётчик. Группа отличается толстой цветной рамкой 2 pt со свечением и только точкой состояния по центру (без порта); её ↗ неактивна. Кнопки-четверти ~73 pt, глифы 42–44 pt; поле блока 9 pt = зазор 9 pt. ↗ у приложений открывает системный Safari. Долгое нажатие — быстрое меню, с движением — перетаскивание."],
+    apps: ["3", "Приложения · блоки", "Квадратные виджеты в стиле iOS, название под блоком, цветной фон в тон иконки. У группы в блоке-папке только реально оставшиеся мини-иконки (до 3) и счётчик по фактическому числу; пустых серых ячеек и залипших иконок нет; при одном оставшемся приложении группа распускается («Папка стала приложением»). «+» → «Из буфера» при пустом буфере обмена показывает внизу экрана временное облачко-тост «Буфер пуст» (существующий toast-компонент, исчезает сам через ~1,9 с), экран остаётся s-apps; при непустом буфере открывается s-found. При выключенном ядре/Docker: секции «Работают» нет, все приложения показаны остановленными, зелёных точек и активных стрелок нет, индикатор ядра в шапке не зелёный. Долгое нажатие — быстрое меню; «Выбрать несколько» включает режим мультивыбора: отмечаются и приложения, и группы (бейдж-галочка), действия блоков заблокированы, нижняя панель «Выбрано: N», «Выбрать все/Снять выбор», «Клонировать (N)», «Удалить (N)», «Отмена». Копия создаётся сразу с именем «оригинал-1», «оригинал-2»…; удаление выбранного — с подтверждением, для группы в тексте указано, что удаляются группа и её приложения."],
     empty: ["4", "Приложения · пусто", "Первое, что видит человек. Два пути крупными кнопками: установить готовое из библиотеки или добавить то, чем поделились (QR, буфер, вручную)."],
     detail: ["5", "Приложение · обзор", "Пример — «Веб-сервер»: что это, работает ли, что можно сделать. Строка «Доступ» — выпадающий список из двух вариантов: «Всем в локальной сети» / «Только с этого iPhone» (не переход в редактирование); адрес http://192.168.1.10:8081 и подпись «доступно с других устройств» / «только с этого iPhone». Адреса везде с локальным IP 192.168.1.10. Главная кнопка — «Открыть в браузере» (встроенный браузер), ниже три компактные горизонтальные кнопки (иконка + текст в одну строку): «Остановить», «Изменить», «Поделиться». «Поделиться» всегда активна и открывает меню «Скопировать текст / Показать QR-код / Отправить текст…», даже если доступ выключен. Строка «Группа» — только для чтения (состав меняется перетаскиванием)."],
     browser: ["", "Safari · предпросмотр", "Кнопка ↗ открывает сайт приложения во встроенном предпросмотре Safari (SFSafariViewController), а не в полном браузере: сверху «Готово» и адресная капсула с замком, страница на весь экран, снизу назад / вперёд / «Поделиться» / «Открыть в Safari»."],
     edit: ["6", "Приложение · изменить", "Основная форма: имя, образ, порт и выпадающий список «Доступ с других устройств» («Всем в локальной сети» / «Только с этого iPhone», по умолчанию «Всем в локальной сети», «?»), данные, переменные. В «Расширенных настройках» — отдельный переключатель «Интерактивный режим» и выпадающий список «Параметр Docker» (31 параметр: Перезапуск, Память МБ, Процессор (ядер), Пользователь, Привилегированный, Метки, Размер /dev/shm МБ, Драйвер журнала, Ротация журнала, Тома, Ещё порты, Лимит swap, Вес процессора, Только чтение, Точка входа, Имя хоста, Рабочий каталог, Запись /etc/hosts, DNS-сервер, Домен поиска DNS, Опция DNS, Добавить capability, Убрать capability, Устройство, Лимит процессов, Лимит ресурсов (ulimit), Сигнал остановки, Таймаут остановки, Проверка состояния (healthcheck), Процесс-инициализатор (init), Открыть порт внутри сети (expose)) с добавлением строк, удалением свайпом влево и кнопкой «Вставить из docker run». Журнал остаётся отдельной строкой в расширенных настройках."],
     logs: ["7", "Журнал контейнера", "Чистое тёмное окно-лист: моноширинные строки без цветных категорий и бейджей; ошибки красным, предупреждения жёлтым, успешный старт зелёным. В шапке — «Готово» и «Скопировать журнал»; пусто — «Журнал пуст». Открывается из обзора приложения строкой «Журнал»."],
     terminal: ["8", "Приложение · терминал", "Настоящий /bin/sh под капотом, но с подсказками частых команд для новичков. Таб-бар скрыт, ряда быстрых команд нет. В шапке — заголовок «Терминал» и «Очистить». Клавиатурная панель как в Termius: esc, tab, ctrl, alt, стрелки, ⌫, | / - ~; при активном ctrl/alt появляется строка букв A–Z. Поле ввода с «$» и кнопкой отправки."],
-    group: ["9", "Группа · окно поверх списка", "Открывается как небольшое окно поверх списка приложений: затемнённый фон (тап по фону закрывает), скруглённая карточка, без отдельного экрана навигации и без стрелки «назад». В шапке — иконка папки, название, состояние и кнопка «Запустить / Остановить» всей группы; ниже строка «Доступ с других устройств» с «?» (групповая настройка приоритетнее индивидуальной). Внутри — те же квадратные блоки, что на s-apps, но без кнопки питания: серый прочерк «—». Кнопок и пунктов добавления в группу, изъятия из группы и изменения состава нет — состав меняется только перетаскиванием (в папку и из окна группы за его пределы). Запущенные и остановленные участники разделены заметной горизонтальной полоской. Закрыть — тап по фону. Индикатор группы зелёный, если запущено хотя бы одно приложение группы (не жёлтый «смешанный»), серый — если остановлены все."],
+    group: ["9", "Группа · окно поверх списка", "Открывается как небольшое окно поверх списка приложений: затемнённый фон (тап по фону закрывает), скруглённая карточка, без отдельного экрана навигации и без стрелки «назад». В шапке — иконка папки, название, состояние и кнопка «Запустить / Остановить» всей группы; ниже строка «Доступ с других устройств» с «?» (групповая настройка приоритетнее индивидуальной). Внутри — те же квадратные блоки, что на s-apps, но без кнопки питания: серый прочерк «—». Кнопок и пунктов добавления в группу, изъятия из группы и изменения состава нет — состав меняется только перетаскиванием (в папку и из окна группы за его пределы). Запущенные и остановленные участники разделены заметной горизонтальной полоской. Высота окна — по содержимому (по числу приложений), при большом числе — прокрутка по доступной высоте. Долгое нажатие на приложение внутри группы — те же пункты, что у приложения вне группы, кроме «Запустить/Остановить» (питание общее в шапке). Закрыть — тап по фону. Индикатор группы зелёный, если запущено хотя бы одно приложение группы (не жёлтый «смешанный»), серый — если остановлены все."],
     newgroup: ["10", "Новая группа", "Одно поле «Название» без ограничений (любые буквы, эмодзи, символы) и честная подпись: цвет рамки выбирается случайно и остаётся за группой. Создать группу можно и из формы нового приложения."],
     scan: ["12", "Сканировать QR", "Камера с рамкой и одна строка подсказки. Как только код распознан — снизу карточка «Найдено» с кнопкой «Добавить». Камера недоступна — есть буфер и ручной ввод."],
     found: ["13", "Из буфера · найдено", "Stead показывает, что распознал в буфере: строка команды, образ, порт, переменные. Ничего не ставится, пока не нажали «Добавить приложение». Не распознал — подсказка, что положить в буфер."],
@@ -3589,10 +3489,10 @@ CMD ["python3", "app.py"]</textarea>
     share: ["21", "Меню «Поделиться»", "Кнопка «Поделиться» всегда активна (даже если доступ с других устройств выключен) и открывает компактное меню: «Скопировать текст», «Показать QR-код», «Отправить текст…» (системный лист iOS получает строку рецепта — только текст, без файла и образа). Для контейнера без доступа в рецепте подпись «только этот iPhone»; QR в этом случае предлагает разрешить доступ. Образом не делимся, данные и пароли не передаются."],
     data: ["", "Образы и данные", "Управление хранилищем: отметка вручную, «Выбрать все», удаление выбранного и отдельно «Удалить неиспользуемые» образы и тома."],
     build: ["", "Новый образ", "Сборка образа из Dockerfile или Compose: название, редактор, «Собрать». Образ попадает в библиотеку и используется для создания приложений."],
-    about: ["", "О программе", "Скрытый раздел с техническими подробностями: версия, ядро контейнеров, гостевая система."],
+    about: ["", "О программе", "Скрытый раздел с техническими подробностями: версия, ядро контейнеров, гостевая система, устройство. В строке «Устройство» — полное имя модели, например «iPhone 16 Pro» (модель по utsname.machine), а при пользовательском имени — «Имя (iPhone 16 Pro)» (имя из UIDevice.current.name)."],
     ai: ["", "ИИ-помощник", "Чат, через который помощник управляет приложением: поиск образов по описанию, создание приложений, сборка образов из Dockerfile и Compose. Подсказки-действия и кнопки подтверждения."],
-    storage: ["", "Хранилище", "Окно управления памятью: сводка «Занято 2,4 ГБ из 4 ГБ, свободно 1,6 ГБ» и три раздела — «Контейнеры», «Образы», «Тома». У каждой строки иконка, название, подзаголовок, размер и кнопка удаления (корзина); удаление с подтверждением. Пустые состояния: «Контейнеров нет», «Образов нет», «Томов нет». Открывается тапом по карточке «Хранилище» в Профиле."],
-    settings: ["22", "Профиль", "Профиль владельца и настройки: ядро, карточка «Хранилище» (кликабельна — открывает окно управления памятью s-storage со сводкой «Занято … из …, свободно …», разделами «Контейнеры / Образы / Тома», удалением с подтверждением и пустыми состояниями), строка «Реестры и входы» (отдельного экрана установленных образов нет — они живут в Библиотеке по тумблеру «Только установленные»), оформление. Между «Оформлением» и «О программе» — заметный отступ."],
+    storage: ["", "Хранилище", "Окно управления памятью: сводка «Занято 2,4 ГБ из 4 ГБ, свободно 1,6 ГБ», подзаголовок «Образы и тома данных»; только два раздела — «Образы» и «Тома» (контейнеров нет). В навбаре «Выбрать» и «Готово». Режим выбора: отметка нажатием на строку (кружок-галочка), нижняя панель «Выделить все/Снять выбор», «Удалить (N)» и «Отмена»; удаление выбранного — через storageDelModal с перечислением выбранных, после подтверждения строки сразу скрываются, пустые состояния «Образов нет» / «Томов нет»."],
+    settings: ["22", "Профиль", "Профиль владельца и настройки: ядро, карточка «Хранилище» (кликабельна — открывает окно s-storage без контейнеров: сводка «Занято … из …, свободно …», разделы «Образы» и «Тома», режим выбора с «Выбрать», «Готово», «Выделить все/Снять выбор», «Удалить (N)», удаление с подтверждением), строка «Реестры и входы» (отдельного экрана установленных образов нет — они живут в Библиотеке по тумблеру «Только установленные»), оформление. Между «Оформлением» и «О программе» — заметный отступ."],
     volumes: ["23", "Хранилище · тома", "Список томов данных: занятое место, к какому приложению подключён. Тап по тому открывает файлы тома. Долгое нажатие — выбрать несколько и удалить. «+» создаёт новый том."],
     volfiles: ["", "Том · файлы", "Просмотр файлов тома: хождение по папкам, чтение и правка файлов, создание папок и текстовых файлов, загрузка из iPhone и скачивание."],
     voledit: ["", "Том · файл", "Чтение и редактирование текстового файла с сохранением в том и кнопкой «Скачать в iPhone»."],
@@ -3809,7 +3709,11 @@ CMD ["python3", "app.py"]</textarea>
 
   document.addEventListener('click', function(e){
     var pwb = e.target.closest('#s-apps .blk-btn.pw-on, #s-apps .blk-btn.pw-off, #s-group .fld-power');
-    if (pwb){ togglePower(pwb); return; }
+    if (pwb){
+      var offScr = pwb.closest('#s-apps');
+      if (offScr && offScr.classList.contains('engine-off')){ showToast('Ядро не запущено'); return; }
+      togglePower(pwb); return;
+    }
     var shareTrig = e.target.closest('[data-goto="sharemenu"]');
     if (shareTrig){
       if (shareTrig.disabled || shareTrig.classList.contains('is-disabled')){ showToast(shareTrig.classList.contains('share-group') ? 'Включите доступ группы с других устройств' : 'Включите доступ с других устройств'); return; }
@@ -3889,6 +3793,9 @@ CMD ["python3", "app.py"]</textarea>
     var qact = e.target.closest && e.target.closest('.qmenu [data-qact]');
     if (qact){
       var act = qact.getAttribute('data-qact');
+      var menuScrId = qact.closest('#s-groupmenu') ? 's-groupmenu' : (qact.closest('#s-appmenu') ? 's-appmenu' : '');
+      var liveScr = ctxScreen;
+      var liveTarget = quickTarget;
       closeQuick();
       if (act === 'multi' && ctxScreen && ctxSelector){
         if (typeof startMulti === 'function') startMulti(ctxScreen, ctxSelector, quickTarget && quickTarget.closest(ctxSelector));
@@ -3898,13 +3805,24 @@ CMD ["python3", "app.py"]</textarea>
           var s = document.getElementById('s-apps');
           if (s && typeof startMulti === 'function') startMulti(s, '.bcell:not(.addcell)', null);
         }, 40);
-      } else if (act === 'delete' && quickTarget){
-        if (quickTarget.classList && quickTarget.classList.contains('inst-card') && requestImageDelete([quickTarget])) return;
-        var rmCell = quickTarget.closest && quickTarget.closest('.bcell');
-        if (rmCell) rmCell.remove(); else quickTarget.remove();
-        showToast('Удалено');
+      } else if (act === 'delete' && liveTarget && liveScr && (liveScr.id === 's-apps' || liveScr.id === 's-group')){
+        var rmCell = liveTarget.closest && liveTarget.closest('.bcell');
+        if (rmCell){
+          openAppDelConfirm([rmCell], {screen: liveScr, screenId: liveScr.id, groupName: liveScr.id === 's-group' ? (liveScr.getAttribute('data-current-group') || 'Домашнее облако') : null});
+        }
+      } else if (act === 'delete' && liveTarget && liveTarget.classList && liveTarget.classList.contains('inst-card')){
+        requestImageDelete([liveTarget], {force: true, ctx: 'single'});
+      } else if (act === 'delete' && liveTarget && (liveTarget.classList.contains('vol-item') || (liveTarget.closest && liveTarget.closest('#s-volumes')))){
+        var vit = liveTarget.classList.contains('vol-item') ? liveTarget : liveTarget.closest('.vol-item');
+        if (vit){
+          var vnmEl2 = vit.querySelector('.t'); var vnm2 = vnmEl2 ? vnmEl2.textContent.trim() : 'том';
+          storagePendingVols = [vit]; storagePendingRows = []; storagePendingFile = null; storageSingleToast = '';
+          setText('storageDelTitle', 'Удалить том «' + vnm2 + '»?');
+          setText('storageDelText', 'Том и файлы в нём будут удалены.');
+          var vm2 = document.getElementById('storageDelModal'); if (vm2) vm2.style.display = 'flex';
+        }
       } else if (act === 'delete'){
-        var dm = document.getElementById('appDelModal'); if (dm) dm.style.display = 'flex';
+        openStaticAppDel(menuScrId === 's-groupmenu' ? 'group' : 'app');
       }
       return;
     }
@@ -3931,15 +3849,16 @@ CMD ["python3", "app.py"]</textarea>
     '<button data-goto="ttyapp">Открыть терминал <svg class="ic"><use href="#i-term"/></svg></button>' +
     '<button data-goto="volfiles">Файлы <svg class="ic"><use href="#i-folder"/></svg></button>' +
     '<button data-goto="edit">Настройки контейнера <svg class="ic"><use href="#i-pencil"/></svg></button>' +
-    '<button data-goto="clone">Клонировать <svg class="ic"><use href="#i-copy"/></svg></button>' +
+    '<button data-act="clone-app">Клонировать <svg class="ic"><use href="#i-copy"/></svg></button>' +
     '<button data-goto="sharemenu">Поделиться <svg class="ic"><use href="#i-share"/></svg></button>' +
     '<button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>' +
     '<button class="red" data-qact="delete">Удалить <svg class="ic"><use href="#i-trash"/></svg></button>';
   var GROUP_ITEMS = '<button data-goto="group">Открыть папку <svg class="ic"><use href="#i-chev"/></svg></button>' +
     '<button data-act="stop-group">Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>' +
     '<button data-goto="group">Настройки группы <svg class="ic"><use href="#i-pencil"/></svg></button>' +
-    '<button data-goto="clonegroup">Клонировать группу <svg class="ic"><use href="#i-copy"/></svg></button>' +
+    '<button data-act="clone-group">Клонировать группу <svg class="ic"><use href="#i-copy"/></svg></button>' +
     '<button data-goto="sharemenu">Поделиться группой <svg class="ic"><use href="#i-share"/></svg></button>' +
+    '<button data-qact="multi">Выбрать несколько <svg class="ic"><use href="#i-check"/></svg></button>' +
     '<button class="red" data-qact="delete">Удалить группу <svg class="ic"><use href="#i-trash"/></svg></button>';
 
   function closeQuick(){
@@ -3949,17 +3868,19 @@ CMD ["python3", "app.py"]</textarea>
     if (b && b.parentNode) b.parentNode.removeChild(b);
   }
   var quickTarget = null, ctxScreen = null, ctxSelector = null;
+  var pendingAppDel = { cells: [], screenId: null, groupName: null, staticKind: null };
+  var APP_ITEMS_GROUP = APP_ITEMS.replace(/<button data-act="stop-app">[\s\S]*?<\/button>/, '');
   function showQuick(blk, kind){
     closeQuick();
     var scr = blk.closest('.screen');
     if (!scr) return;
-    quickTarget = blk; ctxScreen = scr; ctxSelector = '.bcell:not(.addcell)';
+    quickTarget = blk; ctxScreen = scr; ctxSelector = scr.id === 's-group' ? '.fld-grid .bcell' : '.bcell:not(.addcell)';
     var r = blk.getBoundingClientRect(), sr = scr.getBoundingClientRect();
     var back = document.createElement('div');
     back.className = 'qback';
     var m = document.createElement('div');
     m.className = 'qmenu qpop';
-    m.innerHTML = (kind === 'group') ? GROUP_ITEMS : APP_ITEMS;
+    m.innerHTML = (kind === 'group') ? GROUP_ITEMS : (kind === 'groupapp' ? APP_ITEMS_GROUP : APP_ITEMS);
     scr.appendChild(back);
     scr.appendChild(m);
     var w = Math.min(268, sr.width - 16);
@@ -3983,8 +3904,9 @@ CMD ["python3", "app.py"]</textarea>
     var scr = blk.closest('.screen');
     if (!scr || (scr.id !== 's-apps' && scr.id !== 's-group')) return;
     e.preventDefault();
+    if (multi.screen && multi.screen.contains(blk)) return;
     var isGrp = blk.classList.contains('grp') || !!blk.querySelector('.blk-ico.folder');
-    showQuick(blk, isGrp ? 'group' : 'app');
+    showQuick(blk, isGrp ? 'group' : (scr.id === 's-group' ? 'groupapp' : 'app'));
   });
 
   // ---------- содержимое папок групп ----------
@@ -4040,6 +3962,205 @@ CMD ["python3", "app.py"]</textarea>
       '</div></div>' +
       '<button class="bcap" data-goto="detail">' + a.name + '</button></div>';
   }
+  function refreshGroupBlock(name){
+    var d = GROUPS[name];
+    if (!d) return;
+    var blk = document.querySelector('#s-apps .block.grp[data-group="' + name + '"]');
+    if (!blk) return;
+    var ico = blk.querySelector('.blk-ico.folder');
+    if (ico){
+      ico.querySelectorAll('.mini:not(.blk-count)').forEach(function(m){ m.remove(); });
+      var apps = d.apps || [];
+      var shown = apps.slice(0, Math.min(3, apps.length));
+      var html = shown.map(function(a){
+        return '<span class="mini ' + a.g + '"><svg class="ic"><use href="' + a.icon + '"/></svg></span>';
+      }).join('');
+      var count = ico.querySelector('.blk-count');
+      if (count){
+        count.insertAdjacentHTML('beforebegin', html);
+        count.textContent = apps.length > 9 ? '9+' : String(apps.length);
+      } else {
+        ico.insertAdjacentHTML('beforeend', html + '<span class="mini blk-count">' + (apps.length > 9 ? '9+' : String(apps.length)) + '</span>');
+      }
+    }
+    applyGroupIndicator(name);
+  }
+  function removeGroupFromUI(name){
+    document.querySelectorAll('#s-apps .block.grp').forEach(function(b){
+      if (b.getAttribute('data-group') === name){ var c = b.closest('.bcell'); if (c) c.remove(); }
+    });
+  }
+  function dissolveGroupIfOne(name){
+    var d = GROUPS[name];
+    if (!d) return false;
+    if (d.apps.length > 1) return false;
+    if (d.apps.length === 1){
+      fillGroup(name);
+      var scr = document.getElementById('s-group');
+      var rest = scr ? scr.querySelector('.fld-grid .bcell') : null;
+      if (rest){
+        var restOn = !!rest.querySelector('.block .dot.ok');
+        addToApps(appCellFromGroupCell(rest), restOn);
+      }
+      removeGroupFromUI(name);
+      delete GROUPS[name];
+      showToast('Папка стала приложением');
+      dragEl = null;
+      go('apps');
+      return true;
+    }
+    removeGroupFromUI(name);
+    delete GROUPS[name];
+    showToast('Группа удалена');
+    go('apps');
+    return true;
+  }
+  function deleteGroupMember(name, appName){
+    var d = GROUPS[name];
+    if (!d) return false;
+    var found = false;
+    for (var i = 0; i < d.apps.length; i++){
+      if (d.apps[i].name === appName){ d.apps.splice(i, 1); found = true; break; }
+    }
+    if (!found) return false;
+    d.state = d.apps.some(function(a){ return a.on; }) ? 'работают вместе' : 'остановлена';
+    if (dissolveGroupIfOne(name)) return true;
+    fillGroup(name);
+    refreshGroupBlock(name);
+    return true;
+  }
+  function uniqueCloneName(base){
+    base = String(base || 'Копия').replace(/\s+—\s+копия$/, '').replace(/-\d+$/, '');
+    var names = {};
+    document.querySelectorAll('#s-apps .bcap').forEach(function(c){ names[c.textContent.trim()] = 1; });
+    Object.keys(GROUPS).forEach(function(g){
+      names[g] = 1;
+      (GROUPS[g].apps || []).forEach(function(a){ names[a.name] = 1; });
+    });
+    var i = 1;
+    while (names[base + '-' + i]) i++;
+    return base + '-' + i;
+  }
+  function cloneCellInApps(cell){
+    var blk = cell.querySelector('.block');
+    var isGrp = !!(blk && (blk.classList.contains('grp') || blk.querySelector('.blk-ico.folder')));
+    var cap = cell.querySelector('.bcap');
+    var base = cap ? cap.textContent.trim() : 'Приложение';
+    var newName = uniqueCloneName(base);
+    if (isGrp){
+      var srcName = blk.getAttribute('data-group') || base;
+      if (GROUPS[srcName]) GROUPS[newName] = JSON.parse(JSON.stringify(GROUPS[srcName]));
+      var cg = cell.cloneNode(true); cg.classList.remove('sel');
+      var nbg = cg.querySelector('.block'); if (nbg){ nbg.setAttribute('data-group', newName); nbg.classList.add('grp'); }
+      var ncg = cg.querySelector('.bcap'); if (ncg) ncg.textContent = newName;
+      cell.parentNode.insertBefore(cg, cell.nextSibling);
+      refreshGroupBlock(newName);
+      showToast('Группа скопирована: ' + newName);
+    } else {
+      var ca = cell.cloneNode(true); ca.classList.remove('sel');
+      var nca = ca.querySelector('.bcap'); if (nca) nca.textContent = newName;
+      cell.parentNode.insertBefore(ca, cell.nextSibling);
+      showToast('Приложение скопировано: ' + newName);
+    }
+    if (typeof tagDraggables === 'function') tagDraggables();
+    return newName;
+  }
+  function cloneGroupMember(cell, gname){
+    var d = GROUPS[gname];
+    if (!d) return null;
+    var cap = cell.querySelector('.bcap');
+    var base = cap ? cap.textContent.trim() : 'Приложение';
+    var nm = uniqueCloneName(base);
+    var src = null;
+    (d.apps || []).forEach(function(a){ if (a.name === base) src = a; });
+    if (!src) src = {name: base, icon: '#i-box', g: 'g-indigo', bc: '56,189,248', port: '8080', on: true, web: true};
+    var copy = JSON.parse(JSON.stringify(src));
+    copy.name = nm;
+    d.apps.push(copy);
+    d.state = d.apps.some(function(a){ return a.on; }) ? 'работают вместе' : 'остановлена';
+    fillGroup(gname);
+    refreshGroupBlock(gname);
+    showToast('Приложение скопировано: ' + nm);
+    return nm;
+  }
+  function cloneFromMenu(isGroup){
+    var scrActive = document.querySelector('.screen.overlay.active') || document.querySelector('.screen.active');
+    if (quickTarget && document.body.contains(quickTarget) && scrActive && scrActive.contains(quickTarget)){
+      if (scrActive.id === 's-apps'){
+        var cell = quickTarget.closest('.bcell');
+        if (cell){ cloneCellInApps(cell); return; }
+      }
+      if (scrActive.id === 's-group'){
+        var cellG = quickTarget.closest('.bcell');
+        var cur = scrActive.getAttribute('data-current-group') || 'Домашнее облако';
+        if (cellG && GROUPS[cur]){ cloneGroupMember(cellG, cur); return; }
+      }
+    }
+    var base = isGroup ? 'Домашнее облако' : 'Веб-сервер';
+    var nm = uniqueCloneName(base);
+    showToast((isGroup ? 'Группа скопирована: ' : 'Приложение скопировано: ') + nm);
+  }
+  function openAppDelConfirm(cells, opts){
+    opts = opts || {};
+    cells = (cells || []).filter(Boolean);
+    var scr = opts.screen || (cells[0] && cells[0].closest('.screen'));
+    var screenId = opts.screenId || (scr ? scr.id : '');
+    var groupName = opts.groupName || (screenId === 's-group' ? ((scr && scr.getAttribute('data-current-group')) || 'Домашнее облако') : null);
+    var groupCells = [], appCells = [];
+    cells.forEach(function(c){
+      var b = c.querySelector('.block');
+      if (b && (b.classList.contains('grp') || b.querySelector('.blk-ico.folder'))) groupCells.push(c);
+      else appCells.push(c);
+    });
+    var title = 'Удалить приложение?';
+    var text = 'Приложение будет остановлено и удалено. Образ и данные в томах останутся.';
+    if (screenId === 's-group' && groupName){
+      var namesIn = cells.map(function(c){ var cp = c.querySelector('.bcap'); return '«' + (cp ? cp.textContent.trim() : 'приложение') + '»'; }).join(', ');
+      title = cells.length > 1 ? 'Удалить выбранное (' + cells.length + ')?' : 'Удалить приложение из группы?';
+      text = 'Будут удалены ' + namesIn + '. Оставшиеся приложения группы продолжат работу; если останется одно — папка станет приложением.';
+    } else if (groupCells.length){
+      var parts = [];
+      groupCells.forEach(function(c){
+        var b = c.querySelector('.block');
+        var gname = b.getAttribute('data-group') || (c.querySelector('.bcap') || {}).textContent.trim();
+        var cnt = GROUPS[gname] && GROUPS[gname].apps ? GROUPS[gname].apps.length : 0;
+        parts.push('группа «' + gname + '» и её приложения (' + cnt + ')');
+      });
+      if (cells.length === 1 && groupCells.length === 1){
+        var one = groupCells[0].querySelector('.block');
+        var onm = one.getAttribute('data-group') || (groupCells[0].querySelector('.bcap') || {}).textContent.trim();
+        var ocnt = GROUPS[onm] && GROUPS[onm].apps ? GROUPS[onm].apps.length : 0;
+        title = 'Удалить группу «' + onm + '»?';
+        text = 'Будут удалены группа и её приложения (' + ocnt + ').';
+      } else {
+        title = 'Удалить выбранное (' + cells.length + ')?';
+        text = 'Будут удалены: ' + parts.join(', ') + (appCells.length ? ' и приложения (' + appCells.length + ')' : '') + '.';
+      }
+    } else if (cells.length > 1){
+      title = 'Удалить выбранное (' + cells.length + ')?';
+      text = 'Выбранные приложения (' + cells.length + ') будут остановлены и удалены. Образы и данные в томах останутся.';
+    } else if (cells.length === 1){
+      var cp = cells[0].querySelector('.bcap');
+      var anm = cp ? cp.textContent.trim() : 'приложение';
+      title = 'Удалить приложение «' + anm + '»?';
+      text = 'Приложение будет остановлено и удалено. Образ и данные в томах останутся.';
+    }
+    pendingAppDel = {cells: cells.slice(), screenId: screenId, groupName: groupName, staticKind: null};
+    setText('appDelTitle', title);
+    setText('appDelText', text);
+    var m = document.getElementById('appDelModal'); if (m) m.style.display = 'flex';
+  }
+  function openStaticAppDel(kind){
+    pendingAppDel = {cells: [], screenId: kind === 'group' ? 's-groupmenu' : 's-appmenu', groupName: null, staticKind: kind};
+    if (kind === 'group'){
+      setText('appDelTitle', 'Удалить группу «Домашнее облако»?');
+      setText('appDelText', 'Будут удалены группа и её приложения (3).');
+    } else {
+      setText('appDelTitle', 'Удалить приложение «Веб-сервер»?');
+      setText('appDelText', 'Приложение будет остановлено и удалено. Образ и данные в томах останутся.');
+    }
+    var m = document.getElementById('appDelModal'); if (m) m.style.display = 'flex';
+  }
   function pruneGroupAppsFromMain(){
     var members = {};
     Object.keys(GROUPS).forEach(function(g){
@@ -4080,7 +4201,7 @@ CMD ["python3", "app.py"]</textarea>
       fp.classList.toggle('on', !allOn);
       fp.innerHTML = '<svg class="ic fill"><use href="#i-' + (allOn ? 'stop' : 'play') + '"/></svg>' + (allOn ? 'Остановить' : 'Запустить');
     }
-    applyGroupIndicator(key);
+    refreshGroupBlock(key);
   }
 
   // ---------- поиск на главной ----------
@@ -4166,6 +4287,7 @@ CMD ["python3", "app.py"]</textarea>
     var clr = document.getElementById('libqclear');
     var inp = document.getElementById('libqinput');
     updateLibCatsVisibility();
+    if (!installedOnly) sortLibHubCards();
     var hubVisible = 0, instVisible = 0;
     if (installedOnly){
       hubCards.forEach(function(c){ c.hidden = true; });
@@ -4358,6 +4480,7 @@ CMD ["python3", "app.py"]</textarea>
   document.addEventListener('dragstart', function(e){
     var bc = e.target.closest && e.target.closest('.bcell');
     if (!bc || bc.querySelector('.block.add')) return;
+    if (multi.screen && multi.screen.contains(bc)){ e.preventDefault(); return; }
     var scr = bc.closest('.screen');
     if (!scr || (scr.id !== 's-apps' && scr.id !== 's-group')) return;
     dragEl = bc;
@@ -4435,11 +4558,7 @@ CMD ["python3", "app.py"]</textarea>
           if (GROUPS[cur].apps[gi].name === srcName){ GROUPS[cur].apps.splice(gi, 1); break; }
         }
       }
-      var gblkC = document.querySelector('#s-apps .block.grp[data-group="' + cur + '"]');
-      if (gblkC && GROUPS[cur]){
-        var gcnt = gblkC.querySelector('.blk-count');
-        if (gcnt){ var gl = GROUPS[cur].apps.length; gcnt.textContent = gl > 9 ? '9+' : String(gl); }
-      }
+      if (GROUPS[cur]) refreshGroupBlock(cur);
       var cells = document.querySelectorAll('#s-group .fld-grid .bcell');
       var sub = document.querySelector('#s-group .fld-sub');
       if (cells.length <= 1){
@@ -4480,11 +4599,8 @@ CMD ["python3", "app.py"]</textarea>
         var grpRunning = !!tgtBlock.querySelector('.dot.ok');
         if (grpRunning) added.on = true;
         GROUPS[gkey].apps.push(added);
-        if (grpRunning) GROUPS[gkey].state = 'работают вместе';
-        var wcnt = tgtBlock.querySelector('.blk-count');
-        if (wcnt){ var wl = GROUPS[gkey].apps.length; wcnt.textContent = wl > 9 ? '9+' : String(wl); }
         GROUPS[gkey].state = GROUPS[gkey].apps.some(function(a){ return a.on; }) ? 'работают вместе' : 'остановлена';
-        applyGroupIndicator(gkey);
+        refreshGroupBlock(gkey);
       } else {
         countUp(tgtBlock, 1);
       }
@@ -4497,7 +4613,7 @@ CMD ["python3", "app.py"]</textarea>
     dragEl = null; clearDrop();
   });
   pruneGroupAppsFromMain();
-  Object.keys(GROUPS).forEach(function(gn){ applyGroupIndicator(gn); });
+  Object.keys(GROUPS).forEach(function(gn){ refreshGroupBlock(gn); });
   tagDraggables();
 
   // Рисуем правдоподобный QR-код (это макет, не настоящий код)
@@ -4953,15 +5069,26 @@ CMD ["python3", "app.py"]</textarea>
 
   // ---------- доработки UX: свитчи, доступ, порт, сброс, журналы, отчёты ----------
   var pendingImgDel = [], pendingImgCtx = null;
-  function requestImageDelete(els){
+  function requestImageDelete(els, opts){
+    opts = opts || {};
     var used = els.filter(function(el){ return el.getAttribute && el.getAttribute('data-used-by'); });
-    if (!used.length) return false;
+    if (!used.length && !opts.force) return false;
     pendingImgDel = els;
-    pendingImgCtx = null;
-    var names = used.map(function(el){ return '«' + el.getAttribute('data-used-by') + '»'; }).join(', ');
-    setText('imageDelTitle', 'Удалить образ?');
-    setText('imageDelText', 'На этом образе: ' + names + '. Они будут остановлены и удалены');
-    var cb0 = document.getElementById('imageDelConfirm'); if (cb0) cb0.textContent = 'Удалить образ и приложения';
+    pendingImgCtx = opts.ctx || (used.length ? null : 'single');
+    if (used.length){
+      var names = used.map(function(el){ return '«' + el.getAttribute('data-used-by') + '»'; }).join(', ');
+      setText('imageDelTitle', 'Удалить образ?');
+      setText('imageDelText', 'На этом образе: ' + names + '. Они будут остановлены и удалены');
+      var cb0 = document.getElementById('imageDelConfirm'); if (cb0) cb0.textContent = 'Удалить образ и приложения';
+    } else if (els.length > 1){
+      setText('imageDelTitle', 'Удалить выбранные образы (' + els.length + ')?');
+      setText('imageDelText', 'Образы будут удалены с устройства. Данные приложений и тома останутся.');
+      var cb1 = document.getElementById('imageDelConfirm'); if (cb1) cb1.textContent = 'Удалить';
+    } else {
+      setText('imageDelTitle', 'Удалить образ?');
+      setText('imageDelText', 'Образ будет удалён с устройства. Данные приложений и тома останутся.');
+      var cb2 = document.getElementById('imageDelConfirm'); if (cb2) cb2.textContent = 'Удалить';
+    }
     var m = document.getElementById('imageDelModal'); if (m) m.style.display = 'flex';
     return true;
   }
@@ -4979,7 +5106,7 @@ CMD ["python3", "app.py"]</textarea>
     pendingImgDel = [];
     var cbReset = document.getElementById('imageDelConfirm'); if (cbReset) cbReset.textContent = 'Удалить образ и приложения';
     setText('imageDelTitle', 'Удалить образ?');
-    var ctxToast = pendingImgCtx === 'prune' ? 'Неиспользуемые образы удалены' : pendingImgCtx === 'single' ? 'Образ удалён' : pendingImgCtx === 'unused' ? 'Неиспользуемые удалены' : 'Образ и приложения удалены';
+    var ctxToast = pendingImgCtx === 'prune' ? 'Неиспользуемые образы удалены' : pendingImgCtx === 'multi' ? (n > 1 ? 'Удалено: ' + n : 'Образ удалён') : pendingImgCtx === 'single' ? 'Образ удалён' : pendingImgCtx === 'unused' ? 'Неиспользуемые удалены' : 'Образ и приложения удалены';
     showToast(n ? ctxToast : 'Удалено');
     if (typeof multi !== 'undefined' && multi.screen && pendingImgCtx === 'multi'){
       if (!multiItems().length) endMulti(); else multiSync();
@@ -5146,6 +5273,12 @@ CMD ["python3", "app.py"]</textarea>
       return;
     }
     if (e.target.closest && e.target.closest('[data-delapp]')){
+      var dscr = e.target.closest('.screen');
+      var dsid = dscr ? dscr.id : '';
+      var dname = dsid === 's-ttyapp' ? 'Терминал' : 'Веб-сервер';
+      pendingAppDel = {cells: [], screenId: dsid, groupName: null, staticKind: 'detailapp', appName: dname};
+      setText('appDelTitle', 'Удалить приложение «' + dname + '»?');
+      setText('appDelText', 'Приложение будет остановлено и удалено. Образ и данные в томах останутся.');
       var m = document.getElementById('appDelModal'); if (m) m.style.display = 'flex';
     }
   });
@@ -5162,8 +5295,64 @@ CMD ["python3", "app.py"]</textarea>
   var appDelConfirm = document.getElementById('appDelConfirm');
   if (appDelConfirm) appDelConfirm.addEventListener('click', function(){
     var m = document.getElementById('appDelModal'); if (m) m.style.display = 'none';
-    showToast('Приложение удалено');
-    setTimeout(function(){ go('apps'); }, 400);
+    var p = pendingAppDel || { cells: [], screenId: null };
+    pendingAppDel = { cells: [], screenId: null, groupName: null, staticKind: null };
+    var cells = p.cells || [];
+    if (p.staticKind === 'detailapp'){
+      var dnm = p.appName || '';
+      if (dnm){
+        document.querySelectorAll('#s-apps .bcell').forEach(function(c){
+          var cap = c.querySelector('.bcap');
+          if (cap && cap.textContent.trim() === dnm) c.remove();
+        });
+      }
+      showToast('Приложение удалено');
+      if (p.screenId === 's-detail' || p.screenId === 's-ttyapp') go('apps');
+      return;
+    }
+    if (p.screenId === 's-group' && p.groupName){
+      var cur = p.groupName;
+      var names = cells.map(function(c){ var cp = c.querySelector('.bcap'); return cp ? cp.textContent.trim() : ''; }).filter(Boolean);
+      if (GROUPS[cur]){
+        names.forEach(function(nm){
+          for (var i = 0; i < GROUPS[cur].apps.length; i++){
+            if (GROUPS[cur].apps[i].name === nm){ GROUPS[cur].apps.splice(i, 1); break; }
+          }
+        });
+        GROUPS[cur].state = GROUPS[cur].apps.some(function(a){ return a.on; }) ? 'работают вместе' : 'остановлена';
+        if (dissolveGroupIfOne(cur)) return;
+        fillGroup(cur);
+        refreshGroupBlock(cur);
+      }
+      showToast(names.length > 1 ? 'Удалено: ' + names.length : 'Приложение удалено');
+      return;
+    }
+    var removedGroups = 0;
+    cells.forEach(function(c){
+      var blk = c.querySelector('.block');
+      var isGrp = blk && (blk.classList.contains('grp') || blk.querySelector('.blk-ico.folder'));
+      if (isGrp){
+        var g = blk.getAttribute('data-group') || '';
+        if (g && GROUPS[g]) delete GROUPS[g];
+        removedGroups++;
+      }
+      c.remove();
+    });
+    if (cells.length){
+      if (cells.length === 1 && removedGroups === 1) showToast('Группа удалена');
+      else if (cells.length > 1) showToast('Удалено: ' + cells.length);
+      else showToast('Приложение удалено');
+    } else if (p.staticKind === 'group'){
+      showToast('Группа удалена');
+    } else {
+      showToast('Приложение удалено');
+    }
+    if (typeof multi !== 'undefined' && multi.screen && (multi.screen.id === 's-apps' || multi.screen.id === 's-group')){
+      if (!multiItems().length) endMulti(); else multiSync();
+    }
+    if (p.screenId === 's-appmenu' || p.screenId === 's-groupmenu'){
+      setTimeout(function(){ go('apps'); }, 350);
+    }
   });
   ['createName','createPort'].forEach(function(id){
     var inp = document.getElementById(id); if (!inp) return;
@@ -5176,21 +5365,57 @@ CMD ["python3", "app.py"]</textarea>
     });
   });
 
-  var storagePendingRow = null;
+  var storagePendingRows = [];
+  var storagePendingVol = null;
+  var storagePendingVols = [];
+  var storagePendingFile = null;
+  var storageSingleToast = '';
   var storageDelConfirmBtn = document.getElementById('storageDelConfirm');
   if (storageDelConfirmBtn) storageDelConfirmBtn.addEventListener('click', function(){
     var sm = document.getElementById('storageDelModal'); if (sm) sm.style.display = 'none';
-    if (!storagePendingRow) return;
-    var row = storagePendingRow; storagePendingRow = null;
-    var list = row.parentElement;
-    var kind = row.getAttribute('data-storage-kind') || '';
-    row.remove();
-    if (list){
-      var emp = list.querySelector('[data-storage-empty="' + kind + '"]');
-      if (emp) emp.hidden = !!list.querySelector('[data-storage-row]');
+    if (storagePendingVol || storagePendingVols.length){
+      var vols = storagePendingVols.slice();
+      if (storagePendingVol) vols.push(storagePendingVol);
+      storagePendingVol = null; storagePendingVols = [];
+      vols.forEach(function(v){ if (v && v.parentNode) v.remove(); });
+      showToast(vols.length > 1 ? 'Удалено: ' + vols.length : 'Том удалён');
+      if (typeof multi !== 'undefined' && multi.screen && multi.screen.id === 's-volumes'){
+        if (!multiItems().length) endMulti(); else multiSync();
+      }
+      return;
     }
-    var names = {containers:'Контейнер', images:'Образ', volumes:'Том'};
-    showToast((names[kind] || 'Элемент') + ' удалён');
+    if (storagePendingFile){
+      var fname = storagePendingFile.name; storagePendingFile = null;
+      var n = vfNode();
+      if (n && n.children && fname) delete n.children[fname];
+      vfRender();
+      showToast('Удалено');
+      return;
+    }
+    if (!storagePendingRows.length) return;
+    var rows = storagePendingRows.slice(); storagePendingRows = [];
+    var affected = {};
+    rows.forEach(function(row){
+      var list = row.parentElement;
+      var kind = row.getAttribute('data-storage-kind') || '';
+      if (list) affected[kind + '::' + list.getAttribute('data-storage-list')] = { list: list, kind: kind };
+      row.remove();
+    });
+    Object.keys(affected).forEach(function(k){
+      var info = affected[k];
+      var emp = info.list.querySelector('[data-storage-empty="' + info.kind + '"]');
+      if (emp) emp.hidden = !!info.list.querySelector('[data-storage-row]');
+    });
+    var nsel = rows.length;
+    if (nsel === 1 && storageSingleToast) showToast(storageSingleToast);
+    else showToast(nsel > 1 ? 'Удалено: ' + nsel : 'Удалено');
+    storageSingleToast = '';
+    var sscr = document.getElementById('s-storage');
+    if (sscr && sscr.classList.contains('selmode')){
+      var sbar = document.getElementById('storageMultiBar'); if (sbar) sbar.style.display = 'none';
+      sscr.classList.remove('selmode');
+      var ssb = document.getElementById('storageSelectBtn'); if (ssb) ssb.style.display = '';
+    }
   });
 
   document.addEventListener('click', function(e){
@@ -5200,6 +5425,8 @@ CMD ["python3", "app.py"]</textarea>
     if (a === 'retry-engine'){ showToast('Ядро запускается…'); setTimeout(function(){ go('apps'); }, 400); }
     else if (a === 'reset-snap'){ showToast('Снимок ядра сброшен · ядро запускается'); setTimeout(function(){ go('apps'); }, 500); }
     else if (a === 'stop-app'){ showToast('Приложение остановлено'); }
+    else if (a === 'clone-app'){ cloneFromMenu(false); }
+    else if (a === 'clone-group'){ cloneFromMenu(true); }
     else if (a === 'stop-group'){ showToast('Группа остановлена'); }
     else if (a === 'copy-log'){
       var box = el.closest('section').querySelector('.logbox');
@@ -5210,6 +5437,10 @@ CMD ["python3", "app.py"]</textarea>
     else if (a === 'lib-retry'){ showToast('Каталог обновляется…'); setTimeout(function(){ go('library'); }, 400); }
     else if (a === 'cancel-run'){ showToast('Установка отменена'); setTimeout(function(){ go('image'); }, 300); }
     else if (a === 'cancel-download'){ var db = el.closest('.dlbanner'); if (db) db.hidden = true; showToast('Загрузка отменена'); }
+    else if (a === 'paste-buffer'){
+      closePop();
+      showToast('Буфер пуст');
+    }
     else if (a === 'copy-container-log'){
       var cbox = document.getElementById('containerLogBox');
       var ctxt = cbox ? cbox.innerText : '';
@@ -5220,24 +5451,23 @@ CMD ["python3", "app.py"]</textarea>
       e.preventDefault();
       var srow = el.closest('[data-storage-row]');
       if (!srow) return;
-      storagePendingRow = srow;
+      storagePendingRows = [srow]; storagePendingVol = null; storagePendingVols = []; storagePendingFile = null;
       var skind = el.getAttribute('data-kind') || srow.getAttribute('data-storage-kind') || '';
       var sname = el.getAttribute('data-name') || srow.getAttribute('data-storage-name') || '';
-      var skinds = {containers:'контейнер', images:'образ', volumes:'том'};
+      var skinds = {images:'образ', volumes:'том'};
       var stext = {
-        containers:'Приложение будет остановлено и удалено. Образ и данные в томе останутся.',
         images:'Образ будет удалён с устройства. Данные приложений и тома останутся.',
         volumes:'Том и файлы в нём будут удалены.'
       };
+      storageSingleToast = (skind === 'images' ? 'Образ удалён' : skind === 'volumes' ? 'Том удалён' : 'Элемент удалён');
       setText('storageDelTitle', 'Удалить ' + (skinds[skind] || 'элемент') + ' «' + sname + '»?');
       setText('storageDelText', stext[skind] || 'Элемент будет удалён с устройства.');
       var smodal = document.getElementById('storageDelModal'); if (smodal) smodal.style.display = 'flex';
     }
     else if (a === 'open-ios-settings'){ showToast('Открываем Настройки iPhone…'); }
     else if (a === 'add-app'){ go('create'); }
-    else if (a === 'create-copy'){ showToast('Копия создана'); setTimeout(function(){ go('apps'); }, 400); }
     else if (a === 'logs-sessions'){ var lg = document.getElementById('s-logs'); if (lg) go('logs'); showToast('Сеанс: 3 · сегодня 14:02'); }
-    else if (a === 'engine-restart'){ showToast('Ядро перезапускается…'); setTimeout(function(){ go('apps'); }, 450); }
+    else if (a === 'engine-restart'){ applyEngineState('ok'); document.querySelectorAll('#engineDemoChips .chip').forEach(function(c, i){ c.classList.toggle('on', i === 0); }); showToast('Ядро перезапускается…'); setTimeout(function(){ go('apps'); }, 450); }
     else if (a === 'lib-create-query'){
       var qinp = document.getElementById('libqinput');
       var qval = qinp ? qinp.value.trim() : '';
@@ -5353,30 +5583,97 @@ CMD ["python3", "app.py"]</textarea>
     });
   });
   // демо-состояние настроек ядра: ошибка памяти / обычное
-  function applyEngineState(err){
+  var engineMode = 'ok';
+  function applyAppsEngineState(off, mode){
+    var scr = document.getElementById('s-apps');
+    if (scr){
+      var grids = scr.querySelectorAll('.bgrid');
+      var heads = scr.querySelectorAll('.secl');
+      if (off){
+        if (!scr._engineSnap && grids.length >= 2){
+          scr._engineSnap = { g0: grids[0].innerHTML, g1: grids[1].innerHTML };
+        }
+        scr.classList.add('engine-off');
+        if (heads[0]) heads[0].hidden = true;
+        if (grids[0]){
+          grids[0].hidden = true;
+          if (grids[1]){
+            var frag = document.createDocumentFragment();
+            while (grids[0].firstElementChild) frag.appendChild(grids[0].firstElementChild);
+            grids[1].insertBefore(frag, grids[1].firstElementChild);
+          }
+        }
+        if (heads[1]) heads[1].hidden = false;
+        if (grids[1]) grids[1].hidden = false;
+        scr.querySelectorAll('.blk-btn.pw-on').forEach(function(btn){
+          btn.classList.remove('pw-on'); btn.classList.add('pw-off');
+          btn.title = 'Ядро не запущено';
+          var u = btn.querySelector('use'); if (u) u.setAttribute('href', '#i-play');
+        });
+        scr.querySelectorAll('.dot.ok').forEach(function(d){ d.classList.remove('ok'); });
+        scr.querySelectorAll('.blk-btn.open').forEach(function(btn){
+          btn.classList.remove('open'); btn.classList.add('dim');
+          btn.removeAttribute('data-goto'); btn.title = 'Ядро не запущено';
+        });
+      } else {
+        scr.classList.remove('engine-off');
+        if (scr._engineSnap && grids.length >= 2){
+          grids[0].innerHTML = scr._engineSnap.g0;
+          grids[1].innerHTML = scr._engineSnap.g1;
+          scr._engineSnap = null;
+        }
+        if (heads[0]) heads[0].hidden = false;
+        if (grids[0]) grids[0].hidden = false;
+        if (heads[1]) heads[1].hidden = false;
+        if (grids[1]) grids[1].hidden = false;
+        if (typeof tagDraggables === 'function') tagDraggables();
+        if (typeof pruneGroupAppsFromMain === 'function') pruneGroupAppsFromMain();
+        if (typeof GROUPS !== 'undefined' && typeof applyGroupIndicator === 'function') Object.keys(GROUPS).forEach(function(gn){ applyGroupIndicator(gn); });
+      }
+    }
+    var gscr = document.getElementById('s-group');
+    if (gscr) gscr.classList.toggle('engine-off', off || err);
+    var headerDot = off ? (mode === 'err' ? 'dot err' : 'dot') : 'dot ok';
+    var headerTitle = off ? (mode === 'err' ? 'Ядро остановлено — параметры' : 'Ядро не запущено — параметры') : 'Ядро работает — параметры';
+    var headerLabel = off ? (mode === 'err' ? 'Ядро остановлено, параметры' : 'Ядро не запущено, параметры') : 'Ядро работает, параметры';
+    document.querySelectorAll('.estrip').forEach(function(e){
+      var dt = e.querySelector('.dot'); if (dt) dt.className = headerDot;
+      e.title = headerTitle; e.setAttribute('aria-label', headerLabel);
+      e.querySelectorAll('span').forEach(function(sp){
+        if (sp.textContent === 'Ядро работает' || sp.textContent === 'Ядро не запущено' || sp.textContent === 'Ядро остановлено') sp.textContent = off ? (mode === 'err' ? 'Ядро остановлено' : 'Ядро не запущено') : 'Ядро работает';
+      });
+    });
+  }
+  function applyEngineState(state){
+    if (state === true) state = 'err';
+    if (state === false) state = 'ok';
+    var err = state === 'err', off = state === 'off';
+    engineMode = state;
     var dot = document.getElementById('engineStatusDot');
     var title = document.getElementById('engineStatusTitle');
     var sub = document.getElementById('engineStatusSub');
     var box = document.getElementById('engineErrorBox');
-    if (dot){ dot.className = err ? 'dot err' : 'dot ok'; }
-    if (title) title.textContent = err ? 'Ядро остановлено системой' : 'Работает';
-    if (sub) sub.textContent = err ? 'Телефону не хватило памяти · 14:32' : 'Из снимка · 1,2 с · запущен 14:20';
+    if (dot){ dot.className = err ? 'dot err' : off ? 'dot' : 'dot ok'; }
+    if (title) title.textContent = err ? 'Ядро остановлено системой' : off ? 'Ядро не запущено' : 'Работает';
+    if (sub) sub.textContent = err ? 'Телефону не хватило памяти · 14:32' : off ? 'Приложения остановлены · запустите ядро снова' : 'Из снимка · 1,2 с · запущен 14:20';
     if (box) box.hidden = !err;
+    applyAppsEngineState(off || err, state);
   }
   document.querySelectorAll('#engineDemoChips .chip').forEach(function(ch){
     ch.addEventListener('click', function(){
       document.querySelectorAll('#engineDemoChips .chip').forEach(function(c){ c.classList.remove('on'); });
       ch.classList.add('on');
-      applyEngineState(ch.getAttribute('data-engine-state') === 'err');
+      applyEngineState(ch.getAttribute('data-engine-state'));
     });
   });
+  applyEngineState('ok');
   var engineErrReport = document.getElementById('engineErrReport');
   if (engineErrReport) engineErrReport.addEventListener('click', function(){
     var m = document.getElementById('reportModal'); if (m) m.style.display = 'flex';
   });
   var engineRestart = document.getElementById('engineRestart');
   if (engineRestart) engineRestart.addEventListener('click', function(){
-    applyEngineState(false);
+    applyEngineState('ok');
     document.querySelectorAll('#engineDemoChips .chip').forEach(function(c, i){ c.classList.toggle('on', i === 0); });
     showToast('Ядро запускается');
   });
@@ -5481,14 +5778,78 @@ CMD ["python3", "app.py"]</textarea>
     syncMods();
   })();
 
+  (function initStorageMulti(){
+    var scr = document.getElementById('s-storage');
+    var bar = document.getElementById('storageMultiBar');
+    var selectBtn = document.getElementById('storageSelectBtn');
+    var allBtn = document.getElementById('storageAllBtn');
+    var delBtn = document.getElementById('storageDelBtn');
+    var cancelBtn = document.getElementById('storageCancelBtn');
+    if (!scr || !bar || !selectBtn) return;
+    function rows(){ return Array.prototype.slice.call(scr.querySelectorAll('[data-storage-row]')); }
+    function selRows(){ return rows().filter(function(r){ return r.classList.contains('sel'); }); }
+    function sync(){
+      var sel = selRows();
+      if (allBtn){
+        var all = rows().length && rows().every(function(r){ return r.classList.contains('sel'); });
+        allBtn.textContent = all ? 'Снять выбор' : 'Выделить все';
+      }
+      if (delBtn){ delBtn.textContent = 'Удалить' + (sel.length ? ' (' + sel.length + ')' : ''); delBtn.disabled = !sel.length; }
+    }
+    function start(){
+      scr.classList.add('selmode');
+      bar.style.display = 'flex';
+      selectBtn.style.display = 'none';
+      rows().forEach(function(r){ r.classList.remove('sel'); });
+      sync();
+    }
+    function end(){
+      scr.classList.remove('selmode');
+      bar.style.display = 'none';
+      selectBtn.style.display = '';
+      rows().forEach(function(r){ r.classList.remove('sel'); });
+    }
+    selectBtn.addEventListener('click', function(e){ e.stopPropagation(); start(); });
+    if (cancelBtn) cancelBtn.addEventListener('click', end);
+    if (allBtn) allBtn.addEventListener('click', function(){
+      var rs = rows();
+      var all = rs.length && rs.every(function(r){ return r.classList.contains('sel'); });
+      rs.forEach(function(r){ r.classList.toggle('sel', !all); });
+      sync();
+    });
+    if (delBtn) delBtn.addEventListener('click', function(){
+      var sel = selRows();
+      if (!sel.length) return;
+      storagePendingRows = sel.slice(); storagePendingVol = null; storagePendingVols = []; storagePendingFile = null; storageSingleToast = '';
+      var names = sel.map(function(r){ return '«' + (r.getAttribute('data-storage-name') || 'элемент') + '»'; }).join(', ');
+      setText('storageDelTitle', 'Удалить выбранное (' + sel.length + ')?');
+      setText('storageDelText', 'Будут удалены: ' + names + '. Это действие нельзя отменить.');
+      var sm = document.getElementById('storageDelModal'); if (sm) sm.style.display = 'flex';
+    });
+    scr.addEventListener('click', function(e){
+      if (!scr.classList.contains('selmode')) return;
+      if (e.target.closest && (e.target.closest('#storageMultiBar') || e.target.closest('.navbar'))) return;
+      var r = e.target.closest && e.target.closest('[data-storage-row]');
+      if (!r) return;
+      e.preventDefault(); e.stopPropagation();
+      r.classList.toggle('sel');
+      sync();
+    }, true);
+  })();
+
   var volList = document.getElementById('volList');
   if (volList){
     volList.addEventListener('click', function(e){
       var del = e.target.closest && e.target.closest('.vol-del');
       if (del){
         var it = del.closest('.vol-item');
-        if (it) it.remove();
-        showToast('Том удалён');
+        if (!it) return;
+        var vnmEl = it.querySelector('.t');
+        var vnm = vnmEl ? vnmEl.textContent.trim() : 'том';
+        storagePendingVol = null; storagePendingVols = [it]; storagePendingRows = []; storagePendingFile = null; storageSingleToast = '';
+        setText('storageDelTitle', 'Удалить том «' + vnm + '»?');
+        setText('storageDelText', 'Том и файлы в нём будут удалены.');
+        var vm = document.getElementById('storageDelModal'); if (vm) vm.style.display = 'flex';
         return;
       }
       var row = e.target.closest && e.target.closest('.vol-row');
@@ -5720,8 +6081,12 @@ CMD ["python3", "app.py"]</textarea>
       return;
     }
     if (act === 'delete'){
-      var n = vfNode(); if (n.children) delete n.children[vfCtxName];
-      vfRender(); showToast('Удалено'); return;
+      var vname = vfCtxName;
+      storagePendingFile = { name: vname }; storagePendingRows = []; storagePendingVol = null; storageSingleToast = '';
+      setText('storageDelTitle', (vfCtxIsDir ? 'Удалить папку «' : 'Удалить файл «') + vname + '»?');
+      setText('storageDelText', vfCtxIsDir ? 'Папка и всё её содержимое будут удалены.' : 'Файл будет удалён из тома.');
+      var fvm = document.getElementById('storageDelModal'); if (fvm) fvm.style.display = 'flex';
+      return;
     }
     if (act === 'rename'){
       askVfName('Переименовать', 'новое имя', function(nm){
@@ -5803,14 +6168,18 @@ CMD ["python3", "app.py"]</textarea>
   var multi = { screen: null, selector: null };
   var multiBar = document.createElement('div');
   multiBar.id = 'multiBar';
-  multiBar.innerHTML = '<span class="mbcount" id="mbCount">Выбрано: 0</span><button id="mbAll">Выбрать все</button><button id="mbDel" class="mbdel">Удалить</button><button id="mbCancel">Отмена</button>';
+  multiBar.innerHTML = '<span class="mbcount" id="mbCount">Выбрано: 0</span><button id="mbAll">Выбрать все</button><button id="mbClone">Клонировать</button><button id="mbDel" class="mbdel">Удалить</button><button id="mbCancel">Отмена</button>';
   if (swrap) swrap.appendChild(multiBar);
   function multiItems(){ return multi.screen ? Array.prototype.slice.call(multi.screen.querySelectorAll(multi.selector)) : []; }
   function multiSync(){
     if (!multi.screen) return;
-    var sel = multiItems().filter(function(i){ return i.classList.contains('sel'); });
+    var items = multiItems();
+    var sel = items.filter(function(i){ return i.classList.contains('sel'); });
     var c = byId('mbCount'); if (c) c.textContent = 'Выбрано: ' + sel.length;
     var d = byId('mbDel'); if (d){ d.textContent = 'Удалить' + (sel.length ? ' (' + sel.length + ')' : ''); d.disabled = !sel.length; }
+    var cl = byId('mbClone'); if (cl){ cl.textContent = 'Клонировать' + (sel.length ? ' (' + sel.length + ')' : ''); cl.disabled = !sel.length; }
+    var allBtn = byId('mbAll');
+    if (allBtn) allBtn.textContent = (items.length && items.every(function(i){ return i.classList.contains('sel'); })) ? 'Снять выбор' : 'Выбрать все';
   }
   function startMulti(screen, selector, item){
     endMulti();
@@ -5833,12 +6202,46 @@ CMD ["python3", "app.py"]</textarea>
       items.forEach(function(i){ i.classList.toggle('sel', !all); });
       multiSync(); return;
     }
+    if (e.target.closest('#mbClone')){
+      var selc = multiItems().filter(function(i){ return i.classList.contains('sel'); });
+      if (!selc.length) return;
+      var scrC = multi.screen;
+      if (scrC && scrC.id === 's-apps'){
+        var made = selc.map(function(c){ return cloneCellInApps(c); });
+        showToast('Скопировано: ' + made.length + ' · ' + made[0] + (made.length > 1 ? '…' : ''));
+        endMulti();
+      } else if (scrC && scrC.id === 's-group'){
+        var gcur = scrC.getAttribute('data-current-group') || 'Домашнее облако';
+        selc.forEach(function(c){ cloneGroupMember(c, gcur); });
+        showToast('Скопировано: ' + selc.length);
+        endMulti();
+      } else {
+        showToast('Скопировано: ' + selc.length);
+        endMulti();
+      }
+      return;
+    }
     if (e.target.closest('#mbDel')){
       var sel = multiItems().filter(function(i){ return i.classList.contains('sel'); });
-      if (requestImageDelete(sel)) return;
-      sel.forEach(function(i){ i.remove(); });
-      showToast(sel.length ? 'Удалено: ' + sel.length : 'Ничего не выбрано');
-      if (!multiItems().length) endMulti(); else multiSync();
+      if (!sel.length) return;
+      var scrD = multi.screen;
+      if (scrD && (scrD.id === 's-apps' || scrD.id === 's-group')){
+        openAppDelConfirm(sel, {screen: scrD, screenId: scrD.id, groupName: scrD.id === 's-group' ? (scrD.getAttribute('data-current-group') || 'Домашнее облако') : null});
+        return;
+      }
+      if (sel.some(function(i){ return i.classList.contains('inst-card') || i.hasAttribute('data-used-by'); })){
+        requestImageDelete(sel, {force: true, ctx: 'multi'});
+        return;
+      }
+      if (sel.some(function(i){ return i.classList.contains('vol-item') || i.classList.contains('vol-row'); })){
+        var vitems = sel.map(function(i){ return i.classList.contains('vol-item') ? i : i.closest('.vol-item'); }).filter(Boolean);
+        storagePendingVols = vitems; storagePendingRows = []; storagePendingVol = null; storagePendingFile = null; storageSingleToast = '';
+        setText('storageDelTitle', 'Удалить выбранные тома (' + vitems.length + ')?');
+        setText('storageDelText', 'Тома и файлы в них будут удалены.');
+        var vm3 = document.getElementById('storageDelModal'); if (vm3) vm3.style.display = 'flex';
+        return;
+      }
+      openStaticAppDel('app');
     }
   });
   document.addEventListener('click', function(e){
