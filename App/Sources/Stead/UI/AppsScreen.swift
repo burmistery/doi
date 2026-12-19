@@ -583,6 +583,7 @@ struct AppsScreen: View {
                 .overlay(alignment: .topTrailing) {
                     selectionBadge(selected: selected).padding(4)
                 }
+                .allowsHitTesting(false)
                 Text(item.displayName)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
@@ -1384,50 +1385,48 @@ struct AppBlockView: View {
             let s = geo.size.width
             VStack(spacing: 0) {
                 // Верхние 60%: крупная иконка слева сверху + точка состояния справа сверху.
+                // В режиме выбора картинка остаётся видна, а нажатия обрабатывает
+                // ячейка с бейджем-галочкой (см. `.allowsHitTesting(false)` в сетках).
                 ZStack(alignment: .topLeading) {
-                    if selectionMode {
+                    Button(action: onOpenDetail) {
                         Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        Button(action: onOpenDetail) {
-                            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        Button(action: onOpenDetail) {
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 20,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 20,
-                                topTrailingRadius: 0,
-                                style: .continuous
-                            )
-                            .fill(item.tint.gradient)
-                            .frame(width: s * 0.6, height: s * 0.6)
-                            .overlay {
-                                if let icon = icons.image(for: item.image) {
-                                    Image(uiImage: icon)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .padding(s * 0.07)
-                                } else {
-                                    Image(systemName: item.glyph.systemName)
-                                        .font(.system(size: s * 0.29, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button(action: onOpenDetail) {
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 20,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 20,
+                            topTrailingRadius: 0,
+                            style: .continuous
+                        )
+                        .fill(item.tint.gradient)
+                        .frame(width: s * 0.6, height: s * 0.6)
+                        .overlay {
+                            if let icon = icons.image(for: item.image) {
+                                Image(uiImage: icon)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .padding(s * 0.07)
+                            } else {
+                                Image(systemName: item.glyph.systemName)
+                                    .font(.system(size: s * 0.29, weight: .semibold))
+                                    .foregroundStyle(.white)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.displayName)
-                        Button(action: onOpenDetail) {
-                            StatusDot(
-                                state: item.isRunning ? .ok
-                                    : (controller.isStartingContainer(item.row) ? .busy : .off),
-                                size: 11
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .position(x: s * 0.86, y: s * 0.145 + 5.5)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.displayName)
+                    Button(action: onOpenDetail) {
+                        StatusDot(
+                            state: item.isRunning ? .ok
+                                : (controller.isStartingContainer(item.row) ? .busy : .off),
+                            size: 11
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .position(x: s * 0.86, y: s * 0.145 + 5.5)
                 }
                 .frame(width: s, height: s * 0.6)
 

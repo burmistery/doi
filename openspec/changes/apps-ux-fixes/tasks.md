@@ -8,5 +8,6 @@
 - [x] 6. Клонирование без окна имени (`<оригинал>-1/-2`), меню и мультивыбор.
 - [x] 7. Подтверждение удаления в форме и остальных экранах.
 - [x] 8. Крит группы: показывать orphan-приложения; задача dev на `loadGroups`, логи, фоновое удаление, кэш. (dev: `GroupCatalogMerge.reconcile` не теряет группу при ошибке `createNetwork` и не делает группы из служебных сетей; `deleteContainersInBackground`; `catalog-cache-v2.json`; фильтр шума UIKit и рутина в `debug`; тесты 88/0, `ios.sh build` ок.)
-- [ ] 9. Макет: обновить `stead-ui.html`/`ui-concept.md` через designer.
-- [ ] 10. Сборка `./scripts/ios.sh build`, тесты `./scripts/test.sh --fast`, коммит и push.
+- [x] 9. Макет: обновить `stead-ui.html`/`ui-concept.md` через designer (`0232e10`).
+- [x] 10. Сборка `./scripts/ios.sh build`, тесты `./scripts/test.sh --fast`, коммит и push.
+- [x] 11. Мультивыбор: вернуть иконки блоков в сетке приложений и окне группы (не подменять картинку `Color.clear`, нажатия передавать ячейке с бейджем), сборка и тесты `92/0`.

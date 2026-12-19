@@ -343,6 +343,7 @@ struct GroupFolderView: View {
                 .overlay(alignment: .topTrailing) {
                     memberSelectionBadge(selected: selected).padding(4)
                 }
+                .allowsHitTesting(false)
                 Text(item.displayName)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
