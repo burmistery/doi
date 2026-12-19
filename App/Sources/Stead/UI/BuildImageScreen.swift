@@ -92,7 +92,7 @@ struct BuildImageScreen: View {
                 }
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)

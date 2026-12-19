@@ -65,7 +65,7 @@ struct RegistriesScreen: View {
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
             .padding(.top, 10)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle("Реестры и входы")
@@ -263,7 +263,7 @@ struct RegistryFormScreen: View {
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
             .padding(.top, 10)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle(existing == nil ? "Новый реестр" : "Реестр")

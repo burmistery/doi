@@ -75,7 +75,7 @@ struct EngineSettingsScreen: View {
                     .padding(.top, 18)
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle("Ядро")

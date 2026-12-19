@@ -81,7 +81,7 @@ struct GroupScreen: View {
                     .padding(.top, 14)
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle(groupName)
@@ -575,7 +575,7 @@ struct CloneGroupScreen: View {
                 .padding(.top, 18)
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle("Копия группы")
@@ -671,7 +671,7 @@ struct CloneContainerScreen: View {
                 }
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle("Копия приложения")

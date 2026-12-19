@@ -116,7 +116,7 @@ struct VolumesScreen: View {
                 .padding(.top, 16)
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle(rootTitle)
@@ -267,7 +267,7 @@ struct VolumeFilesScreen: View {
                 }
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle(path == "/" ? volume : (path as NSString).lastPathComponent)

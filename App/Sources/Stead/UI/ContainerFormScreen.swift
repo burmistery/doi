@@ -23,7 +23,6 @@ struct ContainerFormScreen: View {
     @State private var environment = ""
     @State private var command = ""
     @State private var openAfterRun = true
-    @State private var autoStart = false
     @State private var lanAccess = false
     @State private var restartMode: ContainerRestartMode = .no
     @State private var showAdvanced = false
@@ -105,7 +104,7 @@ struct ContainerFormScreen: View {
                 }
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle(isEdit ? "Изменить приложение" : "Новое приложение")
@@ -178,6 +177,19 @@ struct ContainerFormScreen: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(minHeight: 46)
+                ListDivider()
+                Toggle(isOn: $lanAccess) {
+                    HStack(spacing: 6) {
+                        Text("Доступ с других устройств")
+                            .font(SteadFont.body)
+                            .foregroundStyle(SteadColors.label)
+                        HelpBadge(help: "lan")
+                    }
+                }
+                .tint(SteadColors.green)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 46)
             }
             .steadCard()
 
@@ -236,29 +248,6 @@ struct ContainerFormScreen: View {
                 .pickerStyle(.menu)
                 .tint(SteadColors.blue)
             }
-            ListDivider()
-            Toggle(isOn: $autoStart) {
-                Text("Запускать вместе с ядром")
-                    .font(SteadFont.body)
-                    .foregroundStyle(SteadColors.label)
-            }
-            .tint(SteadColors.green)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: 46)
-            ListDivider()
-            Toggle(isOn: $lanAccess) {
-                HStack(spacing: 6) {
-                    Text("Доступ из локальной сети")
-                        .font(SteadFont.body)
-                        .foregroundStyle(SteadColors.label)
-                    HelpBadge(help: "lan")
-                }
-            }
-            .tint(SteadColors.green)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: 46)
         }
     }
 
@@ -318,7 +307,6 @@ struct ContainerFormScreen: View {
             self.humanName = AppCatalog.displayName(name: draft.name, image: draft.imageReference, labels: draft.labels)
             self.environment = draft.environment.joined(separator: "\n")
             self.command = (draft.command + draft.arguments).joined(separator: " ")
-            self.autoStart = draft.autoStart
             self.lanAccess = draft.lanAccess
             self.restartMode = draft.restartPolicy.mode
             if let mapping = draft.ports.first(where: { $0.hostPort != nil }) ?? draft.ports.first {
@@ -352,7 +340,7 @@ struct ContainerFormScreen: View {
             updated.command = command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? [] : [command.trimmingCharacters(in: .whitespacesAndNewlines)]
             updated.arguments = []
-            updated.autoStart = autoStart
+            updated.autoStart = false
             updated.lanAccess = lanAccess
             updated.restartPolicy.mode = restartMode
             var ports: [PortMapping] = []
@@ -403,7 +391,7 @@ struct ContainerFormScreen: View {
             environment: environment,
             ports: ports,
             lanAccess: lanAccess,
-            autoStart: autoStart,
+            autoStart: false,
             restartPolicy: restartPolicy,
             labels: labels
         )
@@ -497,8 +485,10 @@ struct HelpBadge: View {
             Text("?")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(SteadColors.label2)
+                .fixedSize()
                 .frame(width: 18, height: 18)
                 .background(SteadColors.bg3, in: Circle())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $shown, arrowEdge: .top) {
@@ -506,13 +496,15 @@ struct HelpBadge: View {
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(text)
                     .font(.system(size: 13))
                     .foregroundStyle(SteadColors.label2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
-            .frame(maxWidth: 300)
+            .frame(maxWidth: 300, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
             .presentationCompactAdaptation(.popover)
         }
     }
@@ -526,7 +518,7 @@ struct HelpBadge: View {
         case "command": return "Команда"
         case "restart": return "Политика перезапуска"
         case "data": return "Данные"
-        case "lan": return "Доступ из локальной сети"
+        case "lan": return "Доступ с других устройств"
         case "registry-token": return "Токен реестра"
         default: return help
         }

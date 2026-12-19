@@ -19,12 +19,14 @@ struct SettingsScreen: View {
 
                     profileCard
                     engineCard
+                    registriesCard
                     storageCard
+                    installedCard
                     appearanceCard
                     aboutCard
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
-                .padding(.bottom, 110)
+                .padding(.bottom, 130)
             }
             .scrollIndicators(.hidden)
             .safeAreaPadding(.top, 8)
@@ -48,6 +50,8 @@ struct SettingsScreen: View {
                     AppDetailScreen(itemID: id, path: $path)
                 case .imageDetail(let reference):
                     ImageDetailScreen(reference: reference, path: $path)
+                case .installedImages:
+                    InstalledImagesScreen(path: $path)
                 case .terminal(let id):
                     TerminalScreen(itemID: id, path: $path)
                 case .group(let name):
@@ -192,6 +196,71 @@ struct SettingsScreen: View {
         }
     }
 
+    private var registriesCard: some View {
+        Button {
+            path.append(.registries)
+        } label: {
+            TiledRow(
+                glyph: .lock,
+                tint: .gray,
+                title: "Реестры и входы",
+                subtitle: registriesSubtitle,
+                chevron: true
+            ) { EmptyView() }
+            .steadCard()
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+    }
+
+    private var registriesSubtitle: String {
+        if let hub = controller.registryAccounts.first(where: { $0.isDockerHub }) {
+            let others = controller.registryAccounts.count - 1
+            return others > 0 ? "Docker Hub · \(hub.login) и ещё \(others)" : "Docker Hub · \(hub.login)"
+        }
+        return controller.registryAccounts.isEmpty ? "Docker Hub и свои реестры" : "Своих реестров: \(controller.registryAccounts.count)"
+    }
+
+    private var installedRows: [ImageRow] {
+        controller.imageRows.filter { $0.inStore || $0.inDocker }
+    }
+
+    private var installedCard: some View {
+        Button {
+            path.append(.installedImages)
+        } label: {
+            TiledRow(
+                glyph: .layers,
+                tint: .gray,
+                title: "Установленные образы",
+                subtitle: installedSubtitle,
+                chevron: true
+            ) { EmptyView() }
+            .steadCard()
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+    }
+
+    private var installedSubtitle: String {
+        let count = installedRows.count
+        guard count > 0 else { return "образов пока нет" }
+        let bytes = installedRows.reduce(0) { $0 + max(0, $1.sizeBytes) }
+        let noun: String
+        let mod100 = count % 100
+        let mod10 = count % 10
+        if mod100 >= 11 && mod100 <= 14 {
+            noun = "образов"
+        } else if mod10 == 1 {
+            noun = "образ"
+        } else if mod10 >= 2 && mod10 <= 4 {
+            noun = "образа"
+        } else {
+            noun = "образов"
+        }
+        return "\(count) \(noun) · \(SteadFormat.bytes(bytes))"
+    }
+
     private var aboutCard: some View {
         Button {
             path.append(.about)
@@ -200,6 +269,7 @@ struct SettingsScreen: View {
                 .steadCard()
         }
         .buttonStyle(.plain)
+        .padding(.top, 18)
     }
 
     private var engineDot: StatusDot.State {

@@ -25,6 +25,7 @@ enum AppRoute: Hashable {
     case engineLog
     case about
     case imageDetail(String)
+    case installedImages
     case registries
     case registry(String?)
     case terminal(String)
@@ -337,6 +338,8 @@ struct AppsScreen: View {
             AboutScreen()
         case .imageDetail(let reference):
             ImageDetailScreen(reference: reference, path: $path)
+        case .installedImages:
+            InstalledImagesScreen(path: $path)
         case .terminal(let id):
             TerminalScreen(itemID: id, path: $path)
         case .group(let name):
@@ -638,6 +641,7 @@ struct AppsScreen: View {
         } label: {
             Label("Поделиться", systemImage: Glyph.share.systemName)
         }
+        .disabled(!controller.containerLanAccess(for: item.row))
         Button {
             selection = [item.id]
             Haptics.tap()
@@ -682,6 +686,7 @@ struct AppsScreen: View {
         } label: {
             Label("Поделиться группой", systemImage: Glyph.share.systemName)
         }
+        .disabled(!groupShareAvailable(group))
         Button {
             path.append(.group(group.name))
         } label: {
@@ -920,6 +925,14 @@ struct AppsScreen: View {
 
     private func share(_ item: AppItem) {
         sharePayload = SharePayload(title: item.displayName, text: RecipeText.make(for: item))
+    }
+
+    /// Поделиться группой можно, только если все её приложения доступны
+    /// из локальной сети.
+    private func groupShareAvailable(_ group: LocalGroup) -> Bool {
+        let members = controller.localContainers.filter { $0.groupID == group.name }
+        guard !members.isEmpty else { return false }
+        return members.allSatisfy { $0.lanAccess }
     }
 
     private func shareGroup(_ group: LocalGroup) {

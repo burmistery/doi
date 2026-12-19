@@ -474,7 +474,7 @@ struct EngineLogScreen: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 120)
                 }
             }
             .background(SteadColors.bg)

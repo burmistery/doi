@@ -61,7 +61,7 @@ struct AboutScreen: View {
                     .padding(.top, 14)
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 24)
+            .padding(.bottom, 128)
         }
         .background(SteadColors.bg)
         .navigationTitle("О программе")

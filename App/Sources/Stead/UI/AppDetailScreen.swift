@@ -46,7 +46,7 @@ struct AppDetailScreen: View {
                 dangerZone(item)
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
-            .padding(.bottom, 32)
+            .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
         .navigationTitle(item.displayName)
@@ -137,6 +137,7 @@ struct AppDetailScreen: View {
                     } label: {
                         Label("Поделиться", systemImage: Glyph.share.systemName)
                     }
+                    .disabled(!controller.containerLanAccess(for: item.row))
                     Divider()
                     Button(role: .destructive) {
                         confirmDelete = true
@@ -291,6 +292,7 @@ struct AppDetailScreen: View {
                     .padding(.vertical, 11)
                 }
                 .buttonStyle(SecondaryButtonStyle())
+                .disabled(!controller.containerLanAccess(for: item.row))
             }
             .padding(.top, 12)
         }
@@ -419,22 +421,6 @@ struct AppDetailScreen: View {
                     .buttonStyle(.plain)
                     ListDivider()
                     groupRow(item, local: local)
-                    ListDivider()
-                    HStack {
-                        Text("Запускать вместе с ядром")
-                            .font(SteadFont.body)
-                            .foregroundStyle(SteadColors.label2)
-                        Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { local.autoStart },
-                            set: { controller.setContainerAutoStart(item.row, enabled: $0) }
-                        ))
-                        .labelsHidden()
-                        .tint(SteadColors.green)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 46)
                     if !local.mounts.isEmpty {
                         ForEach(local.mounts, id: \.self) { mount in
                             ListDivider()

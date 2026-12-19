@@ -61,7 +61,7 @@ struct QRShareSheet: View {
                                 .font(SteadFont.sub)
                                 .foregroundStyle(SteadColors.label)
                                 .multilineTextAlignment(.center)
-                            Button("Разрешить доступ из локальной сети") {
+                            Button("Разрешить доступ с других устройств") {
                                 controller.setContainerLanAccess(row, enabled: true)
                             }
                             .buttonStyle(SecondaryButtonStyle())
