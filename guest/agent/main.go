@@ -81,12 +81,23 @@ type CreateHostConfig struct {
 	Binds         []string           `json:"Binds"`
 	Mounts        []CreateMount      `json:"Mounts"`
 	// Memory — лимит памяти контейнера в байтах (Linux.Resources.Memory).
-	Memory      int64            `json:"Memory"`
-	NanoCpus    int64            `json:"NanoCpus"`
-	Privileged  bool             `json:"Privileged"`
-	NetworkMode string           `json:"NetworkMode"`
-	ExtraHosts  []string         `json:"ExtraHosts"`
-	LogConfig   *CreateLogConfig `json:"LogConfig"`
+	Memory         int64            `json:"Memory"`
+	MemorySwap     int64            `json:"MemorySwap"`
+	NanoCpus       int64            `json:"NanoCpus"`
+	CPUShares      int64            `json:"CpuShares"`
+	Privileged     bool             `json:"Privileged"`
+	NetworkMode    string           `json:"NetworkMode"`
+	ExtraHosts     []string         `json:"ExtraHosts"`
+	DNS            []string         `json:"Dns"`
+	DNSSearch      []string         `json:"DnsSearch"`
+	DNSOptions     []string         `json:"DnsOptions"`
+	CapAdd         []string         `json:"CapAdd"`
+	CapDrop        []string         `json:"CapDrop"`
+	Devices        []CreateDevice   `json:"Devices"`
+	ReadonlyRootfs bool             `json:"ReadonlyRootfs"`
+	PidsLimit      *int64           `json:"PidsLimit"`
+	Ulimits        []CreateUlimit   `json:"Ulimits"`
+	LogConfig      *CreateLogConfig `json:"LogConfig"`
 }
 
 const defaultShmSizeBytes int64 = 64 << 20
@@ -105,18 +116,23 @@ func shmSizeKB(req CreateRequest) int64 {
 }
 
 type CreateRequest struct {
-	Image        string            `json:"Image"`
-	Cmd          []string          `json:"Cmd"`
-	Entrypoint   []string          `json:"Entrypoint"`
-	Env          []string          `json:"Env"`
-	User         string            `json:"User"`
-	Labels       map[string]string `json:"Labels"`
-	Tty          bool              `json:"Tty"`
-	OpenStdin    bool              `json:"OpenStdin"`
-	AttachStdin  bool              `json:"AttachStdin"`
-	AttachStdout bool              `json:"AttachStdout"`
-	AttachStderr bool              `json:"AttachStderr"`
-	ExposedPorts map[string]any    `json:"ExposedPorts"`
+	Image            string                  `json:"Image"`
+	Cmd              []string                `json:"Cmd"`
+	Entrypoint       []string                `json:"Entrypoint"`
+	Hostname         string                  `json:"Hostname"`
+	WorkingDir       string                  `json:"WorkingDir"`
+	StopSignal       string                  `json:"StopSignal"`
+	StopTimeout      *int64                  `json:"StopTimeout"`
+	Healthcheck      *CreateHealthcheck      `json:"Healthcheck"`
+	Env              []string                `json:"Env"`
+	User             string                  `json:"User"`
+	Labels           map[string]string       `json:"Labels"`
+	Tty              bool                    `json:"Tty"`
+	OpenStdin        bool                    `json:"OpenStdin"`
+	AttachStdin      bool                    `json:"AttachStdin"`
+	AttachStdout     bool                    `json:"AttachStdout"`
+	AttachStderr     bool                    `json:"AttachStderr"`
+	ExposedPorts     map[string]any          `json:"ExposedPorts"`
 	HostConfig       *CreateHostConfig       `json:"HostConfig"`
 	NetworkingConfig *CreateNetworkingConfig `json:"NetworkingConfig,omitempty"`
 }
@@ -153,12 +169,29 @@ type managedContainer struct {
 	Mounts            []MountSpec
 	Binds             []string
 	ExtraHosts        []string
+	DNS               []string
+	DNSSearch         []string
+	DNSOptions        []string
+	CapAdd            []string
+	CapDrop           []string
+	Devices           []CreateDevice
+	ReadonlyRootfs    bool
+	PidsLimit         *int64
+	Ulimits           []CreateUlimit
+	MemorySwap        int64
+	CPUShares         int64
+	StopSignal        string
+	StopSignalValue   syscall.Signal
+	StopTimeout       *int64
+	Healthcheck       *CreateHealthcheck
 	Memory            int64
 	NanoCpus          int64
 	ShmSize           int64
 	Privileged        bool
 	LogConfig         LogConfigSpec
 	Hostname          string
+	Health            *healthState
+	healthCancel      context.CancelFunc
 	Tty               bool
 	OpenStdin         bool
 	AttachStdin       bool
@@ -176,31 +209,45 @@ type managedContainer struct {
 
 func (mc *managedContainer) toConfig() ContainerConfig {
 	return ContainerConfig{
-		ImageRef:     mc.ImageRef,
-		ImageID:      mc.ImageID,
-		Cmd:          append([]string{}, mc.Cmd...),
-		Entrypoint:   append([]string{}, mc.Entrypoint...),
-		Env:          append([]string{}, mc.Env...),
-		User:         mc.User,
-		Labels:       mc.Labels,
-		Binds:        append([]string{}, mc.Binds...),
-		Mounts:       append([]MountSpec{}, mc.Mounts...),
-		Restart:      RestartPolicySpec{Name: mc.RestartPolicy, MaximumRetryCount: mc.RestartMaxRetries},
-		ShmSize:      mc.ShmSize,
-		Memory:       mc.Memory,
-		NanoCpus:     mc.NanoCpus,
-		Privileged:   mc.Privileged,
-		NetworkMode:  mc.NetMode,
-		ExtraHosts:   append([]string{}, mc.ExtraHosts...),
-		LogConfig:    mc.LogConfig,
-		WorkingDir:   mc.WorkingDir,
-		Hostname:     shortHostname(mc.Name),
-		Ports:        append([]PortSpec{}, mc.Ports...),
-		Tty:          mc.Tty,
-		OpenStdin:    mc.OpenStdin,
-		AttachStdin:  mc.AttachStdin,
-		AttachStdout: mc.AttachStdout,
-		AttachStderr: mc.AttachStderr,
+		ImageRef:       mc.ImageRef,
+		ImageID:        mc.ImageID,
+		Cmd:            append([]string{}, mc.Cmd...),
+		Entrypoint:     append([]string{}, mc.Entrypoint...),
+		Env:            append([]string{}, mc.Env...),
+		User:           mc.User,
+		Labels:         mc.Labels,
+		Binds:          append([]string{}, mc.Binds...),
+		Mounts:         append([]MountSpec{}, mc.Mounts...),
+		Restart:        RestartPolicySpec{Name: mc.RestartPolicy, MaximumRetryCount: mc.RestartMaxRetries},
+		ShmSize:        mc.ShmSize,
+		Memory:         mc.Memory,
+		NanoCpus:       mc.NanoCpus,
+		Privileged:     mc.Privileged,
+		NetworkMode:    mc.NetMode,
+		ExtraHosts:     append([]string{}, mc.ExtraHosts...),
+		DNS:            append([]string{}, mc.DNS...),
+		DNSSearch:      append([]string{}, mc.DNSSearch...),
+		DNSOptions:     append([]string{}, mc.DNSOptions...),
+		CapAdd:         append([]string{}, mc.CapAdd...),
+		CapDrop:        append([]string{}, mc.CapDrop...),
+		Devices:        append([]CreateDevice{}, mc.Devices...),
+		ReadonlyRootfs: mc.ReadonlyRootfs,
+		PidsLimit:      cloneInt64(mc.PidsLimit),
+		Ulimits:        append([]CreateUlimit{}, mc.Ulimits...),
+		MemorySwap:     mc.MemorySwap,
+		CPUShares:      mc.CPUShares,
+		StopSignal:     mc.StopSignal,
+		StopTimeout:    cloneInt64(mc.StopTimeout),
+		Healthcheck:    cloneHealthcheck(mc.Healthcheck),
+		LogConfig:      mc.LogConfig,
+		WorkingDir:     mc.WorkingDir,
+		Hostname:       mc.Hostname,
+		Ports:          append([]PortSpec{}, mc.Ports...),
+		Tty:            mc.Tty,
+		OpenStdin:      mc.OpenStdin,
+		AttachStdin:    mc.AttachStdin,
+		AttachStdout:   mc.AttachStdout,
+		AttachStderr:   mc.AttachStderr,
 	}
 }
 
@@ -223,8 +270,34 @@ func (mc *managedContainer) applyConfig(cfg ContainerConfig) {
 	mc.Privileged = cfg.Privileged
 	mc.NetMode = cfg.NetworkMode
 	mc.ExtraHosts = append([]string{}, cfg.ExtraHosts...)
+	mc.DNS = append([]string{}, cfg.DNS...)
+	mc.DNSSearch = append([]string{}, cfg.DNSSearch...)
+	mc.DNSOptions = append([]string{}, cfg.DNSOptions...)
+	mc.CapAdd = append([]string{}, cfg.CapAdd...)
+	mc.CapDrop = append([]string{}, cfg.CapDrop...)
+	mc.Devices = append([]CreateDevice{}, cfg.Devices...)
+	mc.ReadonlyRootfs = cfg.ReadonlyRootfs
+	mc.PidsLimit = cloneInt64(cfg.PidsLimit)
+	mc.Ulimits = append([]CreateUlimit{}, cfg.Ulimits...)
+	mc.MemorySwap = cfg.MemorySwap
+	mc.CPUShares = cfg.CPUShares
+	mc.StopSignal = cfg.StopSignal
+	mc.StopSignalValue = 0
+	if cfg.StopSignal != "" {
+		if normalized, sig, err := parseStopSignal(cfg.StopSignal); err == nil {
+			mc.StopSignal = normalized
+			mc.StopSignalValue = sig
+		}
+	}
+	mc.StopTimeout = cloneInt64(cfg.StopTimeout)
+	mc.Healthcheck = cloneHealthcheck(cfg.Healthcheck)
 	mc.LogConfig = cfg.LogConfig
 	mc.WorkingDir = cfg.WorkingDir
+	if cfg.Hostname != "" {
+		mc.Hostname = cfg.Hostname
+	} else if mc.Hostname == "" {
+		mc.Hostname = shortHostname(mc.Name)
+	}
 	mc.Tty = cfg.Tty
 	mc.OpenStdin = cfg.OpenStdin
 	mc.AttachStdin = cfg.AttachStdin
@@ -974,12 +1047,39 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 	if mc.StartedAt == "" {
 		state["StartedAt"] = started
 	}
+	if mc.Health != nil || mc.Healthcheck != nil {
+		status := "starting"
+		streak := 0
+		var logs []map[string]any
+		if mc.Health != nil {
+			if mc.Health.Status != "" {
+				status = mc.Health.Status
+			}
+			streak = mc.Health.FailingStreak
+			for _, entry := range mc.Health.Log {
+				logs = append(logs, map[string]any{
+					"Start":    entry.Start.UTC().Format(time.RFC3339Nano),
+					"End":      entry.End.UTC().Format(time.RFC3339Nano),
+					"ExitCode": entry.ExitCode,
+					"Output":   entry.Output,
+				})
+			}
+		}
+		if logs == nil {
+			logs = []map[string]any{}
+		}
+		state["Health"] = map[string]any{
+			"Status":        status,
+			"FailingStreak": streak,
+			"Log":           logs,
+		}
+	}
 	labels := map[string]string{}
 	for k, v := range mc.Labels {
 		labels[k] = v
 	}
 	config := map[string]any{
-		"Hostname":     shortHostname(mc.Name),
+		"Hostname":     mc.Hostname,
 		"User":         mc.User,
 		"Tty":          mc.Tty,
 		"OpenStdin":    mc.OpenStdin,
@@ -992,6 +1092,21 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		"Entrypoint":   append([]string{}, mc.Entrypoint...),
 		"Labels":       labels,
 		"WorkingDir":   mc.WorkingDir,
+	}
+	if mc.StopSignal != "" {
+		config["StopSignal"] = mc.StopSignal
+	}
+	if mc.StopTimeout != nil {
+		config["StopTimeout"] = *mc.StopTimeout
+	}
+	if mc.Healthcheck != nil {
+		config["Healthcheck"] = map[string]any{
+			"Test":        append([]string{}, mc.Healthcheck.Test...),
+			"Interval":    mc.Healthcheck.Interval,
+			"Timeout":     mc.Healthcheck.Timeout,
+			"Retries":     mc.Healthcheck.Retries,
+			"StartPeriod": mc.Healthcheck.StartPeriod,
+		}
 	}
 	hostMountConfig := make([]map[string]any, 0, len(mc.Mounts))
 	for _, m := range mc.Mounts {
@@ -1010,18 +1125,47 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 	if len(mc.LogConfig.Config) > 0 {
 		logConfig["Config"] = mc.LogConfig.Config
 	}
+	deviceConfigs := make([]map[string]any, 0, len(mc.Devices))
+	for _, dev := range mc.Devices {
+		deviceConfigs = append(deviceConfigs, map[string]any{
+			"PathOnHost":        dev.PathOnHost,
+			"PathInContainer":   dev.PathInContainer,
+			"CgroupPermissions": dev.CgroupPermissions,
+		})
+	}
+	ulimitConfigs := make([]map[string]any, 0, len(mc.Ulimits))
+	for _, limit := range mc.Ulimits {
+		ulimitConfigs = append(ulimitConfigs, map[string]any{
+			"Name": limit.Name,
+			"Soft": limit.Soft,
+			"Hard": limit.Hard,
+		})
+	}
 	hostConfig := map[string]any{
-		"Binds":         append([]string{}, mc.Binds...),
-		"Mounts":        hostMountConfig,
-		"PortBindings":  formatPortBindings(mc.Ports),
-		"RestartPolicy": map[string]any{"Name": mc.RestartPolicy, "MaximumRetryCount": mc.RestartMaxRetries},
-		"Memory":        mc.Memory,
-		"NanoCpus":      mc.NanoCpus,
-		"ShmSize":       mc.ShmSize,
-		"Privileged":    mc.Privileged,
-		"NetworkMode":   mc.NetMode,
-		"ExtraHosts":    append([]string{}, mc.ExtraHosts...),
-		"LogConfig":     logConfig,
+		"Binds":          append([]string{}, mc.Binds...),
+		"Mounts":         hostMountConfig,
+		"PortBindings":   formatPortBindings(mc.Ports),
+		"RestartPolicy":  map[string]any{"Name": mc.RestartPolicy, "MaximumRetryCount": mc.RestartMaxRetries},
+		"Memory":         mc.Memory,
+		"MemorySwap":     mc.MemorySwap,
+		"NanoCpus":       mc.NanoCpus,
+		"CpuShares":      mc.CPUShares,
+		"ShmSize":        mc.ShmSize,
+		"Privileged":     mc.Privileged,
+		"ReadonlyRootfs": mc.ReadonlyRootfs,
+		"NetworkMode":    mc.NetMode,
+		"ExtraHosts":     append([]string{}, mc.ExtraHosts...),
+		"Dns":            append([]string{}, mc.DNS...),
+		"DnsSearch":      append([]string{}, mc.DNSSearch...),
+		"DnsOptions":     append([]string{}, mc.DNSOptions...),
+		"CapAdd":         append([]string{}, mc.CapAdd...),
+		"CapDrop":        append([]string{}, mc.CapDrop...),
+		"Devices":        deviceConfigs,
+		"Ulimits":        ulimitConfigs,
+		"LogConfig":      logConfig,
+	}
+	if mc.PidsLimit != nil {
+		hostConfig["PidsLimit"] = *mc.PidsLimit
 	}
 	portMap := formatPortBindings(mc.Ports)
 	ip := mc.IP
@@ -1053,7 +1197,7 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		"Name":            "/" + mc.Name,
 		"State":           state,
 		"Image":           imageField,
-		"ResolvConfPath":  filepath.Join(stateDir, "resolv.conf"),
+		"ResolvConfPath":  filepath.Join(stateDir, "containers", mc.ID, "resolv.conf"),
 		"HostnamePath":    filepath.Join(stateDir, "containers", mc.ID, "hostname"),
 		"HostsPath":       filepath.Join(stateDir, "containers", mc.ID, "hosts"),
 		"LogPath":         latestLogPath(stateDir, mc.ID),
@@ -1100,7 +1244,9 @@ func (a *Agent) handleRenameContainer(w http.ResponseWriter, r *http.Request, id
 	a.mu.Lock()
 	oldName := mc.Name
 	mc.Name = name
-	mc.Hostname = shortHostname(name)
+	if mc.Hostname == "" || mc.Hostname == shortHostname(oldName) {
+		mc.Hostname = shortHostname(name)
+	}
 	mode := canonicalNetworkName(mc.NetMode)
 	a.mu.Unlock()
 	a.refreshNetworkHosts(mode)
@@ -1150,6 +1296,11 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validateExtraHosts(hostCfg.ExtraHosts); err != nil {
+		dockerError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	runOpts, err := normalizeRunOptions(&req, hostCfg)
+	if err != nil {
 		dockerError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1272,8 +1423,15 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	} else if len(req.Cmd) > 0 {
 		cmd = append([]string{}, req.Cmd...)
 	}
-	env := mergeEnv([]string{"HOSTNAME=" + shortHostname(name)}, append(imageDefaults.Env, req.Env...))
+	hostname := runOpts.hostname
+	if hostname == "" {
+		hostname = shortHostname(name)
+	}
+	env := mergeEnv([]string{"HOSTNAME=" + hostname}, append(imageDefaults.Env, req.Env...))
 	workingDir := imageDefaults.WorkingDir
+	if runOpts.workingDir != "" {
+		workingDir = runOpts.workingDir
+	}
 	user := req.User
 	if user == "" {
 		user = imageDefaults.User
@@ -1293,16 +1451,26 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		dockerError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	a.writeContainerFiles(id, name, mode, "", hostCfg.ExtraHosts)
+	a.writeContainerFilesOptions(containerFileOptions{
+		ID:         id,
+		Name:       name,
+		Hostname:   hostname,
+		Mode:       mode,
+		ExtraHosts: runOpts.extraHosts,
+		DNS:        runOpts.dns,
+		DNSSearch:  runOpts.dnsSearch,
+		DNSOptions: runOpts.dnsOptions,
+	})
 
 	specOpts := []oci.SpecOpts{
 		oci.WithDefaultSpecForPlatform("linux/arm64"),
 		oci.WithDefaultUnixDevices,
 		oci.WithImageConfigArgs(image, req.Cmd),
-		oci.WithHostname(shortHostname(name)),
-		oci.WithEnv([]string{"HOSTNAME=" + shortHostname(name)}),
+		oci.WithHostname(hostname),
+		oci.WithEnv([]string{"HOSTNAME=" + hostname}),
 		oci.WithMounts(append(containerMounts(id), ociMountsFor(mounts)...)),
 	}
+	specOpts = append(specOpts, runOptionsSpecOpts(runOpts)...)
 	if len(req.Env) > 0 {
 		// Env из запроса Docker дополняет образ и перекрывает совпадающие
 		// ключи — как в docker create -e KEY=value.
@@ -1410,13 +1578,28 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		Labels:            labels,
 		Mounts:            mounts,
 		Binds:             append([]string{}, hostCfg.Binds...),
-		ExtraHosts:        append([]string{}, hostCfg.ExtraHosts...),
+		ExtraHosts:        append([]string{}, runOpts.extraHosts...),
+		DNS:               append([]string{}, runOpts.dns...),
+		DNSSearch:         append([]string{}, runOpts.dnsSearch...),
+		DNSOptions:        append([]string{}, runOpts.dnsOptions...),
+		CapAdd:            append([]string{}, runOpts.capAdd...),
+		CapDrop:           append([]string{}, runOpts.capDrop...),
+		Devices:           append([]CreateDevice{}, runOpts.devices...),
+		ReadonlyRootfs:    runOpts.readonlyRootfs,
+		PidsLimit:         cloneInt64(runOpts.pidsLimit),
+		Ulimits:           append([]CreateUlimit{}, runOpts.ulimits...),
+		MemorySwap:        runOpts.memorySwap,
+		CPUShares:         runOpts.cpuShares,
+		StopSignal:        runOpts.stopSignal,
+		StopSignalValue:   runOpts.stopSignalValue,
+		StopTimeout:       cloneInt64(runOpts.stopTimeout),
+		Healthcheck:       cloneHealthcheck(runOpts.healthcheck),
 		Memory:            hostCfg.Memory,
 		NanoCpus:          hostCfg.NanoCpus,
 		ShmSize:           hostCfg.ShmSize,
 		Privileged:        hostCfg.Privileged,
 		LogConfig:         logConfig,
-		Hostname:          shortHostname(name),
+		Hostname:          hostname,
 		Tty:               req.Tty,
 		OpenStdin:         req.OpenStdin,
 		AttachStdin:       req.AttachStdin,
@@ -1499,6 +1682,11 @@ func (a *Agent) handleStopContainer(w http.ResponseWriter, id string, r *http.Re
 		return
 	}
 	timeout := 5
+	a.mu.Lock()
+	if mc.StopTimeout != nil {
+		timeout = int(*mc.StopTimeout)
+	}
+	a.mu.Unlock()
 	if raw := r.URL.Query().Get("t"); raw != "" {
 		if parsed, perr := strconv.Atoi(raw); perr == nil && parsed >= 0 && parsed <= 300 {
 			timeout = parsed
@@ -1688,7 +1876,7 @@ func containerMounts(id string) []specs.Mount {
 	return []specs.Mount{
 		{Destination: "/etc/hosts", Type: "bind", Source: filepath.Join(dir, "hosts"), Options: []string{"rbind", "ro"}},
 		{Destination: "/etc/hostname", Type: "bind", Source: filepath.Join(dir, "hostname"), Options: []string{"rbind", "ro"}},
-		{Destination: "/etc/resolv.conf", Type: "bind", Source: filepath.Join(stateDir, "resolv.conf"), Options: []string{"rbind", "ro"}},
+		{Destination: "/etc/resolv.conf", Type: "bind", Source: filepath.Join(dir, "resolv.conf"), Options: []string{"rbind", "ro"}},
 	}
 }
 
@@ -1758,16 +1946,46 @@ func privilegedSpecOpt() oci.SpecOpts {
 	}
 }
 
+type containerFileOptions struct {
+	ID         string
+	Name       string
+	Hostname   string
+	Mode       string
+	IP         string
+	ExtraHosts []string
+	DNS        []string
+	DNSSearch  []string
+	DNSOptions []string
+	Peers      []hostPeer
+}
+
 func (a *Agent) writeContainerFiles(id, name, mode, ip string, extraHosts []string) {
 	a.writeContainerFilesWithPeers(id, name, mode, ip, extraHosts, nil)
 }
 
 func (a *Agent) writeContainerFilesWithPeers(id, name, mode, ip string, extraHosts []string, peers []hostPeer) {
-	dir := filepath.Join(stateDir, "containers", id)
+	a.writeContainerFilesOptions(containerFileOptions{
+		ID:         id,
+		Name:       name,
+		Hostname:   shortHostname(name),
+		Mode:       mode,
+		IP:         ip,
+		ExtraHosts: extraHosts,
+		Peers:      peers,
+	})
+}
+
+func (a *Agent) writeContainerFilesOptions(opts containerFileOptions) {
+	dir := filepath.Join(stateDir, "containers", opts.ID)
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(filepath.Join(stateDir, "resolv.conf"), []byte("nameserver "+guestDNS+"\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "hostname"), []byte(shortHostname(name)+"\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "hosts"), []byte(hostsFileContentWithPeers(name, ip, extraHosts, peers)), 0o644)
+	hostname := strings.TrimSpace(opts.Hostname)
+	if hostname == "" {
+		hostname = shortHostname(opts.Name)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "hostname"), []byte(hostname+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "hosts"), []byte(hostsFileContentWithPeersAndHost(opts.Name, hostname, opts.IP, opts.ExtraHosts, opts.Peers)), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "resolv.conf"), []byte(resolvConfContent(opts.DNS, opts.DNSSearch, opts.DNSOptions)), 0o644)
 }
 
 func trimPortsJSON(raw string) []PortSpec {

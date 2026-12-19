@@ -62,6 +62,24 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
     public var labels: [String: String]
     public var logConfig: ContainerLogConfig
     public var shmSizeBytes: Int64?
+    public var entrypoint: [String]?
+    public var hostname: String?
+    public var workingDir: String?
+    public var extraHosts: [String]
+    public var dns: [String]
+    public var dnsSearch: [String]
+    public var dnsOptions: [String]
+    public var capAdd: [String]
+    public var capDrop: [String]
+    public var devices: [ContainerDevice]
+    public var readonlyRootfs: Bool
+    public var pidsLimit: Int?
+    public var ulimits: [ContainerUlimit]
+    public var memorySwapMB: Int?
+    public var cpuShares: Int?
+    public var stopSignal: String?
+    public var stopTimeout: Int?
+    public var healthcheck: ContainerHealthcheck?
 
     public init(
         name: String,
@@ -79,7 +97,25 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         privileged: Bool = false,
         labels: [String: String] = [:],
         logConfig: ContainerLogConfig = ContainerLogConfig(),
-        shmSizeBytes: Int64? = nil
+        shmSizeBytes: Int64? = nil,
+        entrypoint: [String]? = nil,
+        hostname: String? = nil,
+        workingDir: String? = nil,
+        extraHosts: [String] = [],
+        dns: [String] = [],
+        dnsSearch: [String] = [],
+        dnsOptions: [String] = [],
+        capAdd: [String] = [],
+        capDrop: [String] = [],
+        devices: [ContainerDevice] = [],
+        readonlyRootfs: Bool = false,
+        pidsLimit: Int? = nil,
+        ulimits: [ContainerUlimit] = [],
+        memorySwapMB: Int? = nil,
+        cpuShares: Int? = nil,
+        stopSignal: String? = nil,
+        stopTimeout: Int? = nil,
+        healthcheck: ContainerHealthcheck? = nil
     ) {
         self.name = name
         self.image = image
@@ -97,6 +133,24 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         self.labels = labels
         self.logConfig = logConfig
         self.shmSizeBytes = shmSizeBytes
+        self.entrypoint = entrypoint
+        self.hostname = hostname
+        self.workingDir = workingDir
+        self.extraHosts = extraHosts
+        self.dns = dns
+        self.dnsSearch = dnsSearch
+        self.dnsOptions = dnsOptions
+        self.capAdd = capAdd
+        self.capDrop = capDrop
+        self.devices = devices
+        self.readonlyRootfs = readonlyRootfs
+        self.pidsLimit = pidsLimit
+        self.ulimits = ulimits
+        self.memorySwapMB = memorySwapMB
+        self.cpuShares = cpuShares
+        self.stopSignal = stopSignal
+        self.stopTimeout = stopTimeout
+        self.healthcheck = healthcheck
     }
 
     public init(from decoder: Decoder) throws {
@@ -117,12 +171,33 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         labels = try c.decode([String: String].self, forKey: .labels)
         logConfig = try c.decode(ContainerLogConfig.self, forKey: .logConfig)
         shmSizeBytes = try c.decodeIfPresent(Int64.self, forKey: .shmSizeBytes)
+        entrypoint = try c.decodeIfPresent([String].self, forKey: .entrypoint)
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname)
+        workingDir = try c.decodeIfPresent(String.self, forKey: .workingDir)
+        extraHosts = try c.decodeIfPresent([String].self, forKey: .extraHosts) ?? []
+        dns = try c.decodeIfPresent([String].self, forKey: .dns) ?? []
+        dnsSearch = try c.decodeIfPresent([String].self, forKey: .dnsSearch) ?? []
+        dnsOptions = try c.decodeIfPresent([String].self, forKey: .dnsOptions) ?? []
+        capAdd = try c.decodeIfPresent([String].self, forKey: .capAdd) ?? []
+        capDrop = try c.decodeIfPresent([String].self, forKey: .capDrop) ?? []
+        devices = try c.decodeIfPresent([ContainerDevice].self, forKey: .devices) ?? []
+        readonlyRootfs = try c.decodeIfPresent(Bool.self, forKey: .readonlyRootfs) ?? false
+        pidsLimit = try c.decodeIfPresent(Int.self, forKey: .pidsLimit)
+        ulimits = try c.decodeIfPresent([ContainerUlimit].self, forKey: .ulimits) ?? []
+        memorySwapMB = try c.decodeIfPresent(Int.self, forKey: .memorySwapMB)
+        cpuShares = try c.decodeIfPresent(Int.self, forKey: .cpuShares)
+        stopSignal = try c.decodeIfPresent(String.self, forKey: .stopSignal)
+        stopTimeout = try c.decodeIfPresent(Int.self, forKey: .stopTimeout)
+        healthcheck = try c.decodeIfPresent(ContainerHealthcheck.self, forKey: .healthcheck)
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, image, command, arguments, environment, ports, mounts
         case lanAccess, restartPolicy, memoryLimitMB, nanoCpus
         case user, privileged, labels, logConfig, shmSizeBytes
+        case entrypoint, hostname, workingDir, extraHosts, dns, dnsSearch, dnsOptions
+        case capAdd, capDrop, devices, readonlyRootfs, pidsLimit, ulimits
+        case memorySwapMB, cpuShares, stopSignal, stopTimeout, healthcheck
     }
 
     public init(container: LocalContainer, includeSecrets: Bool = false) {
@@ -149,6 +224,24 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         labels = container.labels
         logConfig = container.logConfig
         shmSizeBytes = container.shmSizeBytes
+        entrypoint = container.entrypoint
+        hostname = container.hostname
+        workingDir = container.workingDir
+        extraHosts = container.extraHosts
+        dns = container.dns
+        dnsSearch = container.dnsSearch
+        dnsOptions = container.dnsOptions
+        capAdd = container.capAdd
+        capDrop = container.capDrop
+        devices = container.devices
+        readonlyRootfs = container.readonlyRootfs
+        pidsLimit = container.pidsLimit
+        ulimits = container.ulimits
+        memorySwapMB = container.memorySwapMB
+        cpuShares = container.cpuShares
+        stopSignal = container.stopSignal
+        stopTimeout = container.stopTimeout
+        healthcheck = container.healthcheck
     }
 
     /// Восстановить локальный контейнер из рецепта (новый id, состояние
@@ -176,7 +269,25 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
             privileged: privileged,
             labels: labels,
             groupID: group,
-            logConfig: logConfig
+            logConfig: logConfig,
+            entrypoint: entrypoint,
+            hostname: hostname,
+            workingDir: workingDir,
+            extraHosts: extraHosts,
+            dns: dns,
+            dnsSearch: dnsSearch,
+            dnsOptions: dnsOptions,
+            capAdd: capAdd,
+            capDrop: capDrop,
+            devices: devices,
+            readonlyRootfs: readonlyRootfs,
+            pidsLimit: pidsLimit,
+            ulimits: ulimits,
+            memorySwapMB: memorySwapMB,
+            cpuShares: cpuShares,
+            stopSignal: stopSignal,
+            stopTimeout: stopTimeout,
+            healthcheck: healthcheck
         )
     }
 }

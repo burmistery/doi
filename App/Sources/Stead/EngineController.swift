@@ -33,6 +33,11 @@ final class EngineLog: @unchecked Sendable {
         handler?()
     }
 
+    func debug(_ category: String, _ message: String) {
+        session?.debug(category, message)
+        changed()
+    }
+
     func info(_ category: String, _ message: String) {
         session?.info(category, message)
         changed()
@@ -478,6 +483,7 @@ enum EngineRunner {
 
         await progress("ставлю гостя на паузу")
         let pauseStart = Date()
+        log.debug("qmp", "pause (съёмка golden)")
         guard QEMU.pause(instance) == 0 else {
             try? manager.removeItem(at: staging)
             return "пауза: \(QEMU.lastError)"
@@ -489,6 +495,7 @@ enum EngineRunner {
         // принимает snapshot-save. Рабочие raw-диски в снимок не входят.
         await progress("сохраняю снимок QEMU в qcow2")
         let snapshotStart = Date()
+        log.debug("qmp", "snapshot-save tag=golden")
         if QEMU.snapshotSave(instance, tag: "golden") != 0 {
             let reason = QEMU.lastError
             _ = QEMU.resume(instance)
@@ -515,6 +522,7 @@ enum EngineRunner {
 
         await progress("сохраняю состояние QEMU")
         let stateStart = Date()
+        log.debug("qmp", "migrate to file vmstate.bin")
         if QEMU.saveState(instance, to: vmstate.path) != 0 {
             let reason = QEMU.lastError
             _ = QEMU.resume(instance)
@@ -560,6 +568,7 @@ enum EngineRunner {
         }
 
         await progress("снимаю паузу")
+        log.debug("qmp", "cont после съёмки golden")
         guard QEMU.resume(instance) == 0 else {
             return "возобновление: \(QEMU.lastError)"
         }
@@ -573,6 +582,7 @@ enum EngineRunner {
     /// QEMU и сброса кэша корневого диска.
     static func freezeEarlyGuest(instance: OpaquePointer, log: EngineLog) async -> String? {
         let started = Date()
+        log.debug("qmp", "pause, flushDisk root (ранний шлагбаум)")
         guard QEMU.pause(instance) == 0 else {
             return "не удалось поставить ВМ на паузу: \(QEMU.lastError)"
         }
@@ -590,6 +600,7 @@ enum EngineRunner {
         let started = Date()
         let reply = GuestControl.send(command: "quiesce", timeout: 120)
         log.info("engine", "выключение гостя: quiesce ответ \(reply ?? "нет")")
+        log.debug("qmp", "pause, flushDisk root/data/images")
         guard QEMU.pause(instance) == 0 else {
             return "не удалось поставить ВМ на паузу: \(QEMU.lastError)"
         }
@@ -629,6 +640,7 @@ enum EngineRunner {
         // Сначала гарантированно останавливаем гостя (если он ещё работал
         // после неудачного включения), и только потом правим images.img:
         // гость не должен исполняться во время подготовки образов.
+        log.debug("qmp", "pause перед восстановлением golden")
         guard QEMU.pause(instance) == 0 else {
             return await failed("пауза перед восстановлением: \(QEMU.lastError)")
         }
@@ -658,6 +670,7 @@ enum EngineRunner {
         status.detail = "восстанавливаю золотой снапшот"
         await report(status)
 
+        log.debug("qmp", "snapshot-load tag=golden")
         if QEMU.snapshotLoad(instance, tag: "golden") != 0 {
             return await failed("восстановление golden в QEMU: \(QEMU.lastError)")
         }
@@ -944,6 +957,8 @@ final class EngineController: ObservableObject {
     private let catalogClient: DockerHubCatalogClient
     private var catalogSearchSequence = 0
     private var catalogImageInfoSequences: [String: Int] = [:]
+    private var pullDebugPhase: PullProgress.Phase?
+    private var pullDebugLayers = -1
     let resources: ResourcePlan
 
     let paths: SteadPaths
@@ -2798,6 +2813,8 @@ final class EngineController: ObservableObject {
         operationBusy = true
         operationError = nil
         registrySignIn = nil
+        pullDebugPhase = nil
+        pullDebugLayers = -1
         pullProgress = DockerPullProgress(statusText: "получаю манифест (OCI, без Docker)")
         operationStage = "скачиваю \(reference)"
         let layout = localStore.layout
@@ -2821,7 +2838,16 @@ final class EngineController: ObservableObject {
                 let stored = try await client.pull(reference: reference, into: layout) { progress in
                     let mapped = Self.mapPullProgress(progress)
                     Task { @MainActor in
-                        self?.pullProgress = mapped
+                        guard let self else { return }
+                        self.pullProgress = mapped
+                        if self.pullDebugPhase != progress.phase || self.pullDebugLayers != progress.layersDone {
+                            self.pullDebugPhase = progress.phase
+                            self.pullDebugLayers = progress.layersDone
+                            log.debug(
+                                "образы",
+                                "OCI \(reference): \(progress.phase) · \(progress.downloadedBytes)/\(progress.totalBytes) Б · доля \(String(format: "%.2f", progress.fraction)) · слоёв \(progress.layersDone)/\(progress.layersKnown) · параллельно \(progress.activeLayers)"
+                            )
+                        }
                     }
                 }
                 log.info(
@@ -2830,8 +2856,17 @@ final class EngineController: ObservableObject {
                 )
                 if vmOffline {
                     await MainActor.run {
-                        self?.operationStage = "готовлю образ в containerd на images.img"
-                        self?.pullProgress = DockerPullProgress(statusText: "раскладываю образ на диске iPhone (containerd, без запуска ВМ)")
+                        guard let self else { return }
+                        self.operationStage = "готовлю образ в containerd на images.img"
+                        let previous = self.pullProgress
+                        self.pullProgress = DockerPullProgress(
+                            downloadedBytes: previous?.downloadedBytes ?? 0,
+                            totalBytes: previous?.totalBytes ?? 0,
+                            fraction: previous?.fraction ?? 0,
+                            layersDone: previous?.layersDone ?? 0,
+                            layersKnown: previous?.layersKnown ?? 0,
+                            statusText: "раскладываю образ на диске iPhone (containerd, без запуска ВМ)"
+                        )
                     }
                     let syncReport = try ContainerdStore.sync(
                         imagesDisk: paths.imagesDisk,
@@ -2955,7 +2990,25 @@ final class EngineController: ObservableObject {
         privileged: Bool = false,
         labels: [String: String] = [:],
         groupID: String? = nil,
-        logConfig: ContainerLogConfig = ContainerLogConfig()
+        logConfig: ContainerLogConfig = ContainerLogConfig(),
+        entrypoint rawEntrypoint: String = "",
+        hostname rawHostname: String = "",
+        workingDir rawWorkingDir: String = "",
+        extraHosts rawExtraHosts: [String] = [],
+        dns rawDns: [String] = [],
+        dnsSearch rawDnsSearch: [String] = [],
+        dnsOptions rawDnsOptions: [String] = [],
+        capAdd rawCapAdd: [String] = [],
+        capDrop rawCapDrop: [String] = [],
+        devices rawDevices: [ContainerDevice] = [],
+        readonlyRootfs: Bool = false,
+        pidsLimit: Int? = nil,
+        ulimits rawUlimits: [ContainerUlimit] = [],
+        memorySwapMB: Int? = nil,
+        cpuShares: Int? = nil,
+        stopSignal rawStopSignal: String = "",
+        stopTimeout: Int? = nil,
+        healthcheck rawHealthcheck: ContainerHealthcheck? = nil
     ) {
         guard canLocalOperate else { return }
         let image = rawImage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3034,6 +3087,66 @@ final class EngineController: ObservableObject {
             operationError = "число файлов журнала должно быть от 1 до 100"
             return
         }
+        let entrypointText = rawEntrypoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        var entrypoint: [String]?
+        if !entrypointText.isEmpty {
+            do {
+                entrypoint = try ContainerCommandLine.parse(entrypointText)
+            } catch {
+                operationError = String(describing: error)
+                return
+            }
+        }
+        let cleanHostname = rawHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanWorkingDir = rawWorkingDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanExtraHosts = Self.cleanedRunList(rawExtraHosts)
+        let cleanDns = Self.cleanedRunList(rawDns)
+        let cleanDnsSearch = Self.cleanedRunList(rawDnsSearch)
+        let cleanDnsOptions = Self.cleanedRunList(rawDnsOptions)
+        let cleanCapAdd = Self.normalizedCapabilityList(rawCapAdd)
+        let cleanCapDrop = Self.normalizedCapabilityList(rawCapDrop)
+        let cleanDevices = rawDevices.map { device in
+            let target = device.containerPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ContainerDevice(
+                hostPath: device.hostPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                containerPath: (target?.isEmpty ?? true) ? nil : target,
+                permissions: device.permissions.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            )
+        }
+        let cleanUlimits = rawUlimits.map { limit in
+            ContainerUlimit(
+                name: limit.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                soft: limit.soft,
+                hard: limit.hard
+            )
+        }
+        let cleanStopSignal = rawStopSignal.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedStopSignal = cleanStopSignal.isEmpty
+            ? nil : (ContainerRunRules.normalizedSignal(cleanStopSignal) ?? cleanStopSignal)
+        let cleanHealthcheck = Self.normalizedHealthcheck(rawHealthcheck)
+        if let error = ContainerRunRules.validationError(
+            entrypoint: entrypoint,
+            hostname: cleanHostname.isEmpty ? nil : cleanHostname,
+            workingDir: cleanWorkingDir.isEmpty ? nil : cleanWorkingDir,
+            extraHosts: cleanExtraHosts,
+            dns: cleanDns,
+            dnsSearch: cleanDnsSearch,
+            dnsOptions: cleanDnsOptions,
+            capAdd: cleanCapAdd,
+            capDrop: cleanCapDrop,
+            devices: cleanDevices,
+            pidsLimit: pidsLimit,
+            ulimits: cleanUlimits,
+            memoryLimitMB: memoryLimitMB,
+            memorySwapMB: memorySwapMB,
+            cpuShares: cpuShares,
+            stopSignal: normalizedStopSignal,
+            stopTimeout: stopTimeout,
+            healthcheck: cleanHealthcheck
+        ) {
+            operationError = error
+            return
+        }
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = name.isEmpty
             ? "\(SteadConfig.Naming.temporaryContainerPrefix)\(String(UUID().uuidString.prefix(6)).lowercased())"
@@ -3078,7 +3191,25 @@ final class EngineController: ObservableObject {
             privileged: privileged,
             labels: labels,
             groupID: groupID,
-            logConfig: cleanLogConfig
+            logConfig: cleanLogConfig,
+            entrypoint: entrypoint,
+            hostname: cleanHostname.isEmpty ? nil : cleanHostname,
+            workingDir: cleanWorkingDir.isEmpty ? nil : cleanWorkingDir,
+            extraHosts: cleanExtraHosts,
+            dns: cleanDns,
+            dnsSearch: cleanDnsSearch,
+            dnsOptions: cleanDnsOptions,
+            capAdd: cleanCapAdd,
+            capDrop: cleanCapDrop,
+            devices: cleanDevices,
+            readonlyRootfs: readonlyRootfs,
+            pidsLimit: pidsLimit,
+            ulimits: cleanUlimits,
+            memorySwapMB: memorySwapMB,
+            cpuShares: cpuShares,
+            stopSignal: normalizedStopSignal,
+            stopTimeout: stopTimeout,
+            healthcheck: cleanHealthcheck
         )
         var listSnapshot: [LocalContainer] = []
         do {
@@ -3155,6 +3286,96 @@ final class EngineController: ObservableObject {
             }
         }
         return nil
+    }
+
+    nonisolated static func cleanedRunList(_ values: [String]) -> [String] {
+        values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    nonisolated static func normalizedCapabilityList(_ values: [String]) -> [String] {
+        cleanedRunList(values).map { raw in
+            guard let name = ContainerRunRules.normalizedCapability(raw) else { return raw }
+            return name == "ALL" ? "ALL" : "CAP_" + name
+        }
+    }
+
+    nonisolated static func normalizedHealthcheck(_ healthcheck: ContainerHealthcheck?) -> ContainerHealthcheck? {
+        guard var check = healthcheck else { return nil }
+        check.test = check.test.map { part in
+            part.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let first = check.test.first, !first.isEmpty {
+            check.test[0] = first.uppercased()
+        }
+        if check.isDisabled {
+            check.test = ["NONE"]
+            return check
+        }
+        return check
+    }
+
+    nonisolated static func normalizeRunOptions(_ container: inout LocalContainer) {
+        if let hostname = container.hostname?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            container.hostname = hostname.isEmpty ? nil : hostname
+        }
+        if let workingDir = container.workingDir?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            container.workingDir = workingDir.isEmpty ? nil : workingDir
+        }
+        if let entrypoint = container.entrypoint, entrypoint.isEmpty {
+            container.entrypoint = nil
+        }
+        container.extraHosts = cleanedRunList(container.extraHosts)
+        container.dns = cleanedRunList(container.dns)
+        container.dnsSearch = cleanedRunList(container.dnsSearch)
+        container.dnsOptions = cleanedRunList(container.dnsOptions)
+        container.capAdd = normalizedCapabilityList(container.capAdd)
+        container.capDrop = normalizedCapabilityList(container.capDrop)
+        container.devices = container.devices.map { device in
+            let target = device.containerPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ContainerDevice(
+                hostPath: device.hostPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                containerPath: (target?.isEmpty ?? true) ? nil : target,
+                permissions: device.permissions.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            )
+        }
+        container.ulimits = container.ulimits.map { limit in
+            ContainerUlimit(
+                name: limit.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                soft: limit.soft,
+                hard: limit.hard
+            )
+        }
+        if let signal = container.stopSignal?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if signal.isEmpty {
+                container.stopSignal = nil
+            } else {
+                container.stopSignal = ContainerRunRules.normalizedSignal(signal) ?? signal
+            }
+        }
+        container.healthcheck = normalizedHealthcheck(container.healthcheck)
+    }
+
+    nonisolated static func runOptionsValidationError(_ container: LocalContainer) -> String? {
+        ContainerRunRules.validationError(
+            entrypoint: container.entrypoint,
+            hostname: container.hostname,
+            workingDir: container.workingDir,
+            extraHosts: container.extraHosts,
+            dns: container.dns,
+            dnsSearch: container.dnsSearch,
+            dnsOptions: container.dnsOptions,
+            capAdd: container.capAdd,
+            capDrop: container.capDrop,
+            devices: container.devices,
+            pidsLimit: container.pidsLimit,
+            ulimits: container.ulimits,
+            memoryLimitMB: container.memoryLimitMB,
+            memorySwapMB: container.memorySwapMB,
+            cpuShares: container.cpuShares,
+            stopSignal: container.stopSignal,
+            stopTimeout: container.stopTimeout,
+            healthcheck: container.healthcheck
+        )
     }
 
     /// Конфликты опубликованных портов с другими локальными контейнерами —
@@ -3836,6 +4057,11 @@ final class EngineController: ObservableObject {
         updated.logConfig.driver = updated.logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "json-file" : updated.logConfig.driver.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.restartPolicy.maxRetries = max(0, updated.restartPolicy.maxRetries)
+        Self.normalizeRunOptions(&updated)
+        if let error = Self.runOptionsValidationError(updated) {
+            operationError = error
+            return
+        }
         updated.error = nil
         updated.state = .pending
         operationError = nil
@@ -4125,6 +4351,7 @@ final class EngineController: ObservableObject {
         let log = self.log
         let only = onlyContainerID
         log.info("docker", "синхронизация с Docker (\(reason))")
+        log.debug("docker", "sync start: reason=\(reason), only=\(only ?? "—"), локальных записей \(localContainers.count)")
         Task.detached(priority: .userInitiated) { [weak self] in
             var pending = (try? store.pendingDeletes()) ?? PendingDeletes()
             if !pending.isEmpty {
@@ -4240,6 +4467,7 @@ final class EngineController: ObservableObject {
             } else {
                 selected = containers.filter { $0.isPending }
             }
+            log.debug("docker", "sync \(reason): всего записей \(containers.count), к созданию \(selected.count), only=\(only ?? "—")")
             for var container in selected where container.isPending {
                 do {
                     try await Self.ensureImageInDocker(
@@ -4353,14 +4581,45 @@ final class EngineController: ObservableObject {
             config: logConfigDict.isEmpty ? nil : logConfigDict
         )
         let memoryBytes = container.memoryLimitMB.map { Int64($0) * 1_048_576 }
+        let memorySwapBytes: Int64? = container.memorySwapMB.map { $0 == -1 ? -1 : Int64($0) * 1_048_576 }
         let restart = DockerCreateContainerRequest.RestartPolicy(
             name: container.restartPolicy.mode.rawValue,
             maximumRetryCount: container.restartPolicy.mode == .onFailure
                 ? container.restartPolicy.maxRetries : 0
         )
+        let devices = container.devices.isEmpty ? nil : container.devices.map { device in
+            DockerCreateContainerRequest.HostConfig.Device(
+                pathOnHost: device.hostPath,
+                pathInContainer: device.resolvedContainerPath,
+                cgroupPermissions: device.permissions.isEmpty ? "rwm" : device.permissions
+            )
+        }
+        let ulimits = container.ulimits.isEmpty ? nil : container.ulimits.map { limit in
+            DockerCreateContainerRequest.HostConfig.Ulimit(
+                name: limit.name,
+                soft: Int64(limit.soft),
+                hard: Int64(limit.hard)
+            )
+        }
+        let healthcheck: DockerCreateContainerRequest.Healthcheck? = {
+            guard let check = container.healthcheck, !check.isDisabled else { return nil }
+            return DockerCreateContainerRequest.Healthcheck(
+                test: check.test,
+                interval: check.intervalSeconds.map { Int64($0) * 1_000_000_000 },
+                timeout: check.timeoutSeconds.map { Int64($0) * 1_000_000_000 },
+                retries: check.retries,
+                startPeriod: check.startPeriodSeconds.map { Int64($0) * 1_000_000_000 }
+            )
+        }()
         let request = DockerCreateContainerRequest(
             image: container.imageReference,
             cmd: fullCommand.isEmpty ? nil : fullCommand,
+            entrypoint: container.entrypoint.flatMap { $0.isEmpty ? nil : $0 },
+            hostname: container.hostname,
+            workingDir: container.workingDir,
+            stopSignal: container.stopSignal,
+            stopTimeout: container.stopTimeout.map(Int64.init),
+            healthcheck: healthcheck,
             env: container.environment.isEmpty ? nil : container.environment,
             exposedPorts: exposedPorts.isEmpty ? nil : exposedPorts,
             user: container.user.isEmpty ? nil : container.user,
@@ -4370,10 +4629,22 @@ final class EngineController: ObservableObject {
                 restartPolicy: restart,
                 shmSize: container.shmSizeBytes,
                 networkMode: container.groupID.flatMap { $0.isEmpty ? nil : Self.dockerNetworkName(for: $0) },
+                dns: container.dns.isEmpty ? nil : container.dns,
+                dnsSearch: container.dnsSearch.isEmpty ? nil : container.dnsSearch,
+                dnsOptions: container.dnsOptions.isEmpty ? nil : container.dnsOptions,
+                extraHosts: container.extraHosts.isEmpty ? nil : container.extraHosts,
                 privileged: container.privileged,
+                capAdd: container.capAdd.isEmpty ? nil : container.capAdd,
+                capDrop: container.capDrop.isEmpty ? nil : container.capDrop,
+                devices: devices,
+                readonlyRootfs: container.readonlyRootfs ? true : nil,
+                pidsLimit: container.pidsLimit.map(Int64.init),
+                ulimits: ulimits,
                 mounts: mounts.isEmpty ? nil : mounts,
                 memory: memoryBytes,
+                memorySwap: memorySwapBytes,
                 nanoCpus: container.nanoCpus,
+                cpuShares: container.cpuShares.map(Int64.init),
                 logConfig: logConfig
             )
         )
@@ -4693,12 +4964,15 @@ final class EngineController: ObservableObject {
         viewedSession = url
         if let url {
             viewedText = SessionLog.readText(at: url)
+            log.debug("журнал", "прочитана сессия \(url.lastPathComponent): \(viewedText.count) символов, \(viewedText.split(separator: "\n").count) строк")
         } else {
             viewedText = logText
+            log.debug("журнал", "показан текущий запуск: \(viewedText.count) символов")
         }
     }
 
     func copyViewed() {
+        log.debug("журнал", "копирование просматриваемого журнала: \(viewedText.count) символов")
         if let url = viewedSession {
             viewedText = SessionLog.readText(at: url)
         } else {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -39,31 +40,45 @@ type LogConfigSpec struct {
 // ContainerConfig полностью сохраняется в метке containerd `stead.config`,
 // поэтому создать/проинспектировать контейнер можно после перезапуска гостя.
 type ContainerConfig struct {
-	ImageRef     string            `json:"image"`
-	ImageID      string            `json:"image_id,omitempty"`
-	Cmd          []string          `json:"cmd,omitempty"`
-	Entrypoint   []string          `json:"entrypoint,omitempty"`
-	Env          []string          `json:"env,omitempty"`
-	User         string            `json:"user,omitempty"`
-	Labels       map[string]string `json:"labels,omitempty"`
-	Binds        []string          `json:"binds,omitempty"`
-	Mounts       []MountSpec       `json:"mounts,omitempty"`
-	Restart      RestartPolicySpec `json:"restart"`
-	ShmSize      int64             `json:"shm_size,omitempty"`
-	Memory       int64             `json:"memory,omitempty"`
-	NanoCpus     int64             `json:"nano_cpus,omitempty"`
-	Privileged   bool              `json:"privileged,omitempty"`
-	NetworkMode  string            `json:"network_mode"`
-	ExtraHosts   []string          `json:"extra_hosts,omitempty"`
-	LogConfig    LogConfigSpec     `json:"log_config"`
-	WorkingDir   string            `json:"working_dir,omitempty"`
-	Hostname     string            `json:"hostname,omitempty"`
-	Ports        []PortSpec        `json:"ports,omitempty"`
-	Tty          bool              `json:"tty,omitempty"`
-	OpenStdin    bool              `json:"open_stdin,omitempty"`
-	AttachStdin  bool              `json:"attach_stdin,omitempty"`
-	AttachStdout bool              `json:"attach_stdout,omitempty"`
-	AttachStderr bool              `json:"attach_stderr,omitempty"`
+	ImageRef       string             `json:"image"`
+	ImageID        string             `json:"image_id,omitempty"`
+	Cmd            []string           `json:"cmd,omitempty"`
+	Entrypoint     []string           `json:"entrypoint,omitempty"`
+	Env            []string           `json:"env,omitempty"`
+	User           string             `json:"user,omitempty"`
+	Labels         map[string]string  `json:"labels,omitempty"`
+	Binds          []string           `json:"binds,omitempty"`
+	Mounts         []MountSpec        `json:"mounts,omitempty"`
+	Restart        RestartPolicySpec  `json:"restart"`
+	ShmSize        int64              `json:"shm_size,omitempty"`
+	Memory         int64              `json:"memory,omitempty"`
+	NanoCpus       int64              `json:"nano_cpus,omitempty"`
+	Privileged     bool               `json:"privileged,omitempty"`
+	NetworkMode    string             `json:"network_mode"`
+	ExtraHosts     []string           `json:"extra_hosts,omitempty"`
+	DNS            []string           `json:"dns,omitempty"`
+	DNSSearch      []string           `json:"dns_search,omitempty"`
+	DNSOptions     []string           `json:"dns_options,omitempty"`
+	CapAdd         []string           `json:"cap_add,omitempty"`
+	CapDrop        []string           `json:"cap_drop,omitempty"`
+	Devices        []CreateDevice     `json:"devices,omitempty"`
+	ReadonlyRootfs bool               `json:"readonly_rootfs,omitempty"`
+	PidsLimit      *int64             `json:"pids_limit,omitempty"`
+	Ulimits        []CreateUlimit     `json:"ulimits,omitempty"`
+	MemorySwap     int64              `json:"memory_swap,omitempty"`
+	CPUShares      int64              `json:"cpu_shares,omitempty"`
+	StopSignal     string             `json:"stop_signal,omitempty"`
+	StopTimeout    *int64             `json:"stop_timeout,omitempty"`
+	Healthcheck    *CreateHealthcheck `json:"healthcheck,omitempty"`
+	LogConfig      LogConfigSpec      `json:"log_config"`
+	WorkingDir     string             `json:"working_dir,omitempty"`
+	Hostname       string             `json:"hostname,omitempty"`
+	Ports          []PortSpec         `json:"ports,omitempty"`
+	Tty            bool               `json:"tty,omitempty"`
+	OpenStdin      bool               `json:"open_stdin,omitempty"`
+	AttachStdin    bool               `json:"attach_stdin,omitempty"`
+	AttachStdout   bool               `json:"attach_stdout,omitempty"`
+	AttachStderr   bool               `json:"attach_stderr,omitempty"`
 }
 
 func normalizeRestartPolicy(name string, maxRetries int) (RestartPolicySpec, error) {
@@ -259,9 +274,19 @@ func mergeEnv(base, extra []string) []string {
 }
 
 func validateExtraHosts(extra []string) error {
-	for _, item := range extra {
-		if !strings.Contains(item, ":") {
-			return fmt.Errorf("неверный ExtraHosts %q (нужно имя:адрес)", item)
+	for _, raw := range extra {
+		item := strings.TrimSpace(raw)
+		idx := strings.Index(item, ":")
+		if idx <= 0 || idx >= len(item)-1 {
+			return fmt.Errorf("неверный формат ExtraHosts %q (нужно имя:адрес)", raw)
+		}
+		host := strings.TrimSpace(item[:idx])
+		address := strings.TrimSpace(item[idx+1:])
+		if host == "" || strings.ContainsAny(host, " 	\r\n") {
+			return fmt.Errorf("неверный формат ExtraHosts %q (нужно имя:адрес)", raw)
+		}
+		if net.ParseIP(address) == nil || strings.ContainsAny(address, " 	\r\n") {
+			return fmt.Errorf("неверный адрес в ExtraHosts %q", raw)
 		}
 	}
 	return nil
@@ -294,14 +319,25 @@ func hostsFileContent(name, ip string, extraHosts []string) string {
 // контейнеров той же сети/группы: так участники группы резолвят друг друга
 // без отдельного DNS-сервера.
 func hostsFileContentWithPeers(name, ip string, extraHosts []string, peers []hostPeer) string {
+	return hostsFileContentWithPeersAndHost(name, shortHostname(name), ip, extraHosts, peers)
+}
+
+func hostsFileContentWithPeersAndHost(name, hostname, ip string, extraHosts []string, peers []hostPeer) string {
 	if ip == "" {
 		ip = "127.0.0.1"
 	}
+	if strings.TrimSpace(hostname) == "" {
+		hostname = shortHostname(name)
+	}
 	var b strings.Builder
-	b.WriteString("127.0.0.1\tlocalhost\n")
-	b.WriteString("::1\tlocalhost\n")
-	b.WriteString(fmt.Sprintf("%s\t%s\n", ip, shortHostname(name)))
-	seen := map[string]bool{shortHostname(name): true}
+	b.WriteString("127.0.0.1	localhost\n")
+	b.WriteString("::1	localhost\n")
+	b.WriteString(fmt.Sprintf("%s	%s\n", ip, hostname))
+	seen := map[string]bool{hostname: true}
+	if short := shortHostname(name); short != hostname {
+		b.WriteString(fmt.Sprintf("%s	%s\n", ip, short))
+		seen[short] = true
+	}
 	sorted := append([]hostPeer{}, peers...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	for _, peer := range sorted {

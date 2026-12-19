@@ -364,6 +364,7 @@ func (a *Agent) startContainer(mc *managedContainer) (bool, error) {
 		map[string]string{"name": mc.Name, "image": mc.ImageRef, "session": strconv.Itoa(sessionID)},
 		fmt.Sprintf("запущен контейнер %s (сеанс %d)", mc.Name, sessionID))
 
+	a.startHealthcheck(mc)
 	go a.waitTask(mc, task, statusC)
 	return false, nil
 }
@@ -430,6 +431,7 @@ func (a *Agent) finishTask(mc *managedContainer, task containerd.Task, code *int
 	mc.IO = nil
 	a.mu.Unlock()
 
+	a.stopHealthcheck(mc)
 	if taskIO != nil {
 		taskIO.Cancel()
 		_ = taskIO.Close()
@@ -609,15 +611,55 @@ func (a *Agent) stopContainer(mc *managedContainer, timeout time.Duration, setDe
 	}
 	task := mc.Task
 	state := mc.State
+	signal := mc.StopSignalValue
+	if signal == 0 {
+		signal = syscall.SIGTERM
+	}
+	signalName := mc.StopSignal
+	if signalName == "" {
+		signalName = "SIGTERM"
+	}
 	a.mu.Unlock()
 	if task == nil || state != "running" {
+		a.stopHealthcheck(mc)
 		if setDesiredStopped {
 			a.setDesiredLabel(mc, "stopped")
 		}
 		return nil
 	}
-	if err := task.Kill(a.ctx, syscall.SIGTERM); err != nil && !errdefs.IsNotFound(err) {
-		log.Printf("SIGTERM %s: %v", mc.Name, err)
+	a.stopHealthcheck(mc)
+	if timeout <= 0 {
+		if err := task.Kill(a.ctx, syscall.SIGKILL); err != nil && !errdefs.IsNotFound(err) {
+			log.Printf("SIGKILL %s: %v", mc.Name, err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			st, err := task.Status(a.ctx)
+			if err != nil {
+				if errdefs.IsNotFound(err) {
+					a.finishTask(mc, task, nil)
+					if setDesiredStopped {
+						a.setDesiredLabel(mc, "stopped")
+					}
+					return nil
+				}
+				break
+			}
+			if st.Status != containerd.Running && st.Status != containerd.Created && st.Status != containerd.Paused {
+				code := int(st.ExitStatus)
+				a.deleteTask(task)
+				a.finishTask(mc, task, &code)
+				if setDesiredStopped {
+					a.setDesiredLabel(mc, "stopped")
+				}
+				return nil
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		return errors.New("задача не остановилась")
+	}
+	if err := task.Kill(a.ctx, signal); err != nil && !errdefs.IsNotFound(err) {
+		log.Printf("%s %s: %v", signalName, mc.Name, err)
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {

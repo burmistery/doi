@@ -173,6 +173,29 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     public var groupID: String?
     /// Настройки журнала (драйвер, ротация).
     public var logConfig: ContainerLogConfig
+    /// Команда запуска (ENTRYPOINT); `nil` — из образа.
+    public var entrypoint: [String]?
+    /// Имя хоста контейнера; `nil` — по имени контейнера.
+    public var hostname: String?
+    /// Рабочий каталог процесса; `nil` — из образа.
+    public var workingDir: String?
+    /// Дополнительные записи `/etc/hosts` (`имя:адрес`).
+    public var extraHosts: [String]
+    public var dns: [String]
+    public var dnsSearch: [String]
+    public var dnsOptions: [String]
+    public var capAdd: [String]
+    public var capDrop: [String]
+    public var devices: [ContainerDevice]
+    public var readonlyRootfs: Bool
+    public var pidsLimit: Int?
+    public var ulimits: [ContainerUlimit]
+    /// Лимит swap в МБ (`-1` — без ограничения; только вместе с лимитом памяти).
+    public var memorySwapMB: Int?
+    public var cpuShares: Int?
+    public var stopSignal: String?
+    public var stopTimeout: Int?
+    public var healthcheck: ContainerHealthcheck?
 
     public init(
         id: String = UUID().uuidString,
@@ -196,7 +219,25 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         privileged: Bool = false,
         labels: [String: String] = [:],
         groupID: String? = nil,
-        logConfig: ContainerLogConfig = ContainerLogConfig()
+        logConfig: ContainerLogConfig = ContainerLogConfig(),
+        entrypoint: [String]? = nil,
+        hostname: String? = nil,
+        workingDir: String? = nil,
+        extraHosts: [String] = [],
+        dns: [String] = [],
+        dnsSearch: [String] = [],
+        dnsOptions: [String] = [],
+        capAdd: [String] = [],
+        capDrop: [String] = [],
+        devices: [ContainerDevice] = [],
+        readonlyRootfs: Bool = false,
+        pidsLimit: Int? = nil,
+        ulimits: [ContainerUlimit] = [],
+        memorySwapMB: Int? = nil,
+        cpuShares: Int? = nil,
+        stopSignal: String? = nil,
+        stopTimeout: Int? = nil,
+        healthcheck: ContainerHealthcheck? = nil
     ) {
         self.id = id
         self.name = name
@@ -220,6 +261,24 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.labels = labels
         self.groupID = groupID
         self.logConfig = logConfig
+        self.entrypoint = entrypoint
+        self.hostname = hostname
+        self.workingDir = workingDir
+        self.extraHosts = extraHosts
+        self.dns = dns
+        self.dnsSearch = dnsSearch
+        self.dnsOptions = dnsOptions
+        self.capAdd = capAdd
+        self.capDrop = capDrop
+        self.devices = devices
+        self.readonlyRootfs = readonlyRootfs
+        self.pidsLimit = pidsLimit
+        self.ulimits = ulimits
+        self.memorySwapMB = memorySwapMB
+        self.cpuShares = cpuShares
+        self.stopSignal = stopSignal
+        self.stopTimeout = stopTimeout
+        self.healthcheck = healthcheck
     }
 
     public var displayName: String {
@@ -240,6 +299,9 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         case dockerID, state, error, createdAt
         case mounts, ports, lanAccess, restartPolicy, memoryLimitMB, nanoCpus
         case user, privileged, labels, groupID, logConfig
+        case entrypoint, hostname, workingDir, extraHosts, dns, dnsSearch, dnsOptions
+        case capAdd, capDrop, devices, readonlyRootfs, pidsLimit, ulimits
+        case memorySwapMB, cpuShares, stopSignal, stopTimeout, healthcheck
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,6 +328,24 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         labels = try container.decode([String: String].self, forKey: .labels)
         groupID = try container.decodeIfPresent(String.self, forKey: .groupID)
         logConfig = try container.decode(ContainerLogConfig.self, forKey: .logConfig)
+        entrypoint = try container.decodeIfPresent([String].self, forKey: .entrypoint)
+        hostname = try container.decodeIfPresent(String.self, forKey: .hostname)
+        workingDir = try container.decodeIfPresent(String.self, forKey: .workingDir)
+        extraHosts = try container.decodeIfPresent([String].self, forKey: .extraHosts) ?? []
+        dns = try container.decodeIfPresent([String].self, forKey: .dns) ?? []
+        dnsSearch = try container.decodeIfPresent([String].self, forKey: .dnsSearch) ?? []
+        dnsOptions = try container.decodeIfPresent([String].self, forKey: .dnsOptions) ?? []
+        capAdd = try container.decodeIfPresent([String].self, forKey: .capAdd) ?? []
+        capDrop = try container.decodeIfPresent([String].self, forKey: .capDrop) ?? []
+        devices = try container.decodeIfPresent([ContainerDevice].self, forKey: .devices) ?? []
+        readonlyRootfs = try container.decodeIfPresent(Bool.self, forKey: .readonlyRootfs) ?? false
+        pidsLimit = try container.decodeIfPresent(Int.self, forKey: .pidsLimit)
+        ulimits = try container.decodeIfPresent([ContainerUlimit].self, forKey: .ulimits) ?? []
+        memorySwapMB = try container.decodeIfPresent(Int.self, forKey: .memorySwapMB)
+        cpuShares = try container.decodeIfPresent(Int.self, forKey: .cpuShares)
+        stopSignal = try container.decodeIfPresent(String.self, forKey: .stopSignal)
+        stopTimeout = try container.decodeIfPresent(Int.self, forKey: .stopTimeout)
+        healthcheck = try container.decodeIfPresent(ContainerHealthcheck.self, forKey: .healthcheck)
     }
 }
 

@@ -269,6 +269,7 @@ final class SessionLogTests: XCTestCase {
 
         let first = try SessionLog(directory: dir, startedAt: Date(timeIntervalSince1970: 1_700_000_000))
         first.info("engine", "первый запуск")
+        first.debug("qmp", "команда: pause")
         first.error("engine", "ошибка в две\nстроки")
         first.close()
 
@@ -285,7 +286,17 @@ final class SessionLogTests: XCTestCase {
         XCTAssertTrue(firstText.contains("I engine  первый запуск"))
         XCTAssertTrue(firstText.contains("E engine  ошибка в две"))
         XCTAssertTrue(firstText.contains("  строки"))
+        XCTAssertTrue(firstText.contains(" D qmp  команда: pause"))
+        let debugLine = firstText.split(separator: "\n").first { $0.contains(" D qmp  ") }
+        XCTAssertNotNil(debugLine)
+        if let debugLine {
+            let pattern = #"^\d{2}:\d{2}:\d{2}\.\d{3} \+\d+\.\d{3} D qmp  команда: pause$"#
+            XCTAssertNotNil(String(debugLine).range(of: pattern, options: .regularExpression))
+        }
         XCTAssertTrue(SessionLog.readText(at: second.fileURL).contains("I app  второй запуск"))
+        // Сессии читаются в обратном порядке (новая первой), текст первой — с D-строкой.
+        XCTAssertEqual(sessions.first?.url, second.fileURL)
+        XCTAssertEqual(SessionLog.readText(at: sessions[1].url), firstText)
     }
 
     func testPruneKeepsNewest() throws {

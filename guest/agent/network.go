@@ -619,8 +619,8 @@ func (a *Agent) refreshNetworkHosts(network string) {
 		return peers
 	}()
 	type target struct {
-		id, name, mode, ip string
-		extra              []string
+		id, name, mode, ip, hostname      string
+		extra, dns, dnsSearch, dnsOptions []string
 	}
 	var targets []target
 	a.mu.Lock()
@@ -629,8 +629,9 @@ func (a *Agent) refreshNetworkHosts(network string) {
 			continue
 		}
 		targets = append(targets, target{
-			id: mc.ID, name: mc.Name, mode: mc.NetMode, ip: mc.IP,
+			id: mc.ID, name: mc.Name, mode: mc.NetMode, ip: mc.IP, hostname: mc.Hostname,
 			extra: append([]string{}, mc.ExtraHosts...),
+			dns:   append([]string{}, mc.DNS...), dnsSearch: append([]string{}, mc.DNSSearch...), dnsOptions: append([]string{}, mc.DNSOptions...),
 		})
 	}
 	a.mu.Unlock()
@@ -643,7 +644,10 @@ func (a *Agent) refreshNetworkHosts(network string) {
 				filtered = append(filtered, peer)
 			}
 		}
-		a.writeContainerFilesWithPeers(t.id, t.name, t.mode, t.ip, t.extra, filtered)
+		a.writeContainerFilesOptions(containerFileOptions{
+			ID: t.id, Name: t.name, Hostname: t.hostname, Mode: t.mode, IP: t.ip,
+			ExtraHosts: t.extra, DNS: t.dns, DNSSearch: t.dnsSearch, DNSOptions: t.dnsOptions, Peers: filtered,
+		})
 	}
 }
 

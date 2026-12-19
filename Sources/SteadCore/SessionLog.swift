@@ -24,6 +24,7 @@ public enum LogTail {
 }
 
 public enum LogLevel: String, Sendable {
+    case debug = "D"
     case info = "I"
     case warn = "W"
     case error = "E"
@@ -101,6 +102,7 @@ public final class SessionLog: @unchecked Sendable {
         try? handle.write(contentsOf: data)
     }
 
+    public func debug(_ category: String, _ message: String) { log(.debug, category, message) }
     public func info(_ category: String, _ message: String) { log(.info, category, message) }
     public func warn(_ category: String, _ message: String) { log(.warn, category, message) }
     public func error(_ category: String, _ message: String) { log(.error, category, message) }
