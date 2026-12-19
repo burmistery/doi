@@ -1289,23 +1289,80 @@ final class EngineController: ObservableObject {
 
     // MARK: - Тома и файлы томов
 
+    /// Docker готов отвечать за тома (ВМ запущена и агент доступен).
+    private var dockerVolumeReady: Bool {
+        status.isReady && handle.current != nil
+    }
+
+    /// `data.img` можно читать и править с iPhone: ВМ выключена или остановлена
+    /// на паузе после размонтирования дисков, а Docker ещё не готов.
+    private var localVolumeDiskAvailable: Bool {
+        if status.phase == .idle { return true }
+        if let instance = handle.current, QEMU.isAlive(instance) { return false }
+        return !status.isBusy
+    }
+
+    private func localVolumeRefCounts() -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for container in localContainers {
+            var seen: Set<String> = []
+            for mount in container.mounts where !mount.volumeName.isEmpty {
+                guard seen.insert(mount.volumeName).inserted else { continue }
+                counts[mount.volumeName, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
+    private func withLocalVolumes<T>(_ body: (LocalVolumeStore) throws -> T) throws -> T {
+        guard localVolumeDiskAvailable else {
+            throw LocalVolumeError.unavailable(
+                "ВМ запущена — управление томами доступно после её выключения или когда Docker готов"
+            )
+        }
+        return try body(LocalVolumeStore(disk: paths.dataDisk))
+    }
+
+    private static func volumeErrorMessage(_ error: Error) -> String {
+        if let error = error as? DockerClientError { return error.description }
+        if let error = error as? LocalVolumeError { return error.description }
+        return error.localizedDescription
+    }
+
     /// Перечитать список томов (асинхронно, для `.task`/`.refreshable` экрана).
     func refreshVolumes() {
         Task { await loadVolumes() }
     }
 
-    /// Загрузить список томов и обновить published-состояние.
+    /// Загрузить список томов и обновить published-состояние. При выключенном
+    /// Docker список читается прямо из `data.img` силами iPhone.
     func loadVolumes() async {
         guard !volumesLoading else { return }
         volumesLoading = true
         defer { volumesLoading = false }
+        if dockerVolumeReady {
+            do {
+                volumes = try await dockerClient.listVolumes()
+                volumesKnown = true
+                volumesError = nil
+            } catch {
+                volumesError = Self.volumeErrorMessage(error)
+                log.warn("тома", "список томов недоступен: \(volumesError ?? "")")
+            }
+            return
+        }
+        guard localVolumeDiskAvailable else {
+            volumesError = "ВМ запускается — тома появятся после готовности Docker"
+            return
+        }
         do {
-            volumes = try await dockerClient.listVolumes()
+            volumes = try LocalVolumeStore(disk: paths.dataDisk)
+                .listVolumes(refCounts: localVolumeRefCounts())
             volumesKnown = true
             volumesError = nil
         } catch {
-            volumesError = (error as? DockerClientError)?.description ?? error.localizedDescription
-            log.warn("тома", "список томов недоступен: \(volumesError ?? "")")
+            volumesError = Self.volumeErrorMessage(error)
+            log.warn("тома", "список томов на диске iPhone недоступен: \(volumesError ?? "")")
         }
     }
 
@@ -1320,12 +1377,19 @@ final class EngineController: ObservableObject {
             return "Имя тома может содержать латинские буквы, цифры, «_», «.» и «-»"
         }
         do {
-            let created = try await dockerClient.createVolume(name: name, labels: labels)
-            log.info("тома", "том создан: \(created.name)")
+            if dockerVolumeReady {
+                let created = try await dockerClient.createVolume(name: name, labels: labels)
+                log.info("тома", "том создан: \(created.name)")
+            } else {
+                let created = try withLocalVolumes {
+                    try $0.createVolume(name: name, labels: labels, refCounts: localVolumeRefCounts())
+                }
+                log.info("тома", "том создан на диске iPhone: \(created.name)")
+            }
             await loadVolumes()
             return nil
         } catch {
-            let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+            let message = Self.volumeErrorMessage(error)
             log.warn("тома", "том \(name) не создан: \(message)")
             return message
         }
@@ -1335,27 +1399,47 @@ final class EngineController: ObservableObject {
     @discardableResult
     func deleteVolume(name: String, force: Bool = false) async -> String? {
         do {
-            try await dockerClient.removeVolume(name: name, force: force)
-            log.info("тома", "том удалён: \(name)\(force ? " (force)" : "")")
+            if dockerVolumeReady {
+                try await dockerClient.removeVolume(name: name, force: force)
+                log.info("тома", "том удалён: \(name)\(force ? " (force)" : "")")
+            } else {
+                try withLocalVolumes {
+                    try $0.removeVolume(
+                        name: name,
+                        force: force,
+                        refCounts: localVolumeRefCounts()
+                    )
+                }
+                log.info("тома", "том удалён с диска iPhone: \(name)\(force ? " (force)" : "")")
+            }
             await loadVolumes()
             return nil
         } catch {
-            let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+            let message = Self.volumeErrorMessage(error)
             log.warn("тома", "том \(name) не удалён: \(message)")
             return message
         }
     }
 
     func listVolumeFiles(volume: String, path: String = "/") async throws -> DockerVolumeListing {
-        try await dockerClient.listVolumeFiles(volume: volume, path: path)
+        if dockerVolumeReady {
+            return try await dockerClient.listVolumeFiles(volume: volume, path: path)
+        }
+        return try withLocalVolumes { try $0.listFiles(volume: volume, path: path) }
     }
 
     func volumeFileInfo(volume: String, path: String) async throws -> DockerVolumeFileEntry {
-        try await dockerClient.statVolumeFile(volume: volume, path: path)
+        if dockerVolumeReady {
+            return try await dockerClient.statVolumeFile(volume: volume, path: path)
+        }
+        return try withLocalVolumes { try $0.statFile(volume: volume, path: path) }
     }
 
     func readVolumeFile(volume: String, path: String) async throws -> Data {
-        try await dockerClient.readVolumeFile(volume: volume, path: path)
+        if dockerVolumeReady {
+            return try await dockerClient.readVolumeFile(volume: volume, path: path)
+        }
+        return try withLocalVolumes { try $0.readFile(volume: volume, path: path) }
     }
 
     func streamVolumeFile(
@@ -1363,25 +1447,57 @@ final class EngineController: ObservableObject {
         path: String,
         onChunk: @escaping @Sendable (Data) -> Void
     ) async throws {
-        try await dockerClient.streamVolumeFile(volume: volume, path: path, onChunk: onChunk)
+        if dockerVolumeReady {
+            try await dockerClient.streamVolumeFile(volume: volume, path: path, onChunk: onChunk)
+            return
+        }
+        let data = try withLocalVolumes { try $0.readFile(volume: volume, path: path) }
+        var offset = data.startIndex
+        while offset < data.endIndex {
+            let end = min(offset + 256 * 1024, data.endIndex)
+            onChunk(Data(data[offset..<end]))
+            offset = end
+        }
     }
 
     @discardableResult
     func writeVolumeFile(volume: String, path: String, data: Data) async throws -> DockerVolumeWriteResult {
-        let result = try await dockerClient.writeVolumeFile(volume: volume, path: path, data: data)
+        let result: DockerVolumeWriteResult
+        if dockerVolumeReady {
+            result = try await dockerClient.writeVolumeFile(volume: volume, path: path, data: data)
+        } else {
+            result = try withLocalVolumes { try $0.writeFile(volume: volume, path: path, data: data) }
+        }
         log.info("тома", "файл записан: \(volume)\(result.path) (\(result.sizeBytes) Б)")
         return result
     }
 
     @discardableResult
     func uploadVolumeFile(volume: String, path: String, fileAt url: URL) async throws -> DockerVolumeWriteResult {
-        let result = try await dockerClient.uploadVolumeFile(volume: volume, path: path, fileAt: url)
+        let result: DockerVolumeWriteResult
+        if dockerVolumeReady {
+            result = try await dockerClient.uploadVolumeFile(volume: volume, path: path, fileAt: url)
+        } else {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+            guard size <= LocalVolumeStore.maxFileBytes else {
+                throw LocalVolumeError.tooLarge(
+                    "файл больше \(LocalVolumeStore.maxFileBytes >> 20) МиБ; уменьшите размер"
+                )
+            }
+            let data = try Data(contentsOf: url)
+            result = try withLocalVolumes { try $0.writeFile(volume: volume, path: path, data: data) }
+        }
         log.info("тома", "файл загружен: \(volume)\(result.path) (\(result.sizeBytes) Б)")
         return result
     }
 
     func createVolumeDirectory(volume: String, path: String) async throws {
-        try await dockerClient.createVolumeDirectory(volume: volume, path: path)
+        if dockerVolumeReady {
+            try await dockerClient.createVolumeDirectory(volume: volume, path: path)
+        } else {
+            try withLocalVolumes { try $0.createDirectory(volume: volume, path: path) }
+        }
     }
 
     func moveOrCopyVolumePath(
@@ -1391,13 +1507,25 @@ final class EngineController: ObservableObject {
         move: Bool = true,
         overwrite: Bool = false
     ) async throws {
-        try await dockerClient.moveOrCopyVolumePath(
-            volume: volume, from: from, to: to, move: move, overwrite: overwrite
-        )
+        if dockerVolumeReady {
+            try await dockerClient.moveOrCopyVolumePath(
+                volume: volume, from: from, to: to, move: move, overwrite: overwrite
+            )
+        } else {
+            _ = try withLocalVolumes {
+                try $0.moveOrCopy(
+                    volume: volume, from: from, to: to, move: move, overwrite: overwrite
+                )
+            }
+        }
     }
 
     func deleteVolumePath(volume: String, path: String, recursive: Bool = false) async throws {
-        try await dockerClient.deleteVolumePath(volume: volume, path: path, recursive: recursive)
+        if dockerVolumeReady {
+            try await dockerClient.deleteVolumePath(volume: volume, path: path, recursive: recursive)
+        } else {
+            try withLocalVolumes { try $0.deletePath(volume: volume, path: path, recursive: recursive) }
+        }
     }
 
     // MARK: - Группы контейнеров (сети Docker)

@@ -54,3 +54,4 @@
       exec, образы, build), `E2E OK` — не выполнено: на машине нет
       qemu-system-aarch64, сценарии не дописаны
 - [x] 6.4 `openspec validate docker-product-features --strict`
+- [x] Тома при выключенном Docker: LocalVolumeStore на data.img (список, создание, удаление, файлы), `LocalVolumeTests`; `./scripts/test.sh` — 70 тестов
