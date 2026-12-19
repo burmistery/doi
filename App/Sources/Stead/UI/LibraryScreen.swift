@@ -47,8 +47,8 @@ struct LibraryScreen: View {
     }
 
     private static func hubSort(_ left: CatalogRepository, _ right: CatalogRepository) -> Bool {
-        if left.isOfficial != right.isOfficial { return left.isOfficial }
         if left.pullCount != right.pullCount { return left.pullCount > right.pullCount }
+        if left.starCount != right.starCount { return left.starCount > right.starCount }
         return left.reference < right.reference
     }
 
@@ -68,7 +68,8 @@ struct LibraryScreen: View {
     }
 
     private var searchRepositories: [CatalogRepository] {
-        controller.catalogSearchResults.filter(isDockerImage).sorted(by: Self.hubSort)
+        guard searchResultsMatchQuery else { return [] }
+        return controller.catalogSearchResults.filter(isDockerImage).sorted(by: Self.hubSort)
     }
 
     private var displayedHub: [CatalogRepository] {
@@ -93,8 +94,18 @@ struct LibraryScreen: View {
         return installedMatches.filter { !hub.contains(ImageNameMatch.normalize($0.reference)) }
     }
 
+    /// Результаты поиска уже относятся к введённому запросу (не старые и не в процессе).
+    private var searchResultsMatchQuery: Bool {
+        !controller.catalogSearchLoading && trimmedQuery == controller.catalogSearchQuery
+    }
+
+    /// Ошибка поиска только для текущего введённого запроса.
+    private var searchError: String? {
+        searchResultsMatchQuery ? controller.catalogSearchError : nil
+    }
+
     private var isSearchingHub: Bool {
-        !needle.isEmpty && !showInstalled && controller.catalogSearchLoading
+        !needle.isEmpty && !showInstalled && (controller.catalogSearchLoading || !searchResultsMatchQuery)
     }
 
     // MARK: Подгрузка следующих страниц Библиотеки
@@ -135,7 +146,7 @@ struct LibraryScreen: View {
         guard !showInstalled else { return false }
         if activeLoadingMore { return true }
         if let error = activeMoreError, !error.isEmpty { return true }
-        return activeHasMore && !controller.catalogLoading && !controller.catalogSearchLoading
+        return false
     }
 
     var body: some View {
@@ -181,6 +192,18 @@ struct LibraryScreen: View {
                 .padding(.bottom, 132)
             }
             .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                // Следующая страница грузится только когда пользователь докрутил
+                // до низа; после добавления страницы список становится выше,
+                // поэтому автоподряд идущих страниц без прокрутки не будет.
+                let remaining = geometry.contentSize.height - geometry.visibleRect.maxY
+                return geometry.contentSize.height > geometry.visibleRect.height + 120
+                    && remaining <= 420
+            } action: { wasNearBottom, isNearBottom in
+                if isNearBottom && !wasNearBottom {
+                    loadMoreIfNeeded()
+                }
+            }
             .safeAreaPadding(.top, 8)
             .navigationDestination(for: AppRoute.self) { route in
                 switch route {
@@ -442,7 +465,7 @@ struct LibraryScreen: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 26)
             } else if !installedOnly, hub.isEmpty && !loading, !needle.isEmpty,
-                      controller.catalogSearchError?.isEmpty == false {
+                      searchError?.isEmpty == false {
                 searchErrorBanner
             } else if !installedOnly, controller.catalogOffline && hub.isEmpty && !showDownloaded && !loading {
                 offlineBanner
@@ -464,7 +487,7 @@ struct LibraryScreen: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 26)
             } else if !installedOnly, needle.isEmpty == false, hub.isEmpty, !loading,
-                      controller.catalogSearchError?.isEmpty != false {
+                      searchError?.isEmpty != false {
                 VStack(spacing: 3) {
                     Text(loc("Ничего не найдено"))
                         .font(SteadFont.sub)
@@ -503,7 +526,7 @@ struct LibraryScreen: View {
             }
 
             if !installedOnly && !needle.isEmpty && hub.isEmpty && downloaded.isEmpty && !loading
-                && controller.catalogSearchError?.isEmpty != false {
+                && searchError?.isEmpty != false {
                 customImageCard
                     .padding(.top, 12)
             }
@@ -536,10 +559,6 @@ struct LibraryScreen: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-        } else if activeHasMore {
-            Color.clear
-                .frame(height: 1)
-                .onAppear { loadMoreIfNeeded() }
         }
     }
 
@@ -594,7 +613,7 @@ struct LibraryScreen: View {
     /// Поиск не удался (сеть/ответ Hub): не молчим и даём повторить,
     /// чтобы ошибка не выглядела как «ничего не найдено».
     private var searchErrorBanner: some View {
-        let error = controller.catalogSearchError ?? ""
+        let error = searchError ?? ""
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 11) {
                 Image(systemName: "wifi.slash")
