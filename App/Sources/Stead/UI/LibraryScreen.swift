@@ -323,7 +323,7 @@ struct LibraryScreen: View {
             path.append(.imageDetail(row.reference))
         } label: {
             HStack(spacing: 12) {
-                GlyphTile(glyph: AppCatalog.glyph(for: row.reference), tint: AppCatalog.tint(for: row.reference))
+                GlyphTile(glyph: AppCatalog.glyph(for: row.reference), tint: AppCatalog.tint(for: row.reference), image: row.reference)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.reference)
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
@@ -463,7 +463,7 @@ struct LibraryScreen: View {
     private func catalogCard(_ repo: CatalogRepository) -> some View {
         let have = installed.contains { ImageNameMatch.same($0.reference, repo.reference) }
         return HStack(spacing: 12) {
-            GlyphTile(glyph: AppCatalog.glyph(for: repo.reference), tint: AppCatalog.tint(for: repo.reference))
+            GlyphTile(glyph: AppCatalog.glyph(for: repo.reference), tint: AppCatalog.tint(for: repo.reference), image: repo.reference)
             VStack(alignment: .leading, spacing: 3) {
                 Text(repo.reference)
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
@@ -585,7 +585,7 @@ struct ImageDetailScreen: View {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
-                        GlyphTile(glyph: AppCatalog.glyph(for: reference), tint: AppCatalog.tint(for: reference), size: .lg)
+                        GlyphTile(glyph: AppCatalog.glyph(for: reference), tint: AppCatalog.tint(for: reference), size: .lg, image: reference)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(reference)
                                 .font(.system(size: 18, weight: .bold, design: .monospaced))
@@ -714,7 +714,7 @@ struct CatalogImageSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top, spacing: 14) {
-                        GlyphTile(glyph: AppCatalog.glyph(for: repo.reference), tint: AppCatalog.tint(for: repo.reference), size: .lg)
+                        GlyphTile(glyph: AppCatalog.glyph(for: repo.reference), tint: AppCatalog.tint(for: repo.reference), size: .lg, image: repo.reference)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(repo.reference)
                                 .font(.system(size: 18, weight: .bold, design: .monospaced))

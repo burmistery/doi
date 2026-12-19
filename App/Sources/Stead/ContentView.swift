@@ -98,6 +98,10 @@ struct MainTabs: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Плавающая панель вкладок занимает нижние ~82 pt: резервируем
+            // место, чтобы журнал ядра и меню не залезали под неё и
+            // прокручивались до конца.
+            .safeAreaPadding(.bottom, 96)
 
             VStack {
                 Spacer(minLength: 0)

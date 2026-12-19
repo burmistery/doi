@@ -189,6 +189,119 @@ struct EngineErrorView: View {
     }
 }
 
+/// Разобранная строка журнала: `16:31:02.123 +012.345 I категория  текст`.
+struct ParsedLogLine {
+    let time: String
+    let elapsed: String?
+    let level: String
+    let category: String
+    let message: String
+
+    static func parse(_ line: String) -> ParsedLogLine? {
+        let parts = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: false)
+        guard parts.count == 5 else { return nil }
+        let time = String(parts[0])
+        let elapsedRaw = String(parts[1])
+        let level = String(parts[2])
+        let category = String(parts[3])
+        guard time.contains(":"), elapsedRaw.hasPrefix("+"),
+              ["I", "W", "E"].contains(level), !category.isEmpty else { return nil }
+        let message = String(parts[4]).trimmingCharacters(in: .whitespaces)
+        return ParsedLogLine(
+            time: time,
+            elapsed: String(elapsedRaw.dropFirst()),
+            level: level,
+            category: category,
+            message: message
+        )
+    }
+}
+
+/// Одна строка журнала в цвете: время (бирюзовое), уровень (зелёный/оранжевый/
+/// красный), категория («кто пишет» — своим цветом) и текст сообщения.
+struct LogRowView: View {
+    let line: String
+
+    private static let categoryColors: [Color] = [
+        SteadColors.blue, SteadColors.purple, SteadColors.pink,
+        SteadColors.teal, SteadColors.indigo, SteadColors.yellow,
+        SteadColors.orange
+    ]
+
+    var body: some View {
+        if let entry = ParsedLogLine.parse(line) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.time)
+                        .foregroundStyle(SteadColors.teal)
+                    if let elapsed = entry.elapsed {
+                        Text("+\(elapsed)")
+                            .foregroundStyle(SteadColors.label3)
+                    }
+                }
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .frame(width: 74, alignment: .leading)
+
+                Text(entry.level)
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(levelColor(entry.level))
+                    .frame(width: 9, alignment: .leading)
+
+                Text(entry.category)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(categoryColor(entry.category))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: 58, alignment: .leading)
+
+                Text(entry.message.isEmpty ? " " : entry.message)
+                    .font(SteadFont.monoSmall)
+                    .foregroundStyle(messageColor(entry.level))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+        } else {
+            Text(line.isEmpty ? " " : line)
+                .font(SteadFont.monoSmall)
+                .foregroundStyle(fallbackColor(line))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func levelColor(_ level: String) -> Color {
+        switch level {
+        case "E": return SteadColors.red
+        case "W": return SteadColors.orange
+        default: return SteadColors.green
+        }
+    }
+
+    private func messageColor(_ level: String) -> Color {
+        switch level {
+        case "E": return SteadColors.red.opacity(0.95)
+        case "W": return SteadColors.orange.opacity(0.95)
+        default: return SteadColors.label
+        }
+    }
+
+    private func categoryColor(_ category: String) -> Color {
+        let hash = category.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        return Self.categoryColors[hash % Self.categoryColors.count]
+    }
+
+    private func fallbackColor(_ line: String) -> Color {
+        let lower = line.lowercased()
+        if lower.contains("error") || lower.contains("fatal") || lower.contains("panic") || lower.contains("ошибк") {
+            return SteadColors.red.opacity(0.95)
+        }
+        if lower.contains("warn") || lower.contains("предупрежд") {
+            return SteadColors.orange.opacity(0.95)
+        }
+        return SteadColors.label2
+    }
+}
+
 /// Журнал Docker (5.22): текущий запуск и прошлые сеансы. Открывается и
 /// пушем в навигации (без вложенного NavigationStack), и листом (`inSheet`).
 /// Показываем последние строки ленивым списком: один огромный Text со всем
@@ -238,11 +351,7 @@ struct EngineLogScreen: View {
                                 .padding(.bottom, 4)
                         }
                         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                            Text(line.isEmpty ? " " : line)
-                                .font(SteadFont.monoSmall)
-                                .foregroundStyle(SteadColors.label2)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            LogRowView(line: line)
                         }
                         Color.clear.frame(height: 1).id("engine-log-bottom")
                     }
@@ -306,6 +415,14 @@ struct EngineLogScreen: View {
 struct ContainerLogsSheet: View {
     @EnvironmentObject private var controller: EngineController
 
+    private var containerLines: [String] {
+        let all = controller.containerLogsText
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        if all.count <= 600 { return all }
+        return Array(all.suffix(600))
+    }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -320,11 +437,11 @@ struct ContainerLogsSheet: View {
                                 .foregroundStyle(SteadColors.orange)
                         }
                         if !controller.containerLogsLoading || !controller.containerLogsText.isEmpty {
-                            Text(controller.containerLogsText)
-                                .font(SteadFont.monoSmall)
-                                .foregroundStyle(SteadColors.label)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            LazyVStack(alignment: .leading, spacing: 3) {
+                                ForEach(Array(containerLines.enumerated()), id: \.offset) { _, line in
+                                    LogRowView(line: line)
+                                }
+                            }
                             Color.clear.frame(height: 1).id("container-log-bottom")
                         }
                     }

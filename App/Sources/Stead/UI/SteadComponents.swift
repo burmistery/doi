@@ -9,6 +9,10 @@ struct GlyphTile: View {
     let glyph: Glyph
     let tint: GlyphTint
     var size: Size = .md
+    /// Ссылка на образ: если у него есть логотип с Docker Hub — показываем его.
+    var image: String? = nil
+
+    @StateObject private var icons = RemoteIconStore.shared
 
     var body: some View {
         let side: CGFloat = size == .sm ? 34 : (size == .lg ? 68 : 44)
@@ -17,16 +21,26 @@ struct GlyphTile: View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
             .fill(tint.gradient)
             .frame(width: side, height: side)
-            .overlay(
-                Image(systemName: glyph.systemName)
-                    .font(.system(size: iconSide * 0.78, weight: .semibold))
-                    .foregroundStyle(.white)
-            )
+            .overlay {
+                if let image, let ui = icons.image(for: image) {
+                    Image(uiImage: ui)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(side * 0.12)
+                } else {
+                    Image(systemName: glyph.systemName)
+                        .font(.system(size: iconSide * 0.78, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
             )
             .shadow(color: .black.opacity(0.35), radius: 6, x: 0, y: 5)
+            .onAppear {
+                if let image { icons.load(image) }
+            }
     }
 }
 

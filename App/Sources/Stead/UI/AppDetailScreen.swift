@@ -94,11 +94,19 @@ struct AppDetailScreen: View {
                     Button {
                         if let local = item.local {
                             path.append(.edit(local.id))
+                        } else {
+                            Task { @MainActor in
+                                if let id = await controller.adoptDockerContainer(item.row) {
+                                    path.append(.edit(id))
+                                } else if let error = controller.operationError {
+                                    showToast(error)
+                                }
+                            }
                         }
                     } label: {
                         Label("Настройки контейнера", systemImage: Glyph.pencil.systemName)
                     }
-                    .disabled(!controller.canLocalOperate || item.local == nil)
+                    .disabled(!controller.canLocalOperate)
                     Button {
                         path.append(.terminal(item.id))
                     } label: {
@@ -161,16 +169,26 @@ struct AppDetailScreen: View {
     private func heroCard(_ item: AppItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 14) {
-                GlyphTile(glyph: item.glyph, tint: item.tint, size: .lg)
+                GlyphTile(glyph: item.glyph, tint: item.tint, size: .lg, image: item.image)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.displayName)
                         .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(SteadColors.label)
                     HStack(spacing: 7) {
-                        StatusDot(state: item.isRunning ? .ok : (item.hasError ? .error : .off), size: 8)
-                        Text(item.statusText)
+                        StatusDot(
+                            state: item.isRunning ? .ok
+                                : (controller.isStartingContainer(item.row) ? .busy
+                                    : (item.hasError ? .error : .off)),
+                            size: 8
+                        )
+                        Text(controller.isStartingContainer(item.row) && !item.isRunning
+                             ? "Запускается…" : item.statusText)
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(item.isRunning ? SteadColors.green : (item.hasError ? SteadColors.red : SteadColors.label2))
+                            .foregroundStyle(
+                                item.isRunning ? SteadColors.green
+                                    : (controller.isStartingContainer(item.row) ? SteadColors.orange
+                                        : (item.hasError ? SteadColors.red : SteadColors.label2))
+                            )
                     }
                     if let look = AppCatalog.look(for: item.image), !look.tagline.isEmpty {
                         Text(look.tagline)
@@ -222,8 +240,17 @@ struct AppDetailScreen: View {
                 .disabled(item.isRunning ? !controller.canStopContainer(item.row) : !controller.canStartContainer(item.row))
 
                 Button {
+                    Haptics.tap()
                     if let local = item.local {
                         path.append(.edit(local.id))
+                    } else {
+                        Task { @MainActor in
+                            if let id = await controller.adoptDockerContainer(item.row) {
+                                path.append(.edit(id))
+                            } else if let error = controller.operationError {
+                                showToast(error)
+                            }
+                        }
                     }
                 } label: {
                     VStack(spacing: 5) {
@@ -236,7 +263,7 @@ struct AppDetailScreen: View {
                     .padding(.vertical, 11)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .disabled(!controller.canLocalOperate || item.local == nil)
+                .disabled(!controller.canLocalOperate)
 
                 Menu {
                     Button {

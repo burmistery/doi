@@ -199,6 +199,8 @@ enum WebPorts {
     static func webHostPort(ports: [Int], image: String) -> Int? {
         if let web = ports.first(where: { common.contains($0) }) { return web }
         if let look = AppCatalog.look(for: image), look.webPort != nil, let first = ports.first { return first }
+        // Незнакомый образ, но у контейнера есть проброшенный порт — открываем его.
+        if let first = ports.first { return first }
         return nil
     }
 }

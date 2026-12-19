@@ -182,7 +182,7 @@ struct GroupScreen: View {
             path.append(.detail(item.id))
         } label: {
             HStack(spacing: 12) {
-                GlyphTile(glyph: item.glyph, tint: item.tint, size: .sm)
+                GlyphTile(glyph: item.glyph, tint: item.tint, size: .sm, image: item.image)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.displayName)
                         .font(.system(size: 15, weight: .medium))
@@ -392,7 +392,7 @@ struct GroupBlockView: View {
                         ZStack {
                             Rectangle().fill(Color.black.opacity(canToggle ? 0.5 : 0.42))
                             Image(systemName: anyRunning ? Glyph.stop.systemName : Glyph.play.systemName)
-                                .font(.system(size: s * 0.4 * 0.56, weight: .bold))
+                                .font(.system(size: s * 0.4 * 0.42, weight: .bold))
                                 .foregroundStyle(canToggle ? Color.white : Color.white.opacity(0.25))
                         }
                         .overlay(alignment: .top) {
@@ -626,7 +626,7 @@ struct CloneContainerScreen: View {
                 if let item {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 14) {
-                            GlyphTile(glyph: item.glyph, tint: item.tint, size: .lg)
+                            GlyphTile(glyph: item.glyph, tint: item.tint, size: .lg, image: item.image)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.displayName)
                                     .font(.system(size: 19, weight: .bold))

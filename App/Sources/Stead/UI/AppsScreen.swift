@@ -55,8 +55,21 @@ struct AppItem: Identifiable, Equatable {
     var tint: GlyphTint { AppCatalog.tint(for: image) }
 
     var hostPorts: [Int] {
-        guard let local else { return [] }
-        return local.ports.compactMap { $0.hostPort }
+        if let local {
+            let ports = local.ports.compactMap { $0.hostPort }
+            if !ports.isEmpty { return ports }
+        }
+        // Контейнер известен только по Docker: порты есть в строке деталей
+        // («порты 8080→80/tcp, ...»).
+        guard let range = row.details.range(of: "порты ") else { return [] }
+        let tail = row.details[range.upperBound...]
+        let chunk = tail.split(separator: "·").first.map(String.init) ?? String(tail)
+        var result: [Int] = []
+        for piece in chunk.split(separator: ",") {
+            let left = piece.split(separator: "→").first?.trimmingCharacters(in: .whitespaces) ?? ""
+            if let port = Int(left), !result.contains(port) { result.append(port) }
+        }
+        return result
     }
 
     var webPort: Int? {
@@ -107,6 +120,7 @@ struct AppsScreen: View {
     @State private var selection: Set<String>?
     @State private var sharePayload: SharePayload?
     @State private var dropTarget: String?
+    @Namespace private var gridNS
 
     private var groups: [LocalGroup] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -215,6 +229,10 @@ struct AppsScreen: View {
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
                 .padding(.bottom, selection == nil ? 112 : 170)
+                .animation(
+                    .spring(response: 0.45, dampingFraction: 0.84),
+                    value: runningCells.map(\.id)
+                )
             }
             .scrollIndicators(.hidden)
             .safeAreaPadding(.top, 8)
@@ -449,6 +467,7 @@ struct AppsScreen: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
             }
+            .matchedGeometryEffect(id: "app-\(item.id)", in: gridNS)
             .contentShape(Rectangle())
             .onTapGesture {
                 var next = selection
@@ -477,6 +496,7 @@ struct AppsScreen: View {
                 }
                 .buttonStyle(.plain)
             }
+            .matchedGeometryEffect(id: "app-\(item.id)", in: gridNS)
             .contentShape(Rectangle())
             .contextMenu { appMenu(item) }
             .draggable(item.id)
@@ -516,6 +536,7 @@ struct AppsScreen: View {
         }
         if selection == nil {
             content
+                .matchedGeometryEffect(id: "group-\(group.name)", in: gridNS)
                 .contextMenu { groupMenu(group, members: members) }
                 .dropDestination(for: String.self) { ids, _ in
                     handleDrop(ids, onto: .group(group))
@@ -527,7 +548,9 @@ struct AppsScreen: View {
                     }
                 }
         } else {
-            content.opacity(0.55)
+            content
+                .matchedGeometryEffect(id: "group-\(group.name)", in: gridNS)
+                .opacity(0.55)
         }
     }
 
@@ -575,12 +598,25 @@ struct AppsScreen: View {
                 Label("Файлы", systemImage: Glyph.folder.systemName)
             }
         }
-        if let local = item.local {
+        if item.local != nil || item.row.dockerID != nil {
             Button {
-                path.append(.edit(local.id))
+                if let local = item.local {
+                    path.append(.edit(local.id))
+                } else {
+                    Task { @MainActor in
+                        if let id = await controller.adoptDockerContainer(item.row) {
+                            path.append(.edit(id))
+                        } else if let error = controller.operationError {
+                            showToast(error)
+                        }
+                    }
+                }
             } label: {
                 Label("Настройки контейнера", systemImage: Glyph.pencil.systemName)
             }
+            .disabled(!controller.canLocalOperate)
+        }
+        if let local = item.local {
             Button {
                 path.append(.cloneItem(item.id))
             } label: {
@@ -941,6 +977,7 @@ struct AppBlockView: View {
     var isDropTarget = false
 
     @EnvironmentObject private var controller: EngineController
+    @StateObject private var icons = RemoteIconStore.shared
 
     private var tintColor: Color { item.tint.blockColor }
 
@@ -959,19 +996,36 @@ struct AppBlockView: View {
                         }
                         .buttonStyle(.plain)
                         Button(action: onOpenDetail) {
-                            UnevenRoundedRectangle(bottomTrailingRadius: 20, style: .continuous)
-                                .fill(item.tint.gradient)
-                                .frame(width: s * 0.6, height: s * 0.6)
-                                .overlay(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 20,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 20,
+                                topTrailingRadius: 0,
+                                style: .continuous
+                            )
+                            .fill(item.tint.gradient)
+                            .frame(width: s * 0.6, height: s * 0.6)
+                            .overlay {
+                                if let icon = icons.image(for: item.image) {
+                                    Image(uiImage: icon)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .padding(s * 0.07)
+                                } else {
                                     Image(systemName: item.glyph.systemName)
                                         .font(.system(size: s * 0.29, weight: .semibold))
                                         .foregroundStyle(.white)
-                                )
+                                }
+                            }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(item.displayName)
                         Button(action: onOpenDetail) {
-                            StatusDot(state: item.isRunning ? .ok : .off, size: 11)
+                            StatusDot(
+                                state: item.isRunning ? .ok
+                                    : (controller.isStartingContainer(item.row) ? .busy : .off),
+                                size: 11
+                            )
                         }
                         .buttonStyle(.plain)
                         .position(x: s * 0.86, y: s * 0.145 + 5.5)
@@ -994,7 +1048,8 @@ struct AppBlockView: View {
                         size: s,
                         label: "Открыть в браузере",
                         action: onOpenBrowser,
-                        divider: true
+                        divider: true,
+                        glyphScale: 0.56
                     )
                 }
                 .frame(width: s, height: s * 0.4)
@@ -1025,6 +1080,9 @@ struct AppBlockView: View {
         )
         .scaleEffect(isDropTarget ? 1.04 : 1)
         .animation(.easeOut(duration: 0.15), value: isDropTarget)
+        .onAppear {
+            icons.load(item.image)
+        }
     }
 
     private var canToggle: Bool {
@@ -1038,13 +1096,13 @@ struct AppBlockView: View {
     }
 
     @ViewBuilder
-    private func blockButton(glyph: Glyph, enabled: Bool, size s: CGFloat, label: String, action: @escaping () -> Void, divider: Bool = false) -> some View {
+    private func blockButton(glyph: Glyph, enabled: Bool, size s: CGFloat, label: String, action: @escaping () -> Void, divider: Bool = false, glyphScale: CGFloat = 0.42) -> some View {
         Button(action: action) {
             ZStack {
                 Rectangle()
                     .fill(Color.black.opacity(enabled ? 0.5 : 0.42))
                 Image(systemName: glyph.systemName)
-                    .font(.system(size: s * 0.4 * 0.56, weight: .bold))
+                    .font(.system(size: s * 0.4 * glyphScale, weight: .bold))
                     .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.25))
             }
             .overlay(alignment: .top) {

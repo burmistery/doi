@@ -118,7 +118,7 @@ struct ContainerFormScreen: View {
 
     private func editHeader(_ draft: LocalContainer) -> some View {
         HStack(spacing: 12) {
-            GlyphTile(glyph: AppCatalog.glyph(for: draft.imageReference), tint: AppCatalog.tint(for: draft.imageReference))
+            GlyphTile(glyph: AppCatalog.glyph(for: draft.imageReference), tint: AppCatalog.tint(for: draft.imageReference), image: draft.imageReference)
             VStack(alignment: .leading, spacing: 3) {
                 Text(AppCatalog.displayName(name: draft.name, image: draft.imageReference, labels: draft.labels))
                     .font(.system(size: 17, weight: .bold))

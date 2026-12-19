@@ -851,6 +851,9 @@ final class EngineController: ObservableObject {
     @Published var dockerSyncing = false
     /// Операция с Docker API: скачивание образа, создание/удаление контейнера.
     @Published var operationBusy = false
+    /// Контейнеры, которые сейчас запускаются: у каждого свой оранжевый
+    /// индикатор, запуск одного не блокирует запуск другого.
+    @Published var startingContainerIDs: Set<String> = []
     @Published var operationStage = ""
     @Published var operationError: String?
     /// Ошибка скачивания образа, которую можно исправить входом в реестр.
@@ -1402,15 +1405,64 @@ final class EngineController: ObservableObject {
     static func validGroupName(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return "Укажите имя группы" }
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
-        guard name.count <= 63, name != ".", name != "..", name.first?.isLetter == true || name.first?.isNumber == true,
-              name.rangeOfCharacter(from: allowed.inverted) == nil else {
-            return "Имя группы может содержать латинские буквы, цифры, «_», «.» и «-»"
-        }
-        if ["bridge", "host", "none"].contains(name.lowercased()) {
-            return "Имя «\(name)» занято встроенной сетью Docker"
-        }
         return nil
+    }
+
+    // Имя группы в интерфейсе может быть любым (кириллица, пробелы, эмодзи).
+    // В Docker группы — это сети, и имя сети должно быть латинским; поэтому
+    // отображаемое имя и имя сети разведены и связаны в UserDefaults.
+    private nonisolated static func groupNetworkMap() -> [String: String] {
+        (UserDefaults.standard.dictionary(forKey: "stead.groupNetworkNames.v1") as? [String: String]) ?? [:]
+    }
+
+    private nonisolated static func saveGroupNetworkMap(_ map: [String: String]) {
+        UserDefaults.standard.set(map, forKey: "stead.groupNetworkNames.v1")
+    }
+
+    private nonisolated static func isDockerNetworkNameValid(_ name: String) -> Bool {
+        guard name.count <= 63, name != ".", name != "..",
+              let first = name.first, first.isASCII, first.isLetter || first.isNumber else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        return name.rangeOfCharacter(from: allowed.inverted) == nil
+    }
+
+    /// Имя сети Docker для группы (латиница). Для старых групп с допустимым
+    /// латинским именем совпадает с ним; для остальных — стабильный `stead-…`.
+    nonisolated static func dockerNetworkName(for group: String) -> String {
+        let key = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        var map = groupNetworkMap()
+        if let existing = map[key], !existing.isEmpty { return existing }
+        if isDockerNetworkNameValid(key), !["bridge", "host", "none"].contains(key.lowercased()),
+           !map.values.contains(key) {
+            map[key] = key
+            saveGroupNetworkMap(map)
+            return key
+        }
+        var candidate = "stead-\(UUID().uuidString.prefix(12).lowercased())"
+        while map.values.contains(candidate) {
+            candidate = "stead-\(UUID().uuidString.prefix(12).lowercased())"
+        }
+        map[key] = candidate
+        saveGroupNetworkMap(map)
+        return candidate
+    }
+
+    /// Отображаемое имя группы по имени сети Docker.
+    nonisolated static func displayGroupName(forNetwork network: String) -> String? {
+        groupNetworkMap().first { $0.value == network }?.key
+    }
+
+    nonisolated static func rememberGroupNetwork(display: String, network: String) {
+        var map = groupNetworkMap()
+        guard map[display] == nil else { return }
+        map[display] = network
+        saveGroupNetworkMap(map)
+    }
+
+    nonisolated static func removeGroupNetworkMapping(_ group: String) {
+        var map = groupNetworkMap()
+        map.removeValue(forKey: group)
+        saveGroupNetworkMap(map)
     }
 
     func containers(inGroup name: String) -> [LocalContainer] {
@@ -1673,16 +1725,26 @@ final class EngineController: ObservableObject {
             let networks = try await dockerClient.listNetworks()
             var groups: [String: LocalGroup] = [:]
             let existingByDate = Dictionary(uniqueKeysWithValues: local.map { ($0.name, $0) })
+            let knownNetworkNames = Set(networks.map(\.name))
             for network in networks {
-                let name = network.name
-                if ["bridge", "host", "none"].contains(name) { continue }
+                let networkName = network.name
+                if ["bridge", "host", "none"].contains(networkName) { continue }
                 if (network.driver ?? "bridge") != "bridge" { continue }
-                groups[name] = existingByDate[name] ?? LocalGroup(name: name)
+                let display = Self.displayGroupName(forNetwork: networkName) ?? networkName
+                if Self.displayGroupName(forNetwork: networkName) == nil {
+                    Self.rememberGroupNetwork(display: display, network: networkName)
+                }
+                groups[display] = existingByDate[display] ?? LocalGroup(name: display)
             }
             // Локальные группы, ещё не созданные в Docker, переносим.
             for group in local where groups[group.name] == nil {
+                let networkName = Self.dockerNetworkName(for: group.name)
+                if knownNetworkNames.contains(networkName) {
+                    groups[group.name] = group
+                    continue
+                }
                 do {
-                    _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: group.name))
+                    _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: networkName))
                     groups[group.name] = group
                     log.info("сети", "группа \(group.name) создана в Docker")
                 } catch {
@@ -1713,9 +1775,11 @@ final class EngineController: ObservableObject {
         var group = LocalGroup(name: name)
         if status.isReady, handle.current != nil {
             do {
-                _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: name))
+                let networkName = Self.dockerNetworkName(for: name)
+                _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: networkName))
             } catch {
                 let message = (error as? DockerClientError)?.description ?? error.localizedDescription
+                Self.removeGroupNetworkMapping(name)
                 log.warn("сети", "группа \(name) не создана: \(message)")
                 return message
             }
@@ -1746,13 +1810,14 @@ final class EngineController: ObservableObject {
         }
         if status.isReady, handle.current != nil {
             do {
-                try await dockerClient.removeNetwork(idOrName: name)
+                try await dockerClient.removeNetwork(idOrName: Self.dockerNetworkName(for: name))
             } catch {
                 let message = (error as? DockerClientError)?.description ?? error.localizedDescription
                 log.warn("сети", "группа \(name) не удалена: \(message)")
                 return message
             }
         }
+        Self.removeGroupNetworkMapping(name)
         let groups = containerGroups.filter { $0.name != name }
         do {
             try localStore.saveGroups(groups)
@@ -1780,10 +1845,12 @@ final class EngineController: ObservableObject {
         }
         let dockerReady = status.isReady && handle.current != nil
         let affected = containers(inGroup: oldName)
+        let oldNetwork = Self.dockerNetworkName(for: oldName)
         if dockerReady {
             let client = dockerClient
+            let newNetwork = Self.dockerNetworkName(for: newName)
             do {
-                _ = try await client.createNetwork(DockerNetworkCreateRequest(name: newName))
+                _ = try await client.createNetwork(DockerNetworkCreateRequest(name: newNetwork))
             } catch {
                 let message = (error as? DockerClientError)?.description ?? error.localizedDescription
                 return "Новая сеть «\(newName)» не создана: \(message)"
@@ -1796,11 +1863,11 @@ final class EngineController: ObservableObject {
                         if case .unexpectedStatus(let code, _) = error, code == 404 {
                             // уже нет — не мешает
                         } else {
-                            _ = try? await client.removeNetwork(idOrName: newName)
+                            _ = try? await client.removeNetwork(idOrName: newNetwork)
                             return "Не удалось перенести контейнер \(container.displayName): \(error)"
                         }
                     } catch {
-                        _ = try? await client.removeNetwork(idOrName: newName)
+                        _ = try? await client.removeNetwork(idOrName: newNetwork)
                         return "Не удалось перенести контейнер \(container.displayName): \(error)"
                     }
                 }
@@ -1817,7 +1884,7 @@ final class EngineController: ObservableObject {
             } catch {
                 return String(describing: error)
             }
-            try? await client.removeNetwork(idOrName: oldName)
+            try? await client.removeNetwork(idOrName: oldNetwork)
         } else {
             var list = (try? localStore.containers()) ?? localContainers
             for index in list.indices where list[index].groupID == oldName {
@@ -1838,6 +1905,7 @@ final class EngineController: ObservableObject {
             return String(describing: error)
         }
         containerGroups = groups
+        Self.removeGroupNetworkMapping(oldName)
         loadLocalState()
         log.info("сети", "группа \(oldName) переименована в \(newName)")
         if dockerReady, !affected.isEmpty {
@@ -1861,7 +1929,8 @@ final class EngineController: ObservableObject {
         let dockerReady = status.isReady && handle.current != nil
         if dockerReady {
             do {
-                _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: newName))
+                let networkName = Self.dockerNetworkName(for: newName)
+                _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: networkName))
             } catch {
                 let message = (error as? DockerClientError)?.description ?? error.localizedDescription
                 return "Сеть «\(newName)» не создана: \(message)"
@@ -2022,10 +2091,19 @@ final class EngineController: ObservableObject {
 
     /// Кнопка запуска контейнера. Доступна и при выключенной ВМ: нажатие
     /// сначала включает движок, затем запускает выбранный контейнер.
+    func isStartingContainer(_ row: ContainerRow) -> Bool {
+        if startingContainerIDs.contains(row.id) { return true }
+        if let pending = pendingStartContainerID {
+            return pending == row.localID || pending == row.dockerID || pending == row.id
+        }
+        return false
+    }
+
     func canStartContainer(_ row: ContainerRow) -> Bool {
         // Можно нажать и во время запуска ВМ: запуск встанет в очередь
         // (pendingStartContainerID) и выполнится, когда Docker поднимется.
-        canLocalOperate && !dockerSyncing && !row.isRunning
+        // Запуск другого контейнера не блокируется: у каждого свой старт.
+        !startingContainerIDs.contains(row.id) && !dockerSyncing && !row.isRunning
     }
 
     /// Кнопка остановки контейнера. Доступна только у запущенного контейнера
@@ -2869,7 +2947,7 @@ final class EngineController: ObservableObject {
         )
         var listSnapshot: [LocalContainer] = []
         do {
-            var list = try localStore.containers()
+            var list = (try? localStore.containers()) ?? []
             list.append(container)
             try localStore.saveContainers(list)
             localContainers = list
@@ -3061,9 +3139,8 @@ final class EngineController: ObservableObject {
     }
 
     private func performStartContainer(row: ContainerRow, dockerID: String) {
-        guard !operationBusy else { return }
-        operationBusy = true
-        operationStage = "запускаю контейнер \(row.displayName)"
+        guard !startingContainerIDs.contains(row.id), !dockerSyncing else { return }
+        startingContainerIDs.insert(row.id)
         let client = dockerClient
         let log = self.log
         let store = localStore
@@ -3100,8 +3177,7 @@ final class EngineController: ObservableObject {
                 }
                 await MainActor.run {
                     guard let self else { return }
-                    self.operationBusy = false
-                    self.operationStage = ""
+                    self.startingContainerIDs.remove(row.id)
                     self.loadLocalState()
                     log.info("контейнеры", "контейнер \(row.displayName) запущен")
                     self.refreshLog()
@@ -3125,8 +3201,7 @@ final class EngineController: ObservableObject {
                 let retryMissing = missing
                 await MainActor.run {
                     guard let self else { return }
-                    self.operationBusy = false
-                    self.operationStage = ""
+                    self.startingContainerIDs.remove(row.id)
                     self.operationError = message
                     if retryMissing, let localID {
                         self.pendingStartContainerID = localID
@@ -3465,6 +3540,86 @@ final class EngineController: ObservableObject {
     func containerDraft(for row: ContainerRow) -> LocalContainer? {
         guard let localID = row.localID else { return nil }
         return localContainers.first { $0.id == localID }
+    }
+
+    /// Подхватить контейнер, который есть в Docker, но не имеет локальной
+    /// записи (например, старый `containers.json` не прочитался): создаём
+    /// запись по `inspect`, чтобы его можно было изменить и удалить из
+    /// приложения. Возвращает id локальной записи.
+    @discardableResult
+    func adoptDockerContainer(_ row: ContainerRow) async -> String? {
+        if let localID = row.localID { return localID }
+        guard canLocalOperate else {
+            operationError = "Дождитесь завершения текущей операции"
+            return nil
+        }
+        guard let dockerID = row.dockerID else {
+            operationError = "у контейнера нет идентификатора в Docker"
+            return nil
+        }
+        var local = LocalContainer(
+            name: row.displayName,
+            imageReference: row.image,
+            dockerID: dockerID,
+            state: row.isRunning ? .running : .exited
+        )
+        if status.isReady, handle.current != nil,
+           let info = try? await dockerClient.inspectContainer(id: dockerID) {
+            if let image = info.config?.image, !image.isEmpty {
+                local.imageReference = image
+            } else if let image = info.image, !image.isEmpty {
+                local.imageReference = image
+            }
+            if let env = info.config?.env { local.environment = env }
+            if let cmd = info.config?.cmd { local.command = cmd }
+            if let user = info.config?.user { local.user = user }
+            if let labels = info.config?.labels { local.labels = labels }
+            if let memory = info.hostConfig?.memory, memory > 0 {
+                local.memoryLimitMB = Int(memory / 1_048_576)
+            }
+            if let nano = info.hostConfig?.nanoCpus, nano > 0 {
+                local.nanoCpus = nano
+            }
+            if let shm = info.hostConfig?.shmSize, shm > 0 {
+                local.shmSizeBytes = shm
+            }
+            if let privileged = info.hostConfig?.privileged {
+                local.privileged = privileged
+            }
+            if let restart = info.hostConfig?.restartPolicy?.name,
+               let mode = ContainerRestartMode(rawValue: restart) {
+                local.restartPolicy.mode = mode
+            }
+            if let network = info.hostConfig?.networkMode, network != "default",
+               let display = Self.displayGroupName(forNetwork: network),
+               !display.isEmpty {
+                local.groupID = display
+            }
+            if let bindings = info.networkSettings?.ports {
+                var mappings: [PortMapping] = []
+                for (key, values) in bindings {
+                    let parts = key.split(separator: "/")
+                    guard let port = parts.first.flatMap({ Int($0) }) else { continue }
+                    let proto = parts.count > 1 ? String(parts[1]) : "tcp"
+                    let host = values.first.flatMap { $0.hostPort }.flatMap { Int($0) }
+                    mappings.append(PortMapping(hostPort: host, containerPort: port, protocol: proto))
+                }
+                mappings.sort { $0.containerPort < $1.containerPort }
+                if !mappings.isEmpty { local.ports = mappings }
+            }
+        }
+        do {
+            var list = (try? localStore.containers()) ?? []
+            if !list.contains(where: { $0.id == local.id }) { list.append(local) }
+            try localStore.saveContainers(list)
+        } catch {
+            operationError = String(describing: error)
+            return nil
+        }
+        loadLocalState()
+        log.info("контейнеры", "контейнер \(local.displayName) подхвачен из Docker в настройки приложения")
+        refreshLog()
+        return local.id
     }
 
     /// Изменить настройки контейнера (образ, команда, порты, тома, лимиты,
@@ -3941,9 +4096,11 @@ final class EngineController: ObservableObject {
             if let localGroups = try? store.groups(), !localGroups.isEmpty {
                 let existingNetworks = (try? await client.listNetworks()) ?? []
                 let existingNames = Set(existingNetworks.map(\.name))
-                for group in localGroups where !existingNames.contains(group.name) {
+                for group in localGroups {
+                    let networkName = Self.dockerNetworkName(for: group.name)
+                    if existingNames.contains(networkName) { continue }
                     do {
-                        _ = try await client.createNetwork(DockerNetworkCreateRequest(name: group.name))
+                        _ = try await client.createNetwork(DockerNetworkCreateRequest(name: networkName))
                         log.info("сети", "группа \(group.name) создана в Docker")
                     } catch {
                         log.warn("сети", "группа \(group.name) не создана в Docker: \(error)")
@@ -4120,7 +4277,7 @@ final class EngineController: ObservableObject {
                 portBindings: portBindings.isEmpty ? nil : portBindings,
                 restartPolicy: restart,
                 shmSize: container.shmSizeBytes,
-                networkMode: container.groupID.flatMap { $0.isEmpty ? nil : $0 },
+                networkMode: container.groupID.flatMap { $0.isEmpty ? nil : Self.dockerNetworkName(for: $0) },
                 privileged: container.privileged,
                 mounts: mounts.isEmpty ? nil : mounts,
                 memory: memoryBytes,

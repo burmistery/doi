@@ -134,7 +134,7 @@ struct QRScannerSheet: View {
 
     private func foundCard(_ recipe: FoundRecipe) -> some View {
         HStack(spacing: 12) {
-            GlyphTile(glyph: AppCatalog.glyph(for: recipe.image), tint: AppCatalog.tint(for: recipe.image))
+            GlyphTile(glyph: AppCatalog.glyph(for: recipe.image), tint: AppCatalog.tint(for: recipe.image), image: recipe.image)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Найдено: \(recipe.name)")
                     .font(.system(size: 15.5, weight: .semibold))
