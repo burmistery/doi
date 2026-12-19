@@ -112,7 +112,7 @@ struct VolumesScreen: View {
                     Label("Новый том", systemImage: "plus")
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(!controller.canOperate)
+                .disabled(!controller.canLocalOperate)
                 .padding(.top, 16)
             }
             .padding(.horizontal, SteadMetrics.screenPadding)
