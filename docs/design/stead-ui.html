@@ -413,10 +413,12 @@ button{font-family:inherit}
 .logbox.engine .ln.lvl-e .lvl{color:#ff453a}
 .logbox .cat{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .logbox .cat-kernel{color:#64d2ff}
+.logbox .cat-memory{color:#70e2e8}
 .logbox .cat-guest{color:#bf5af2}
 .logbox .cat-snap{color:#ffb340}
 .logbox .cat-linux{color:#7d7aff}
 .logbox .cat-containers{color:#ff7ea5}
+.logbox .cat-app{color:#ff7ea5}
 .logbox.engine .msg{min-width:0;white-space:pre-wrap;word-break:break-word}
 .logbox.engine .ln.lvl-i .msg{color:#d7dbe0}
 .logbox.engine .ln.lvl-w .msg{color:#ffb340}
@@ -2575,15 +2577,15 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <span class="livepill"><span class="dot ok live"></span>Обновляется</span>
               </div>
               <div class="chips" style="margin-top:0;margin-bottom:10px">
-                <button class="chip on" data-act="log-filter-all">Всё</button>
-                <button class="chip">Ядро</button>
-                <button class="chip">Linux</button>
-                <button class="chip">Снимок</button>
-                <button class="chip">Гость</button>
-                <button class="chip">Контейнеры</button>
+                <button class="chip on" data-act="log-filter-all" data-cat="all">Всё</button>
+                <button class="chip" data-act="log-filter-cat" data-cat="kernel">Ядро</button>
+                <button class="chip" data-act="log-filter-cat" data-cat="linux">Linux</button>
+                <button class="chip" data-act="log-filter-cat" data-cat="snapshot">Снимок</button>
+                <button class="chip" data-act="log-filter-cat" data-cat="guest">Гость</button>
+                <button class="chip" data-act="log-filter-cat" data-cat="containers">Контейнеры</button>
               </div>
 
-              <div class="logbox engine"><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:01.014</span><span class="off">+000.000</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">Stead 0.5 (412), iOS 18.2</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:01.120</span><span class="off">+000.106</span></span><span class="lvl">I</span><span class="cat cat-guest">гость</span><span class="msg">проверяю образ: vmlinuz и guest.img на месте</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:01.480</span><span class="off">+000.466</span></span><span class="lvl">I</span><span class="cat cat-snap">снимок</span><span class="msg">восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:02.210</span><span class="off">+001.196</span></span><span class="lvl">I</span><span class="cat cat-snap">снимок</span><span class="msg">восстановление 0,73 с, ВМ возобновлена</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:02.240</span><span class="off">+001.226</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">жду ответа ядра на 127.0.0.1:23750</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:02.402</span><span class="off">+001.388</span></span><span class="lvl">I</span><span class="cat cat-linux">linux</span><span class="msg">alpine 3.20, порт 23750 слушает</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:03.410</span><span class="off">+002.396</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">ответило за 1,2 с (из снимка), снимать снапшот не нужно</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:21:10.008</span><span class="off">+068.994</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">приложение «Веб-сервер» запущено</span></div><div class="ln lvl-e"><span class="lt"><span class="ts">14:21:10.250</span><span class="off">+069.236</span></span><span class="lvl">E</span><span class="cat cat-containers">контейнеры</span><span class="msg">«Домашнее облако»: ошибка запуска — порт 8080 занят</span></div><div class="ln lvl-w"><span class="lt"><span class="ts">14:21:53.771</span><span class="off">+112.757</span></span><span class="lvl">W</span><span class="cat cat-linux">linux</span><span class="msg">медленный ответ guest-api: 340 мс</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:23:02.515</span><span class="off">+181.501</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">применена настройка «DNS по умолчанию»</span></div></div>
+              <div class="logbox engine"><div class="ln lvl-i" data-src="engine"><span class="lt"><span class="ts">14:20:01.014</span><span class="off">+000.000</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">Stead 0.5 (412), iOS 18.2</span></div><div class="ln lvl-i" data-src="guest"><span class="lt"><span class="ts">14:20:01.120</span><span class="off">+000.106</span></span><span class="lvl">I</span><span class="cat cat-guest">гость</span><span class="msg">проверяю образ: vmlinuz и guest.img на месте</span></div><div class="ln lvl-i" data-src="golden"><span class="lt"><span class="ts">14:20:01.480</span><span class="off">+000.466</span></span><span class="lvl">I</span><span class="cat cat-snap">снимок</span><span class="msg">восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</span></div><div class="ln lvl-i" data-src="memory"><span class="lt"><span class="ts">14:20:02.050</span><span class="off">+001.036</span></span><span class="lvl">I</span><span class="cat cat-memory">память</span><span class="msg">свободно 1,2 ГБ, swap 4 ГБ</span></div><div class="ln lvl-i" data-src="golden"><span class="lt"><span class="ts">14:20:02.210</span><span class="off">+001.196</span></span><span class="lvl">I</span><span class="cat cat-snap">снимок</span><span class="msg">восстановление 0,73 с, ВМ возобновлена</span></div><div class="ln lvl-i" data-src="engine"><span class="lt"><span class="ts">14:20:02.240</span><span class="off">+001.226</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">жду ответа ядра на 127.0.0.1:23750</span></div><div class="ln lvl-i" data-src="linux"><span class="lt"><span class="ts">14:20:02.402</span><span class="off">+001.388</span></span><span class="lvl">I</span><span class="cat cat-linux">linux</span><span class="msg">alpine 3.20, порт 23750 слушает</span></div><div class="ln lvl-i" data-src="engine"><span class="lt"><span class="ts">14:20:03.410</span><span class="off">+002.396</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">ответило за 1,2 с (из снимка), снимать снапшот не нужно</span></div><div class="ln lvl-i" data-src="engine"><span class="lt"><span class="ts">14:21:10.008</span><span class="off">+068.994</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">приложение «Веб-сервер» запущено</span></div><div class="ln lvl-e" data-src="контейнеры"><span class="lt"><span class="ts">14:21:10.250</span><span class="off">+069.236</span></span><span class="lvl">E</span><span class="cat cat-containers">контейнеры</span><span class="msg">«Домашнее облако»: ошибка запуска — порт 8080 занят</span></div><div class="ln lvl-i" data-src="app"><span class="lt"><span class="ts">14:21:10.400</span><span class="off">+069.386</span></span><span class="lvl">I</span><span class="cat cat-app">приложения</span><span class="msg">«Веб-сервер»: контейнер создан, порт 8081</span></div><div class="ln lvl-w" data-src="linux"><span class="lt"><span class="ts">14:21:53.771</span><span class="off">+112.757</span></span><span class="lvl">W</span><span class="cat cat-linux">linux</span><span class="msg">медленный ответ guest-api: 340 мс</span></div><div class="ln lvl-i" data-src="engine"><span class="lt"><span class="ts">14:23:02.515</span><span class="off">+181.501</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">применена настройка «DNS по умолчанию»</span></div></div>
 
               <div class="btnrow" style="margin-top:12px">
                 <button class="btn secondary" data-act="copy-log"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
@@ -3363,7 +3365,7 @@ CMD ["python3", "app.py"]</textarea>
 (function(){
   "use strict";
   var META = {
-    enginelog: ["", "Журнал ядра", "Отдельный экран: фильтры «Всё / Ядро / Linux / Снимок / Гость / Контейнеры», лента колонками — время (бирюзовый) и смещение `+012.345` под ним, уровень I/W/E своим цветом, категория-источник своим цветом из палитры, текст по уровню; «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
+    enginelog: ["", "Журнал ядра", "Отдельный экран: рабочие фильтры-чипы «Всё / Ядро / Linux / Снимок / Гость / Контейнеры» (клик фильтрует строки по категории, «Всё» возвращает все), лента колонками — время (бирюзовый) и смещение `+012.345` под ним, уровень I/W/E своим цветом, категория-источник своим цветом из палитры, текст по уровню; «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
     enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + отдельный swap-файл 4–8 ГБ, процессоры автоматически — все ядра телефона, диск данных), журналы (хранение 7 дней · 200 МБ), сеть и доступ (DNS; «Порты приложений доступны только на этом iPhone», API ядра — только 127.0.0.1, доступ из локальной сети включается у приложения), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением; демо-состояние «Обычное / Ошибка памяти» с отчётом об ошибке."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
@@ -4635,14 +4637,32 @@ CMD ["python3", "app.py"]</textarea>
       el.innerHTML = on ? '<svg class="ic fill"><use href="#i-play"/></svg>' : '<svg class="ic fill"><use href="#i-stop"/></svg>';
       showToast(on ? 'Приложение запущено' : 'Приложение остановлено');
     }
-    else if (a === 'log-filter-all' || a === 'log-filter-err'){
+    else if (a === 'log-filter-all' || a === 'log-filter-err' || a === 'log-filter-cat'){
       var grp = el.parentElement;
       grp.querySelectorAll('.chip').forEach(function(c){ c.classList.toggle('on', c === el); });
       var lb = el.closest('section').querySelector('.logbox');
-      if (lb) lb.querySelectorAll('.ln').forEach(function(l){ l.style.display = (a === 'log-filter-err' && !/error|fail|err/i.test(l.textContent)) ? 'none' : ''; });
-      showToast(a === 'log-filter-err' ? 'Показаны только ошибки' : 'Показаны все строки');
+      var cat = el.getAttribute('data-cat') || 'all';
+      if (lb) lb.querySelectorAll('.ln').forEach(function(l){
+        if (a === 'log-filter-err'){
+          l.style.display = /error|fail|err/i.test(l.textContent) ? '' : 'none';
+          return;
+        }
+        var src = l.getAttribute('data-src') || '';
+        var rowCat = LOG_CAT_MAP[src] || l.getAttribute('data-cat') || '';
+        l.style.display = (a === 'log-filter-all' || cat === 'all' || rowCat === cat) ? '' : 'none';
+      });
+      showToast(a === 'log-filter-err' ? 'Показаны только ошибки' : (a === 'log-filter-all' || cat === 'all') ? 'Показаны все строки' : 'Показано: ' + el.textContent);
     }
   });
+  var LOG_CAT_MAP = {
+    engine: 'kernel', memory: 'kernel', qemu: 'kernel', 'диагностика': 'kernel',
+    linux: 'linux',
+    golden: 'snapshot',
+    guest: 'guest',
+    store: 'containers', app: 'containers', 'контейнеры': 'containers', 'образы': 'containers',
+    'сети': 'containers', 'тома': 'containers', 'порты': 'containers', 'реестры': 'containers',
+    'диск': 'containers', 'рецепт': 'containers', docker: 'containers', console: 'containers'
+  };
   var logTabMeta = { '3': ['сегодня 14:02', '2 ч 14 мин', 'работает'], '2': ['сегодня 11:48', '0 ч 03 мин', '0'], '1': ['вчера 19:10', '0 ч 41 мин', '0'] };
   document.querySelectorAll('#logSessions .chip').forEach(function(ch){
     ch.addEventListener('click', function(){
