@@ -32,6 +32,7 @@ struct ContainerFormScreen: View {
     @State private var runPasteError: String?
     @State private var loaded = false
     @State private var localError: String?
+    @State private var confirmDelete = false
 
     private var isEdit: Bool {
         if case .edit = mode { return true }
@@ -113,8 +114,7 @@ struct ContainerFormScreen: View {
                 submitButton
                 if isEdit, let row = editRow {
                     Button(role: .destructive) {
-                        controller.deleteContainerRow(row)
-                        path.removeAll()
+                        confirmDelete = true
                     } label: {
                         Text("Удалить приложение")
                             .font(.system(size: 15, weight: .semibold))
@@ -135,6 +135,17 @@ struct ContainerFormScreen: View {
         .onAppear(perform: loadInitial)
         .sheet(isPresented: $showRunPaste) {
             pasteRunSheet
+        }
+        .confirmationDialog("Удалить приложение?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) {
+                if let row = editRow {
+                    controller.deleteContainerRow(row)
+                }
+                path.removeAll()
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Приложение будет остановлено и удалено. Образ и данные в томах останутся.")
         }
     }
 

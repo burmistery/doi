@@ -198,6 +198,7 @@ struct VolumeFilesScreen: View {
     @State private var showNewFolder = false
     @State private var folderName = ""
     @State private var confirmDeleteFolder = false
+    @State private var pendingDeleteEntry: DockerVolumeFileEntry?
 
     private var entries: [DockerVolumeFileEntry] {
         (listing?.entries ?? []).sorted { lhs, rhs in
@@ -314,6 +315,26 @@ struct VolumeFilesScreen: View {
         } message: {
             Text("Все файлы внутри будут удалены.")
         }
+        .confirmationDialog(
+            "Удалить \(pendingDeleteEntry?.isDirectory == true ? "папку" : "файл") «\(pendingDeleteEntry?.name ?? "")»?",
+            isPresented: Binding(
+                get: { pendingDeleteEntry != nil },
+                set: { if !$0 { pendingDeleteEntry = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Удалить", role: .destructive) {
+                if let entry = pendingDeleteEntry {
+                    pendingDeleteEntry = nil
+                    deleteEntry(entry)
+                }
+            }
+            Button("Отмена", role: .cancel) { pendingDeleteEntry = nil }
+        } message: {
+            Text(pendingDeleteEntry?.isDirectory == true
+                 ? "Папка и все файлы внутри будут удалены без возможности восстановления."
+                 : "Файл будет удалён без возможности восстановления.")
+        }
     }
 
     @ViewBuilder
@@ -341,7 +362,7 @@ struct VolumeFilesScreen: View {
                         }
                     }
                     Button(role: .destructive) {
-                        deleteEntry(entry)
+                        pendingDeleteEntry = entry
                     } label: {
                         Label("Удалить", systemImage: Glyph.trash.systemName)
                     }

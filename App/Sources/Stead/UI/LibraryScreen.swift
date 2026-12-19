@@ -208,7 +208,16 @@ struct LibraryScreen: View {
             }
             .task {
                 await controller.loadCachedCatalog()
-                if controller.catalogCategories.isEmpty {
+                // Старый catalog-cache.json хранил категории по алфавиту и
+                // старые результаты поиска. После обновления один раз берём
+                // свежий порядок Docker Hub; при офлайне повторим позже.
+                let orderKey = "stead.catalogOrderCache.v2"
+                if !UserDefaults.standard.bool(forKey: orderKey) {
+                    await controller.loadCatalogCategories(refresh: true)
+                    if controller.catalogError == nil {
+                        UserDefaults.standard.set(true, forKey: orderKey)
+                    }
+                } else if controller.catalogCategories.isEmpty {
                     await controller.loadCatalogCategories()
                 }
                 let categories = controller.catalogCategories.filter(categoryAllowed)

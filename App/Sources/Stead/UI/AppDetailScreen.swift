@@ -115,7 +115,11 @@ struct AppDetailScreen: View {
                     }
                     .disabled(!item.isRunning)
                     Button {
-                        path.append(.cloneItem(item.id))
+                        if let error = controller.cloneContainerDirect(item.row) {
+                            showToast(error)
+                        } else {
+                            showToast("Создана копия")
+                        }
                     } label: {
                         Label("Клонировать", systemImage: "doc.on.doc")
                     }

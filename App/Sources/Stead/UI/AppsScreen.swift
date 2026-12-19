@@ -118,11 +118,24 @@ struct AppsScreen: View {
     @State private var dropTarget: String?
     @State private var openGroupName: String?
     @State private var removingFromGroup = false
+    @State private var groupOverlayHeight: CGFloat = 0
+    @State private var hiddenIDs: Set<String> = []
+    @State private var hiddenGroupNames: Set<String> = []
+    @State private var pendingDeleteApp: AppItem?
+    @State private var pendingDeleteGroup: LocalGroup?
+    @State private var pendingDeleteSelection = false
     @Namespace private var gridNS
+
+    private func groupKey(_ group: LocalGroup) -> String { "group:\(group.name)" }
+
+    private var knownGroupNames: Set<String> {
+        Set(controller.containerGroups.map(\.name))
+    }
 
     private var groups: [LocalGroup] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return controller.containerGroups
+            .filter { !hiddenGroupNames.contains($0.name) }
             .filter { needle.isEmpty || $0.name.lowercased().contains(needle) }
             .sorted { lhs, rhs in
                 lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
@@ -130,14 +143,18 @@ struct AppsScreen: View {
     }
 
     /// В основном списке только приложения вне групп: участники группы
-    /// показываются внутри её окна (папки).
+    /// показываются внутри её окна (папки). Если группы больше нет в списке
+    /// групп, приложение не прячем — иначе оно «исчезает», продолжая работать.
     private var items: [AppItem] {
         controller.containerRows.map { row in
             let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
             return AppItem(row: row, local: local)
         }
         .filter { item in
-            if let group = item.local?.groupID, !group.isEmpty { return false }
+            guard !hiddenIDs.contains(item.id) else { return false }
+            if let group = item.local?.groupID, !group.isEmpty, knownGroupNames.contains(group) {
+                return false
+            }
             let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !needle.isEmpty else { return true }
             return item.displayName.lowercased().contains(needle) || item.image.lowercased().contains(needle)
@@ -157,7 +174,8 @@ struct AppsScreen: View {
 
     private func members(of group: LocalGroup) -> [AppItem] {
         controller.containerRows.compactMap { row in
-            guard let local = row.localID.flatMap({ id in controller.localContainers.first { $0.id == id } }),
+            guard !hiddenIDs.contains(row.id),
+                  let local = row.localID.flatMap({ id in controller.localContainers.first { $0.id == id } }),
                   local.groupID == group.name else { return nil }
             return AppItem(row: row, local: local)
         }
@@ -290,10 +308,48 @@ struct AppsScreen: View {
                 ContainerLogsSheet()
                     .environmentObject(controller)
             }
+            .confirmationDialog(
+                "Удалить приложение?",
+                isPresented: Binding(
+                    get: { pendingDeleteApp != nil },
+                    set: { if !$0 { pendingDeleteApp = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDeleteApp
+            ) { item in
+                Button("Удалить", role: .destructive) { deleteApp(item) }
+                Button("Отмена", role: .cancel) { pendingDeleteApp = nil }
+            } message: { item in
+                Text("«\(item.displayName)» будет остановлено и удалено. Образ и данные в томах останутся.")
+            }
+            .confirmationDialog(
+                "Удалить группу?",
+                isPresented: Binding(
+                    get: { pendingDeleteGroup != nil },
+                    set: { if !$0 { pendingDeleteGroup = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDeleteGroup
+            ) { group in
+                Button("Удалить", role: .destructive) { deleteGroupWithMembers(group) }
+                Button("Отмена", role: .cancel) { pendingDeleteGroup = nil }
+            } message: { group in
+                let count = controller.localContainers.filter { $0.groupID == group.name }.count
+                Text("Группа «\(group.name)» и \(count) приложений в ней будут остановлены и удалены. Образы и данные в томах останутся.")
+            }
+            .confirmationDialog("Удалить выбранное?", isPresented: $pendingDeleteSelection, titleVisibility: .visible) {
+                Button("Удалить (\(selection?.count ?? 0))", role: .destructive) { deleteSelectedNow() }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text(selectionDeleteMessage)
+            }
             .task {
                 await controller.loadGroups()
                 await controller.collapseLoneGroups()
                 migrateLanAccessOnce()
+            }
+            .onChange(of: openGroupName) { _, _ in
+                groupOverlayHeight = 0
             }
         }
     }
@@ -392,6 +448,7 @@ struct AppsScreen: View {
                     engineStrip
                 }
                 .buttonStyle(.plain)
+                .disabled(selection != nil)
                 Button {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         showPlus.toggle()
@@ -404,6 +461,7 @@ struct AppsScreen: View {
                         .glassPill(radius: 20)
                 }
                 .buttonStyle(.plain)
+                .disabled(selection != nil)
                 .accessibilityLabel("Добавить приложение")
             }
         }
@@ -541,17 +599,22 @@ struct AppsScreen: View {
 
     @ViewBuilder
     private func groupCell(_ group: LocalGroup, members: [AppItem]) -> some View {
-        let content = VStack(spacing: 7) {
-            GroupBlockView(
-                group: group,
-                members: members,
-                onOpen: { if selection == nil { openGroupName = group.name } },
-                onToggle: { toggleGroup(group, members: members) },
-                isDropTarget: dropTarget == "group-\(group.name)"
-            )
-            Button {
-                if selection == nil { openGroupName = group.name }
-            } label: {
+        let key = groupKey(group)
+        let selected = selection?.contains(key) ?? false
+        if selection != nil {
+            VStack(spacing: 7) {
+                GroupBlockView(
+                    group: group,
+                    members: members,
+                    onOpen: {},
+                    onToggle: {},
+                    isDropTarget: false,
+                    selectionMode: true
+                )
+                .allowsHitTesting(false)
+                .overlay(alignment: .topTrailing) {
+                    selectionBadge(selected: selected).padding(4)
+                }
                 Text(group.name)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
@@ -559,25 +622,50 @@ struct AppsScreen: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
-        }
-        if selection == nil {
-            content
-                .matchedGeometryEffect(id: "group-\(group.name)", in: gridNS)
-                .contextMenu { groupMenu(group, members: members) }
-                .dropDestination(for: String.self) { ids, _ in
-                    handleDrop(ids, onto: .group(group))
-                } isTargeted: { targeted in
-                    if targeted {
-                        dropTarget = "group-\(group.name)"
-                    } else if dropTarget == "group-\(group.name)" {
-                        dropTarget = nil
-                    }
-                }
+            .matchedGeometryEffect(id: "group-\(group.name)", in: gridNS)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                var next = selection ?? []
+                if next.contains(key) { next.remove(key) } else { next.insert(key) }
+                self.selection = next
+                Haptics.tap()
+            }
         } else {
-            content
-                .matchedGeometryEffect(id: "group-\(group.name)", in: gridNS)
-                .opacity(0.55)
+            VStack(spacing: 7) {
+                GroupBlockView(
+                    group: group,
+                    members: members,
+                    onOpen: {
+                        groupOverlayHeight = 0
+                        openGroupName = group.name
+                    },
+                    onToggle: { toggleGroup(group, members: members) },
+                    isDropTarget: dropTarget == "group-\(group.name)"
+                )
+                Button {
+                    groupOverlayHeight = 0
+                    openGroupName = group.name
+                } label: {
+                    Text(group.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SteadColors.label)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+            }
+            .matchedGeometryEffect(id: "group-\(group.name)", in: gridNS)
+            .contextMenu { groupMenu(group, members: members) }
+            .dropDestination(for: String.self) { ids, _ in
+                handleDrop(ids, onto: .group(group))
+            } isTargeted: { targeted in
+                if targeted {
+                    dropTarget = "group-\(group.name)"
+                } else if dropTarget == "group-\(group.name)" {
+                    dropTarget = nil
+                }
+            }
         }
     }
 
@@ -646,7 +734,7 @@ struct AppsScreen: View {
         }
         if item.local != nil {
             Button {
-                path.append(.cloneItem(item.id))
+                cloneApp(item)
             } label: {
                 Label("Клонировать", systemImage: "doc.on.doc")
             }
@@ -663,8 +751,7 @@ struct AppsScreen: View {
             Label("Выбрать несколько", systemImage: Glyph.check.systemName)
         }
         Button(role: .destructive) {
-            controller.deleteContainerRow(item.row)
-            showToast("Удалено")
+            pendingDeleteApp = item
         } label: {
             Label("Удалить", systemImage: Glyph.trash.systemName)
         }
@@ -674,6 +761,7 @@ struct AppsScreen: View {
     private func groupMenu(_ group: LocalGroup, members: [AppItem]) -> some View {
         let anyRunning = members.contains { $0.isRunning }
         Button {
+            groupOverlayHeight = 0
             openGroupName = group.name
         } label: {
             Label("Открыть папку", systemImage: Glyph.chev.systemName)
@@ -686,12 +774,13 @@ struct AppsScreen: View {
         }
         .disabled(members.isEmpty || !controller.canLocalOperate)
         Button {
+            groupOverlayHeight = 0
             openGroupName = group.name
         } label: {
             Label("Настройки группы", systemImage: Glyph.pencil.systemName)
         }
         Button {
-            path.append(.cloneGroup(group.name))
+            cloneGroup(group)
         } label: {
             Label("Клонировать группу", systemImage: "doc.on.doc")
         }
@@ -701,8 +790,14 @@ struct AppsScreen: View {
             Label("Поделиться группой", systemImage: Glyph.share.systemName)
         }
         .disabled(!groupShareAvailable(group))
+        Button {
+            selection = [groupKey(group)]
+            Haptics.tap()
+        } label: {
+            Label("Выбрать несколько", systemImage: Glyph.check.systemName)
+        }
         Button(role: .destructive) {
-            deleteGroup(group)
+            pendingDeleteGroup = group
         } label: {
             Label("Удалить группу", systemImage: Glyph.trash.systemName)
         }
@@ -710,46 +805,62 @@ struct AppsScreen: View {
 
     // MARK: - Панель выбора нескольких
 
+    private var allKeys: Set<String> {
+        Set(items.map(\.id)).union(groups.map { groupKey($0) })
+    }
+
     private func multiBar(_ selected: Set<String>) -> some View {
-        HStack(spacing: 8) {
-            Text("Выбрано: \(selected.count)")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(SteadColors.label)
-            Spacer(minLength: 4)
-            Button(allSelected ? "Снять выбор" : "Выбрать все") {
-                if allSelected {
-                    selection = []
-                } else {
-                    selection = Set(items.map(\.id))
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Выбрано: \(selected.count)")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(SteadColors.label)
+                Spacer(minLength: 4)
+                Button("Отмена") {
+                    selection = nil
                 }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.12), in: Capsule())
             }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(SteadColors.label)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.12), in: Capsule())
-
-            Button("Удалить (\(selected.count))") {
-                deleteSelected()
+            HStack(spacing: 8) {
+                Button(allSelected ? "Снять выбор" : "Выбрать все") {
+                    if allSelected {
+                        selection = []
+                    } else {
+                        selection = allKeys
+                    }
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                Spacer(minLength: 4)
+                Button("Клонировать (\(selected.count))") {
+                    cloneSelected()
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                .disabled(selected.isEmpty)
+                Button("Удалить (\(selected.count))") {
+                    pendingDeleteSelection = true
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(SteadColors.red.opacity(selected.isEmpty ? 0.45 : 1), in: Capsule())
+                .disabled(selected.isEmpty)
             }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(SteadColors.red.opacity(selected.isEmpty ? 0.45 : 1), in: Capsule())
-            .disabled(selected.isEmpty)
-
-            Button("Отмена") {
-                selection = nil
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(SteadColors.label)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.12), in: Capsule())
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .glassPill(radius: 22)
         .padding(.horizontal, 20)
         .padding(.bottom, 96)
@@ -757,25 +868,162 @@ struct AppsScreen: View {
     }
 
     private var allSelected: Bool {
-        guard let selection, !items.isEmpty else { return false }
-        return items.allSatisfy { selection.contains($0.id) }
+        guard let selection, !allKeys.isEmpty else { return false }
+        return allKeys.isSubset(of: selection)
     }
 
-    private func deleteSelected() {
+    private var selectionDeleteMessage: String {
+        let selected = selection ?? []
+        let appCount = selected.filter { !$0.hasPrefix("group:") }.count
+        let groupNames = Set(selected.filter { $0.hasPrefix("group:") }.map { String($0.dropFirst(6)) })
+        let groups = controller.containerGroups.filter { groupNames.contains($0.name) }
+        let groupApps = controller.localContainers.filter { local in
+            local.groupID.map(groupNames.contains) ?? false
+        }.count
+        var parts: [String] = []
+        if appCount > 0 { parts.append("приложений: \(appCount)") }
+        if !groups.isEmpty { parts.append("групп: \(groups.count) (приложений в них: \(groupApps))") }
+        return "Будет удалено — \(parts.joined(separator: ", ")). Образы и данные в томах останутся."
+    }
+
+    private func deleteSelectedNow() {
+        pendingDeleteSelection = false
         guard let selection, !selection.isEmpty else { return }
-        let ids = selection
-        let rows = controller.containerRows.filter { ids.contains($0.id) }
+        let appRows = controller.containerRows.filter { selection.contains($0.id) }
+        let groupNames = selection.filter { $0.hasPrefix("group:") }.map { String($0.dropFirst(6)) }
+        let selectedGroups = controller.containerGroups.filter { groupNames.contains($0.name) }
+        var groupRows: [ContainerRow] = []
+        for group in selectedGroups {
+            groupRows += controller.containerRows.filter { row in
+                guard let localID = row.localID,
+                      let local = controller.localContainers.first(where: { $0.id == localID }) else { return false }
+                return local.groupID == group.name
+            }
+        }
+        var seen = Set<String>()
+        let allRows = (appRows + groupRows).filter { seen.insert($0.id).inserted }
+        let rowIDs = Set(allRows.map(\.id))
+        let groupNamesSet = Set(selectedGroups.map(\.name))
+        hiddenIDs.formUnion(rowIDs)
+        hiddenGroupNames.formUnion(groupNamesSet)
+        self.selection = nil
         Task { @MainActor in
-            for row in rows {
-                var tries = 0
-                while controller.operationBusy && tries < 300 {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    tries += 1
+            let deleteError = await controller.deleteContainersInBackground(allRows)
+            var errors: [String] = []
+            if let deleteError, !deleteError.isEmpty { errors.append(deleteError) }
+            for group in selectedGroups {
+                if controller.containerGroups.contains(where: { $0.name == group.name }) {
+                    if let error = await controller.deleteGroup(name: group.name),
+                       !error.isEmpty,
+                       controller.containerGroups.contains(where: { $0.name == group.name }) {
+                        errors.append(error)
+                    }
                 }
-                controller.deleteContainerRow(row)
+            }
+            hiddenIDs.subtract(rowIDs)
+            hiddenGroupNames.subtract(groupNamesSet)
+            await controller.collapseLoneGroups()
+            if let first = errors.first {
+                showToast(first)
+            } else {
+                showToast("Удалено: \(allRows.count + selectedGroups.count)")
+            }
+        }
+    }
+
+    private func deleteApp(_ item: AppItem) {
+        pendingDeleteApp = nil
+        let id = item.id
+        hiddenIDs.insert(id)
+        Task { @MainActor in
+            let deletionError = await controller.deleteContainersInBackground([item.row])
+            hiddenIDs.remove(id)
+            await controller.collapseLoneGroups()
+            if let deletionError, !deletionError.isEmpty {
+                showToast(deletionError)
+            } else if let error = controller.operationError, !error.isEmpty {
+                showToast(error)
+            } else {
+                showToast("Удалено")
+            }
+        }
+    }
+
+    private func deleteGroupWithMembers(_ group: LocalGroup) {
+        pendingDeleteGroup = nil
+        let memberRows = controller.containerRows.filter { row in
+            guard let localID = row.localID,
+                  let local = controller.localContainers.first(where: { $0.id == localID }) else { return false }
+            return local.groupID == group.name
+        }
+        let ids = Set(memberRows.map(\.id))
+        hiddenIDs.formUnion(ids)
+        hiddenGroupNames.insert(group.name)
+        if openGroupName == group.name { openGroupName = nil }
+        Task { @MainActor in
+            var failure = await controller.deleteContainersInBackground(memberRows)
+            if controller.containerGroups.contains(where: { $0.name == group.name }) {
+                if let error = await controller.deleteGroup(name: group.name), !error.isEmpty {
+                    failure = error
+                }
+            }
+            hiddenIDs.subtract(ids)
+            hiddenGroupNames.remove(group.name)
+            await controller.collapseLoneGroups()
+            if let failure, !failure.isEmpty, controller.containerGroups.contains(where: { $0.name == group.name }) {
+                showToast(failure)
+            } else {
+                showToast("Группа удалена")
+            }
+        }
+    }
+
+    private func cloneApp(_ item: AppItem) {
+        if let error = controller.cloneContainerDirect(item.row) {
+            showToast(error)
+        } else {
+            showToast("Создана копия")
+        }
+    }
+
+    private func cloneGroup(_ group: LocalGroup) {
+        Task { @MainActor in
+            if let error = await controller.cloneGroupDirect(group), !error.isEmpty {
+                showToast(error)
+            } else {
+                showToast("Создана копия группы")
+            }
+        }
+    }
+
+    private func cloneSelected() {
+        guard let selection, !selection.isEmpty else { return }
+        let apps = items.filter { selection.contains($0.id) }
+        let groupNames = Set(selection.filter { $0.hasPrefix("group:") }.map { String($0.dropFirst(6)) })
+        let selectedGroups = controller.containerGroups.filter { groupNames.contains($0.name) }
+        Task { @MainActor in
+            var done = 0
+            var errors: [String] = []
+            for item in apps {
+                if let error = controller.cloneContainerDirect(item.row) {
+                    errors.append(error)
+                } else {
+                    done += 1
+                }
+            }
+            for group in selectedGroups {
+                if let error = await controller.cloneGroupDirect(group), !error.isEmpty {
+                    errors.append(error)
+                } else {
+                    done += 1
+                }
             }
             self.selection = nil
-            showToast("Удалено: \(rows.count)")
+            if let first = errors.first {
+                showToast(first)
+            } else {
+                showToast("Создано копий: \(done)")
+            }
         }
     }
 
@@ -925,26 +1173,42 @@ struct AppsScreen: View {
                         withAnimation(.easeOut(duration: 0.12)) { removingFromGroup = targeted }
                     }
                 if controller.containerGroups.contains(where: { $0.name == name }) {
-                    GroupFolderView(
-                        groupName: name,
-                        onClose: {
-                            withAnimation(.easeOut(duration: 0.18)) { openGroupName = nil }
-                        },
-                        onOpenDetail: { id in
-                            openGroupName = nil
-                            path.append(.detail(id))
-                        },
-                        onClone: {
-                            openGroupName = nil
-                            path.append(.cloneGroup(name))
-                        },
-                        isOverlay: true
-                    )
-                    .frame(maxWidth: 420)
-                    .frame(maxHeight: 560)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 36)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    GeometryReader { geo in
+                        let available = max(240, geo.size.height - 72)
+                        let desired = groupOverlayHeight > 0 ? groupOverlayHeight : 320
+                        GroupFolderView(
+                            groupName: name,
+                            onClose: {
+                                withAnimation(.easeOut(duration: 0.18)) { openGroupName = nil }
+                            },
+                            onOpenDetail: { id in
+                                openGroupName = nil
+                                path.append(.detail(id))
+                            },
+                            onOpenTerminal: { id in
+                                openGroupName = nil
+                                path.append(.terminal(id))
+                            },
+                            onOpenFiles: { volume in
+                                openGroupName = nil
+                                path.append(.volumeFiles(volume: volume, path: "/"))
+                            },
+                            onEdit: { localID in
+                                openGroupName = nil
+                                path.append(.edit(localID))
+                            },
+                            onNotify: { showToast($0) },
+                            measuredHeight: { height in
+                                if abs(height - groupOverlayHeight) > 0.5 {
+                                    groupOverlayHeight = height
+                                }
+                            },
+                            isOverlay: true
+                        )
+                        .frame(width: min(geo.size.width - 24, 420), height: min(desired, available))
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    }
                 }
             }
             .transition(.opacity)
@@ -1002,16 +1266,6 @@ struct AppsScreen: View {
                 error = await controller.startGroup(group)
             }
             if let error, !error.isEmpty { showToast(error) }
-        }
-    }
-
-    private func deleteGroup(_ group: LocalGroup) {
-        Task { @MainActor in
-            if let error = await controller.deleteGroup(name: group.name), !error.isEmpty {
-                showToast(error)
-            } else {
-                showToast("Группа удалена")
-            }
         }
     }
 

@@ -10,7 +10,11 @@ struct GroupFolderView: View {
     let groupName: String
     var onClose: (() -> Void)? = nil
     let onOpenDetail: (String) -> Void
-    let onClone: () -> Void
+    var onOpenTerminal: (String) -> Void = { _ in }
+    var onOpenFiles: (String) -> Void = { _ in }
+    var onEdit: (String) -> Void = { _ in }
+    var onNotify: (String) -> Void = { _ in }
+    var measuredHeight: ((CGFloat) -> Void)? = nil
     var isOverlay = true
 
     @State private var showRename = false
@@ -20,8 +24,13 @@ struct GroupFolderView: View {
     @State private var busy = false
     @State private var shareText: String?
     @State private var shareTitle = ""
+    @State private var appSharePayload: SharePayload?
     @State private var browser: BrowserTarget?
     @State private var gridWidth: CGFloat = 0
+    @State private var selection: Set<String>?
+    @State private var hiddenMemberIDs: Set<String> = []
+    @State private var pendingDeleteMember: AppItem?
+    @State private var pendingDeleteSelection = false
 
     private var group: LocalGroup? {
         controller.containerGroups.first { $0.name == groupName }
@@ -29,7 +38,8 @@ struct GroupFolderView: View {
 
     private var members: [AppItem] {
         controller.containerRows.compactMap { row in
-            guard let localID = row.localID,
+            guard !hiddenMemberIDs.contains(row.id),
+                  let localID = row.localID,
                   let local = controller.localContainers.first(where: { $0.id == localID }),
                   local.groupID == groupName else { return nil }
             return AppItem(row: row, local: local)
@@ -99,10 +109,22 @@ struct GroupFolderView: View {
                         grid(stopped)
                     }
                 }
+                if let selection {
+                    groupSelectionBar(selection)
+                        .padding(.top, 14)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
-            .padding(.bottom, 18)
+            .padding(.bottom, selection == nil ? 18 : 10)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: GroupContentHeightKey.self, value: proxy.size.height)
+                }
+            )
+        }
+        .onPreferenceChange(GroupContentHeightKey.self) { height in
+            if height > 0 { measuredHeight?(height) }
         }
         .scrollIndicators(.hidden)
         .background(
@@ -129,6 +151,10 @@ struct GroupFolderView: View {
             QRShareSheet(title: payload.title, text: payload.text)
                 .environmentObject(controller)
         }
+        .sheet(item: $appSharePayload) { payload in
+            QRShareSheet(title: payload.title, text: payload.text)
+                .environmentObject(controller)
+        }
         .alert("Переименовать группу", isPresented: $showRename) {
             TextField("Имя группы", text: $renameText)
                 .textInputAutocapitalization(.never)
@@ -140,7 +166,27 @@ struct GroupFolderView: View {
             Button("Удалить", role: .destructive) { deleteGroup() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Приложения из группы останутся, но перестанут быть связаны общей сетью.")
+            Text("Группа и приложения в ней будут остановлены и удалены. Образы и данные в томах останутся.")
+        }
+        .confirmationDialog(
+            "Удалить приложение?",
+            isPresented: Binding(
+                get: { pendingDeleteMember != nil },
+                set: { if !$0 { pendingDeleteMember = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDeleteMember
+        ) { item in
+            Button("Удалить", role: .destructive) { deleteMember(item) }
+            Button("Отмена", role: .cancel) { pendingDeleteMember = nil }
+        } message: { item in
+            Text("«\(item.displayName)» будет остановлено и удалено. Образ и данные в томах останутся.")
+        }
+        .confirmationDialog("Удалить выбранное?", isPresented: $pendingDeleteSelection, titleVisibility: .visible) {
+            Button("Удалить (\(selection?.count ?? 0))", role: .destructive) { deleteSelectedMembers() }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Выбранные приложения будут остановлены и удалены. Образы и данные в томах останутся.")
         }
         .task {
             controller.refreshGroups()
@@ -190,7 +236,7 @@ struct GroupFolderView: View {
                 )
             }
             .buttonStyle(.plain)
-            .disabled(busy || members.isEmpty || !controller.canLocalOperate)
+            .disabled(selection != nil || busy || members.isEmpty || !controller.canLocalOperate)
 
             Menu {
                 Button {
@@ -200,7 +246,7 @@ struct GroupFolderView: View {
                     Label("Переименовать", systemImage: Glyph.pencil.systemName)
                 }
                 Button {
-                    onClone()
+                    cloneCurrentGroup()
                 } label: {
                     Label("Клонировать", systemImage: "doc.on.doc")
                 }
@@ -223,6 +269,7 @@ struct GroupFolderView: View {
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
+            .disabled(selection != nil)
         }
         .padding(.bottom, 10)
     }
@@ -248,7 +295,7 @@ struct GroupFolderView: View {
             ))
             .labelsHidden()
             .tint(SteadColors.green)
-            .disabled(members.isEmpty || !controller.canLocalOperate)
+            .disabled(selection != nil || members.isEmpty || !controller.canLocalOperate)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -277,21 +324,22 @@ struct GroupFolderView: View {
         }
     }
 
+    @ViewBuilder
     private func memberCell(_ item: AppItem) -> some View {
-        VStack(spacing: 7) {
-            AppBlockView(
-                item: item,
-                onOpenDetail: { onOpenDetail(item.id) },
-                onToggle: {},
-                onOpenBrowser: {
-                    guard let url = item.browserURL(lanAddress: DeviceNetwork.lanAddress()) else { return }
-                    browser = BrowserTarget(url: url)
-                },
-                groupMode: true
-            )
-            Button {
-                onOpenDetail(item.id)
-            } label: {
+        let selected = selection?.contains(item.id) ?? false
+        if selection != nil {
+            VStack(spacing: 7) {
+                AppBlockView(
+                    item: item,
+                    onOpenDetail: {},
+                    onToggle: {},
+                    onOpenBrowser: {},
+                    selectionMode: true,
+                    groupMode: true
+                )
+                .overlay(alignment: .topTrailing) {
+                    memberSelectionBadge(selected: selected).padding(4)
+                }
                 Text(item.displayName)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
@@ -299,34 +347,265 @@ struct GroupFolderView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
-        }
-        .contentShape(Rectangle())
-        .contextMenu {
-            if item.isRunning, let url = item.browserURL(lanAddress: DeviceNetwork.lanAddress()) {
+            .contentShape(Rectangle())
+            .onTapGesture {
+                var next = selection ?? []
+                if next.contains(item.id) { next.remove(item.id) } else { next.insert(item.id) }
+                selection = next
+                Haptics.tap()
+            }
+        } else {
+            VStack(spacing: 7) {
+                AppBlockView(
+                    item: item,
+                    onOpenDetail: { onOpenDetail(item.id) },
+                    onToggle: {},
+                    onOpenBrowser: {
+                        guard let url = item.browserURL(lanAddress: DeviceNetwork.lanAddress()) else { return }
+                        browser = BrowserTarget(url: url)
+                    },
+                    groupMode: true
+                )
                 Button {
-                    browser = BrowserTarget(url: url)
+                    onOpenDetail(item.id)
                 } label: {
-                    Label("Открыть в браузере", systemImage: Glyph.arrowNE.systemName)
+                    Text(item.displayName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SteadColors.label)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.plain)
             }
-            Button {
-                if item.isRunning || controller.isStartingContainer(item.row) {
-                    controller.stopContainer(item.row)
-                } else {
-                    controller.startContainer(item.row)
-                }
-            } label: {
-                Label((item.isRunning || controller.isStartingContainer(item.row)) ? "Остановить" : "Запустить",
-                      systemImage: (item.isRunning || controller.isStartingContainer(item.row)) ? Glyph.stop.systemName : Glyph.play.systemName)
-            }
-            Button {
-                onOpenDetail(item.id)
-            } label: {
-                Label("Открыть", systemImage: Glyph.chev.systemName)
+            .contentShape(Rectangle())
+            .contextMenu { memberMenu(item) }
+            .draggable(item.id)
+        }
+    }
+
+    private func memberSelectionBadge(selected: Bool) -> some View {
+        ZStack {
+            Circle().fill(selected ? SteadColors.blue : Color.black.opacity(0.35))
+            Circle().strokeBorder(Color.white, lineWidth: 2)
+            if selected {
+                Image(systemName: Glyph.check.systemName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
             }
         }
-        .draggable(item.id)
+        .frame(width: 24, height: 24)
+    }
+
+    /// Долгое нажатие на приложение внутри группы — те же пункты, что и вне
+    /// группы, кроме «Запустить/Остановить» (питание группы общее).
+    @ViewBuilder
+    private func memberMenu(_ item: AppItem) -> some View {
+        if item.isRunning || controller.isStartingContainer(item.row), item.webPort != nil {
+            Button {
+                guard let url = item.browserURL(lanAddress: DeviceNetwork.lanAddress()) else { return }
+                browser = BrowserTarget(url: url)
+            } label: {
+                Label("Открыть в браузере", systemImage: Glyph.arrowNE.systemName)
+            }
+        }
+        Button {
+            onOpenTerminal(item.id)
+        } label: {
+            Label("Открыть терминал", systemImage: Glyph.term.systemName)
+        }
+        .disabled(!item.isRunning)
+        if let mount = item.local?.mounts.first {
+            Button {
+                onOpenFiles(mount.volumeName)
+            } label: {
+                Label("Файлы", systemImage: Glyph.folder.systemName)
+            }
+        }
+        if item.local != nil || item.row.dockerID != nil {
+            Button {
+                if let local = item.local {
+                    onEdit(local.id)
+                } else {
+                    Task { @MainActor in
+                        if let id = await controller.adoptDockerContainer(item.row) {
+                            onEdit(id)
+                        } else if let error = controller.operationError {
+                            actionError = error
+                        }
+                    }
+                }
+            } label: {
+                Label("Настройки контейнера", systemImage: Glyph.pencil.systemName)
+            }
+            .disabled(!controller.canLocalOperate)
+        }
+        if item.local != nil {
+            Button {
+                if let error = controller.cloneContainerDirect(item.row) {
+                    actionError = error
+                } else {
+                    onNotify("Создана копия")
+                }
+            } label: {
+                Label("Клонировать", systemImage: "doc.on.doc")
+            }
+        }
+        Button {
+            appSharePayload = SharePayload(title: item.displayName, text: RecipeText.make(for: item))
+        } label: {
+            Label("Поделиться", systemImage: Glyph.share.systemName)
+        }
+        Button {
+            selection = [item.id]
+            Haptics.tap()
+        } label: {
+            Label("Выбрать несколько", systemImage: Glyph.check.systemName)
+        }
+        Button(role: .destructive) {
+            pendingDeleteMember = item
+        } label: {
+            Label("Удалить", systemImage: Glyph.trash.systemName)
+        }
+    }
+
+    private var selectedMembers: [AppItem] {
+        guard let selection else { return [] }
+        return members.filter { selection.contains($0.id) }
+    }
+
+    private var allMembersSelected: Bool {
+        guard let selection, !members.isEmpty else { return false }
+        return members.allSatisfy { selection.contains($0.id) }
+    }
+
+    private func groupSelectionBar(_ selected: Set<String>) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Выбрано: \(selectedMembers.count)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SteadColors.label)
+                Spacer(minLength: 4)
+                Button("Отмена") {
+                    selection = nil
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.12), in: Capsule())
+            }
+            HStack(spacing: 8) {
+                Button(allMembersSelected ? "Снять выбор" : "Выбрать все") {
+                    if allMembersSelected {
+                        selection = []
+                    } else {
+                        selection = Set(members.map(\.id))
+                    }
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                Spacer(minLength: 4)
+                Button("Клонировать (\(selectedMembers.count))") {
+                    cloneSelectedMembers()
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                .disabled(selectedMembers.isEmpty)
+                Button("Удалить (\(selectedMembers.count))") {
+                    pendingDeleteSelection = true
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(SteadColors.red.opacity(selectedMembers.isEmpty ? 0.45 : 1), in: Capsule())
+                .disabled(selectedMembers.isEmpty)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func cloneSelectedMembers() {
+        actionError = nil
+        let items = selectedMembers
+        guard !items.isEmpty else { return }
+        var cloned = 0
+        var firstError: String?
+        for item in items {
+            if let error = controller.cloneContainerDirect(item.row) {
+                if firstError == nil { firstError = error }
+            } else {
+                cloned += 1
+            }
+        }
+        selection = nil
+        if let firstError {
+            actionError = firstError
+        } else {
+            onNotify("Создано копий: \(cloned)")
+        }
+    }
+
+    private func deleteMember(_ item: AppItem) {
+        pendingDeleteMember = nil
+        hiddenMemberIDs.insert(item.id)
+        Task { @MainActor in
+            let deletionError = await controller.deleteContainersInBackground([item.row])
+            hiddenMemberIDs.remove(item.id)
+            await controller.collapseLoneGroups()
+            if let deletionError, !deletionError.isEmpty {
+                actionError = deletionError
+            }
+            if !controller.containerGroups.contains(where: { $0.name == groupName }) {
+                onClose?()
+                onNotify("Папка стала приложением")
+            } else {
+                onNotify("Приложение удалено")
+            }
+        }
+    }
+
+    private func deleteSelectedMembers() {
+        let items = selectedMembers
+        guard !items.isEmpty else { return }
+        let ids = Set(items.map(\.id))
+        hiddenMemberIDs.formUnion(ids)
+        selection = nil
+        Task { @MainActor in
+            let deletionError = await controller.deleteContainersInBackground(items.map(\.row))
+            hiddenMemberIDs.subtract(ids)
+            await controller.collapseLoneGroups()
+            if let deletionError, !deletionError.isEmpty {
+                actionError = deletionError
+            }
+            if !controller.containerGroups.contains(where: { $0.name == groupName }) {
+                onClose?()
+                onNotify("Папка стала приложением")
+            } else {
+                onNotify("Удалено: \(items.count)")
+            }
+        }
+    }
+
+    private func cloneCurrentGroup() {
+        actionError = nil
+        let target = group ?? LocalGroup(name: groupName)
+        Task {
+            if let error = await controller.cloneGroupDirect(target), !error.isEmpty {
+                actionError = error
+            } else {
+                onNotify("Создана копия группы")
+            }
+        }
     }
 
     private func errorBanner(_ text: String) -> some View {
@@ -372,12 +651,25 @@ struct GroupFolderView: View {
     }
 
     private func deleteGroup() {
-        Task {
+        confirmDelete = false
+        let rows = members.map(\.row)
+        let ids = Set(members.map(\.id))
+        hiddenMemberIDs.formUnion(ids)
+        selection = nil
+        Task { @MainActor in
             actionError = nil
-            if let error = await controller.deleteGroup(name: groupName), !error.isEmpty {
-                actionError = error
+            var failure = await controller.deleteContainersInBackground(rows)
+            if controller.containerGroups.contains(where: { $0.name == groupName }) {
+                if let error = await controller.deleteGroup(name: groupName), !error.isEmpty {
+                    failure = error
+                }
+            }
+            hiddenMemberIDs.subtract(ids)
+            if let failure, !failure.isEmpty, controller.containerGroups.contains(where: { $0.name == groupName }) {
+                actionError = failure
             } else {
                 onClose?()
+                onNotify("Группа удалена")
             }
         }
     }
@@ -394,6 +686,13 @@ struct GroupFolderView: View {
 }
 
 private struct GroupGridWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct GroupContentHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())

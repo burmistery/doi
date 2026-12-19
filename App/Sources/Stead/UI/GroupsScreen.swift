@@ -15,7 +15,9 @@ struct GroupScreen: View {
             groupName: groupName,
             onClose: { dismiss() },
             onOpenDetail: { path.append(.detail($0)) },
-            onClone: { path.append(.cloneGroup(groupName)) },
+            onOpenTerminal: { path.append(.terminal($0)) },
+            onOpenFiles: { path.append(.volumeFiles(volume: $0, path: "/")) },
+            onEdit: { path.append(.edit($0)) },
             isOverlay: false
         )
         .padding(.horizontal, SteadMetrics.screenPadding)
@@ -43,6 +45,7 @@ struct GroupBlockView: View {
     let onOpen: () -> Void
     let onToggle: () -> Void
     var isDropTarget = false
+    var selectionMode = false
 
     @EnvironmentObject private var controller: EngineController
 
@@ -57,7 +60,7 @@ struct GroupBlockView: View {
     }
 
     private var canToggle: Bool {
-        !members.isEmpty && controller.canLocalOperate && !controller.busy && !controller.dockerSyncing
+        !selectionMode && !members.isEmpty && controller.canLocalOperate && !controller.busy && !controller.dockerSyncing
     }
 
     var body: some View {
@@ -160,7 +163,7 @@ struct GroupBlockView: View {
                 ],
                 spacing: gap
             ) {
-                ForEach(Array(icons.enumerated()), id: \.offset) { _, member in
+                ForEach(icons, id: \.id) { member in
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(member.tint.gradient)
                         .frame(width: cell, height: cell)
@@ -169,13 +172,6 @@ struct GroupBlockView: View {
                                 .font(.system(size: cell * 0.5, weight: .semibold))
                                 .foregroundStyle(.white)
                         )
-                }
-                if icons.count < 3 {
-                    ForEach(icons.count..<3, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                            .frame(width: cell, height: cell)
-                    }
                 }
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color(white: 0.08).opacity(0.82))

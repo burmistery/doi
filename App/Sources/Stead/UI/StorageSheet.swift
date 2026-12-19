@@ -3,32 +3,48 @@ import SteadCore
 import DockerAPIKit
 
 /// Окно управления памятью по нажатию на «Хранилище»: занятое место и
-/// удаление образов, томов и контейнеров.
+/// удаление образов и томов (контейнеры почти ничего не занимают и в
+/// хранилище не показываются). В режиме выбора — «Выделить все» и
+/// «Удалить (N)» с подтверждением; выбранное скрывается сразу, удаление
+/// идёт в фоне.
 struct StorageSheet: View {
     @EnvironmentObject private var controller: EngineController
     @Environment(\.dismiss) private var dismiss
     @State private var storage: StorageInfo?
     @State private var pending: StorageDeleteTarget?
+    @State private var pendingBulk = false
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+    @State private var hidden: Set<String> = []
     @State private var errorText: String?
     @State private var busy = false
     @State private var toast: String?
 
-    private var images: [ImageRow] {
-        controller.imageRows.sorted { $0.reference.localizedCaseInsensitiveCompare($1.reference) == .orderedAscending }
-    }
+    private func imageKey(_ row: ImageRow) -> String { "i:\(row.id)" }
+    private func volumeKey(_ volume: DockerVolume) -> String { "v:\(volume.name)" }
 
-    private var containers: [ContainerRow] {
-        controller.containerRows.sorted {
-            $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-        }
+    private var images: [ImageRow] {
+        controller.imageRows
+            .filter { !hidden.contains(imageKey($0)) }
+            .sorted { $0.reference.localizedCaseInsensitiveCompare($1.reference) == .orderedAscending }
     }
 
     private var volumes: [DockerVolume] {
-        controller.volumes.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        controller.volumes
+            .filter { !hidden.contains(volumeKey($0)) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     private var imagesBytes: Int64 { images.reduce(0) { $0 + max(0, $1.sizeBytes) } }
     private var volumesBytes: Int64 { volumes.reduce(0) { $0 + max(0, $1.usage.sizeBytes) } }
+
+    private var allKeys: Set<String> {
+        Set(images.map(imageKey)) .union(volumes.map(volumeKey))
+    }
+
+    private var allSelected: Bool {
+        !allKeys.isEmpty && allKeys.isSubset(of: selected)
+    }
 
     var body: some View {
         NavigationStack {
@@ -50,26 +66,6 @@ struct StorageSheet: View {
                         .padding(.top, 10)
                     }
                     memorySection(
-                        title: "Контейнеры",
-                        count: containers.count,
-                        detail: nil,
-                        empty: "Контейнеров нет"
-                    ) {
-                        ForEach(Array(containers.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 { ListDivider() }
-                            memoryRow(
-                                icon: Glyph.box.systemName,
-                                tint: .indigo,
-                                title: row.displayName,
-                                subtitle: "\(row.image) · \(row.isRunning ? "работает" : "остановлен")",
-                                trailing: nil,
-                                deleteLabel: "Удалить контейнер \(row.displayName)"
-                            ) {
-                                pending = .container(row)
-                            }
-                        }
-                    }
-                    memorySection(
                         title: "Образы",
                         count: images.count,
                         detail: imagesBytes > 0 ? SteadFormat.bytes(imagesBytes) : nil,
@@ -78,6 +74,7 @@ struct StorageSheet: View {
                         ForEach(Array(images.enumerated()), id: \.element.id) { index, row in
                             if index > 0 { ListDivider() }
                             memoryRow(
+                                key: imageKey(row),
                                 icon: Glyph.layers.systemName,
                                 tint: .blue,
                                 title: row.reference,
@@ -98,6 +95,7 @@ struct StorageSheet: View {
                         ForEach(Array(volumes.enumerated()), id: \.element.name) { index, volume in
                             if index > 0 { ListDivider() }
                             memoryRow(
+                                key: volumeKey(volume),
                                 icon: Glyph.folder.systemName,
                                 tint: .pink,
                                 title: volume.name,
@@ -112,15 +110,34 @@ struct StorageSheet: View {
                 }
                 .padding(.horizontal, SteadMetrics.screenPadding)
                 .padding(.top, 12)
-                .padding(.bottom, 40)
+                .padding(.bottom, selecting ? 96 : 40)
             }
             .scrollIndicators(.hidden)
             .background(SteadColors.bg)
             .navigationTitle("Хранилище")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }
+                if selecting {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Отмена") { endSelection() }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button(allSelected ? "Снять выбор" : "Выделить все") {
+                            toggleSelectAll()
+                        }
+                        .disabled(allKeys.isEmpty || busy)
+                    }
+                } else {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Выбрать") {
+                            selecting = true
+                            selected = []
+                        }
+                        .disabled(allKeys.isEmpty || busy)
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("Готово") { dismiss() }
+                    }
                 }
             }
             .refreshable {
@@ -147,18 +164,89 @@ struct StorageSheet: View {
             } message: { target in
                 Text(target.message)
             }
-            .overlay(alignment: .bottom) {
-                if let toast {
-                    Text(toast)
-                        .font(SteadFont.caption)
-                        .foregroundStyle(SteadColors.label)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.bottom, 20)
-                        .transition(.opacity)
+            .confirmationDialog(
+                "Удалить выбранное?",
+                isPresented: $pendingBulk,
+                titleVisibility: .visible
+            ) {
+                Button("Удалить (\(selected.count))", role: .destructive) {
+                    performSelected()
                 }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text(bulkMessage)
             }
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 8) {
+                    if let toast {
+                        Text(toast)
+                            .font(SteadFont.caption)
+                            .foregroundStyle(SteadColors.label)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .transition(.opacity)
+                    }
+                    if selecting {
+                        selectionBar
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+        }
+    }
+
+    private var bulkMessage: String {
+        let imageCount = images.filter { selected.contains(imageKey($0)) }.count
+        let volumeCount = volumes.filter { selected.contains(volumeKey($0)) }.count
+        var parts: [String] = []
+        if imageCount > 0 { parts.append("образов: \(imageCount)") }
+        if volumeCount > 0 { parts.append("томов: \(volumeCount)") }
+        let tail = volumeCount > 0 ? " Данные выбранных томов будут удалены без возможности восстановления." : ""
+        return "Будет удалено — \(parts.joined(separator: ", ")).\(tail)"
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 8) {
+            Text("Выбрано: \(selected.count)")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(SteadColors.label)
+            Spacer(minLength: 4)
+            Button("Удалить (\(selected.count))") {
+                pendingBulk = true
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(SteadColors.red.opacity(selected.isEmpty ? 0.45 : 1), in: Capsule())
+            .disabled(selected.isEmpty || busy)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .glassPill(radius: 22)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func toggleSelectAll() {
+        if allSelected {
+            selected = []
+        } else {
+            selected = allKeys
+        }
+    }
+
+    private func endSelection() {
+        selecting = false
+        selected = []
+    }
+
+    private func toggleSelection(_ key: String) {
+        if selected.contains(key) {
+            selected.remove(key)
+        } else {
+            selected.insert(key)
         }
     }
 
@@ -187,7 +275,6 @@ struct StorageSheet: View {
                 .frame(height: 8)
             }
             HStack(spacing: 14) {
-                summaryItem("Контейнеры", "\(containers.count)")
                 summaryItem("Образы", imagesBytes > 0 ? SteadFormat.bytes(imagesBytes) : "\(images.count)")
                 summaryItem("Тома", volumesBytes > 0 ? SteadFormat.bytes(volumesBytes) : "\(volumes.count)")
             }
@@ -246,7 +333,21 @@ struct StorageSheet: View {
         .padding(.top, 16)
     }
 
+    private func selectionCheck(_ on: Bool) -> some View {
+        ZStack {
+            Circle().fill(on ? SteadColors.blue : Color.black.opacity(0.25))
+            Circle().strokeBorder(Color.white.opacity(on ? 0.9 : 0.55), lineWidth: 1.5)
+            if on {
+                Image(systemName: Glyph.check.systemName)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 22, height: 22)
+    }
+
     private func memoryRow(
+        key: String,
         icon: String,
         tint: GlyphTint,
         title: String,
@@ -255,7 +356,11 @@ struct StorageSheet: View {
         deleteLabel: String,
         onDelete: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 10) {
+        let isSelected = selecting && selected.contains(key)
+        return HStack(spacing: 10) {
+            if selecting {
+                selectionCheck(isSelected)
+            }
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(tint.gradient)
                 .frame(width: 30, height: 30)
@@ -281,42 +386,112 @@ struct StorageSheet: View {
                     .foregroundStyle(SteadColors.label2)
                     .lineLimit(1)
             }
-            Button(action: onDelete) {
-                Image(systemName: Glyph.trash.systemName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(SteadColors.red)
-                    .frame(width: 30, height: 30)
-                    .background(SteadColors.red.opacity(0.12), in: Circle())
+            if !selecting {
+                Button(action: onDelete) {
+                    Image(systemName: Glyph.trash.systemName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SteadColors.red)
+                        .frame(width: 30, height: 30)
+                        .background(SteadColors.red.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel(deleteLabel)
             }
-            .buttonStyle(.plain)
-            .disabled(busy)
-            .accessibilityLabel(deleteLabel)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard selecting else { return }
+            toggleSelection(key)
+            Haptics.tap()
+        }
     }
 
     private func perform(_ target: StorageDeleteTarget) {
         pending = nil
         busy = true
         errorText = nil
+        switch target {
+        case .image(let row):
+            hidden.insert(imageKey(row))
+        case .volume(let volume):
+            hidden.insert(volumeKey(volume))
+        }
         Task { @MainActor in
-            defer { busy = false }
+            let key: String
+            let error: String?
+            let doneText: String
             switch target {
-            case .container(let row):
-                controller.deleteContainerRow(row, removeVolumes: false)
-                flash("Контейнер удалён")
             case .image(let row):
-                controller.deleteImageRow(row)
-                flash("Образ удалён")
+                key = imageKey(row)
+                await waitForIdle()
+                error = await controller.removeImage(reference: row.reference)
+                doneText = "Образ удалён"
             case .volume(let volume):
-                if let error = await controller.deleteVolume(name: volume.name, force: true) {
-                    errorText = error
-                    return
-                }
-                flash("Том удалён")
+                key = volumeKey(volume)
+                await waitForIdle()
+                error = await controller.deleteVolume(name: volume.name, force: true)
+                doneText = "Том удалён"
             }
+            hidden.remove(key)
+            if let error, !error.isEmpty {
+                errorText = error
+            } else {
+                flash(doneText)
+            }
+            busy = false
             storage = await StorageInfo.load()
+            await controller.loadVolumes()
+        }
+    }
+
+    private func performSelected() {
+        pendingBulk = false
+        let imageTargets = images.filter { selected.contains(imageKey($0)) }
+        let volumeTargets = volumes.filter { selected.contains(volumeKey($0)) }
+        guard !imageTargets.isEmpty || !volumeTargets.isEmpty else { return }
+        let keys = Set(imageTargets.map(imageKey)).union(volumeTargets.map(volumeKey))
+        hidden.formUnion(keys)
+        selected = []
+        selecting = false
+        busy = true
+        errorText = nil
+        Task { @MainActor in
+            var errors: [String] = []
+            var removed = 0
+            for row in imageTargets {
+                await waitForIdle()
+                if let error = await controller.removeImage(reference: row.reference) {
+                    if !error.isEmpty { errors.append(error) }
+                } else {
+                    removed += 1
+                }
+            }
+            for volume in volumeTargets {
+                await waitForIdle()
+                if let error = await controller.deleteVolume(name: volume.name, force: true) {
+                    if !error.isEmpty { errors.append(error) }
+                } else {
+                    removed += 1
+                }
+            }
+            hidden.subtract(keys)
+            busy = false
+            if !errors.isEmpty { errorText = errors.joined(separator: "; ") }
+            if removed > 0 { flash("Удалено: \(removed)") }
+            storage = await StorageInfo.load()
+            await controller.loadVolumes()
+        }
+    }
+
+    @MainActor
+    private func waitForIdle() async {
+        var tries = 0
+        while controller.operationBusy && tries < 600 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            tries += 1
         }
     }
 
@@ -330,13 +505,11 @@ struct StorageSheet: View {
 }
 
 enum StorageDeleteTarget: Identifiable {
-    case container(ContainerRow)
     case image(ImageRow)
     case volume(DockerVolume)
 
     var id: String {
         switch self {
-        case .container(let row): return "c-\(row.id)"
         case .image(let row): return "i-\(row.id)"
         case .volume(let volume): return "v-\(volume.name)"
         }
@@ -344,7 +517,6 @@ enum StorageDeleteTarget: Identifiable {
 
     var dialogTitle: String {
         switch self {
-        case .container(let row): return "Удалить контейнер «\(row.displayName)»?"
         case .image(let row): return "Удалить образ \(row.reference)?"
         case .volume(let volume): return "Удалить том «\(volume.name)»?"
         }
@@ -352,7 +524,6 @@ enum StorageDeleteTarget: Identifiable {
 
     var confirmTitle: String {
         switch self {
-        case .container: return "Удалить контейнер"
         case .image: return "Удалить образ"
         case .volume: return "Удалить том"
         }
@@ -360,7 +531,6 @@ enum StorageDeleteTarget: Identifiable {
 
     var message: String {
         switch self {
-        case .container: return "Контейнер будет остановлен и удалён. Образ и данные в томах останутся."
         case .image: return "Образ будет удалён с iPhone и из Docker. Запущенные из него контейнеры не удаляются."
         case .volume: return "Данные тома будут удалены без возможности восстановления."
         }
