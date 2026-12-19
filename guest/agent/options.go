@@ -62,6 +62,12 @@ type runOptions struct {
 	healthcheck     *CreateHealthcheck
 	initProcess     bool
 	exposedPorts    map[string]struct{}
+	ipcMode         string
+	pidMode         string
+}
+
+func normalizeStdin(req *CreateRequest) (tty bool, openStdin bool) {
+	return req.Tty, req.OpenStdin || req.Tty
 }
 
 type resolvedDevice struct {
@@ -476,6 +482,14 @@ func normalizeRunOptions(req *CreateRequest, hostCfg *CreateHostConfig) (*runOpt
 		return nil, err
 	}
 	opts.exposedPorts = exposedPorts
+	opts.ipcMode = strings.ToLower(strings.TrimSpace(hostCfg.IpcMode))
+	if opts.ipcMode != "" && opts.ipcMode != "private" && opts.ipcMode != "default" {
+		return nil, fmt.Errorf("режим IPC %q недоступен на iOS: только private", hostCfg.IpcMode)
+	}
+	opts.pidMode = strings.ToLower(strings.TrimSpace(hostCfg.PidMode))
+	if opts.pidMode != "" && opts.pidMode != "private" && opts.pidMode != "default" {
+		return nil, fmt.Errorf("режим PID %q недоступен на iOS: только private", hostCfg.PidMode)
+	}
 	if opts.hostname != "" && !validHostname(opts.hostname) {
 		return nil, fmt.Errorf("недопустимое имя хоста %q", req.Hostname)
 	}

@@ -72,6 +72,8 @@ type ContainerConfig struct {
 	Healthcheck    *CreateHealthcheck  `json:"healthcheck,omitempty"`
 	InitProcess    bool                `json:"init_process,omitempty"`
 	ExposedPorts   map[string]struct{} `json:"exposed_ports,omitempty"`
+	IpcMode        string              `json:"ipc_mode,omitempty"`
+	PidMode        string              `json:"pid_mode,omitempty"`
 	LogConfig      LogConfigSpec       `json:"log_config"`
 	WorkingDir     string              `json:"working_dir,omitempty"`
 	Hostname       string              `json:"hostname,omitempty"`

@@ -56,6 +56,8 @@ func fullRunRequest() (*CreateRequest, *CreateHostConfig) {
 		MemorySwap: 512 << 20,
 		CPUShares:  256,
 		Init:       true,
+		IpcMode:    "private",
+		PidMode:    "private",
 	}
 	return req, hc
 }
@@ -255,6 +257,10 @@ func TestNormalizeRunOptionsRejectsInvalidValues(t *testing.T) {
 		{"expose protocol", func(r *CreateRequest, h *CreateHostConfig) {
 			r.ExposedPorts = map[string]any{"80/sctp": map[string]any{}}
 		}},
+		{"ipc host", func(r *CreateRequest, h *CreateHostConfig) { h.IpcMode = "host" }},
+		{"ipc shareable", func(r *CreateRequest, h *CreateHostConfig) { h.IpcMode = "shareable" }},
+		{"pid host", func(r *CreateRequest, h *CreateHostConfig) { h.PidMode = "host" }},
+		{"pid container", func(r *CreateRequest, h *CreateHostConfig) { h.PidMode = "container:abc" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -485,6 +491,10 @@ func TestContainerConfigRoundTripsNewFields(t *testing.T) {
 		Healthcheck:     &CreateHealthcheck{Test: []string{"CMD", "true"}, Interval: int64(time.Second), Timeout: int64(time.Second), Retries: 2},
 		InitProcess:     true,
 		ExposedPorts:    map[string]struct{}{"8080/tcp": {}},
+		Tty:             true,
+		OpenStdin:       true,
+		IpcMode:         "private",
+		PidMode:         "private",
 	}
 	cfg := mc.toConfig()
 	raw, err := json.Marshal(cfg)
@@ -505,8 +515,48 @@ func TestContainerConfigRoundTripsNewFields(t *testing.T) {
 		len(restored.DNS) != 1 || len(restored.CapAdd) != 1 || len(restored.Devices) != 1 ||
 		len(restored.Ulimits) != 1 || restored.Healthcheck == nil ||
 		restored.Healthcheck.Test[0] != "CMD" || restored.Healthcheck.Retries != 2 ||
-		!restored.InitProcess || len(restored.ExposedPorts) != 1 {
+		!restored.InitProcess || len(restored.ExposedPorts) != 1 ||
+		!restored.Tty || !restored.OpenStdin || restored.IpcMode != "private" ||
+		restored.PidMode != "private" {
 		t.Fatalf("после roundtrip: %+v", restored)
+	}
+}
+
+func TestTtyNormalizesOpenStdinAndCreateJSON(t *testing.T) {
+	var req CreateRequest
+	if err := json.Unmarshal([]byte(`{"Image":"nginx","Tty":true,"OpenStdin":true,"HostConfig":{"IpcMode":"private","PidMode":"private"}}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	tty, openStdin := normalizeStdin(&req)
+	if !tty || !openStdin {
+		t.Fatalf("tty=%v openStdin=%v", tty, openStdin)
+	}
+	var onlyTty CreateRequest
+	if err := json.Unmarshal([]byte(`{"Image":"nginx","Tty":true}`), &onlyTty); err != nil {
+		t.Fatal(err)
+	}
+	tty, openStdin = normalizeStdin(&onlyTty)
+	if !tty || !openStdin {
+		t.Fatalf("Tty без OpenStdin должен включать stdin: tty=%v openStdin=%v", tty, openStdin)
+	}
+	// Проверяем, что конфигурация контейнера в agent.state несёт Tty/OpenStdin.
+	mc := &managedContainer{Name: "term", ImageRef: "nginx", Tty: tty, OpenStdin: openStdin}
+	cfg := mc.toConfig()
+	if !cfg.Tty || !cfg.OpenStdin {
+		t.Fatalf("config.json: tty=%v open_stdin=%v", cfg.Tty, cfg.OpenStdin)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded ContainerConfig
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	restored := &managedContainer{Name: "term"}
+	restored.applyConfig(decoded)
+	if !restored.Tty || !restored.OpenStdin {
+		t.Fatalf("после восстановления: tty=%v openStdin=%v", restored.Tty, restored.OpenStdin)
 	}
 }
 

@@ -87,6 +87,8 @@ type CreateHostConfig struct {
 	CPUShares      int64            `json:"CpuShares"`
 	Privileged     bool             `json:"Privileged"`
 	Init           bool             `json:"Init"`
+	IpcMode        string           `json:"IpcMode"`
+	PidMode        string           `json:"PidMode"`
 	NetworkMode    string           `json:"NetworkMode"`
 	ExtraHosts     []string         `json:"ExtraHosts"`
 	DNS            []string         `json:"Dns"`
@@ -195,6 +197,8 @@ type managedContainer struct {
 	healthCancel      context.CancelFunc
 	InitProcess       bool
 	ExposedPorts      map[string]struct{}
+	IpcMode           string
+	PidMode           string
 	Tty               bool
 	OpenStdin         bool
 	AttachStdin       bool
@@ -244,6 +248,8 @@ func (mc *managedContainer) toConfig() ContainerConfig {
 		Healthcheck:    cloneHealthcheck(mc.Healthcheck),
 		InitProcess:    mc.InitProcess,
 		ExposedPorts:   clonePortSet(mc.ExposedPorts),
+		IpcMode:        mc.IpcMode,
+		PidMode:        mc.PidMode,
 		LogConfig:      mc.LogConfig,
 		WorkingDir:     mc.WorkingDir,
 		Hostname:       mc.Hostname,
@@ -298,6 +304,8 @@ func (mc *managedContainer) applyConfig(cfg ContainerConfig) {
 	mc.Healthcheck = cloneHealthcheck(cfg.Healthcheck)
 	mc.InitProcess = cfg.InitProcess
 	mc.ExposedPorts = clonePortSet(cfg.ExposedPorts)
+	mc.IpcMode = cfg.IpcMode
+	mc.PidMode = cfg.PidMode
 	mc.LogConfig = cfg.LogConfig
 	mc.WorkingDir = cfg.WorkingDir
 	if cfg.Hostname != "" {
@@ -1171,6 +1179,8 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		"Privileged":     mc.Privileged,
 		"Init":           mc.InitProcess,
 		"ReadonlyRootfs": mc.ReadonlyRootfs,
+		"IpcMode":        mc.IpcMode,
+		"PidMode":        mc.PidMode,
 		"NetworkMode":    mc.NetMode,
 		"ExtraHosts":     append([]string{}, mc.ExtraHosts...),
 		"Dns":            append([]string{}, mc.DNS...),
@@ -1445,6 +1455,7 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	if hostname == "" {
 		hostname = shortHostname(name)
 	}
+	tty, openStdin := normalizeStdin(&req)
 	env := mergeEnv([]string{"HOSTNAME=" + hostname}, append(imageDefaults.Env, req.Env...))
 	workingDir := imageDefaults.WorkingDir
 	if runOpts.workingDir != "" {
@@ -1617,14 +1628,16 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		Healthcheck:       cloneHealthcheck(runOpts.healthcheck),
 		InitProcess:       runOpts.initProcess,
 		ExposedPorts:      clonePortSet(runOpts.exposedPorts),
+		IpcMode:           runOpts.ipcMode,
+		PidMode:           runOpts.pidMode,
 		Memory:            hostCfg.Memory,
 		NanoCpus:          hostCfg.NanoCpus,
 		ShmSize:           hostCfg.ShmSize,
 		Privileged:        hostCfg.Privileged,
 		LogConfig:         logConfig,
 		Hostname:          hostname,
-		Tty:               req.Tty,
-		OpenStdin:         req.OpenStdin,
+		Tty:               tty,
+		OpenStdin:         openStdin,
 		AttachStdin:       req.AttachStdin,
 		AttachStdout:      req.AttachStdout,
 		AttachStderr:      req.AttachStderr,

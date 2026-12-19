@@ -109,8 +109,19 @@ public enum ContainerRunRules {
         cpuShares: Int?,
         stopSignal: String?,
         stopTimeout: Int?,
-        healthcheck: ContainerHealthcheck?
+        healthcheck: ContainerHealthcheck?,
+        ipcMode: String? = nil,
+        pidMode: String? = nil,
+        networkMode: String? = nil,
+        groupID: String? = nil
     ) -> String? {
+        let flagErrors = unsupportedFlagErrors(
+            ipcMode: ipcMode,
+            pidMode: pidMode,
+            networkMode: networkMode,
+            groupID: groupID
+        )
+        if let first = flagErrors.first { return first }
         if let entrypoint {
             if let first = entrypoint.first, !entrypoint.isEmpty, first.isEmpty {
                 return "команда запуска (entrypoint) не должна начинаться с пустого аргумента"
@@ -353,6 +364,49 @@ public enum ContainerRunRules {
         }
         let parts = value.split(separator: ":", omittingEmptySubsequences: false)
         return !parts.isEmpty && !parts[0].isEmpty && parts.count <= 2 && !(parts.count == 2 && parts[1].isEmpty)
+    }
+
+    /// Список флагов `docker run`, невозможных на iOS: `--ipc=host`,
+    /// `--pid=host`, `--network=host` вне группы (и иные режимы, кроме
+    /// private/bridge/сети группы). Возвращает все причины разом, чтобы форма
+    /// отклонила разбор, а не показывала подпись.
+    public static func unsupportedFlagErrors(
+        ipcMode: String? = nil,
+        pidMode: String? = nil,
+        networkMode: String? = nil,
+        groupID: String? = nil
+    ) -> [String] {
+        var errors: [String] = []
+        let ipc = ipcMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if !ipc.isEmpty && ipc != "private" {
+            if ipc == "host" {
+                errors.append("флаг --ipc=host недоступен на iOS")
+            } else {
+                errors.append("недопустимый режим --ipc=\(ipcMode ?? ""): доступен только private")
+            }
+        }
+        let pid = pidMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if !pid.isEmpty && pid != "private" {
+            if pid == "host" {
+                errors.append("флаг --pid=host недоступен на iOS")
+            } else {
+                errors.append("недопустимый режим --pid=\(pidMode ?? ""): доступен только private")
+            }
+        }
+        let network = networkMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let group = groupID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if !network.isEmpty && network != "default" && network != "bridge" && !( !group.isEmpty && network == group ) {
+            if network == "host" {
+                if !group.isEmpty {
+                    errors.append("флаг --network=host недоступен контейнеру группы \(groupID ?? ""): используется сеть группы")
+                } else {
+                    errors.append("флаг --network=host недоступен вне группы: укажите сеть группы")
+                }
+            } else {
+                errors.append("сеть «\(networkMode ?? "")» недоступна: контейнер работает в сети своей группы или bridge")
+            }
+        }
+        return errors
     }
 
     /// Проверка списка `--expose`: порты контейнера без публикации на телефоне.

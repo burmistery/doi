@@ -20,7 +20,11 @@ final class ContainerRunOptionsTests: XCTestCase {
         cpuShares: Int? = nil,
         stopSignal: String? = nil,
         stopTimeout: Int? = nil,
-        healthcheck: ContainerHealthcheck? = nil
+        healthcheck: ContainerHealthcheck? = nil,
+        ipcMode: String? = nil,
+        pidMode: String? = nil,
+        networkMode: String? = nil,
+        groupID: String? = nil
     ) -> String? {
         ContainerRunRules.validationError(
             entrypoint: entrypoint,
@@ -40,7 +44,11 @@ final class ContainerRunOptionsTests: XCTestCase {
             cpuShares: cpuShares,
             stopSignal: stopSignal,
             stopTimeout: stopTimeout,
-            healthcheck: healthcheck
+            healthcheck: healthcheck,
+            ipcMode: ipcMode,
+            pidMode: pidMode,
+            networkMode: networkMode,
+            groupID: groupID
         )
     }
 
@@ -79,6 +87,22 @@ final class ContainerRunOptionsTests: XCTestCase {
         ))
         XCTAssertNil(validate(memoryLimitMB: 256, memorySwapMB: -1))
         XCTAssertNil(validate(normalized: ()))
+        XCTAssertNil(validate(ipcMode: "private", pidMode: "private", networkMode: "bridge"))
+        XCTAssertNil(validate(ipcMode: "", pidMode: "", networkMode: "front", groupID: "front"))
+        XCTAssertNotNil(validate(ipcMode: "host"))
+        XCTAssertNotNil(validate(pidMode: "host"))
+        XCTAssertNotNil(validate(networkMode: "host"))
+        XCTAssertNotNil(validate(networkMode: "host", groupID: "front"))
+        let all = ContainerRunRules.unsupportedFlagErrors(
+            ipcMode: "host",
+            pidMode: "host",
+            networkMode: "host",
+            groupID: nil
+        )
+        XCTAssertEqual(all.count, 3)
+        XCTAssertTrue(all.contains { $0.contains("--ipc=host") })
+        XCTAssertTrue(all.contains { $0.contains("--pid=host") })
+        XCTAssertTrue(all.contains { $0.contains("--network=host") && $0.contains("вне группы") })
     }
 
     private func validate(normalized: Void) -> String? {
@@ -196,7 +220,11 @@ final class ContainerRunOptionsTests: XCTestCase {
             exposedPorts: [
                 PortMapping(hostPort: nil, containerPort: 8080, protocol: "tcp"),
                 PortMapping(hostPort: nil, containerPort: 5353, protocol: "udp"),
-            ]
+            ],
+            tty: true,
+            ipcMode: "private",
+            pidMode: "private",
+            networkMode: "bridge"
         )
         let data = try JSONEncoder().encode(container)
         let decoded = try JSONDecoder().decode(LocalContainer.self, from: data)
@@ -226,6 +254,10 @@ final class ContainerRunOptionsTests: XCTestCase {
         XCTAssertEqual(restored.healthcheck, container.healthcheck)
         XCTAssertEqual(restored.initProcess, true)
         XCTAssertEqual(restored.exposedPorts, container.exposedPorts)
+        XCTAssertEqual(restored.tty, true)
+        XCTAssertEqual(restored.ipcMode, "private")
+        XCTAssertEqual(restored.pidMode, "private")
+        XCTAssertEqual(restored.networkMode, "bridge")
         XCTAssertNil(ContainerRunRules.exposeValidationError(container.exposedPorts))
         XCTAssertNotNil(ContainerRunRules.exposeValidationError([
             PortMapping(hostPort: 8080, containerPort: 80, protocol: "tcp"),
@@ -271,5 +303,25 @@ final class ContainerRunOptionsTests: XCTestCase {
         XCTAssertNil(decoded.healthcheck)
         XCTAssertFalse(decoded.initProcess)
         XCTAssertEqual(decoded.exposedPorts, [])
+        XCTAssertFalse(decoded.tty)
+        XCTAssertNil(decoded.ipcMode)
+        XCTAssertNil(decoded.pidMode)
+        XCTAssertNil(decoded.networkMode)
+    }
+
+    func testGroupLanAccessDefaultsAndPriority() throws {
+        let legacy = try JSONDecoder().decode(
+            LocalGroup.self,
+            from: Data("{\"name\":\"front\",\"createdAt\":0}".utf8)
+        )
+        XCTAssertFalse(legacy.lanAccess)
+        let enabled = LocalGroup(name: "front", lanAccess: true)
+        let disabled = LocalGroup(name: "front", lanAccess: false)
+        XCTAssertTrue(ContainerNetworkAccess.effective(individual: false, group: enabled))
+        XCTAssertTrue(ContainerNetworkAccess.effective(individual: true, group: disabled))
+        XCTAssertFalse(ContainerNetworkAccess.effective(individual: false, group: disabled))
+        XCTAssertFalse(ContainerNetworkAccess.effective(individual: false, group: nil))
+        let data = try JSONEncoder().encode(enabled)
+        XCTAssertTrue(try JSONDecoder().decode(LocalGroup.self, from: data).lanAccess)
     }
 }

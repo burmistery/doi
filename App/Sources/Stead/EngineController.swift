@@ -110,6 +110,25 @@ struct EngineRunResult: Sendable {
     var readySeconds: Double?
 }
 
+/// Токен отмены скачивания образа: потокобезопасно отделяет результат старой
+/// задачи от нового запуска и не даёт отменённой загрузке трогать UI.
+final class ImageDownloadToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 enum EngineRunner {
     /// 1536 МБ, а не 2048: на iPhone 16 Pro при 2048 МБ + контейнере с /dev/shm 1 ГБ
     /// приложение убил jetsam (лимит на процесс ≈ 3,3 ГБ, включая TCI-буферы QEMU).
@@ -959,6 +978,8 @@ final class EngineController: ObservableObject {
     private var catalogImageInfoSequences: [String: Int] = [:]
     private var pullDebugPhase: PullProgress.Phase?
     private var pullDebugLayers = -1
+    private var imageDownloadTask: Task<Void, Never>?
+    private var imageDownloadToken: ImageDownloadToken?
     let resources: ResourcePlan
 
     let paths: SteadPaths
@@ -2049,7 +2070,7 @@ final class EngineController: ObservableObject {
             }
         }
         var groups = containerGroups.filter { $0.name != oldName }
-        groups.append(LocalGroup(name: newName, createdAt: existing.createdAt))
+        groups.append(LocalGroup(name: newName, createdAt: existing.createdAt, lanAccess: existing.lanAccess))
         groups.sort { $0.name < $1.name }
         do {
             try localStore.saveGroups(groups)
@@ -2106,7 +2127,7 @@ final class EngineController: ObservableObject {
             copies.append(copy)
         }
         var groups = containerGroups
-        groups.append(LocalGroup(name: newName, createdAt: source.createdAt))
+        groups.append(LocalGroup(name: newName, createdAt: source.createdAt, lanAccess: source.lanAccess))
         groups.sort { $0.name < $1.name }
         do {
             try localStore.saveContainers(list)
@@ -2654,16 +2675,19 @@ final class EngineController: ObservableObject {
         // записях, адрес берётся из его `lanAccess`; у контейнеров из Docker
         // API/группы — из переключателя (по умолчанию выключен, только
         // 127.0.0.1). `HostIP` из ответа Docker на телефон не влияет: наружу
-        // публикуется только при явно включённом `lanAccess`.
+        // публикуется только при явно включённом `lanAccess` или доступе
+        // группы (групповой переключатель приоритетнее индивидуального).
         var wanted: [Int: String] = [:]
         for container in containers where container.isRunning {
             let local = localContainers.first { item in
                 item.dockerID == container.id
                     || (item.name == container.displayName && !item.name.isEmpty)
             }
-            let lan = local?.lanAccess
+            let individual = local?.lanAccess
                 ?? storedLanAccessOverride(dockerID: container.id, name: container.displayName)
                 ?? false
+            let group = groupLanGroup(named: local?.groupID)
+            let lan = ContainerNetworkAccess.effective(individual: individual, group: group)
             for port in container.ports {
                 guard let publicPort = port.publicPort, !reserved.contains(publicPort) else { continue }
                 guard port.type.lowercased() == "tcp" else { continue }
@@ -2822,13 +2846,18 @@ final class EngineController: ObservableObject {
         let log = self.log
         let registryCredentials = self.registryCredentials
         let pendingRemovals = (try? localStore.pendingDeletes())?.imageReferences ?? []
+        let hadImageBefore = (try? layout.image(reference: reference)) != nil
+        let token = ImageDownloadToken()
+        imageDownloadTask?.cancel()
+        imageDownloadToken?.cancel()
+        imageDownloadToken = token
         // ВМ выключена не потому, что handle.current == nil: с внутренним
         // снимком движок остаётся жив на паузе. Готовим images.img без гостя,
         // когда Docker не готов (ВМ выключена/на паузе).
         let vmOffline = !(status.isReady && handle.current != nil)
         log.info("образы", "скачивание образа напрямую из реестра (OCI, без Docker): \(reference)")
         log.info("memory", "память до скачивания \(reference): \(Self.footprintMB()) МБ")
-        Task.detached(priority: .userInitiated) { [weak self] in
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
             let client = RegistryClient(
                 transport: URLSessionRegistryTransport(),
                 availableBytes: { Self.availableDiskBytes() },
@@ -2838,7 +2867,7 @@ final class EngineController: ObservableObject {
                 let stored = try await client.pull(reference: reference, into: layout) { progress in
                     let mapped = Self.mapPullProgress(progress)
                     Task { @MainActor in
-                        guard let self else { return }
+                        guard let self, self.imageDownloadToken === token, !token.isCancelled else { return }
                         self.pullProgress = mapped
                         if self.pullDebugPhase != progress.phase || self.pullDebugLayers != progress.layersDone {
                             self.pullDebugPhase = progress.phase
@@ -2850,13 +2879,18 @@ final class EngineController: ObservableObject {
                         }
                     }
                 }
+                if token.isCancelled || Task.isCancelled {
+                    if !hadImageBefore { try? layout.removeImage(reference: stored.reference) }
+                    layout.cleanTemporaryFiles()
+                    throw CancellationError()
+                }
                 log.info(
                     "memory",
                     "память после скачивания \(reference) (OCI на iPhone): \(Self.footprintMB()) МБ"
                 )
                 if vmOffline {
                     await MainActor.run {
-                        guard let self else { return }
+                        guard let self, self.imageDownloadToken === token, !token.isCancelled else { return }
                         self.operationStage = "готовлю образ в containerd на images.img"
                         let previous = self.pullProgress
                         self.pullProgress = DockerPullProgress(
@@ -2867,6 +2901,9 @@ final class EngineController: ObservableObject {
                             layersKnown: previous?.layersKnown ?? 0,
                             statusText: "раскладываю образ на диске iPhone (containerd, без запуска ВМ)"
                         )
+                    }
+                    if token.isCancelled || Task.isCancelled {
+                        throw CancellationError()
                     }
                     let syncReport = try ContainerdStore.sync(
                         imagesDisk: paths.imagesDisk,
@@ -2882,8 +2919,15 @@ final class EngineController: ObservableObject {
                 } else {
                     log.info("образы", "образ сохранён на iPhone; в containerd на images.img попадёт после выключения ВМ")
                 }
+                if token.isCancelled || Task.isCancelled {
+                    if !hadImageBefore { try? layout.removeImage(reference: stored.reference) }
+                    layout.cleanTemporaryFiles()
+                    throw CancellationError()
+                }
                 await MainActor.run {
-                    guard let self else { return }
+                    guard let self, self.imageDownloadToken === token else { return }
+                    self.imageDownloadTask = nil
+                    self.imageDownloadToken = nil
                     self.loadLocalState()
                     let size = ByteCountFormatter.string(fromByteCount: stored.sizeBytes, countStyle: .file)
                     log.info("образы", "образ скачан на iPhone: \(stored.reference) · \(size) · \(stored.digest)")
@@ -2907,11 +2951,22 @@ final class EngineController: ObservableObject {
                 let signInTitle = registryError?.signInTitle
                 let parsed = RegistryReference.parse(reference)
                 let host = parsed.map { RegistryCredentials.host(for: $0.registry) } ?? ""
+                let cancelled = token.isCancelled || Self.isCancellationError(error)
                 await MainActor.run {
-                    guard let self else { return }
+                    guard let self, self.imageDownloadToken === token else { return }
+                    self.imageDownloadTask = nil
+                    self.imageDownloadToken = nil
                     self.operationBusy = false
                     self.operationStage = ""
                     self.pullProgress = nil
+                    if cancelled {
+                        self.operationError = nil
+                        self.registrySignIn = nil
+                        layout.cleanTemporaryFiles()
+                        log.info("образы", "скачивание \(reference) отменено")
+                        self.refreshLog()
+                        return
+                    }
                     self.operationError = message
                     if needsSignIn, let signInTitle, !host.isEmpty {
                         let isDockerHub = RegistryCredentials.isDockerHub(host)
@@ -2927,6 +2982,38 @@ final class EngineController: ObservableObject {
                 }
             }
         }
+        imageDownloadTask = task
+    }
+
+    /// Отменить текущее скачивание образа. Недокачанные файлы и регистрация
+    /// убираются, ошибка «отменено» не показывается, повторное скачивание
+    /// работает. UI вызывает по кнопке «Отменить» в баннере прогресса.
+    func cancelImageDownload() {
+        guard imageDownloadToken != nil || imageDownloadTask != nil else { return }
+        imageDownloadToken?.cancel()
+        imageDownloadToken = nil
+        imageDownloadTask?.cancel()
+        imageDownloadTask = nil
+        pullDebugPhase = nil
+        pullDebugLayers = -1
+        operationBusy = false
+        operationStage = ""
+        pullProgress = nil
+        operationError = nil
+        registrySignIn = nil
+        localStore.layout.cleanTemporaryFiles()
+        log.info("образы", "скачивание образа отменено пользователем")
+        refreshLog()
+    }
+
+    func cancelDownloadImage() {
+        cancelImageDownload()
+    }
+
+    private nonisolated static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
     }
 
     private nonisolated static func availableDiskBytes() -> Int64? {
@@ -3010,7 +3097,11 @@ final class EngineController: ObservableObject {
         stopTimeout: Int? = nil,
         healthcheck rawHealthcheck: ContainerHealthcheck? = nil,
         initProcess: Bool = false,
-        exposedPorts rawExposedPorts: [PortMapping] = []
+        exposedPorts rawExposedPorts: [PortMapping] = [],
+        tty: Bool = false,
+        ipcMode rawIpcMode: String = "",
+        pidMode rawPidMode: String = "",
+        networkMode rawNetworkMode: String = ""
     ) {
         guard canLocalOperate else { return }
         let image = rawImage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3138,6 +3229,19 @@ final class EngineController: ObservableObject {
             operationError = error
             return
         }
+        let cleanIpcMode = rawIpcMode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPidMode = rawPidMode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNetworkMode = rawNetworkMode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let flagErrors = ContainerRunRules.unsupportedFlagErrors(
+            ipcMode: cleanIpcMode,
+            pidMode: cleanPidMode,
+            networkMode: cleanNetworkMode,
+            groupID: groupID
+        )
+        if !flagErrors.isEmpty {
+            operationError = flagErrors.joined(separator: "; ")
+            return
+        }
         if let error = ContainerRunRules.validationError(
             entrypoint: entrypoint,
             hostname: cleanHostname.isEmpty ? nil : cleanHostname,
@@ -3156,7 +3260,11 @@ final class EngineController: ObservableObject {
             cpuShares: cpuShares,
             stopSignal: normalizedStopSignal,
             stopTimeout: stopTimeout,
-            healthcheck: cleanHealthcheck
+            healthcheck: cleanHealthcheck,
+            ipcMode: cleanIpcMode,
+            pidMode: cleanPidMode,
+            networkMode: cleanNetworkMode,
+            groupID: groupID
         ) {
             operationError = error
             return
@@ -3225,7 +3333,11 @@ final class EngineController: ObservableObject {
             stopTimeout: stopTimeout,
             healthcheck: cleanHealthcheck,
             initProcess: initProcess,
-            exposedPorts: cleanExposedPorts
+            exposedPorts: cleanExposedPorts,
+            tty: tty,
+            ipcMode: cleanIpcMode.isEmpty ? nil : cleanIpcMode,
+            pidMode: cleanPidMode.isEmpty ? nil : cleanPidMode,
+            networkMode: cleanNetworkMode.isEmpty ? nil : cleanNetworkMode
         )
         var listSnapshot: [LocalContainer] = []
         do {
@@ -3377,6 +3489,15 @@ final class EngineController: ObservableObject {
                 protocol: proto.isEmpty ? "tcp" : proto
             )
         }
+        if let ipc = container.ipcMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            container.ipcMode = ipc.isEmpty ? nil : ipc
+        }
+        if let pid = container.pidMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            container.pidMode = pid.isEmpty ? nil : pid
+        }
+        if let network = container.networkMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            container.networkMode = network.isEmpty ? nil : network
+        }
     }
 
     nonisolated static func runOptionsValidationError(_ container: LocalContainer) -> String? {
@@ -3398,7 +3519,11 @@ final class EngineController: ObservableObject {
             cpuShares: container.cpuShares,
             stopSignal: container.stopSignal,
             stopTimeout: container.stopTimeout,
-            healthcheck: container.healthcheck
+            healthcheck: container.healthcheck,
+            ipcMode: container.ipcMode,
+            pidMode: container.pidMode,
+            networkMode: container.networkMode,
+            groupID: container.groupID
         )
     }
 
@@ -4243,11 +4368,85 @@ final class EngineController: ObservableObject {
         refreshLog()
     }
 
-    /// Текущее значение переключателя «Доступ из локальной сети» для строки,
-    /// включая контейнеры, созданные через Docker API или в группе.
+    /// Текущее эффективное значение переключателя «Доступ из локальной сети»
+    /// для строки: индивидуальное значение или включённый доступ группы, если
+    /// контейнер в ней (групповой переключатель приоритетнее).
     func containerLanAccess(for row: ContainerRow) -> Bool {
-        if let local = containerDraft(for: row) { return local.lanAccess }
+        let local = localContainer(for: row)
+        let individual = local?.lanAccess
+            ?? storedLanAccessOverride(dockerID: row.dockerID, name: row.displayName)
+            ?? false
+        let group = groupLanGroup(named: local?.groupID)
+        return ContainerNetworkAccess.effective(individual: individual, group: group)
+    }
+
+    /// Синоним `containerLanAccess(for:)` для UI экрана группы.
+    func effectiveLanAccess(for row: ContainerRow) -> Bool {
+        containerLanAccess(for: row)
+    }
+
+    /// Индивидуальный переключатель контейнера без учёта группы: именно он
+    /// возвращается, когда групповой доступ выключен или контейнер вышел из
+    /// группы.
+    func containerIndividualLanAccess(for row: ContainerRow) -> Bool {
+        if let local = localContainer(for: row) { return local.lanAccess }
         return storedLanAccessOverride(dockerID: row.dockerID, name: row.displayName) ?? false
+    }
+
+    private func localContainer(for row: ContainerRow) -> LocalContainer? {
+        if let localID = row.localID,
+           let match = localContainers.first(where: { $0.id == localID }) {
+            return match
+        }
+        if let dockerID = row.dockerID,
+           let match = localContainers.first(where: { $0.dockerID == dockerID }) {
+            return match
+        }
+        if !row.displayName.isEmpty,
+           let match = localContainers.first(where: { $0.name == row.displayName }) {
+            return match
+        }
+        return nil
+    }
+
+    private func groupLanGroup(named name: String?) -> LocalGroup? {
+        guard let name, !name.isEmpty else { return nil }
+        if let group = containerGroups.first(where: { $0.name == name }) { return group }
+        return ((try? localStore.groups()) ?? []).first(where: { $0.name == name })
+    }
+
+    /// Переключатель «Доступ с других устройств» у группы. Групповой доступ
+    /// приоритетнее индивидуального: пока включён, порты всех участников
+    /// слушают 0.0.0.0 (включая уже запущенные — hostfwd переоформляется
+    /// сразу); после выключения возвращается индивидуальный `lanAccess`
+    /// каждого контейнера.
+    func setGroupLanAccess(_ group: LocalGroup, enabled: Bool) {
+        guard canLocalOperate else { return }
+        var groups = (try? localStore.groups()) ?? containerGroups
+        if let index = groups.firstIndex(where: { $0.name == group.name }) {
+            groups[index].lanAccess = enabled
+        } else {
+            var copy = group
+            copy.lanAccess = enabled
+            groups.append(copy)
+        }
+        groups.sort { $0.name < $1.name }
+        do {
+            try localStore.saveGroups(groups)
+        } catch {
+            operationError = String(describing: error)
+            log.error("сети", "доступ группы \(group.name) не сохранён: \(operationError ?? "")")
+            refreshLog()
+            return
+        }
+        operationError = nil
+        containerGroups = groups
+        syncHostForwards(for: dockerContainers)
+        log.info(
+            "порты",
+            "доступ из локальной сети для группы \(group.name): \(enabled ? "включён (LAN и iPhone)" : "выключен (индивидуальные настройки контейнеров)")"
+        )
+        refreshLog()
     }
 
     private func storedLanAccessOverride(dockerID: String?, name: String) -> Bool? {
@@ -4487,6 +4686,7 @@ final class EngineController: ObservableObject {
             }
 
             let containers = (try? store.containers()) ?? []
+            let groups = (try? store.groups()) ?? []
             let selected: [LocalContainer]
             if let only {
                 selected = containers.filter {
@@ -4503,7 +4703,8 @@ final class EngineController: ObservableObject {
                         client: client,
                         log: log
                     )
-                    let request = Self.dockerCreateRequest(for: container)
+                    let groupLanAccess = groups.first { $0.name == container.groupID }?.lanAccess ?? false
+                    let request = Self.dockerCreateRequest(for: container, groupLanAccess: groupLanAccess)
                     let id: String
                     if let existing = container.dockerID {
                         id = existing
@@ -4573,7 +4774,10 @@ final class EngineController: ObservableObject {
         try store.saveContainers(list)
     }
 
-    private nonisolated static func dockerCreateRequest(for container: LocalContainer) -> DockerCreateContainerRequest {
+    private nonisolated static func dockerCreateRequest(
+        for container: LocalContainer,
+        groupLanAccess: Bool = false
+    ) -> DockerCreateContainerRequest {
         let fullCommand = container.fullCommand
         let ports = container.ports
         var exposedPorts: [String: [String: String]] = [:]
@@ -4582,7 +4786,7 @@ final class EngineController: ObservableObject {
             exposedPorts[key] = [:]
         }
         var portBindings: [String: [DockerCreateContainerRequest.PortBinding]] = [:]
-        let bindIP = container.lanAccess ? "0.0.0.0" : "127.0.0.1"
+        let bindIP = (container.lanAccess || groupLanAccess) ? "0.0.0.0" : "127.0.0.1"
         for mapping in ports {
             let proto = mapping.protocol
             let key = "\(mapping.containerPort)/\(proto)"
@@ -4643,11 +4847,24 @@ final class EngineController: ObservableObject {
                 startPeriod: check.startPeriodSeconds.map { Int64($0) * 1_000_000_000 }
             )
         }()
+        let networkMode: String? = {
+            if let raw = container.networkMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !raw.isEmpty, raw != "default" {
+                if raw == "bridge" { return "bridge" }
+                if let groupID = container.groupID, raw == groupID.lowercased() {
+                    return Self.dockerNetworkName(for: groupID)
+                }
+                return raw
+            }
+            return container.groupID.flatMap { $0.isEmpty ? nil : Self.dockerNetworkName(for: $0) }
+        }()
         let request = DockerCreateContainerRequest(
             image: container.imageReference,
             cmd: fullCommand.isEmpty ? nil : fullCommand,
             entrypoint: container.entrypoint.flatMap { $0.isEmpty ? nil : $0 },
             hostname: container.hostname,
+            tty: container.tty ? true : nil,
+            openStdin: container.tty ? true : nil,
             workingDir: container.workingDir,
             stopSignal: container.stopSignal,
             stopTimeout: container.stopTimeout.map(Int64.init),
@@ -4660,13 +4877,15 @@ final class EngineController: ObservableObject {
                 portBindings: portBindings.isEmpty ? nil : portBindings,
                 restartPolicy: restart,
                 shmSize: container.shmSizeBytes,
-                networkMode: container.groupID.flatMap { $0.isEmpty ? nil : Self.dockerNetworkName(for: $0) },
+                networkMode: networkMode,
                 dns: container.dns.isEmpty ? nil : container.dns,
                 dnsSearch: container.dnsSearch.isEmpty ? nil : container.dnsSearch,
                 dnsOptions: container.dnsOptions.isEmpty ? nil : container.dnsOptions,
                 extraHosts: container.extraHosts.isEmpty ? nil : container.extraHosts,
                 privileged: container.privileged,
                 initProcess: container.initProcess ? true : nil,
+                ipcMode: container.ipcMode?.isEmpty == false ? container.ipcMode : nil,
+                pidMode: container.pidMode?.isEmpty == false ? container.pidMode : nil,
                 capAdd: container.capAdd.isEmpty ? nil : container.capAdd,
                 capDrop: container.capDrop.isEmpty ? nil : container.capDrop,
                 devices: devices,

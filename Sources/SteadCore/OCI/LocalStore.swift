@@ -60,22 +60,37 @@ public struct PortMapping: Codable, Equatable, Hashable, Sendable {
 public struct LocalGroup: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var createdAt: Date
+    /// Доступ контейнеров группы из локальной сети. Приоритетнее
+    /// индивидуального `lanAccess` участника: пока включён, порты всех
+    /// участников слушают `0.0.0.0`; когда выключен, возвращается
+    /// индивидуальное значение контейнера.
+    public var lanAccess: Bool
 
     public var id: String { name }
 
-    public init(name: String, createdAt: Date = Date()) {
+    public init(name: String, createdAt: Date = Date(), lanAccess: Bool = false) {
         self.name = name
         self.createdAt = createdAt
+        self.lanAccess = lanAccess
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, createdAt
+        case name, createdAt, lanAccess
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
+        lanAccess = try container.decodeIfPresent(Bool.self, forKey: .lanAccess) ?? false
+    }
+}
+
+/// Итоговый доступ контейнера из локальной сети: групповой переключатель
+/// приоритетнее индивидуального.
+public enum ContainerNetworkAccess {
+    public static func effective(individual: Bool, group: LocalGroup?) -> Bool {
+        individual || (group?.lanAccess ?? false)
     }
 }
 
@@ -201,6 +216,14 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     /// Порты, открытые для сети контейнера без публикации на телефоне
     /// (`--expose`); `hostPort` не задаётся.
     public var exposedPorts: [PortMapping]
+    /// Интерактивный режим/TTY (`docker run -t`): Tty и OpenStdin в Docker API.
+    public var tty: Bool
+    /// Режимы пространств имён (`--ipc`, `--pid`, `--network`). На iOS
+    /// допустимы только private/default/bridge и сеть своей группы; host
+    /// отклоняется валидацией.
+    public var ipcMode: String?
+    public var pidMode: String?
+    public var networkMode: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -244,7 +267,11 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         stopTimeout: Int? = nil,
         healthcheck: ContainerHealthcheck? = nil,
         initProcess: Bool = false,
-        exposedPorts: [PortMapping] = []
+        exposedPorts: [PortMapping] = [],
+        tty: Bool = false,
+        ipcMode: String? = nil,
+        pidMode: String? = nil,
+        networkMode: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -288,6 +315,10 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.healthcheck = healthcheck
         self.initProcess = initProcess
         self.exposedPorts = exposedPorts
+        self.tty = tty
+        self.ipcMode = ipcMode
+        self.pidMode = pidMode
+        self.networkMode = networkMode
     }
 
     public var displayName: String {
@@ -311,7 +342,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         case entrypoint, hostname, workingDir, extraHosts, dns, dnsSearch, dnsOptions
         case capAdd, capDrop, devices, readonlyRootfs, pidsLimit, ulimits
         case memorySwapMB, cpuShares, stopSignal, stopTimeout, healthcheck
-        case initProcess, exposedPorts
+        case initProcess, exposedPorts, tty, ipcMode, pidMode, networkMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -358,6 +389,10 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         healthcheck = try container.decodeIfPresent(ContainerHealthcheck.self, forKey: .healthcheck)
         initProcess = try container.decodeIfPresent(Bool.self, forKey: .initProcess) ?? false
         exposedPorts = try container.decodeIfPresent([PortMapping].self, forKey: .exposedPorts) ?? []
+        tty = try container.decodeIfPresent(Bool.self, forKey: .tty) ?? false
+        ipcMode = try container.decodeIfPresent(String.self, forKey: .ipcMode)
+        pidMode = try container.decodeIfPresent(String.self, forKey: .pidMode)
+        networkMode = try container.decodeIfPresent(String.self, forKey: .networkMode)
     }
 }
 

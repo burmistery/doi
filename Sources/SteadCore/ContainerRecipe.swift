@@ -82,6 +82,10 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
     public var healthcheck: ContainerHealthcheck?
     public var initProcess: Bool
     public var exposedPorts: [PortMapping]
+    public var tty: Bool
+    public var ipcMode: String?
+    public var pidMode: String?
+    public var networkMode: String?
 
     public init(
         name: String,
@@ -119,7 +123,11 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         stopTimeout: Int? = nil,
         healthcheck: ContainerHealthcheck? = nil,
         initProcess: Bool = false,
-        exposedPorts: [PortMapping] = []
+        exposedPorts: [PortMapping] = [],
+        tty: Bool = false,
+        ipcMode: String? = nil,
+        pidMode: String? = nil,
+        networkMode: String? = nil
     ) {
         self.name = name
         self.image = image
@@ -157,6 +165,10 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         self.healthcheck = healthcheck
         self.initProcess = initProcess
         self.exposedPorts = exposedPorts
+        self.tty = tty
+        self.ipcMode = ipcMode
+        self.pidMode = pidMode
+        self.networkMode = networkMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -197,6 +209,10 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         healthcheck = try c.decodeIfPresent(ContainerHealthcheck.self, forKey: .healthcheck)
         initProcess = try c.decodeIfPresent(Bool.self, forKey: .initProcess) ?? false
         exposedPorts = try c.decodeIfPresent([PortMapping].self, forKey: .exposedPorts) ?? []
+        tty = try c.decodeIfPresent(Bool.self, forKey: .tty) ?? false
+        ipcMode = try c.decodeIfPresent(String.self, forKey: .ipcMode)
+        pidMode = try c.decodeIfPresent(String.self, forKey: .pidMode)
+        networkMode = try c.decodeIfPresent(String.self, forKey: .networkMode)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -206,7 +222,7 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         case entrypoint, hostname, workingDir, extraHosts, dns, dnsSearch, dnsOptions
         case capAdd, capDrop, devices, readonlyRootfs, pidsLimit, ulimits
         case memorySwapMB, cpuShares, stopSignal, stopTimeout, healthcheck
-        case initProcess, exposedPorts
+        case initProcess, exposedPorts, tty, ipcMode, pidMode, networkMode
     }
 
     public init(container: LocalContainer, includeSecrets: Bool = false) {
@@ -253,6 +269,10 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         healthcheck = container.healthcheck
         initProcess = container.initProcess
         exposedPorts = container.exposedPorts
+        tty = container.tty
+        ipcMode = container.ipcMode
+        pidMode = container.pidMode
+        networkMode = container.networkMode
     }
 
     /// Восстановить локальный контейнер из рецепта (новый id, состояние
@@ -300,7 +320,11 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
             stopTimeout: stopTimeout,
             healthcheck: healthcheck,
             initProcess: initProcess,
-            exposedPorts: exposedPorts
+            exposedPorts: exposedPorts,
+            tty: tty,
+            ipcMode: ipcMode,
+            pidMode: pidMode,
+            networkMode: networkMode
         )
     }
 }
