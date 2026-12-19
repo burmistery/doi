@@ -29,7 +29,7 @@ info() { printf '==> %s\n' "$*"; }
 [ -n "$RCODESIGN" ] && [ -x "$RCODESIGN" ] || die "не найден rcodesign (он идёт в комплекте xtool)"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/stead-sign.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP"; rm -f "$OUT_IPA.tmp"' EXIT
 
 # Команда и сертификат из хранилища xtool; fallback на ~/xtool-identity.
 BUNDLE_ID="$(python3 - "$ROOT/App/xtool.yml" <<'PY'
@@ -190,9 +190,17 @@ mkdir -p "$(dirname "$OUT_IPA")"
 rm -f "$OUT_IPA.tmp"
 ( cd "$TMP" && zip -qry -X "$OUT_IPA.tmp" Payload )
 unzip -tq "$OUT_IPA.tmp" >/dev/null || die "собранный .ipa не читается zip"
-unzip -l "$OUT_IPA.tmp" | grep -q 'Payload/Stead.app/_CodeSignature/CodeResources' \
-    || die "в .ipa нет подписи"
-unzip -l "$OUT_IPA.tmp" | grep -q 'Payload/Stead.app/embedded.mobileprovision' \
-    || die "в .ipa нет профиля"
+# Список содержимого снимаем целиком в переменную: при `pipefail` и
+# `grep -q` unzip получает SIGPIPE на закрытом канале, когда совпадение
+# найдено до конца вывода, и проверка ложно падает «в .ipa нет подписи».
+IPA_LISTING="$(unzip -l "$OUT_IPA.tmp")" || die "не читается список файлов .ipa"
+case "$IPA_LISTING" in
+    *Payload/Stead.app/_CodeSignature/CodeResources*) ;;
+    *) die "в .ipa нет подписи" ;;
+esac
+case "$IPA_LISTING" in
+    *Payload/Stead.app/embedded.mobileprovision*) ;;
+    *) die "в .ipa нет профиля" ;;
+esac
 mv -f "$OUT_IPA.tmp" "$OUT_IPA"
 info "ipa: $OUT_IPA (профиль $(basename "$PROFILE"), команда $TEAM_ID)"
