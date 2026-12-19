@@ -147,28 +147,34 @@ struct SteadTabBar: View {
                     Haptics.tap()
                     tab = item
                 } label: {
-                    Image(systemName: item.glyph.systemName)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(tab == item ? SteadColors.label : SteadColors.label2)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        .background(
-                            tab == item ? Color.white.opacity(0.14) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 23, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 23, style: .continuous)
-                                .strokeBorder(
-                                    tab == item ? Color.white.opacity(0.28) : Color.clear,
-                                    lineWidth: 0.5
-                                )
-                        )
+                    ZStack {
+                        Color.clear
+                        Image(systemName: item.glyph.systemName)
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(tab == item ? SteadColors.label : SteadColors.label2)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .background(
+                                tab == item ? Color.white.opacity(0.14) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 23, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                                    .strokeBorder(
+                                        tab == item ? Color.white.opacity(0.28) : Color.clear,
+                                        lineWidth: 0.5
+                                    )
+                            )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel(item.title)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .frame(height: 62)
         .glassPill(radius: 31)
     }

@@ -48,8 +48,6 @@ struct ContainerFormScreen: View {
         return controller.localContainers.first { $0.id == localID }
     }
 
-    private var look: AppLook? { AppCatalog.look(for: image) }
-
     private var imageAvailable: Bool {
         controller.imageRows.contains { ImageNameMatch.same($0.reference, image) }
     }
@@ -492,9 +490,6 @@ struct ContainerFormScreen: View {
     private func applyParsedRun(_ run: ParsedRun) {
         if !run.image.isEmpty {
             image = run.image
-            if humanName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let look = look {
-                humanName = look.name
-            }
         }
         if !run.environment.isEmpty {
             var lines = environment
@@ -571,13 +566,9 @@ struct ContainerFormScreen: View {
             self.image = image
             if !name.isEmpty {
                 self.humanName = name
-            } else if let look = look {
-                self.humanName = look.name
             }
-            if let port = look?.webPort {
-                self.containerPort = "\(port)"
-                self.hostPort = "\(nextFreeHostPort())"
-            }
+            // Название и порты не подставляем из каталога: настройки образа
+            // могут меняться, пользователь сам читает описание и задаёт их.
         case .edit(let localID):
             guard let draft = controller.localContainers.first(where: { $0.id == localID }) else { return }
             self.image = draft.imageReference
@@ -652,15 +643,6 @@ struct ContainerFormScreen: View {
             return "\(host):\(mapping.containerPort)\(suffix)"
         }
         return "\(mapping.containerPort)\(suffix)"
-    }
-
-    private func nextFreeHostPort() -> Int {
-        let used = Set(controller.localContainers.flatMap { $0.ports.compactMap { $0.hostPort } })
-        let reserved = EngineController.reservedHostPorts()
-        for port in 8000...8999 where !used.contains(port) && !reserved.contains(port) {
-            return port
-        }
-        return 8080
     }
 
     private struct ParsedSettings {
