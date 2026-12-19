@@ -248,6 +248,58 @@ public enum DockerHubCatalog {
         root.appendingPathComponent("catalog-cache.json")
     }
 
+    // MARK: Фильтр не-образов Docker Hub
+
+    /// Категории-не-образы (Docker Sandboxes, Compose и т.п.) не должны
+    /// попадать в Библиотеку.
+    private static let excludedCategoryWords: Set<String> = [
+        "sbx", "compose", "sandbox", "sandboxes",
+    ]
+
+    /// Пространства имён и имена, которые Docker Hub отдаёт в поиске/категориях,
+    /// но которые не являются обычными Docker-образами.
+    private static let excludedNamespaces: Set<String> = [
+        "sbx", "sandbox", "sandboxes",
+    ]
+    private static let excludedNonImageNames: Set<String> = [
+        "sbx", "compose", "docker-compose", "sandbox", "sandboxes",
+    ]
+
+    private static func words(in text: String) -> [String] {
+        text.lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+    }
+
+    /// `true`, если категория относится к не-образам (sbx/compose/sandbox).
+    public static func isExcludedCategory(slug: String, title: String) -> Bool {
+        for text in [slug, title] {
+            let tokens = words(in: text)
+            if tokens.contains(where: { excludedCategoryWords.contains($0) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// `true`, если репозиторий — не обычный Docker-образ: namespace `sbx`
+    /// (Docker Sandboxes), compose/sandbox-типы и т.п.
+    public static func isExcludedRepository(namespace: String, name: String) -> Bool {
+        let ns = namespace.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let repo = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if excludedNamespaces.contains(ns) { return true }
+        if excludedNonImageNames.contains(repo) { return true }
+        return false
+    }
+
+    static func filteredCategories(_ categories: [CatalogCategory]) -> [CatalogCategory] {
+        categories.filter { !isExcludedCategory(slug: $0.id, title: $0.title) }
+    }
+
+    static func filteredRepositories(_ repositories: [CatalogRepository]) -> [CatalogRepository] {
+        repositories.filter { !isExcludedRepository(namespace: $0.namespace, name: $0.name) }
+    }
+
     // MARK: Разбор ответов
 
     /// Разбор `GET /v2/categories/` (HTTP 200, JSON-массив `{name, slug}`;
@@ -272,6 +324,7 @@ public enum DockerHubCatalog {
             guard !slug.isEmpty else { continue }
             let title = ((item["name"] as? String) ?? slug)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !Self.isExcludedCategory(slug: slug, title: title) else { continue }
             let category = CatalogCategory(
                 id: slug,
                 title: title.isEmpty ? slug : title,
@@ -282,7 +335,8 @@ public enum DockerHubCatalog {
             result.append(category)
         }
         guard !result.isEmpty else { throw CatalogError.decoding }
-        result.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        // Порядок — как в ответе Docker Hub (как на hub.docker.com/categories),
+        // без пересортировки по алфавиту.
         return result
     }
 
@@ -312,8 +366,9 @@ public enum DockerHubCatalog {
             let publisher = ((item["publisher"] as? [String: Any])?["name"] as? String) ?? ""
             var name = (item["name"] as? String) ?? (item["slug"] as? String) ?? ""
             var namespace = publisher
+            var idOwner = ""
             if let slash = rawID.firstIndex(of: "/") {
-                let idOwner = String(rawID[..<slash])
+                idOwner = String(rawID[..<slash])
                 let idName = String(rawID[rawID.index(after: slash)...])
                 if namespace.isEmpty { namespace = idOwner }
                 if name.isEmpty { name = idName }
@@ -325,6 +380,10 @@ public enum DockerHubCatalog {
             name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             namespace = namespace.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { continue }
+            guard !Self.isExcludedRepository(namespace: namespace, name: name),
+                  !Self.isExcludedRepository(namespace: idOwner, name: name) else {
+                continue
+            }
             let badge = (item["badge"] as? String) ?? ""
             let official = badge.lowercased() == "official"
                 || namespace.lowercased() == "library"
@@ -366,6 +425,7 @@ public enum DockerHubCatalog {
                 namespace = String(trimmed[..<slash])
                 name = String(trimmed[trimmed.index(after: slash)...])
             }
+            guard !Self.isExcludedRepository(namespace: namespace, name: name) else { continue }
             let official = (item["is_official"] as? Bool) ?? false
             let automated = (item["is_automated"] as? Bool) ?? false
             let description = (item["short_description"] as? String)
@@ -642,7 +702,7 @@ public actor DockerHubCatalogClient {
         if !refresh, !cache.categories.isEmpty,
            let at = cache.categoriesUpdatedAt, Date().timeIntervalSince(at) < ttl {
             return CatalogCategoriesResult(
-                categories: cache.categories,
+                categories: DockerHubCatalog.filteredCategories(cache.categories),
                 fromCache: true,
                 offline: false,
                 error: nil
@@ -664,7 +724,7 @@ public actor DockerHubCatalogClient {
         } catch {
             let message = (error as? CatalogError)?.description ?? String(describing: error)
             return CatalogCategoriesResult(
-                categories: cache.categories,
+                categories: DockerHubCatalog.filteredCategories(cache.categories),
                 fromCache: !cache.categories.isEmpty,
                 offline: true,
                 error: message
@@ -682,7 +742,7 @@ public actor DockerHubCatalogClient {
         if !refresh, fresh, let cached, !cached.isEmpty {
             return CatalogLoadResult(
                 categoryID: category.id,
-                repositories: cached,
+                repositories: DockerHubCatalog.filteredRepositories(cached),
                 fromCache: true,
                 offline: false,
                 error: nil
@@ -719,7 +779,7 @@ public actor DockerHubCatalogClient {
             let message = (error as? CatalogError)?.description ?? String(describing: error)
             return CatalogLoadResult(
                 categoryID: category.id,
-                repositories: cached ?? [],
+                repositories: DockerHubCatalog.filteredRepositories(cached ?? []),
                 fromCache: cached != nil,
                 offline: true,
                 error: message
@@ -740,7 +800,7 @@ public actor DockerHubCatalogClient {
         if !refresh, fresh, let cached {
             return CatalogSearchResult(
                 query: clean,
-                repositories: cached,
+                repositories: DockerHubCatalog.filteredRepositories(cached),
                 fromCache: true,
                 offline: false,
                 error: nil
@@ -765,7 +825,7 @@ public actor DockerHubCatalogClient {
             let message = (error as? CatalogError)?.description ?? String(describing: error)
             return CatalogSearchResult(
                 query: clean,
-                repositories: cached ?? [],
+                repositories: DockerHubCatalog.filteredRepositories(cached ?? []),
                 fromCache: cached != nil,
                 offline: true,
                 error: message
@@ -813,6 +873,6 @@ public actor DockerHubCatalogClient {
 
     /// Последние сохранённые данные категории (без сети).
     public func cached(categoryID: String) -> [CatalogRepository] {
-        readCache()?.repositories[categoryID] ?? []
+        DockerHubCatalog.filteredRepositories(readCache()?.repositories[categoryID] ?? [])
     }
 }

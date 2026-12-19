@@ -321,7 +321,26 @@ final class DockerHubCatalogTests: XCTestCase {
             ("pull_count", add("500K")),
             ("star_count", add(120)),
         ])
-        let results = add([nginx, ombi] as [Any])
+        // Docker Sandboxes и compose — не обычные образы, в каталог не попадают.
+        let sandbox = object([
+            ("id", add("sbx/foo")),
+            ("name", add("foo")),
+            ("slug", add("foo")),
+            ("publisher", object([("name", add("sbx"))])),
+            ("short_description", add("Docker Sandbox")),
+            ("pull_count", add("12")),
+            ("star_count", add(0)),
+        ])
+        let compose = object([
+            ("id", add("docker/compose")),
+            ("name", add("compose")),
+            ("slug", add("compose")),
+            ("publisher", object([("name", add("docker"))])),
+            ("short_description", add("Docker Compose")),
+            ("pull_count", add("100")),
+            ("star_count", add(0)),
+        ])
+        let results = add([nginx, ombi, sandbox, compose] as [Any])
         let searchResults = object([("results", results)])
         let data = object([("searchResults", searchResults)])
         let route = object([("data", data)])
@@ -332,30 +351,49 @@ final class DockerHubCatalogTests: XCTestCase {
 
     func testParseSearchResponse() throws {
         let json = """
-        {"count":2,"results":[
+        {"count":5,"results":[
           {"repo_name":"nginx","short_description":"Official build of Nginx","pull_count":1000,"star_count":50,"is_official":true,"is_automated":false},
-          {"repo_name":"bitnami/redis","short_description":"Redis","pull_count":500,"star_count":10,"is_official":false,"is_automated":true}
+          {"repo_name":"sbx/foo","short_description":"Docker Sandbox","pull_count":9999999,"star_count":5,"is_official":false},
+          {"repo_name":"compose","short_description":"Compose","pull_count":9000000,"star_count":1,"is_official":false},
+          {"repo_name":"bitnami/redis","short_description":"Redis","pull_count":500,"star_count":10,"is_official":false,"is_automated":true},
+          {"repo_name":"sandbox","short_description":"Sandbox type","pull_count":9000000,"star_count":1,"is_official":false}
         ]}
         """
         let repos = try DockerHubCatalog.parseSearchResponse(Data(json.utf8))
         XCTAssertEqual(repos.count, 2)
-        XCTAssertEqual(repos[0].reference, "nginx")
+        XCTAssertEqual(repos.map(\.reference), ["nginx", "bitnami/redis"])
         XCTAssertTrue(repos[0].isOfficial)
         XCTAssertEqual(repos[0].pullCount, 1000)
         XCTAssertEqual(repos[1].namespace, "bitnami")
+        XCTAssertEqual(repos[1].pullCount, 500)
         XCTAssertEqual(repos[1].reference, "bitnami/redis")
+        XCTAssertTrue(DockerHubCatalog.isExcludedRepository(namespace: "sbx", name: "foo"))
+        XCTAssertTrue(DockerHubCatalog.isExcludedRepository(namespace: "", name: "compose"))
+        XCTAssertFalse(DockerHubCatalog.isExcludedRepository(namespace: "library", name: "nginx"))
     }
 
-    func testParseCategoriesResponseSortsAndValidates() throws {
+    func testParseCategoriesResponsePreservesOrderAndFiltersNonImages() throws {
         let json = """
         [{"name":"Web servers","slug":"web-servers"},
+         {"name":"SBX","slug":"sbx"},
          {"name":"Databases & storage","slug":"databases-and-storage"},
-         {"name":"Networking","slug":"networking"}]
+         {"name":"Compose","slug":"compose"},
+         {"name":"Networking","slug":"networking"},
+         {"name":"Sandboxes","slug":"sandboxes"}]
         """
         let categories = try DockerHubCatalog.parseCategoriesResponse(Data(json.utf8))
-        XCTAssertEqual(categories.map(\.id), ["databases-and-storage", "networking", "web-servers"])
-        XCTAssertEqual(categories.map(\.title), ["Databases & storage", "Networking", "Web servers"])
-        XCTAssertEqual(categories[2].query, "Web servers")
+        XCTAssertEqual(
+            categories.map(\.id),
+            ["web-servers", "databases-and-storage", "networking"]
+        )
+        XCTAssertEqual(
+            categories.map(\.title),
+            ["Web servers", "Databases & storage", "Networking"]
+        )
+        XCTAssertEqual(categories[2].query, "Networking")
+        XCTAssertTrue(DockerHubCatalog.isExcludedCategory(slug: "sbx", title: "SBX"))
+        XCTAssertTrue(DockerHubCatalog.isExcludedCategory(slug: "docker-compose", title: "Docker Compose"))
+        XCTAssertFalse(DockerHubCatalog.isExcludedCategory(slug: "databases-and-storage", title: "Databases & storage"))
         XCTAssertThrowsError(try DockerHubCatalog.parseCategoriesResponse(Data("{}".utf8)))
         XCTAssertThrowsError(try DockerHubCatalog.parseCategoriesResponse(Data("[]".utf8)))
     }
@@ -408,19 +446,19 @@ final class DockerHubCatalogTests: XCTestCase {
 
         let fresh = await client.loadCategories()
         XCTAssertFalse(fresh.offline)
-        XCTAssertEqual(fresh.categories.map(\.id), ["networking", "web-servers"])
+        XCTAssertEqual(fresh.categories.map(\.id), ["web-servers", "networking"])
         XCTAssertEqual(http.calls, [DockerHubCatalog.categoriesURL])
 
         let cached = await client.loadCategories()
         XCTAssertTrue(cached.fromCache)
         XCTAssertEqual(http.calls.count, 1)
-        XCTAssertEqual(cached.categories.map(\.id), ["networking", "web-servers"])
+        XCTAssertEqual(cached.categories.map(\.id), ["web-servers", "networking"])
 
         http.fail = true
         let offline = await client.loadCategories(refresh: true)
         XCTAssertTrue(offline.offline)
         XCTAssertTrue(offline.fromCache)
-        XCTAssertEqual(offline.categories.map(\.id), ["networking", "web-servers"])
+        XCTAssertEqual(offline.categories.map(\.id), ["web-servers", "networking"])
         XCTAssertNotNil(offline.error)
     }
 
