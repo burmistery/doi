@@ -244,10 +244,7 @@ func (a *Agent) startExecProcess(sess *execSession, stdin io.Reader, stdout, std
 			env = append(env, "TERM=xterm-256color")
 		}
 	}
-	cwd := sess.Config.WorkingDir
-	if cwd == "" {
-		cwd = mcCwd
-	}
+	cwd := execCwd(sess.Config.WorkingDir, mcCwd, baseSpec)
 	user := baseUser
 	userSpec := strings.TrimSpace(sess.Config.User)
 	if userSpec == "" {
@@ -267,11 +264,12 @@ func (a *Agent) startExecProcess(sess *execSession, stdin io.Reader, stdout, std
 		}
 	}
 	procSpec := &specs.Process{
-		Args:     append([]string{}, sess.Config.Cmd...),
-		Env:      env,
-		Cwd:      cwd,
-		Terminal: sess.Tty,
-		User:     user,
+		Args:         append([]string{}, sess.Config.Cmd...),
+		Env:          env,
+		Cwd:          cwd,
+		Terminal:     sess.Tty,
+		User:         user,
+		Capabilities: baseCapabilities(baseSpec),
 	}
 	sess.Mu.Lock()
 	rows, cols := sess.Rows, sess.Cols
@@ -309,6 +307,45 @@ func (a *Agent) startExecProcess(sess *execSession, stdin io.Reader, stdout, std
 	}
 	go a.waitExec(sess, process, statusC)
 	return nil
+}
+
+// execCwd выбирает рабочий каталог для exec: явный из запроса, затем
+// рабочий каталог контейнера, затем Cwd из его OCI-спеки и, наконец, "/".
+//
+// У официального nginx (как и у многих образов) WorkingDir в образе пустой,
+// а в спеке контейнера Cwd="/" — без этого fallback runc получал пустой Cwd
+// и падал с chdir: no such file or directory при запуске терминала.
+func execCwd(requested, containerWorkingDir string, baseSpec *specs.Spec) string {
+	cwd := strings.TrimSpace(requested)
+	if cwd == "" {
+		cwd = strings.TrimSpace(containerWorkingDir)
+	}
+	if cwd == "" && baseSpec != nil && baseSpec.Process != nil {
+		cwd = strings.TrimSpace(baseSpec.Process.Cwd)
+	}
+	if cwd == "" {
+		cwd = "/"
+	}
+	return cwd
+}
+
+// baseCapabilities отдаёт capabilities контейнера для exec-процесса, чтобы
+// оболочка root внутри контейнера имела те же права, что и основной процесс.
+func baseCapabilities(baseSpec *specs.Spec) *specs.LinuxCapabilities {
+	if baseSpec == nil || baseSpec.Process == nil {
+		return nil
+	}
+	caps := baseSpec.Process.Capabilities
+	if caps == nil {
+		return nil
+	}
+	return &specs.LinuxCapabilities{
+		Bounding:    append([]string{}, caps.Bounding...),
+		Effective:   append([]string{}, caps.Effective...),
+		Inheritable: append([]string{}, caps.Inheritable...),
+		Permitted:   append([]string{}, caps.Permitted...),
+		Ambient:     append([]string{}, caps.Ambient...),
+	}
 }
 
 func (a *Agent) waitExec(sess *execSession, process containerd.Process, statusC <-chan containerd.ExitStatus) {

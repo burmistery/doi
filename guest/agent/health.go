@@ -203,6 +203,7 @@ func (a *Agent) runHealthcheckExec(mc *managedContainer, test []string, timeout 
 	if baseSpec != nil && baseSpec.Process != nil {
 		user = baseSpec.Process.User
 	}
+	cwd = execCwd("", cwd, baseSpec)
 	if userSpec != "" {
 		if parts := strings.SplitN(userSpec, ":", 2); len(parts) > 0 {
 			if uid, uerr := strconv.ParseUint(parts[0], 10, 32); uerr == nil {
@@ -217,11 +218,12 @@ func (a *Agent) runHealthcheckExec(mc *managedContainer, test []string, timeout 
 		}
 	}
 	procSpec := &specs.Process{
-		Args:     args,
-		Env:      env,
-		Cwd:      cwd,
-		Terminal: false,
-		User:     user,
+		Args:         args,
+		Env:          env,
+		Cwd:          cwd,
+		Terminal:     false,
+		User:         user,
+		Capabilities: baseCapabilities(baseSpec),
 	}
 	output := &healthOutputBuffer{limit: 4096}
 	ioCreate := cio.NewCreator(cio.WithStreams(nil, output, output), cio.WithFIFODir("/run/containerd/fifo"))
