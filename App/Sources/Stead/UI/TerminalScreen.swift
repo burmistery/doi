@@ -26,10 +26,10 @@ struct TerminalScreen: View {
             let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
             return AppCatalog.displayName(name: row.displayName, image: row.image, labels: local?.labels ?? [:])
         }
-        return "Терминал"
+        return loc("Терминал")
     }
 
-    private var isRunning: Bool { row?.isRunning ?? false }
+    private var isRunning: Bool { (row?.isRunning ?? false) && controller.status.isReady }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +39,7 @@ struct TerminalScreen: View {
             inputBar
         }
         .background(SteadColors.bg)
-        .navigationTitle(title)
+        .navigationTitle(loc(title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -295,7 +295,7 @@ struct InfoNote: View {
             Image(systemName: Glyph.info.systemName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(SteadColors.orange)
-            Text(text)
+            Text(loc(text))
                 .font(SteadFont.caption)
                 .foregroundStyle(SteadColors.label2)
             Spacer(minLength: 0)

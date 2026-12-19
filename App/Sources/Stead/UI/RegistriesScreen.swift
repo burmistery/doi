@@ -97,7 +97,7 @@ struct RegistriesScreen: View {
             }
             Button("Отмена", role: .cancel) { pendingDelete = nil }
         } message: { account in
-            Text("Вход для \(account.displayHost) будет удалён. Образы останутся на iPhone.")
+            Text(loc("Вход для %@ будет удалён. Образы останутся на iPhone.", account.displayHost))
         }
     }
 
@@ -230,7 +230,7 @@ struct RegistryFormScreen: View {
                 .steadCard()
 
                 if let errorText, !errorText.isEmpty {
-                    Text(errorText)
+                    Text(loc(errorText))
                         .font(SteadFont.caption)
                         .foregroundStyle(SteadColors.red)
                         .frame(maxWidth: .infinity, alignment: .leading)

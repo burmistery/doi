@@ -18,7 +18,7 @@ struct AppDetailScreen: View {
     private var item: AppItem? {
         guard let row = controller.containerRows.first(where: { $0.id == itemID }) else { return nil }
         let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
-        return AppItem(row: row, local: local)
+        return AppItem(row: row, local: local, engineReady: controller.status.isReady)
     }
 
     var body: some View {
@@ -86,7 +86,7 @@ struct AppDetailScreen: View {
                             controller.startContainer(item.row)
                         }
                     } label: {
-                        Label((item.isRunning || controller.isStartingContainer(item.row)) ? "Остановить" : "Запустить",
+                        Label(loc((item.isRunning || controller.isStartingContainer(item.row)) ? "Остановить" : "Запустить"),
                               systemImage: (item.isRunning || controller.isStartingContainer(item.row)) ? Glyph.stop.systemName : Glyph.play.systemName)
                     }
                     .disabled((item.isRunning || controller.isStartingContainer(item.row))
@@ -323,7 +323,7 @@ struct AppDetailScreen: View {
                     Text("Не запустилось")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(SteadColors.label)
-                    Text(errorText)
+                    Text(loc(errorText))
                         .font(SteadFont.caption)
                         .foregroundStyle(SteadColors.label2)
                         .textSelection(.enabled)

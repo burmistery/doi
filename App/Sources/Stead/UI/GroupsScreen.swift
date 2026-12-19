@@ -204,7 +204,7 @@ struct CloneGroupScreen: View {
             guard let localID = row.localID,
                   let local = controller.localContainers.first(where: { $0.id == localID }),
                   local.groupID == groupName else { return nil }
-            return AppItem(row: row, local: local)
+            return AppItem(row: row, local: local, engineReady: controller.status.isReady)
         }
     }
 
@@ -309,7 +309,7 @@ struct CloneContainerScreen: View {
     private var item: AppItem? {
         guard let row = controller.containerRows.first(where: { $0.id == itemID }) else { return nil }
         let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
-        return AppItem(row: row, local: local)
+        return AppItem(row: row, local: local, engineReady: controller.status.isReady)
     }
 
     var body: some View {

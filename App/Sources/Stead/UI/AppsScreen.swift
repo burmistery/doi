@@ -42,6 +42,9 @@ enum AppRoute: Hashable {
 struct AppItem: Identifiable, Equatable {
     let row: ContainerRow
     let local: LocalContainer?
+    /// Движок сейчас действительно работает; без него контейнер не может быть
+    /// запущен, даже если в старой записи остался state=running/pending.
+    let engineReady: Bool
 
     var id: String { row.id }
     var image: String { row.image.isEmpty ? (local?.imageReference ?? "") : row.image }
@@ -76,16 +79,16 @@ struct AppItem: Identifiable, Equatable {
         WebPorts.webHostPort(ports: hostPorts, image: image)
     }
 
-    var isRunning: Bool { row.isRunning }
-    var isBusyPending: Bool { row.isPending }
+    var isRunning: Bool { row.isRunning && engineReady }
+    var isBusyPending: Bool { row.isPending && engineReady && row.stateLabel != "ошибка" }
 
     var shortNote: String { AppCatalog.shortNote(for: image) }
 
     var statusText: String {
-        if isRunning { return "Работает" }
-        if row.stateLabel == "pending" { return "Создаётся…" }
-        if let error = row.error, !error.isEmpty { return "Не запустилось" }
-        return "Остановлено"
+        if isRunning { return loc("Работает") }
+        if isBusyPending { return loc("Создаётся…") }
+        if let error = row.error, !error.isEmpty { return loc("Не запустилось") }
+        return loc("Остановлено")
     }
 
     var hasError: Bool {
@@ -148,7 +151,7 @@ struct AppsScreen: View {
     private var items: [AppItem] {
         controller.containerRows.map { row in
             let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
-            return AppItem(row: row, local: local)
+            return AppItem(row: row, local: local, engineReady: controller.status.isReady)
         }
         .filter { item in
             guard !hiddenIDs.contains(item.id) else { return false }
@@ -177,7 +180,7 @@ struct AppsScreen: View {
             guard !hiddenIDs.contains(row.id),
                   let local = row.localID.flatMap({ id in controller.localContainers.first { $0.id == id } }),
                   local.groupID == group.name else { return nil }
-            return AppItem(row: row, local: local)
+            return AppItem(row: row, local: local, engineReady: controller.status.isReady)
         }
         .sorted { lhs, rhs in
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
@@ -260,6 +263,13 @@ struct AppsScreen: View {
             }
             .scrollIndicators(.hidden)
             .safeAreaPadding(.top, 8)
+            .overlay {
+                if showPlus {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { showPlus = false } }
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if showPlus {
                     plusMenu
@@ -276,13 +286,6 @@ struct AppsScreen: View {
             .overlay {
                 if openGroupName != nil {
                     groupOverlay
-                }
-            }
-            .overlay {
-                if showPlus {
-                    Color.black.opacity(0.001)
-                        .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { showPlus = false } }
                 }
             }
             .navigationDestination(for: AppRoute.self) { route in
@@ -320,7 +323,7 @@ struct AppsScreen: View {
                 Button("Удалить", role: .destructive) { deleteApp(item) }
                 Button("Отмена", role: .cancel) { pendingDeleteApp = nil }
             } message: { item in
-                Text("«\(item.displayName)» будет остановлено и удалено. Образ и данные в томах останутся.")
+                Text(loc("«%@» будет остановлено и удалено. Образ и данные в томах останутся.", item.displayName))
             }
             .confirmationDialog(
                 "Удалить группу?",
@@ -335,10 +338,10 @@ struct AppsScreen: View {
                 Button("Отмена", role: .cancel) { pendingDeleteGroup = nil }
             } message: { group in
                 let count = controller.localContainers.filter { $0.groupID == group.name }.count
-                Text("Группа «\(group.name)» и \(count) приложений в ней будут остановлены и удалены. Образы и данные в томах останутся.")
+                Text(loc("Группа «%@» и %lld приложений в ней будут остановлены и удалены. Образы и данные в томах останутся.", group.name, count))
             }
             .confirmationDialog("Удалить выбранное?", isPresented: $pendingDeleteSelection, titleVisibility: .visible) {
-                Button("Удалить (\(selection?.count ?? 0))", role: .destructive) { deleteSelectedNow() }
+                Button(loc("Удалить (%lld)", selection?.count ?? 0), role: .destructive) { deleteSelectedNow() }
                 Button("Отмена", role: .cancel) {}
             } message: {
                 Text(selectionDeleteMessage)
@@ -383,7 +386,7 @@ struct AppsScreen: View {
         showPlus = false
         let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else {
-            showToast("В буфере обмена нет текста")
+            showToast("Буфер пуст")
             return
         }
         Task {
@@ -697,7 +700,7 @@ struct AppsScreen: View {
         Button {
             toggle(item)
         } label: {
-            Label(stopMode ? "Остановить" : "Запустить",
+            Label(loc(stopMode ? "Остановить" : "Запустить"),
                   systemImage: stopMode ? Glyph.stop.systemName : Glyph.play.systemName)
         }
         .disabled(stopMode ? !(controller.canStopContainer(item.row) || controller.isStartingContainer(item.row)) : !controller.canStartContainer(item.row))
@@ -769,7 +772,7 @@ struct AppsScreen: View {
         Button {
             toggleGroup(group, members: members)
         } label: {
-            Label(anyRunning ? "Остановить группу" : "Запустить группу",
+            Label(loc(anyRunning ? "Остановить группу" : "Запустить группу"),
                   systemImage: anyRunning ? Glyph.stop.systemName : Glyph.play.systemName)
         }
         .disabled(members.isEmpty || !controller.canLocalOperate)
@@ -812,7 +815,7 @@ struct AppsScreen: View {
     private func multiBar(_ selected: Set<String>) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Text("Выбрано: \(selected.count)")
+                Text(loc("Выбрано: %lld", selected.count))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
                 Spacer(minLength: 4)
@@ -826,7 +829,7 @@ struct AppsScreen: View {
                 .background(Color.white.opacity(0.12), in: Capsule())
             }
             HStack(spacing: 8) {
-                Button(allSelected ? "Снять выбор" : "Выбрать все") {
+                Button(allSelected ? loc("Снять выбор") : loc("Выбрать все")) {
                     if allSelected {
                         selection = []
                     } else {
@@ -839,7 +842,7 @@ struct AppsScreen: View {
                 .padding(.vertical, 8)
                 .background(Color.white.opacity(0.12), in: Capsule())
                 Spacer(minLength: 4)
-                Button("Клонировать (\(selected.count))") {
+                Button(loc("Клонировать (%lld)", selected.count)) {
                     cloneSelected()
                 }
                 .font(.system(size: 13, weight: .semibold))
@@ -848,7 +851,7 @@ struct AppsScreen: View {
                 .padding(.vertical, 8)
                 .background(Color.white.opacity(0.12), in: Capsule())
                 .disabled(selected.isEmpty)
-                Button("Удалить (\(selected.count))") {
+                Button(loc("Удалить (%lld)", selected.count)) {
                     pendingDeleteSelection = true
                 }
                 .font(.system(size: 13, weight: .semibold))
@@ -881,9 +884,9 @@ struct AppsScreen: View {
             local.groupID.map(groupNames.contains) ?? false
         }.count
         var parts: [String] = []
-        if appCount > 0 { parts.append("приложений: \(appCount)") }
-        if !groups.isEmpty { parts.append("групп: \(groups.count) (приложений в них: \(groupApps))") }
-        return "Будет удалено — \(parts.joined(separator: ", ")). Образы и данные в томах останутся."
+        if appCount > 0 { parts.append(loc("приложений: %lld", appCount)) }
+        if !groups.isEmpty { parts.append(loc("групп: %lld (приложений в них: %lld)", groups.count, groupApps)) }
+        return loc("Будет удалено — %@. Образы и данные в томах останутся.", parts.joined(separator: ", "))
     }
 
     private func deleteSelectedNow() {
@@ -926,7 +929,7 @@ struct AppsScreen: View {
             if let first = errors.first {
                 showToast(first)
             } else {
-                showToast("Удалено: \(allRows.count + selectedGroups.count)")
+                showToast(loc("Удалено: %lld", allRows.count + selectedGroups.count))
             }
         }
     }
@@ -1022,7 +1025,7 @@ struct AppsScreen: View {
             if let first = errors.first {
                 showToast(first)
             } else {
-                showToast("Создано копий: \(done)")
+                showToast(loc("Создано копий: %lld", done))
             }
         }
     }
@@ -1110,7 +1113,7 @@ struct AppsScreen: View {
                         return
                     }
                 }
-                showToast("В группе «\(group.name)»")
+                showToast(loc("В группе «%@»", group.name))
                 Haptics.success()
             }
             return true
@@ -1126,14 +1129,14 @@ struct AppsScreen: View {
                             return
                         }
                     }
-                    showToast("В группе «\(existing)»")
+                    showToast(loc("В группе «%@»", existing))
                 } else {
                     var index = 1
-                    var candidate = "Группа"
+                    var candidate = loc("Группа")
                     let taken = Set(controller.containerGroups.map(\.name))
                     while taken.contains(candidate) {
                         index += 1
-                        candidate = "Группа \(index)"
+                        candidate = loc("Группа %lld", index)
                     }
                     groupName = candidate
                     if let error = await controller.createGroup(name: candidate), !error.isEmpty {
@@ -1146,7 +1149,7 @@ struct AppsScreen: View {
                             return
                         }
                     }
-                    showToast("Создана группа «\(candidate)»")
+                    showToast(loc("Создана группа «%@»", candidate))
                 }
                 Haptics.success()
             }
@@ -1312,7 +1315,7 @@ struct MenuRow: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                     )
-                Text(title)
+                Text(loc(title))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(SteadColors.label)
                 Spacer(minLength: 0)

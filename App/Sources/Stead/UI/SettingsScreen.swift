@@ -115,7 +115,7 @@ struct SettingsScreen: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(SteadColors.label)
                     if !engineSubtitle.isEmpty {
-                        Text(engineSubtitle)
+                        Text(loc(engineSubtitle))
                             .font(SteadFont.small)
                             .foregroundStyle(SteadColors.label2)
                     }
@@ -225,9 +225,13 @@ struct SettingsScreen: View {
     private var registriesSubtitle: String {
         if let hub = controller.registryAccounts.first(where: { $0.isDockerHub }) {
             let others = controller.registryAccounts.count - 1
-            return others > 0 ? "Docker Hub · \(hub.login) и ещё \(others)" : "Docker Hub · \(hub.login)"
+            return others > 0
+                ? loc("Docker Hub · %@ и ещё %lld", hub.login, others)
+                : "Docker Hub · \(hub.login)"
         }
-        return controller.registryAccounts.isEmpty ? "Docker Hub и свои реестры" : "Своих реестров: \(controller.registryAccounts.count)"
+        return controller.registryAccounts.isEmpty
+            ? loc("Docker Hub и свои реестры")
+            : loc("Своих реестров: %lld", controller.registryAccounts.count)
     }
 
 
@@ -257,13 +261,13 @@ struct SettingsScreen: View {
         switch controller.status.phase {
         case .ready:
             let active = controller.containerRows.filter { $0.isRunning }.count
-            return active == 0 ? "приложений не запущено" : "работает приложений: \(active)"
+            return active == 0 ? loc("приложений не запущено") : loc("работает приложений: %lld", active)
         case .failed:
-            return "не запустился — подробности в журнале"
+            return loc("не запустился — подробности в журнале")
         case .idle:
             return ""
         default:
-            return controller.operationStage.isEmpty ? "запускается…" : controller.operationStage
+            return controller.operationStage.isEmpty ? loc("запускается…") : controller.operationStage
         }
     }
 }

@@ -87,7 +87,7 @@ struct DiagnosticsScreen: View {
             await loadLogs()
             let size = controller.dataDiskSizeBytes
             if size > 0 {
-                actionNote = "Размер диска данных: \(SteadFormat.bytes(size))"
+                        actionNote = loc("Размер диска данных: %@", SteadFormat.bytes(size))
             }
         }
         .refreshable {
@@ -134,7 +134,7 @@ struct DiagnosticsScreen: View {
                     ListDivider()
                     KeyValueRow(key: "Память", value: SteadFormat.bytes(Int64(info.memTotal)))
                     ListDivider()
-                    KeyValueRow(key: "Приложения", value: "\(info.containersRunning) работают · \(info.containersStopped) остановлены")
+                    KeyValueRow(key: "Приложения", value: loc("%lld работают · %lld остановлены", info.containersRunning, info.containersStopped))
                     ListDivider()
                     KeyValueRow(key: "Образы", value: "\(info.images)")
                     ListDivider()
@@ -203,7 +203,7 @@ struct DiagnosticsScreen: View {
             PlainSectionLabel(text: "Журналы приложений")
             VStack(spacing: 0) {
                 if let info = logInfo {
-                    KeyValueRow(key: "Занято", value: "\(SteadFormat.bytes(info.totalBytes)) · сессий: \(info.sessionCount)")
+                    KeyValueRow(key: "Занято", value: loc("%@ · сессий: %lld", SteadFormat.bytes(info.totalBytes), info.sessionCount))
                     ListDivider()
                     HStack {
                         Text("Хранить")
@@ -277,9 +277,9 @@ struct DiagnosticsScreen: View {
     }
 
     private func daysText(_ days: Int) -> String {
-        if days == 1 { return "1 день" }
-        if [2, 3, 4].contains(days % 10) && ![12, 13, 14].contains(days % 100) { return "\(days) дня" }
-        return "\(days) дней"
+        if days == 1 { return loc("1 день") }
+        if [2, 3, 4].contains(days % 10) && ![12, 13, 14].contains(days % 100) { return loc("%lld дня", days) }
+        return loc("%lld дней", days)
     }
 
     private func loadLogs() async {
@@ -339,7 +339,7 @@ struct DiagnosticsScreen: View {
                     actionError = nil
                     actionNote = nil
                     if let url = controller.makeDiagnosticsBundle() {
-                        actionNote = "Отчёт готов: \(url.lastPathComponent)"
+                        actionNote = loc("Отчёт готов: %@", url.lastPathComponent)
                     }
                 } label: {
                     actionRow(
@@ -468,7 +468,7 @@ struct DiagnosticsScreen: View {
             if let error = await controller.extendDataDisk(toGB: size), !error.isEmpty {
                 actionError = error
             } else {
-                actionNote = "Диск данных увеличен до \(size) ГБ"
+                actionNote = loc("Диск данных увеличен до %lld ГБ", size)
             }
         }
     }
@@ -478,7 +478,7 @@ struct DiagnosticsScreen: View {
     private func loadingRow(_ text: String) -> some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text(text)
+            Text(loc(text))
                 .font(SteadFont.caption)
                 .foregroundStyle(SteadColors.label2)
             Spacer()
@@ -488,7 +488,7 @@ struct DiagnosticsScreen: View {
 
     private func passiveRow(_ text: String) -> some View {
         HStack {
-            Text(text)
+            Text(loc(text))
                 .font(SteadFont.caption)
                 .foregroundStyle(SteadColors.label2)
             Spacer()
@@ -498,7 +498,7 @@ struct DiagnosticsScreen: View {
 
     private func errorRow(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(text)
+            Text(loc(text))
                 .font(SteadFont.caption)
                 .foregroundStyle(SteadColors.red)
                 .textSelection(.enabled)
@@ -518,11 +518,11 @@ struct DiagnosticsScreen: View {
                     .frame(width: 26)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
+                Text(loc(title))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(SteadColors.label)
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                    Text(loc(subtitle))
                         .font(SteadFont.small)
                         .foregroundStyle(SteadColors.label2)
                 }

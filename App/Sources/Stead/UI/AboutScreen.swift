@@ -12,7 +12,7 @@ struct AboutScreen: View {
                     Text(SteadConfig.App.displayName)
                         .font(.system(size: 19, weight: .bold))
                         .foregroundStyle(SteadColors.label)
-                    Text("Версия \(AppInfo.version)")
+                    Text(loc("Версия %@", AppInfo.version))
                         .font(SteadFont.caption)
                         .foregroundStyle(SteadColors.label2)
                 }
@@ -28,7 +28,7 @@ struct AboutScreen: View {
                     ListDivider()
                     KeyValueRow(key: "Версия программы", value: AppInfo.version)
                     ListDivider()
-                    KeyValueRow(key: "Устройство", value: "iPhone")
+                    KeyValueRow(key: "Устройство", value: DeviceModel.fullName)
                     ListDivider()
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) {

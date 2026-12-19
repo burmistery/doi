@@ -120,12 +120,12 @@ struct LibraryScreen: View {
                     }
                     if let error = controller.operationError, !error.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(error)
+                            Text(loc(error))
                                 .font(SteadFont.caption)
                                 .foregroundStyle(SteadColors.red)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if let prompt = controller.registrySignIn {
-                                Button(prompt.title) {
+                                Button(loc(prompt.title)) {
                                     path.append(.registries)
                                 }
                                 .buttonStyle(SoftSmallButtonStyle())
@@ -341,7 +341,7 @@ struct LibraryScreen: View {
                 .progressViewStyle(.linear)
                 .tint(SteadColors.blue)
             HStack(spacing: 6) {
-                Text("\(SteadFormat.bytes(progress.downloadedBytes)) из \(SteadFormat.bytes(progress.totalBytes))")
+                Text(loc("%@ из %@", SteadFormat.bytes(progress.downloadedBytes), SteadFormat.bytes(progress.totalBytes)))
                 Spacer(minLength: 0)
                 Text("\(Int((fraction * 100).rounded()))%")
             }
@@ -386,7 +386,7 @@ struct LibraryScreen: View {
             let loading = installedOnly ? false : (controller.catalogLoading || isSearchingHub)
 
             if installedOnly && downloaded.isEmpty {
-                Text(needle.isEmpty ? "Нет установленных образов" : "Среди установленных ничего не найдено")
+                Text(needle.isEmpty ? loc("Нет установленных образов") : loc("Среди установленных ничего не найдено"))
                     .font(SteadFont.sub)
                     .foregroundStyle(SteadColors.label2)
                     .frame(maxWidth: .infinity)
@@ -397,8 +397,8 @@ struct LibraryScreen: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(needle.isEmpty
-                         ? (isSearchMode ? "Загружаю популярные образы…" : "Загружаю каталог…")
-                         : "Ищу на Docker Hub…")
+                         ? (isSearchMode ? loc("Загружаю популярные образы…") : loc("Загружаю каталог…"))
+                         : loc("Ищу на Docker Hub…"))
                         .font(SteadFont.sub)
                         .foregroundStyle(SteadColors.label2)
                     Spacer(minLength: 0)
@@ -566,7 +566,9 @@ struct LibraryScreen: View {
                             .foregroundStyle(SteadColors.label)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                        Text(look?.name != nil ? row.reference : "Установлен · \(SteadFormat.bytes(row.sizeBytes))")
+                        Text(look?.name != nil
+                             ? row.reference
+                             : loc("Установлен · %@", SteadFormat.bytes(row.sizeBytes)))
                             .font(look?.name != nil
                                   ? .system(size: 12, design: .monospaced)
                                   : .system(size: 13))
@@ -574,7 +576,7 @@ struct LibraryScreen: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         if look?.name != nil {
-                            Text("Установлен · \(SteadFormat.bytes(row.sizeBytes))")
+                            Text(loc("Установлен · %@", SteadFormat.bytes(row.sizeBytes)))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(SteadColors.label2)
                                 .lineLimit(1)
@@ -599,7 +601,7 @@ struct LibraryScreen: View {
 
     private func repoMeta(_ repo: CatalogRepository, installed: Bool) -> String {
         var parts: [String] = []
-        if installed { parts.append("установлен") }
+        if installed { parts.append(loc("установлен")) }
         if repo.isOfficial { parts.append("official") }
         if repo.pullCount > 0 { parts.append(pulls(repo.pullCount)) }
         if repo.starCount > 0 { parts.append("★ \(repo.starCount)") }
@@ -660,7 +662,7 @@ struct ImageDetailScreen: View {
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.7)
                             if let row {
-                                Text("Образ · \(SteadFormat.bytes(row.sizeBytes))")
+                                Text(loc("Образ · %@", SteadFormat.bytes(row.sizeBytes)))
                                     .font(SteadFont.sub)
                                     .foregroundStyle(SteadColors.label2)
                             }
@@ -709,7 +711,7 @@ struct ImageDetailScreen: View {
                 .padding(.top, 18)
 
                 if let actionError, !actionError.isEmpty {
-                    Text(actionError)
+                    Text(loc(actionError))
                         .font(SteadFont.caption)
                         .foregroundStyle(SteadColors.red)
                         .frame(maxWidth: .infinity, alignment: .leading)

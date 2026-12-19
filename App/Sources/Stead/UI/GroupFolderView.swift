@@ -42,7 +42,7 @@ struct GroupFolderView: View {
                   let localID = row.localID,
                   let local = controller.localContainers.first(where: { $0.id == localID }),
                   local.groupID == groupName else { return nil }
-            return AppItem(row: row, local: local)
+            return AppItem(row: row, local: local, engineReady: controller.status.isReady)
         }
     }
 
@@ -61,13 +61,13 @@ struct GroupFolderView: View {
 
     private var subtitle: String {
         let count = members.count
+        if count == 0 { return loc("0 приложений") }
         let noun: String
-        if count % 10 == 1 && count % 100 != 11 { noun = "приложение" }
-        else if (2...4).contains(count % 10) && !(12...14).contains(count % 100) { noun = "приложения" }
-        else { noun = "приложений" }
-        if count == 0 { return "0 приложений" }
-        if anyRunning { return "\(count) \(noun) · работают вместе" }
-        return "\(count) \(noun) · остановлены"
+        if count % 10 == 1 && count % 100 != 11 { noun = loc("приложение") }
+        else if (2...4).contains(count % 10) && !(12...14).contains(count % 100) { noun = loc("приложения") }
+        else { noun = loc("приложений") }
+        if anyRunning { return "\(count) \(noun) · \(loc("работают вместе"))" }
+        return "\(count) \(noun) · \(loc("остановлены"))"
     }
 
     private var columns: [GridItem] {
@@ -180,10 +180,10 @@ struct GroupFolderView: View {
             Button("Удалить", role: .destructive) { deleteMember(item) }
             Button("Отмена", role: .cancel) { pendingDeleteMember = nil }
         } message: { item in
-            Text("«\(item.displayName)» будет остановлено и удалено. Образ и данные в томах останутся.")
+            Text(loc("«%@» будет остановлено и удалено. Образ и данные в томах останутся.", item.displayName))
         }
         .confirmationDialog("Удалить выбранное?", isPresented: $pendingDeleteSelection, titleVisibility: .visible) {
-            Button("Удалить (\(selection?.count ?? 0))", role: .destructive) { deleteSelectedMembers() }
+            Button(loc("Удалить (%lld)", selection?.count ?? 0), role: .destructive) { deleteSelectedMembers() }
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Выбранные приложения будут остановлены и удалены. Образы и данные в томах останутся.")
@@ -218,7 +218,7 @@ struct GroupFolderView: View {
                         Image(systemName: anyRunning ? Glyph.stop.systemName : Glyph.play.systemName)
                             .font(.system(size: 11, weight: .bold))
                     }
-                    Text(anyRunning ? "Остановить" : "Запустить")
+                    Text(anyRunning ? loc("Остановить") : loc("Запустить"))
                         .font(.system(size: 13, weight: .semibold))
                 }
                 .foregroundStyle(SteadColors.label)
@@ -482,7 +482,7 @@ struct GroupFolderView: View {
     private func groupSelectionBar(_ selected: Set<String>) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Text("Выбрано: \(selectedMembers.count)")
+                Text(loc("Выбрано: %lld", selectedMembers.count))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
                 Spacer(minLength: 4)
@@ -496,7 +496,7 @@ struct GroupFolderView: View {
                 .background(Color.white.opacity(0.12), in: Capsule())
             }
             HStack(spacing: 8) {
-                Button(allMembersSelected ? "Снять выбор" : "Выбрать все") {
+                Button(allMembersSelected ? loc("Снять выбор") : loc("Выбрать все")) {
                     if allMembersSelected {
                         selection = []
                     } else {
@@ -509,7 +509,7 @@ struct GroupFolderView: View {
                 .padding(.vertical, 7)
                 .background(Color.white.opacity(0.12), in: Capsule())
                 Spacer(minLength: 4)
-                Button("Клонировать (\(selectedMembers.count))") {
+                Button(loc("Клонировать (%lld)", selectedMembers.count)) {
                     cloneSelectedMembers()
                 }
                 .font(.system(size: 12, weight: .semibold))
@@ -518,7 +518,7 @@ struct GroupFolderView: View {
                 .padding(.vertical, 7)
                 .background(Color.white.opacity(0.12), in: Capsule())
                 .disabled(selectedMembers.isEmpty)
-                Button("Удалить (\(selectedMembers.count))") {
+                Button(loc("Удалить (%lld)", selectedMembers.count)) {
                     pendingDeleteSelection = true
                 }
                 .font(.system(size: 12, weight: .semibold))
@@ -551,7 +551,7 @@ struct GroupFolderView: View {
         if let firstError {
             actionError = firstError
         } else {
-            onNotify("Создано копий: \(cloned)")
+            onNotify(loc("Создано копий: %lld", cloned))
         }
     }
 
@@ -591,7 +591,7 @@ struct GroupFolderView: View {
                 onClose?()
                 onNotify("Папка стала приложением")
             } else {
-                onNotify("Удалено: \(items.count)")
+                onNotify(loc("Удалено: %lld", items.count))
             }
         }
     }

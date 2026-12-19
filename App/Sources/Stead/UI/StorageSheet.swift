@@ -53,7 +53,7 @@ struct StorageSheet: View {
                     overviewCard
                     if let errorText, !errorText.isEmpty {
                         HStack(alignment: .top, spacing: 8) {
-                            Text(errorText)
+                            Text(loc(errorText))
                                 .font(SteadFont.caption)
                                 .foregroundStyle(SteadColors.red)
                                 .textSelection(.enabled)
@@ -80,7 +80,7 @@ struct StorageSheet: View {
                                 title: row.reference,
                                 subtitle: row.presence,
                                 trailing: row.sizeBytes > 0 ? SteadFormat.bytes(row.sizeBytes) : nil,
-                                deleteLabel: "Удалить образ \(row.reference)"
+                                deleteLabel: loc("Удалить образ %@", row.reference)
                             ) {
                                 pending = .image(row)
                             }
@@ -99,9 +99,9 @@ struct StorageSheet: View {
                                 icon: Glyph.folder.systemName,
                                 tint: .pink,
                                 title: volume.name,
-                                subtitle: volume.driver.isEmpty ? "том" : volume.driver,
+                                subtitle: volume.driver.isEmpty ? loc("том") : volume.driver,
                                 trailing: volume.usage.sizeBytes > 0 ? SteadFormat.bytes(volume.usage.sizeBytes) : nil,
-                                deleteLabel: "Удалить том \(volume.name)"
+                                deleteLabel: loc("Удалить том %@", volume.name)
                             ) {
                                 pending = .volume(volume)
                             }
@@ -169,7 +169,7 @@ struct StorageSheet: View {
                 isPresented: $pendingBulk,
                 titleVisibility: .visible
             ) {
-                Button("Удалить (\(selected.count))", role: .destructive) {
+                Button(loc("Удалить (%lld)", selected.count), role: .destructive) {
                     performSelected()
                 }
                 Button("Отмена", role: .cancel) {}
@@ -179,7 +179,7 @@ struct StorageSheet: View {
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     if let toast {
-                        Text(toast)
+                        Text(loc(toast))
                             .font(SteadFont.caption)
                             .foregroundStyle(SteadColors.label)
                             .padding(.horizontal, 14)
@@ -201,19 +201,19 @@ struct StorageSheet: View {
         let imageCount = images.filter { selected.contains(imageKey($0)) }.count
         let volumeCount = volumes.filter { selected.contains(volumeKey($0)) }.count
         var parts: [String] = []
-        if imageCount > 0 { parts.append("образов: \(imageCount)") }
-        if volumeCount > 0 { parts.append("томов: \(volumeCount)") }
-        let tail = volumeCount > 0 ? " Данные выбранных томов будут удалены без возможности восстановления." : ""
-        return "Будет удалено — \(parts.joined(separator: ", ")).\(tail)"
+        if imageCount > 0 { parts.append(loc("образов: %lld", imageCount)) }
+        if volumeCount > 0 { parts.append(loc("томов: %lld", volumeCount)) }
+        let tail = volumeCount > 0 ? loc(" Данные выбранных томов будут удалены без возможности восстановления.") : ""
+        return loc("Будет удалено — %@.%@", parts.joined(separator: ", "), tail)
     }
 
     private var selectionBar: some View {
         HStack(spacing: 8) {
-            Text("Выбрано: \(selected.count)")
+            Text(loc("Выбрано: %lld", selected.count))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(SteadColors.label)
             Spacer(minLength: 4)
-            Button("Удалить (\(selected.count))") {
+            Button(loc("Удалить (%lld)", selected.count)) {
                 pendingBulk = true
             }
             .font(.system(size: 13, weight: .semibold))
@@ -253,12 +253,12 @@ struct StorageSheet: View {
     private var overviewCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(storage.map { "Занято \(SteadFormat.bytes($0.total - $0.free)) из \(SteadFormat.bytes($0.total))" } ?? "Хранилище")
+                Text(storage.map { loc("Занято %@ из %@", SteadFormat.bytes($0.total - $0.free), SteadFormat.bytes($0.total)) } ?? loc("Хранилище"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
                 Spacer(minLength: 8)
                 if let storage {
-                    Text("свободно \(SteadFormat.bytes(storage.free))")
+                    Text(loc("свободно %@", SteadFormat.bytes(storage.free)))
                         .font(SteadFont.caption)
                         .foregroundStyle(SteadColors.label2)
                 }
@@ -288,7 +288,7 @@ struct StorageSheet: View {
             Text(value)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(SteadColors.label)
-            Text(title)
+            Text(loc(title))
                 .font(SteadFont.small)
                 .foregroundStyle(SteadColors.label2)
         }
@@ -305,7 +305,7 @@ struct StorageSheet: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(title)
+                Text(loc(title))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
                 Spacer()
@@ -316,7 +316,7 @@ struct StorageSheet: View {
                 }
             }
             if count == 0 {
-                Text(empty)
+                Text(loc(empty))
                     .font(SteadFont.caption)
                     .foregroundStyle(SteadColors.label2)
                     .padding(.horizontal, 14)
@@ -480,7 +480,7 @@ struct StorageSheet: View {
             hidden.subtract(keys)
             busy = false
             if !errors.isEmpty { errorText = errors.joined(separator: "; ") }
-            if removed > 0 { flash("Удалено: \(removed)") }
+            if removed > 0 { flash(loc("Удалено: %lld", removed)) }
             storage = await StorageInfo.load()
             await controller.loadVolumes()
         }
@@ -517,22 +517,22 @@ enum StorageDeleteTarget: Identifiable {
 
     var dialogTitle: String {
         switch self {
-        case .image(let row): return "Удалить образ \(row.reference)?"
-        case .volume(let volume): return "Удалить том «\(volume.name)»?"
+        case .image(let row): return loc("Удалить образ %@?", row.reference)
+        case .volume(let volume): return loc("Удалить том «%@»?", volume.name)
         }
     }
 
     var confirmTitle: String {
         switch self {
-        case .image: return "Удалить образ"
-        case .volume: return "Удалить том"
+        case .image: return loc("Удалить образ")
+        case .volume: return loc("Удалить том")
         }
     }
 
     var message: String {
         switch self {
-        case .image: return "Образ будет удалён с iPhone и из Docker. Запущенные из него контейнеры не удаляются."
-        case .volume: return "Данные тома будут удалены без возможности восстановления."
+        case .image: return loc("Образ будет удалён с iPhone и из Docker. Запущенные из него контейнеры не удаляются.")
+        case .volume: return loc("Данные тома будут удалены без возможности восстановления.")
         }
     }
 }

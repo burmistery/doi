@@ -24,7 +24,7 @@ struct EngineSettingsScreen: View {
                         .padding(.horizontal, 4)
                 }
                 if let actionNote {
-                    Text(actionNote)
+                    Text(loc(actionNote))
                         .font(SteadFont.caption)
                         .foregroundStyle(SteadColors.label2)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,10 +98,10 @@ struct EngineSettingsScreen: View {
     /// индикатор, без слова «выключено».
     private var statusTitle: String {
         switch controller.status.phase {
-        case .ready: return "Работает"
-        case .preparing, .restoring, .booting, .waitingDocker, .savingGolden: return "Запускается"
-        case .failed: return "Не запустился"
-        case .idle: return "Ядро"
+        case .ready: return loc("Работает")
+        case .preparing, .restoring, .booting, .waitingDocker, .savingGolden: return loc("Запускается")
+        case .failed: return loc("Не запустился")
+        case .idle: return loc("Ядро")
         }
     }
 
@@ -111,15 +111,17 @@ struct EngineSettingsScreen: View {
             let active = controller.containerRows.filter { $0.isRunning }.count
             let source: String
             switch controller.status.source {
-            case .golden: source = "из снимка"
-            case .cold: source = "с нуля"
+            case .golden: source = loc("из снимка")
+            case .cold: source = loc("с нуля")
             default: source = "Docker Engine 27"
             }
-            return active == 0 ? "\(source) · приложений не запущено" : "\(source) · приложений запущено: \(active)"
+            return active == 0
+                ? "\(source) · \(loc("приложений не запущено"))"
+                : "\(source) · \(loc("приложений запущено: %lld", active))"
         case .idle:
             return ""
         default:
-            return controller.status.detail.isEmpty ? (controller.operationStage.isEmpty ? "Подождите…" : controller.operationStage) : controller.status.detail
+            return controller.status.detail.isEmpty ? (controller.operationStage.isEmpty ? loc("Подождите…") : controller.operationStage) : controller.status.detail
         }
     }
 
@@ -128,11 +130,11 @@ struct EngineSettingsScreen: View {
             HStack(spacing: 12) {
                 GlyphTile(glyph: .box, tint: controller.status.isReady ? .green : .gray, size: .md)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(statusTitle)
+                    Text(loc(statusTitle))
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(SteadColors.label)
                     if !statusSubtitle.isEmpty {
-                        Text(statusSubtitle)
+                        Text(loc(statusSubtitle))
                             .font(SteadFont.caption)
                             .foregroundStyle(SteadColors.label2)
                             .lineLimit(2)
@@ -224,19 +226,19 @@ struct EngineSettingsScreen: View {
 
     private var plannedMemoryText: String {
         let megabytes = controller.plannedMemoryMB > 0 ? controller.plannedMemoryMB : SteadConfig.VM.memoryMB
-        if megabytes % 1024 == 0 { return "Автоматически · \(megabytes / 1024) ГБ" }
-        return String(format: "Автоматически · %.1f ГБ", Double(megabytes) / 1024.0)
+        if megabytes % 1024 == 0 { return loc("Автоматически · %lld ГБ", megabytes / 1024) }
+        return loc("Автоматически · %.1f ГБ", Double(megabytes) / 1024.0)
     }
 
     private var plannedCPUsText: String {
         let cpus = controller.plannedCPUs > 0 ? controller.plannedCPUs : SteadConfig.VM.cpus
-        return "Автоматически · все ядра телефона (\(cpus))"
+        return loc("Автоматически · все ядра телефона (%lld)", cpus)
     }
 
     private var plannedSwapText: String {
         let megabytes = controller.swapMB
-        guard megabytes > 0 else { return "Автоматически" }
-        if megabytes % 1024 == 0 { return "Автоматически · \(megabytes / 1024) ГБ" }
-        return String(format: "Автоматически · %.1f ГБ", Double(megabytes) / 1024.0)
+        guard megabytes > 0 else { return loc("Автоматически") }
+        if megabytes % 1024 == 0 { return loc("Автоматически · %lld ГБ", megabytes / 1024) }
+        return loc("Автоматически · %.1f ГБ", Double(megabytes) / 1024.0)
     }
 }

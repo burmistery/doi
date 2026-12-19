@@ -49,7 +49,7 @@ struct SectionLabel: View {
     var second = false
 
     var body: some View {
-        Text(text.uppercased())
+        Text(loc(text).uppercased())
             .font(SteadFont.section)
             .tracking(0.8)
             .foregroundStyle(second ? SteadColors.seclSecond : SteadColors.secl)
@@ -65,7 +65,7 @@ struct PlainSectionLabel: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(loc(text))
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(SteadColors.label2)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,7 +263,7 @@ struct SearchField: View {
             Image(systemName: Glyph.search.systemName)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(SteadColors.label2)
-            TextField(placeholder, text: $text)
+            TextField(loc(placeholder), text: $text)
                 .font(.system(size: 16))
                 .foregroundStyle(SteadColors.label)
                 .textInputAutocapitalization(.never)
@@ -277,7 +277,7 @@ struct SearchField: View {
                         .foregroundStyle(SteadColors.label3)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Очистить поиск")
+                .accessibilityLabel(loc("Очистить поиск"))
             }
         }
         .padding(.horizontal, 13)
@@ -305,12 +305,12 @@ struct TiledRow<Trailing: View>: View {
         HStack(spacing: 12) {
             GlyphTile(glyph: glyph, tint: tint, size: .sm)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(loc(title))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(SteadColors.label)
                     .lineLimit(1)
                 if !subtitle.isEmpty {
-                    Text(subtitle)
+                    Text(loc(subtitle))
                         .font(.system(size: 12.5))
                         .foregroundStyle(SteadColors.label2)
                         .lineLimit(2)
@@ -340,11 +340,11 @@ struct KeyValueRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(key)
+            Text(loc(key))
                 .font(SteadFont.body)
                 .foregroundStyle(SteadColors.label2)
             Spacer(minLength: 12)
-            Text(value)
+            Text(loc(value))
                 .font(mono ? SteadFont.mono : SteadFont.body)
                 .foregroundStyle(SteadColors.label)
                 .multilineTextAlignment(.trailing)
@@ -377,7 +377,7 @@ struct ToastView: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(loc(text))
             .font(.system(size: 13.5, weight: .medium))
             .foregroundStyle(SteadColors.label)
             .padding(.horizontal, 16)
@@ -401,13 +401,13 @@ struct LargeHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(loc(title))
                     .font(compact ? SteadFont.appsTitle : SteadFont.largeTitle)
                     .tracking(-0.6)
                     .foregroundStyle(SteadColors.label)
                     .lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                    Text(loc(subtitle))
                         .font(.system(size: 12.5))
                         .foregroundStyle(SteadColors.label2)
                         .lineLimit(2)

@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "Stead scans QR codes shared with you as app recipes.";
+"NSLocalNetworkUsageDescription" = "Stead runs Docker containers on your phone and opens their ports for access from the local network.";

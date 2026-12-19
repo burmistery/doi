@@ -65,12 +65,12 @@ struct ContainerFormScreen: View {
                 }
                 if let text = localError ?? controller.operationError, !text.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(text)
+                        Text(loc(text))
                             .font(SteadFont.caption)
                             .foregroundStyle(SteadColors.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let prompt = controller.registrySignIn {
-                            Button(prompt.title) {
+                            Button(loc(prompt.title)) {
                                 path.append(.registries)
                             }
                             .buttonStyle(SoftSmallButtonStyle())
@@ -112,7 +112,7 @@ struct ContainerFormScreen: View {
                     .padding(.top, 12)
                 }
                 submitButton
-                if isEdit, let row = editRow {
+                if isEdit {
                     Button(role: .destructive) {
                         confirmDelete = true
                     } label: {
@@ -130,7 +130,7 @@ struct ContainerFormScreen: View {
             .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
-        .navigationTitle(isEdit ? "Изменить приложение" : "Новое приложение")
+        .navigationTitle(isEdit ? loc("Изменить приложение") : loc("Новое приложение"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: loadInitial)
         .sheet(isPresented: $showRunPaste) {
@@ -156,7 +156,7 @@ struct ContainerFormScreen: View {
                 Text(AppCatalog.displayName(name: draft.name, image: draft.imageReference, labels: draft.labels))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(SteadColors.label)
-                Text(isRunning(draft) ? "Работает · изменения применятся после перезапуска" : "Остановлено")
+                Text(isRunning(draft) ? loc("Работает · изменения применятся после перезапуска") : loc("Остановлено"))
                     .font(SteadFont.caption)
                     .foregroundStyle(SteadColors.label2)
             }
@@ -241,7 +241,7 @@ struct ContainerFormScreen: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(lanAccess ? "В локальной сети" : "Только с этого iPhone")
+                            Text(lanAccess ? loc("В локальной сети") : loc("Только с этого iPhone"))
                                 .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(SteadColors.blue)
                             Image(systemName: Glyph.chev.systemName)
@@ -331,14 +331,14 @@ struct ContainerFormScreen: View {
                             Text("Все параметры добавлены")
                         } else {
                             ForEach(availableOptions) { option in
-                                Button(option.title) {
+                                Button(loc(option.title)) {
                                     addOption(option)
                                 }
                             }
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Text(availableOptions.isEmpty ? "Все добавлены" : "Добавить параметр")
+                            Text(availableOptions.isEmpty ? loc("Все добавлены") : loc("Добавить параметр"))
                                 .font(.system(size: 14, weight: .medium))
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 11, weight: .semibold))
@@ -374,7 +374,7 @@ struct ContainerFormScreen: View {
         let option = item.wrappedValue.option
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(option.title)
+                Text(loc(option.title))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(SteadColors.label2)
                 HelpBadge(help: option.help)
@@ -384,7 +384,7 @@ struct ContainerFormScreen: View {
             case .restart:
                 Picker("Перезапуск", selection: item.value) {
                     ForEach(ContainerRestartMode.allCases, id: \.rawValue) { mode in
-                        Text(mode.title).tag(mode.rawValue)
+                        Text(loc(mode.title)).tag(mode.rawValue)
                     }
                 }
                 .labelsHidden()
@@ -610,7 +610,7 @@ struct ContainerFormScreen: View {
                     .lineLimit(5...12)
                     .steadField()
                 if let runPasteError, !runPasteError.isEmpty {
-                    Text(runPasteError)
+                    Text(loc(runPasteError))
                         .font(SteadFont.caption)
                         .foregroundStyle(SteadColors.red)
                 }
@@ -703,7 +703,7 @@ struct ContainerFormScreen: View {
         Button {
             submit()
         } label: {
-            Text(isEdit ? "Сохранить" : "Запустить")
+            Text(isEdit ? loc("Сохранить") : loc("Запустить"))
         }
         .buttonStyle(PrimaryButtonStyle(tint: submitEnabled ? SteadColors.blue : SteadColors.bg4))
         .disabled(!submitEnabled)
@@ -1530,7 +1530,7 @@ struct HelpBadge: View {
         .sheet(isPresented: $shown) {
             NavigationStack {
                 ScrollView {
-                    Text(text)
+                    Text(loc(text))
                         .font(.system(size: 14))
                         .foregroundStyle(SteadColors.label2)
                         .lineSpacing(3)
@@ -1538,7 +1538,7 @@ struct HelpBadge: View {
                         .padding(16)
                 }
                 .background(SteadColors.bg)
-                .navigationTitle(title)
+                .navigationTitle(loc(title))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {

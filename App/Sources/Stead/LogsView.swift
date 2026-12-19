@@ -10,7 +10,7 @@ struct LogsView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    Text(controller.viewedText.isEmpty ? "Логов пока нет" : controller.viewedText)
+                    Text(controller.viewedText.isEmpty ? loc("Логов пока нет") : controller.viewedText)
                         .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -22,7 +22,7 @@ struct LogsView: View {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
-            .navigationTitle(controller.viewedTitle)
+            .navigationTitle(loc(controller.viewedTitle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -37,7 +37,7 @@ struct LogsView: View {
                     Button {
                         controller.copyViewed()
                     } label: {
-                        Label(controller.copied ? "Скопировано" : "Копировать",
+                        Label(controller.copied ? loc("Скопировано") : loc("Копировать"),
                               systemImage: controller.copied ? "checkmark" : "doc.on.doc")
                     }
                 }

@@ -39,7 +39,7 @@ struct QRScannerSheet: View {
                         scannerArea
                     }
                     if let errorText, !errorText.isEmpty {
-                        Text(errorText)
+                        Text(loc(errorText))
                             .font(SteadFont.caption)
                             .foregroundStyle(SteadColors.red)
                             .frame(maxWidth: .infinity, alignment: .leading)

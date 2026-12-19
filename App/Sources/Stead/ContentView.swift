@@ -20,10 +20,10 @@ enum SteadTab: Hashable, CaseIterable {
 
     var title: String {
         switch self {
-        case .apps: return "Приложения"
-        case .library: return "Библиотека"
-        case .storage: return "Хранилище"
-        case .settings: return "Профиль"
+        case .apps: return loc("Приложения")
+        case .library: return loc("Библиотека")
+        case .storage: return loc("Хранилище")
+        case .settings: return loc("Профиль")
         }
     }
 }
@@ -33,9 +33,9 @@ enum SteadAppearance: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: return "Как в системе"
-        case .light: return "Светлое"
-        case .dark: return "Тёмное"
+        case .system: return loc("Как в системе")
+        case .light: return loc("Светлое")
+        case .dark: return loc("Тёмное")
         }
     }
 

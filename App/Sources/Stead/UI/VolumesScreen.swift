@@ -92,7 +92,7 @@ struct VolumesScreen: View {
 
                 if let actionError, !actionError.isEmpty {
                     HStack(alignment: .top, spacing: 8) {
-                        Text(actionError)
+                        Text(loc(actionError))
                             .font(SteadFont.caption)
                             .foregroundStyle(SteadColors.red)
                             .textSelection(.enabled)
@@ -119,7 +119,7 @@ struct VolumesScreen: View {
             .padding(.bottom, 128)
         }
         .scrollIndicators(.hidden)
-        .navigationTitle(rootTitle)
+            .navigationTitle(loc(rootTitle))
         .navigationBarTitleDisplayMode(.inline)
         .task { await controller.loadVolumes() }
         .refreshable { await controller.loadVolumes() }
@@ -131,7 +131,7 @@ struct VolumesScreen: View {
             Button("Отмена", role: .cancel) {}
         }
         .confirmationDialog(
-            "Удалить том \(pendingDelete?.name ?? "")?",
+            loc("Удалить том %@?", pendingDelete?.name ?? ""),
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             titleVisibility: .visible
         ) {
@@ -145,18 +145,18 @@ struct VolumesScreen: View {
     private var deviceFreeCaption: String {
         guard let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
               let capacity = values.volumeAvailableCapacityForImportantUsage, capacity > 0 else {
-            return "Тома данных ваших приложений"
+            return loc("Тома данных ваших приложений")
         }
-        return "Свободно на iPhone: \(SteadFormat.bytes(capacity))"
+        return loc("Свободно на iPhone: %@", SteadFormat.bytes(capacity))
     }
 
     private func volumeSubtitle(_ volume: DockerVolume) -> String {
         var parts: [String] = []
         if volume.sizeBytes > 0 { parts.append(SteadFormat.bytes(volume.sizeBytes)) }
         if volume.refCount > 0 {
-            parts.append("используется: \(volume.refCount)")
+            parts.append(loc("используется: %lld", volume.refCount))
         } else {
-            parts.append("не используется")
+            parts.append(loc("не используется"))
         }
         return parts.joined(separator: " · ")
     }
@@ -230,7 +230,7 @@ struct VolumeFilesScreen: View {
 
                 if let actionError, !actionError.isEmpty {
                     HStack(alignment: .top, spacing: 8) {
-                        Text(actionError)
+                        Text(loc(actionError))
                             .font(SteadFont.caption)
                             .foregroundStyle(SteadColors.red)
                             .textSelection(.enabled)
@@ -309,14 +309,14 @@ struct VolumeFilesScreen: View {
             Button("Создать") { createFolder() }
             Button("Отмена", role: .cancel) {}
         }
-        .confirmationDialog("Удалить папку \(path)?", isPresented: $confirmDeleteFolder, titleVisibility: .visible) {
+        .confirmationDialog(loc("Удалить папку %@?", path), isPresented: $confirmDeleteFolder, titleVisibility: .visible) {
             Button("Удалить", role: .destructive) { deleteCurrentFolder() }
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Все файлы внутри будут удалены.")
         }
         .confirmationDialog(
-            "Удалить \(pendingDeleteEntry?.isDirectory == true ? "папку" : "файл") «\(pendingDeleteEntry?.name ?? "")»?",
+            loc("Удалить %@ «%@»?", pendingDeleteEntry?.isDirectory == true ? loc("папку") : loc("файл"), pendingDeleteEntry?.name ?? ""),
             isPresented: Binding(
                 get: { pendingDeleteEntry != nil },
                 set: { if !$0 { pendingDeleteEntry = nil } }
@@ -331,9 +331,9 @@ struct VolumeFilesScreen: View {
             }
             Button("Отмена", role: .cancel) { pendingDeleteEntry = nil }
         } message: {
-            Text(pendingDeleteEntry?.isDirectory == true
+            Text(loc(pendingDeleteEntry?.isDirectory == true
                  ? "Папка и все файлы внутри будут удалены без возможности восстановления."
-                 : "Файл будет удалён без возможности восстановления.")
+                 : "Файл будет удалён без возможности восстановления."))
         }
     }
 
@@ -379,9 +379,9 @@ struct VolumeFilesScreen: View {
     }
 
     private func entrySubtitle(_ entry: DockerVolumeFileEntry) -> String {
-        if entry.isDirectory { return entry.symlink.map { "ссылка → \($0)" } ?? "папка" }
+        if entry.isDirectory { return entry.symlink.map { loc("ссылка → %@", $0) } ?? loc("папка") }
         var parts = [SteadFormat.bytes(entry.sizeBytes)]
-        if let link = entry.symlink { parts.append("ссылка → \(link)") }
+        if let link = entry.symlink { parts.append(loc("ссылка → %@", link)) }
         return parts.joined(separator: " · ")
     }
 
