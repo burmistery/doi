@@ -49,6 +49,8 @@ struct GroupBlockView: View {
 
     @EnvironmentObject private var controller: EngineController
 
+    private var groupTint: GlyphTint { GroupAppearance.tint(for: group.name) }
+    private var tintColor: Color { groupTint.blockColor }
     private var runningCount: Int { members.filter { $0.isRunning }.count }
     private var anyRunning: Bool { runningCount > 0 }
     private var allRunning: Bool { !members.isEmpty && runningCount == members.count }
@@ -101,7 +103,7 @@ struct GroupBlockView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canToggle)
-                    .accessibilityLabel(anyRunning ? "Остановить группу" : "Запустить группу")
+                    .accessibilityLabel(loc(anyRunning ? "Остановить группу" : "Запустить группу"))
 
                     ZStack {
                         Rectangle().fill(Color.black.opacity(0.42))
@@ -122,29 +124,53 @@ struct GroupBlockView: View {
                 .frame(width: s, height: s * 0.4)
             }
             .frame(width: s, height: s)
+            .clipShape(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 20,
+                    bottomTrailingRadius: 20,
+                    topTrailingRadius: 20,
+                    style: .continuous
+                )
+            )
         }
         .aspectRatio(1, contentMode: .fit)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+        // Фон как у всех блоков приложений (стекло + градиент цвета группы),
+        // но в форме папки macOS: со «шляпкой» сверху слева (макет `s-apps`,
+        // `.block.grp`), цветная обводка 2 pt и свечение-тень в цвет группы.
+        .background(alignment: .top) {
+            GeometryReader { geo in
+                let s = geo.size.width
+                let tab: CGFloat = 10
+                FolderBlockShape(tabHeight: tab, bodyRadius: 20)
                     .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: 0xFF375F).opacity(0.26), Color(hex: 0xBF5AF2).opacity(0.08)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                    .overlay(
+                        FolderBlockShape(tabHeight: tab, bodyRadius: 20)
+                            .fill(Color.white.opacity(0.05))
                     )
+                    .overlay(
+                        FolderBlockShape(tabHeight: tab, bodyRadius: 20)
+                            .fill(
+                                LinearGradient(
+                                    colors: [tintColor.opacity(0.28), tintColor.opacity(0.06)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    )
+                    .overlay(
+                        FolderBlockShape(tabHeight: tab, bodyRadius: 20)
+                            .stroke(
+                                isDropTarget ? SteadColors.blue : tintColor.opacity(0.95),
+                                lineWidth: isDropTarget ? 2.5 : 2
+                            )
+                    )
+                    .shadow(color: (isDropTarget ? SteadColors.blue : tintColor).opacity(0.55), radius: 8, x: 0, y: 2)
+                    .shadow(color: .black.opacity(0.32), radius: 12, y: 8)
+                    .frame(width: s, height: s + tab)
+                    .offset(y: -tab)
             }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(isDropTarget ? SteadColors.blue : Color(hex: 0xFF375F).opacity(0.5), lineWidth: isDropTarget ? 2 : 1)
-        )
+        }
         .scaleEffect(isDropTarget ? 1.04 : 1)
         .animation(.easeOut(duration: 0.15), value: isDropTarget)
     }
@@ -213,7 +239,7 @@ struct CloneGroupScreen: View {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
-                        GlyphTile(glyph: .folder, tint: .pink, size: .lg)
+                        GlyphTile(glyph: .folder, tint: GroupAppearance.tint(for: groupName), size: .lg)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(groupName)
                                 .font(.system(size: 19, weight: .bold))

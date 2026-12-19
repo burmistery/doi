@@ -32,6 +32,8 @@ struct GroupFolderView: View {
     @State private var pendingDeleteMember: AppItem?
     @State private var pendingDeleteSelection = false
 
+    private var groupTint: GlyphTint { GroupAppearance.tint(for: groupName) }
+
     private var group: LocalGroup? {
         controller.containerGroups.first { $0.name == groupName }
     }
@@ -132,14 +134,15 @@ struct GroupFolderView: View {
                 .fill(.ultraThinMaterial)
                 .overlay(
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(Color(hex: 0x2A1620).opacity(0.42))
+                        .fill(Color(hex: 0x121216).opacity(0.46))
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(Color(hex: 0xFF375F).opacity(0.45), lineWidth: 1)
+                .strokeBorder(groupTint.blockColor.opacity(0.75), lineWidth: 1.5)
         )
+        .shadow(color: groupTint.blockColor.opacity(0.32), radius: 18, y: 6)
         .shadow(color: .black.opacity(0.5), radius: 28, y: 14)
         .sheet(item: $browser) { target in
             SafariSheet(url: target.url).ignoresSafeArea()
@@ -195,7 +198,7 @@ struct GroupFolderView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            GlyphTile(glyph: .folder, tint: .pink, size: .lg)
+            GlyphTile(glyph: .folder, tint: groupTint, size: .lg)
             VStack(alignment: .leading, spacing: 2) {
                 Text(groupName)
                     .font(.system(size: 19, weight: .bold))
