@@ -45,6 +45,12 @@ struct AppItem: Identifiable, Equatable {
     /// Движок сейчас действительно работает; без него контейнер не может быть
     /// запущен, даже если в старой записи остался state=running/pending.
     let engineReady: Bool
+    /// Живой список Docker прочитан — только он подтверждает, что контейнер
+    /// действительно работает; локальной записи без контейнера в Docker мало.
+    let dockerKnown: Bool
+    /// Фактическое состояние контейнера в живом списке Docker (`nil` — списка
+    /// нет или контейнер в нём не найден).
+    let dockerState: String?
 
     var id: String { row.id }
     var image: String { row.image.isEmpty ? (local?.imageReference ?? "") : row.image }
@@ -79,7 +85,19 @@ struct AppItem: Identifiable, Equatable {
         WebPorts.webHostPort(ports: hostPorts, image: image)
     }
 
-    var isRunning: Bool { row.isRunning && engineReady }
+    /// Приложение работает, только когда движок готов и Docker реально
+    /// подтверждает запущенный контейнер; готовность движка сама по себе,
+    /// локальная запись `running` или ожидание создания — не работа.
+    var isRunning: Bool {
+        guard engineReady else { return false }
+        if dockerKnown {
+            guard let dockerState else { return false }
+            return dockerState == "running" || dockerState == "restarting"
+        }
+        return row.isRunning
+    }
+    /// Запись ждёт создания в Docker: это не активное приложение, в секцию
+    /// «Работают» такие не попадают.
     var isBusyPending: Bool { row.isPending && engineReady && row.stateLabel != "ошибка" }
 
     var shortNote: String { AppCatalog.shortNote(for: image) }
@@ -104,6 +122,25 @@ struct AppItem: Identifiable, Equatable {
         guard let port = webPort else { return nil }
         let host = lanAddress ?? "localhost"
         return URL(string: "http://\(host):\(port)")
+    }
+}
+
+@MainActor
+extension EngineController {
+    /// Строка приложения для UI: работает ли приложение, решает живой Docker,
+    /// а не одна лишь готовность движка или локальная запись.
+    func appItem(for row: ContainerRow) -> AppItem {
+        let local = row.localID.flatMap { id in localContainers.first { $0.id == id } }
+        let dockerState = dockerContainersKnown
+            ? row.dockerID.flatMap { id in dockerContainers.first(where: { $0.id == id })?.state }
+            : nil
+        return AppItem(
+            row: row,
+            local: local,
+            engineReady: status.isReady,
+            dockerKnown: dockerContainersKnown,
+            dockerState: dockerState
+        )
     }
 }
 
@@ -149,10 +186,7 @@ struct AppsScreen: View {
     /// показываются внутри её окна (папки). Если группы больше нет в списке
     /// групп, приложение не прячем — иначе оно «исчезает», продолжая работать.
     private var items: [AppItem] {
-        controller.containerRows.map { row in
-            let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
-            return AppItem(row: row, local: local, engineReady: controller.status.isReady)
-        }
+        controller.containerRows.map { controller.appItem(for: $0) }
         .filter { item in
             guard !hiddenIDs.contains(item.id) else { return false }
             if let group = item.local?.groupID, !group.isEmpty, knownGroupNames.contains(group) {
@@ -172,15 +206,15 @@ struct AppsScreen: View {
         controller.containerRows.isEmpty && controller.containerGroups.isEmpty
     }
 
-    private var running: [AppItem] { items.filter { $0.isRunning || $0.isBusyPending } }
-    private var stopped: [AppItem] { items.filter { !$0.isRunning && !$0.isBusyPending } }
+    private var running: [AppItem] { items.filter { $0.isRunning } }
+    private var stopped: [AppItem] { items.filter { !$0.isRunning } }
 
     private func members(of group: LocalGroup) -> [AppItem] {
         controller.containerRows.compactMap { row in
             guard !hiddenIDs.contains(row.id),
                   let local = row.localID.flatMap({ id in controller.localContainers.first { $0.id == id } }),
                   local.groupID == group.name else { return nil }
-            return AppItem(row: row, local: local, engineReady: controller.status.isReady)
+            return controller.appItem(for: row)
         }
         .sorted { lhs, rhs in
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
@@ -188,11 +222,12 @@ struct AppsScreen: View {
         }
     }
 
+    /// Активные — только реально работающие приложения; «Создаётся…» и
+    /// запускающиеся остаются в «Остановлены», пока Docker не подтвердит старт.
     private var runningCells: [GridCell] {
-        let memberIDs = Set(running.map(\.id))
         let cells = groups.compactMap { group -> GridCell? in
             let list = members(of: group)
-            guard list.contains(where: { memberIDs.contains($0.id) || $0.isBusyPending }) else { return nil }
+            guard list.contains(where: { $0.isRunning }) else { return nil }
             return .group(group, list)
         }
         return cells + running.map { GridCell.app($0) }
@@ -200,7 +235,7 @@ struct AppsScreen: View {
 
     private var stoppedCells: [GridCell] {
         let activeGroupNames = Set(groups.filter { group in
-            members(of: group).contains { $0.isRunning || $0.isBusyPending }
+            members(of: group).contains { $0.isRunning }
         }.map(\.name))
         let cells = groups.compactMap { group -> GridCell? in
             guard !activeGroupNames.contains(group.name) else { return nil }

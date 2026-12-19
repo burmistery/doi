@@ -44,17 +44,17 @@ struct GroupFolderView: View {
                   let localID = row.localID,
                   let local = controller.localContainers.first(where: { $0.id == localID }),
                   local.groupID == groupName else { return nil }
-            return AppItem(row: row, local: local, engineReady: controller.status.isReady)
+            return controller.appItem(for: row)
         }
     }
 
     private var running: [AppItem] {
-        members.filter { $0.isRunning || $0.isBusyPending }
+        members.filter { $0.isRunning }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 
     private var stopped: [AppItem] {
-        members.filter { !$0.isRunning && !$0.isBusyPending }
+        members.filter { !$0.isRunning }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 

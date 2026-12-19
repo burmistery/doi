@@ -29,7 +29,10 @@ struct TerminalScreen: View {
         return loc("Терминал")
     }
 
-    private var isRunning: Bool { (row?.isRunning ?? false) && controller.status.isReady }
+    private var isRunning: Bool {
+        guard let row else { return false }
+        return controller.appItem(for: row).isRunning
+    }
 
     var body: some View {
         VStack(spacing: 0) {
