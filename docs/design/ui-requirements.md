@@ -243,7 +243,7 @@
 1. **«Работают» — только фактически работающие**: приложение считается работающим, когда движок готов и живой список Docker подтверждает состояние контейнера `running`/`restarting`. Готовность движка сама по себе, локальная запись `running` без контейнера в Docker и ожидание создания не делают приложение работающим.
 2. **Секции**: `isRunning` определяет «Работают»/«Остановлены» в `AppsScreen` и окне группы; `isBusyPending` («Создаётся…») и запускающиеся остаются в «Остановлены», пока Docker не подтвердит запуск. Группа попадает в «Работают» только при хотя бы одном реально работающем участнике.
 3. **Единое состояние**: `AppItem` строится через `EngineController.appItem(for:)` по `dockerContainers`/`dockerContainersKnown`; это используют `AppsScreen`, `AppDetailScreen`, `GroupFolderView`, `GroupsScreen`, `TerminalScreen`.
-4. **Задача `dev`**: в `CatalogMerge.containers` при `dockerKnown == true` несовпавшая локальная запись не должна отдавать `stateLabel=running` (и `.pending` как активность); `ContainerRow.isRunning` и гейты `canStartContainer`/`canStopContainer` должны опираться на живой Docker, плюс тест.
+4. **Сделано (dev `0e37436`)**: `CatalogMerge.containers` при `dockerKnown == true` для несовпавшей локальной записи отдаёт `exited` (для `.running`) и «ждёт Docker» (для `.pending`), обнуляет устаревший `dockerID`; `ContainerRow.isRunning` требует `!isPending`; тест `testCatalogMergeIgnoresLocalRunningWhenDockerIsKnownAndMissing`; `canStartContainer`/`canStopContainer` и запуск/остановка групп проверены.
 
 ## 2. Требования к движку и API (dev)
 
