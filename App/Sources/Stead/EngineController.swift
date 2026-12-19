@@ -1753,6 +1753,38 @@ final class EngineController: ObservableObject {
         return nil
     }
 
+    /// Распустить группы, где осталось не больше одного приложения: последнее
+    /// приложение возвращается в общий список, группа и её сеть удаляются
+    /// (как в макете — «Папка стала приложением»).
+    func collapseLoneGroups() async {
+        guard !operationBusy else { return }
+        for group in containerGroups {
+            let members = containers(inGroup: group.name)
+            guard members.count <= 1 else { continue }
+            if let last = members.first {
+                var updated = last
+                updated.groupID = nil
+                if let row = containerRows.first(where: { $0.localID == last.id }) {
+                    let error = await setContainerGroup(row, to: nil)
+                    if let error, !error.isEmpty { continue }
+                } else {
+                    let oldDockerID = updated.dockerID
+                    updated.dockerID = nil
+                    do {
+                        try Self.updateContainer(updated, in: localStore)
+                    } catch {
+                        continue
+                    }
+                    if let oldDockerID { enqueuePendingDelete(containerID: oldDockerID, removeVolumes: false) }
+                    loadLocalState()
+                }
+            }
+            _ = await deleteGroup(name: group.name)
+            log.info("сети", "группа \(group.name) стала приложением: осталось меньше двух")
+            refreshLog()
+        }
+    }
+
     /// Запустить контейнеры группы. Если ВМ выключена — сначала включает её,
     /// затем последовательно создаёт недостающие контейнеры группы и запускает
     /// их (остальные контейнеры не трогает и не пересоздаёт). Возвращает `nil`
@@ -4121,7 +4153,9 @@ final class EngineController: ObservableObject {
         guard !operationBusy else { return }
         operationError = nil
         let displayName = row.displayName
+        var groupBefore: String?
         if let localID = row.localID {
+            groupBefore = localContainers.first(where: { $0.id == localID })?.groupID
             do {
                 var list = try localStore.containers()
                 list.removeAll { $0.id == localID }
@@ -4137,6 +4171,9 @@ final class EngineController: ObservableObject {
         guard let dockerID = row.dockerID else {
             log.info("контейнеры", "контейнер удалён с iPhone: \(displayName)")
             refreshLog()
+            if groupBefore != nil {
+                Task { @MainActor [weak self] in await self?.collapseLoneGroups() }
+            }
             return
         }
         let dockerReady = status.isReady && handle.current != nil
@@ -4146,6 +4183,9 @@ final class EngineController: ObservableObject {
             dockerContainers.removeAll { $0.id == dockerID }
             log.info("контейнеры", "Docker выключен — удаление контейнера \(displayName) отложено\(removeVolumes ? " вместе с томами" : "")")
             refreshLog()
+            if groupBefore != nil {
+                Task { @MainActor [weak self] in await self?.collapseLoneGroups() }
+            }
             return
         }
         operationBusy = true
@@ -4165,6 +4205,15 @@ final class EngineController: ObservableObject {
                     self.refreshLog()
                     self.refreshDocker(reason: "после удаления контейнера")
                     self.syncWithDocker(reason: "после удаления контейнера")
+                    if self.containerGroups.contains(where: { group in
+                        self.containers(inGroup: group.name).count <= 1
+                    }) {
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            await self.waitForEngineIdle(timeout: 120)
+                            await self.collapseLoneGroups()
+                        }
+                    }
                 }
             } catch {
                 await MainActor.run {

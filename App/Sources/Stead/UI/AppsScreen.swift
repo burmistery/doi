@@ -291,7 +291,8 @@ struct AppsScreen: View {
                     .environmentObject(controller)
             }
             .task {
-                controller.refreshGroups()
+                await controller.loadGroups()
+                await controller.collapseLoneGroups()
                 migrateLanAccessOnce()
             }
         }
@@ -968,7 +969,13 @@ struct AppsScreen: View {
                 removed += 1
             }
             if removed > 0 {
-                showToast("Приложение убрано из группы")
+                await controller.collapseLoneGroups()
+                if controller.containerGroups.contains(where: { $0.name == group }) {
+                    showToast("Приложение убрано из группы")
+                } else {
+                    if openGroupName == group { openGroupName = nil }
+                    showToast("Папка стала приложением")
+                }
                 Haptics.success()
             }
         }
