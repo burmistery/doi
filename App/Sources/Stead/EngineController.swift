@@ -4724,6 +4724,11 @@ final class EngineController: ObservableObject {
         var copy = source
         copy.id = UUID().uuidString
         copy.name = name
+        copy.labels = ContainerCloneRules.clonedLabels(
+            source.labels,
+            sourceName: source.name,
+            cloneName: name
+        )
         copy.dockerID = nil
         copy.state = .pending
         copy.error = nil

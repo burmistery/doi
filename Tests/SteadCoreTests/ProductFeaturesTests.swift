@@ -676,3 +676,36 @@ final class GroupCatalogMergeTests: XCTestCase {
         XCTAssertTrue(result.createdNetworks.isEmpty)
     }
 }
+
+final class ContainerCloneRulesTests: XCTestCase {
+    func testCloneReplacesHumanNameLabelWithSameSuffix() {
+        let labels = ["stead.name": "Web server", "com.example.keep": "1"]
+        let copy = ContainerCloneRules.clonedLabels(
+            labels,
+            sourceName: "nginx",
+            cloneName: "nginx-2"
+        )
+        XCTAssertEqual(copy["stead.name"], "Web server-2")
+        XCTAssertEqual(copy["com.example.keep"], "1")
+    }
+
+    func testCloneDoesNotAddHumanNameLabelWhenMissing() {
+        let labels = ["com.example.keep": "1"]
+        let copy = ContainerCloneRules.clonedLabels(
+            labels,
+            sourceName: "nginx",
+            cloneName: "nginx-1"
+        )
+        XCTAssertNil(copy["stead.name"], "если метки не было, клон не должен её добавлять")
+        XCTAssertEqual(copy["com.example.keep"], "1")
+    }
+
+    func testCloneFallsBackToCloneSuffixWhenCloneNameIsCustom() {
+        let copy = ContainerCloneRules.clonedLabels(
+            ["stead.name": "Веб-сервер"],
+            sourceName: "nginx",
+            cloneName: "my-web-3"
+        )
+        XCTAssertEqual(copy["stead.name"], "Веб-сервер-3")
+    }
+}
