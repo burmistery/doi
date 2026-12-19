@@ -581,4 +581,98 @@ final class DockerHubCatalogTests: XCTestCase {
         XCTAssertNotNil(result.error)
         XCTAssertTrue(http.calls.isEmpty)
     }
+
+    func testVersionedCacheIgnoresOldAlphabeticalCategories() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-old-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let oldURL = temp.appendingPathComponent("catalog-cache.json")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let oldCache = CatalogCache(
+            updatedAt: Date(),
+            categories: [
+                CatalogCategory(id: "ai-ml", title: "AI/ML", query: "AI/ML"),
+                CatalogCategory(id: "web-servers", title: "Web servers", query: "Web servers"),
+            ],
+            categoriesUpdatedAt: Date()
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(oldCache).write(to: oldURL)
+
+        let cacheURL = DockerHubCatalog.cacheFileURL(root: temp)
+        XCTAssertEqual(cacheURL.lastPathComponent, "catalog-cache-v2.json")
+        let payload = Data("""
+        [{"name":"Web servers","slug":"web-servers"},{"name":"AI/ML","slug":"ai-ml"}]
+        """.utf8)
+        let http = FakeHTTP(payload: payload)
+        let client = DockerHubCatalogClient(cacheURL: cacheURL, http: http)
+        let oldRead = await client.readCache()
+        XCTAssertNil(oldRead, "старый catalog-cache.json не должен читаться новым клиентом")
+
+        let fresh = await client.loadCategories()
+        XCTAssertFalse(fresh.fromCache)
+        XCTAssertFalse(fresh.offline)
+        XCTAssertEqual(fresh.categories.map(\.id), ["web-servers", "ai-ml"])
+        XCTAssertEqual(http.calls, [DockerHubCatalog.categoriesURL])
+
+        let saved = await client.readCache()
+        XCTAssertEqual(saved?.categories.map(\.id), ["web-servers", "ai-ml"])
+    }
+}
+
+final class GroupCatalogMergeTests: XCTestCase {
+    func testCreateNetworkFailureKeepsLocalGroup() async {
+        let local = LocalGroup(name: "Медиа", createdAt: Date(timeIntervalSince1970: 100), lanAccess: true)
+        let result = await GroupCatalogMerge.reconcile(
+            local: [local],
+            networks: [],
+            displayNameForNetwork: { $0 == "stead-abc" ? "Медиа" : nil },
+            existingNetworkNameForGroup: { $0 == "Медиа" ? "stead-abc" : nil },
+            networkNameForGroup: { $0 == "Медиа" ? "stead-abc" : $0 },
+            createNetwork: { _ in "сеть недоступна" }
+        )
+        XCTAssertEqual(result.groups, [local], "локальная группа не должна пропадать из-за ошибки createNetwork")
+        XCTAssertEqual(result.creationFailures.map(\.display), ["Медиа"])
+        XCTAssertEqual(result.creationFailures.map(\.network), ["stead-abc"])
+        XCTAssertEqual(result.creationFailures.map(\.message), ["сеть недоступна"])
+        XCTAssertTrue(result.ignoredNetworks.isEmpty)
+    }
+
+    func testServiceNetworkWithoutMappingDoesNotBecomeGroup() async {
+        let local = LocalGroup(name: "Media", createdAt: Date(timeIntervalSince1970: 50))
+        let result = await GroupCatalogMerge.reconcile(
+            local: [local],
+            networks: [
+                GroupNetworkInfo(name: "Media", driver: "bridge"),
+                GroupNetworkInfo(name: "stead-deadbeef1234", driver: "bridge"),
+                GroupNetworkInfo(name: "bridge", driver: "bridge"),
+            ],
+            // Карта отображений потеряна: displayGroupName ничего не знает.
+            displayNameForNetwork: { _ in nil },
+            existingNetworkNameForGroup: { $0 == "Media" ? "Media" : nil },
+            networkNameForGroup: { $0 },
+            createNetwork: { _ in "не должна вызываться" }
+        )
+        XCTAssertEqual(result.groups.map(\.name), ["Media"])
+        XCTAssertEqual(result.recoveredMappings, [GroupNetworkMapping(display: "Media", network: "Media")])
+        XCTAssertEqual(result.ignoredNetworks, ["stead-deadbeef1234"])
+        XCTAssertTrue(result.creationFailures.isEmpty)
+    }
+
+    func testMappedNetworkRestoresGroupAndKeepsLocalFields() async {
+        var local = LocalGroup(name: "Медиа", createdAt: Date(timeIntervalSince1970: 100), lanAccess: true)
+        local.lanAccess = true
+        let result = await GroupCatalogMerge.reconcile(
+            local: [local],
+            networks: [GroupNetworkInfo(name: "stead-abc", driver: "bridge")],
+            displayNameForNetwork: { $0 == "stead-abc" ? "Медиа" : nil },
+            existingNetworkNameForGroup: { $0 == "Медиа" ? "stead-abc" : nil },
+            networkNameForGroup: { $0 },
+            createNetwork: { _ in "не должна вызываться" }
+        )
+        XCTAssertEqual(result.groups, [local])
+        XCTAssertTrue(result.recoveredMappings.isEmpty)
+        XCTAssertTrue(result.ignoredNetworks.isEmpty)
+        XCTAssertTrue(result.createdNetworks.isEmpty)
+    }
 }

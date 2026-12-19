@@ -245,7 +245,7 @@ public enum DockerHubCatalog {
     }
 
     public static func cacheFileURL(root: URL) -> URL {
-        root.appendingPathComponent("catalog-cache.json")
+        root.appendingPathComponent("catalog-cache-v2.json")
     }
 
     // MARK: Фильтр не-образов Docker Hub

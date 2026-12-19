@@ -138,9 +138,17 @@ enum EngineRunner {
     static let coldTimeout: TimeInterval = SteadConfig.VM.coldTimeout
     static let restoreTimeout: TimeInterval = SteadConfig.VM.restoreTimeout
 
+    /// Шум UIKit в qemu.log: не предупреждение и не строка журнала.
+    nonisolated static func qemuLogLineIsNoise(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return lower.contains("_uinavigationparallaxtransition")
+            || lower.contains("interruptibleanimatorfortransition")
+    }
+
     /// QEMUKit пишет в qemu.log и штатные вехи запуска/остановки движка, и
     /// ошибки. Вехи не должны выглядеть предупреждениями в журнале сеанса.
     nonisolated static func qemuLogLineIsWarning(_ line: String) -> Bool {
+        if qemuLogLineIsNoise(line) { return false }
         let lower = line.lowercased()
         if lower.contains("движок qemu инициализирован") || lower.contains("главный цикл qemu завершён") {
             return false
@@ -209,7 +217,7 @@ enum EngineRunner {
             status.detail = "готовлю образы на диске iPhone"
             await report(status)
             log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
-            log.info("memory", "память до подготовки образов: \(EngineController.footprintMB()) МБ")
+            log.debug("memory", "память до подготовки образов: \(EngineController.footprintMB()) МБ")
             let syncStart = Date()
             let pendingRemovals = (try? LocalStore(root: paths.storeDir).pendingDeletes())?.imageReferences ?? []
             do {
@@ -223,7 +231,7 @@ enum EngineRunner {
                     "образы",
                     "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
                 )
-                log.info("memory", "память после подготовки образов: \(EngineController.footprintMB()) МБ (за \(elapsed(since: syncStart)) с)")
+                log.debug("memory", "память после подготовки образов: \(EngineController.footprintMB()) МБ (за \(elapsed(since: syncStart)) с)")
             } catch {
                 return await failed("подготовка образов на images.img: \(error)")
             }
@@ -281,6 +289,7 @@ enum EngineRunner {
             url: paths.qemuLog,
             pollInterval: 0.25,
             onLine: { line in
+                if EngineRunner.qemuLogLineIsNoise(line) { return }
                 if EngineRunner.qemuLogLineIsWarning(line) {
                     log.warn("qemu", line)
                 } else {
@@ -665,7 +674,7 @@ enum EngineRunner {
         }
 
         log.info("образы", "готовлю containerd на images.img (ВМ выключена, гость не запускается)")
-        log.info("memory", "память до подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
+        log.debug("memory", "память до подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
         let syncStart = Date()
         let pendingRemovals = (try? LocalStore(root: paths.storeDir).pendingDeletes())?.imageReferences ?? []
         do {
@@ -679,7 +688,7 @@ enum EngineRunner {
                 "образы",
                 "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count)"
             )
-            log.info("memory", "память после подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ (за \(elapsed(since: syncStart)) с)")
+            log.debug("memory", "память после подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ (за \(elapsed(since: syncStart)) с)")
         } catch {
             return await failed("подготовка образов на images.img: \(error)")
         }
@@ -1067,7 +1076,7 @@ final class EngineController: ObservableObject {
         catalogClient = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: paths.root))
 
         log.info("app", "\(SteadConfig.App.displayName) запущен")
-        log.info("engine", "ресурсы ВМ (авто): \(plan.memoryMB) МБ RAM, \(plan.cpus) vCPU, swap \(plan.swapMB) МБ (tb-size \(SteadConfig.VM.tbSizeMB) МБ)")
+        log.debug("engine", "ресурсы ВМ (авто): \(plan.memoryMB) МБ RAM, \(plan.cpus) vCPU, swap \(plan.swapMB) МБ (tb-size \(SteadConfig.VM.tbSizeMB) МБ)")
         do {
             try localStore.prepare()
         } catch {
@@ -1162,14 +1171,15 @@ final class EngineController: ObservableObject {
     func startOnAppear() {
         guard !started else { return }
         started = true
-        log.info("app", "ВМ сама не запускается: подготовка образов и контейнеров идёт на iPhone, запуск — по кнопке")
         let previousQEMU = LogTail.lastLines(at: paths.qemuLog, maxLines: 10)
-        let previousWarnings = previousQEMU.filter { EngineRunner.qemuLogLineIsWarning($0) }
+        let previousWarnings = previousQEMU.filter {
+            !EngineRunner.qemuLogLineIsNoise($0) && EngineRunner.qemuLogLineIsWarning($0)
+        }
         if !previousWarnings.isEmpty {
             log.warn("qemu", "хвост qemu.log прошлого запуска (до аварийного выхода): " + previousWarnings.joined(separator: " | "))
         }
         try? FileManager.default.removeItem(at: paths.qemuLog)
-        log.info("memory", "память приложения при запуске: \(Self.footprintMB()) МБ")
+        log.debug("memory", "память приложения при запуске: \(Self.footprintMB()) МБ")
         loadLocalState()
         refreshLog()
     }
@@ -1431,12 +1441,12 @@ final class EngineController: ObservableObject {
         do {
             if dockerVolumeReady {
                 let created = try await dockerClient.createVolume(name: name, labels: labels)
-                log.info("тома", "том создан: \(created.name)")
+                log.debug("тома", "том создан: \(created.name)")
             } else {
                 let created = try withLocalVolumes {
                     try $0.createVolume(name: name, labels: labels, refCounts: localVolumeRefCounts())
                 }
-                log.info("тома", "том создан на диске iPhone: \(created.name)")
+                log.debug("тома", "том создан на диске iPhone: \(created.name)")
             }
             await loadVolumes()
             return nil
@@ -1453,7 +1463,7 @@ final class EngineController: ObservableObject {
         do {
             if dockerVolumeReady {
                 try await dockerClient.removeVolume(name: name, force: force)
-                log.info("тома", "том удалён: \(name)\(force ? " (force)" : "")")
+                log.debug("тома", "том удалён: \(name)\(force ? " (force)" : "")")
             } else {
                 try withLocalVolumes {
                     try $0.removeVolume(
@@ -1462,7 +1472,7 @@ final class EngineController: ObservableObject {
                         refCounts: localVolumeRefCounts()
                     )
                 }
-                log.info("тома", "том удалён с диска iPhone: \(name)\(force ? " (force)" : "")")
+                log.debug("тома", "том удалён с диска iPhone: \(name)\(force ? " (force)" : "")")
             }
             await loadVolumes()
             return nil
@@ -1520,7 +1530,7 @@ final class EngineController: ObservableObject {
         } else {
             result = try withLocalVolumes { try $0.writeFile(volume: volume, path: path, data: data) }
         }
-        log.info("тома", "файл записан: \(volume)\(result.path) (\(result.sizeBytes) Б)")
+        log.debug("тома", "файл записан: \(volume)\(result.path) (\(result.sizeBytes) Б)")
         return result
     }
 
@@ -1540,7 +1550,7 @@ final class EngineController: ObservableObject {
             let data = try Data(contentsOf: url)
             result = try withLocalVolumes { try $0.writeFile(volume: volume, path: path, data: data) }
         }
-        log.info("тома", "файл загружен: \(volume)\(result.path) (\(result.sizeBytes) Б)")
+        log.debug("тома", "файл загружен: \(volume)\(result.path) (\(result.sizeBytes) Б)")
         return result
     }
 
@@ -1627,6 +1637,20 @@ final class EngineController: ObservableObject {
         return candidate
     }
 
+    /// Имя сети для группы без создания новой записи в карте отображений:
+    /// для латинского имени, совпадающего с именем группы, — само имя.
+    nonisolated static func existingGroupNetworkName(for group: String) -> String? {
+        let key = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return nil }
+        let map = groupNetworkMap()
+        if let existing = map[key], !existing.isEmpty { return existing }
+        if isDockerNetworkNameValid(key), !["bridge", "host", "none"].contains(key.lowercased()),
+           !map.values.contains(key) {
+            return key
+        }
+        return nil
+    }
+
     /// Отображаемое имя группы по имени сети Docker.
     nonisolated static func displayGroupName(forNetwork network: String) -> String? {
         groupNetworkMap().first { $0.value == network }?.key
@@ -1688,7 +1712,7 @@ final class EngineController: ObservableObject {
             operationStage = "переношу контейнер \(displayName)"
             let client = dockerClient
             let log = self.log
-            log.info("контейнеры", "смена группы контейнера \(displayName): \(original.groupID ?? "без группы") → \(target ?? "без группы")")
+            log.debug("контейнеры", "смена группы контейнера \(displayName): \(original.groupID ?? "без группы") → \(target ?? "без группы")")
             refreshLog()
             do {
                 try await client.removeContainer(id: oldDockerID, force: true, volumes: false)
@@ -1729,7 +1753,7 @@ final class EngineController: ObservableObject {
             operationStage = ""
             loadLocalState()
             if wasRunning { setPendingStart(localID, rowID: localID) }
-            log.info("контейнеры", "контейнер \(displayName) перенесён в группу \(target ?? "без группы"); создаю его заново в Docker")
+            log.debug("контейнеры", "контейнер \(displayName) перенесён в группу \(target ?? "без группы"); создаю его заново в Docker")
             refreshLog()
             syncWithDocker(reason: "перенос контейнера в группу", onlyContainerID: localID)
             return nil
@@ -1744,9 +1768,9 @@ final class EngineController: ObservableObject {
         }
         if let oldDockerID {
             enqueuePendingDelete(containerID: oldDockerID, removeVolumes: false)
-            log.info("контейнеры", "Docker выключен — контейнер \(displayName) перенесён в группу \(target ?? "без группы") на iPhone; пересоздание при включении ВМ, тома сохранятся")
+            log.debug("контейнеры", "Docker выключен — контейнер \(displayName) перенесён в группу \(target ?? "без группы") на iPhone; пересоздание при включении ВМ, тома сохранятся")
         } else {
-            log.info("контейнеры", "контейнер \(displayName) перенесён в группу \(target ?? "без группы") на iPhone")
+            log.debug("контейнеры", "контейнер \(displayName) перенесён в группу \(target ?? "без группы") на iPhone")
         }
         loadLocalState()
         refreshLog()
@@ -1767,6 +1791,13 @@ final class EngineController: ObservableObject {
                 if let row = containerRows.first(where: { $0.localID == last.id }) {
                     let error = await setContainerGroup(row, to: nil)
                     if let error, !error.isEmpty { continue }
+                    // setContainerGroup пересоздаёт контейнер в фоне: сначала
+                    // дожидаемся сохранения groupID=nil и завершения sync,
+                    // только потом удаляем сеть группы.
+                    await waitForEngineIdle(timeout: 120)
+                    guard localContainers.first(where: { $0.id == last.id })?.groupID == nil else {
+                        continue
+                    }
                 } else {
                     let oldDockerID = updated.dockerID
                     updated.dockerID = nil
@@ -1777,10 +1808,13 @@ final class EngineController: ObservableObject {
                     }
                     if let oldDockerID { enqueuePendingDelete(containerID: oldDockerID, removeVolumes: false) }
                     loadLocalState()
+                    guard localContainers.first(where: { $0.id == last.id })?.groupID == nil else {
+                        continue
+                    }
                 }
             }
             _ = await deleteGroup(name: group.name)
-            log.info("сети", "группа \(group.name) стала приложением: осталось меньше двух")
+            log.debug("сети", "группа \(group.name) стала приложением: осталось меньше двух")
             refreshLog()
         }
     }
@@ -1802,7 +1836,7 @@ final class EngineController: ObservableObject {
         }.count
         if runningCount == members.count { return nil }
         if !(status.isReady && handle.current != nil) {
-            log.info("контейнеры", "запуск группы \(group.name): движок выключен — сначала включаю ВМ")
+            log.debug("контейнеры", "запуск группы \(group.name): движок выключен — сначала включаю ВМ")
             refreshLog()
             startEngineIfNeeded()
             await waitForEngineIdle(timeout: EngineRunner.coldTimeout + 180)
@@ -1869,7 +1903,7 @@ final class EngineController: ObservableObject {
         let client = dockerClient
         let log = self.log
         let store = localStore
-        log.info("контейнеры", "остановка группы \(group.name): \(running.map(\.displayName).joined(separator: ", "))")
+        log.debug("контейнеры", "остановка группы \(group.name): \(running.map(\.displayName).joined(separator: ", "))")
         refreshLog()
         var failures: [String] = []
         for row in running {
@@ -1886,7 +1920,7 @@ final class EngineController: ObservableObject {
                         if container.dockerID == nil { container.dockerID = dockerID }
                     }
                 }
-                log.info("контейнеры", "контейнер \(row.displayName) остановлен")
+                log.debug("контейнеры", "контейнер \(row.displayName) остановлен")
             } catch {
                 let message = (error as? DockerClientError)?.description ?? error.localizedDescription
                 if let localID = row.localID {
@@ -1938,39 +1972,46 @@ final class EngineController: ObservableObject {
         }
         do {
             let networks = try await dockerClient.listNetworks()
-            var groups: [String: LocalGroup] = [:]
-            let existingByDate = Dictionary(uniqueKeysWithValues: local.map { ($0.name, $0) })
-            let knownNetworkNames = Set(networks.map(\.name))
-            for network in networks {
-                let networkName = network.name
-                if ["bridge", "host", "none"].contains(networkName) { continue }
-                if (network.driver ?? "bridge") != "bridge" { continue }
-                let display = Self.displayGroupName(forNetwork: networkName) ?? networkName
-                if Self.displayGroupName(forNetwork: networkName) == nil {
-                    Self.rememberGroupNetwork(display: display, network: networkName)
+            let client = dockerClient
+            let infos = networks.map { GroupNetworkInfo(name: $0.name, driver: $0.driver) }
+            let result = await GroupCatalogMerge.reconcile(
+                local: local,
+                networks: infos,
+                displayNameForNetwork: { Self.displayGroupName(forNetwork: $0) },
+                existingNetworkNameForGroup: { Self.existingGroupNetworkName(for: $0) },
+                networkNameForGroup: { Self.dockerNetworkName(for: $0) },
+                createNetwork: { name in
+                    do {
+                        _ = try await client.createNetwork(DockerNetworkCreateRequest(name: name))
+                        return nil
+                    } catch {
+                        return (error as? DockerClientError)?.description ?? error.localizedDescription
+                    }
                 }
-                groups[display] = existingByDate[display] ?? LocalGroup(name: display)
+            )
+            for mapping in result.recoveredMappings {
+                Self.rememberGroupNetwork(display: mapping.display, network: mapping.network)
             }
-            // Локальные группы, ещё не созданные в Docker, переносим.
-            for group in local where groups[group.name] == nil {
-                let networkName = Self.dockerNetworkName(for: group.name)
-                if knownNetworkNames.contains(networkName) {
-                    groups[group.name] = group
-                    continue
-                }
-                do {
-                    _ = try await dockerClient.createNetwork(DockerNetworkCreateRequest(name: networkName))
-                    groups[group.name] = group
-                    log.info("сети", "группа \(group.name) создана в Docker")
-                } catch {
-                    log.warn("сети", "группа \(group.name) не создана в Docker: \(error)")
-                }
+            for mapping in result.createdNetworks {
+                log.debug("сети", "группа \(mapping.display) создана в Docker (\(mapping.network))")
             }
-            let sorted = groups.values.sorted { $0.name < $1.name }
+            for failure in result.creationFailures {
+                // Сеть группы создать не удалось — группу всё равно оставляем,
+                // иначе приложения с её groupID пропадают из UI.
+                log.warn("сети", "группа \(failure.display) не создана в Docker: \(failure.message)")
+            }
+            for network in result.ignoredNetworks {
+                log.debug("сети", "сеть \(network) не отображена на группу — пропускаю")
+            }
+            let sorted = result.groups.sorted { $0.name < $1.name }
             containerGroups = sorted
             groupsKnown = true
             groupsError = nil
-            try? localStore.saveGroups(sorted)
+            do {
+                try localStore.saveGroups(sorted)
+            } catch {
+                log.warn("store", "группы не сохранились: \(error)")
+            }
         } catch {
             containerGroups = local.sorted { $0.name < $1.name }
             groupsKnown = true
@@ -2011,7 +2052,7 @@ final class EngineController: ObservableObject {
         containerGroups = groups
         groupsKnown = true
         groupsError = nil
-        log.info("сети", "группа создана: \(name)")
+        log.debug("сети", "группа создана: \(name)")
         return nil
     }
 
@@ -2040,7 +2081,7 @@ final class EngineController: ObservableObject {
             return String(describing: error)
         }
         containerGroups = groups
-        log.info("сети", "группа удалена: \(name)")
+        log.debug("сети", "группа удалена: \(name)")
         return nil
     }
 
@@ -2122,7 +2163,7 @@ final class EngineController: ObservableObject {
         containerGroups = groups
         Self.removeGroupNetworkMapping(oldName)
         loadLocalState()
-        log.info("сети", "группа \(oldName) переименована в \(newName)")
+        log.debug("сети", "группа \(oldName) переименована в \(newName)")
         if dockerReady, !affected.isEmpty {
             syncWithDocker(reason: "перенос контейнеров после переименования группы")
         }
@@ -2179,7 +2220,7 @@ final class EngineController: ObservableObject {
         }
         containerGroups = groups
         loadLocalState()
-        log.info("сети", "группа \(sourceName) клонирована в \(newName): контейнеров \(copies.count)")
+        log.debug("сети", "группа \(sourceName) клонирована в \(newName): контейнеров \(copies.count)")
         if dockerReady, !copies.isEmpty {
             syncWithDocker(reason: "клонирование группы \(sourceName)")
         }
@@ -2482,7 +2523,7 @@ final class EngineController: ObservableObject {
                     self?.operationStage = "готовлю образы на диске iPhone"
                 }
                 log.info("образы", "готовлю containerd на images.img при выключении ВМ (гость остановлен)")
-                log.info("memory", "память до подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
+                log.debug("memory", "память до подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
                 let syncStart = Date()
                 do {
                     let pendingRemovals = (try? LocalStore(root: paths.storeDir).pendingDeletes())?.imageReferences ?? []
@@ -2497,7 +2538,7 @@ final class EngineController: ObservableObject {
                         "образы",
                         "containerd на диске iPhone готов: образов \(report.images), новых слоёв \(report.addedLayers), удалено образов \(report.removedImages.count) (за \(seconds) с)"
                     )
-                    log.info("memory", "память после подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
+                    log.debug("memory", "память после подготовки образов (движок на паузе): \(EngineController.footprintMB()) МБ")
                 } catch {
                     imageFailure = "подготовка образов на images.img: \(error)"
                     log.error("образы", "подготовка образов при выключении ВМ не удалась: \(error)")
@@ -2564,8 +2605,8 @@ final class EngineController: ObservableObject {
         clock.reset()
         nonisolated(unsafe) let engine = instance
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(plannedMemoryMB) МБ RAM, \(plannedCPUs) vCPU, swap \(swapMB) МБ, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
-        log.info("memory", "память приложения до восстановления ВМ: \(Self.footprintMB()) МБ")
+        log.debug("engine", "ресурсы ВМ: \(plannedMemoryMB) МБ RAM, \(plannedCPUs) vCPU, swap \(swapMB) МБ, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
+        log.debug("memory", "память приложения до восстановления ВМ: \(Self.footprintMB()) МБ")
         log.info("engine", "восстанавливаю golden в текущем движке (snapshot-load)")
         Task.detached(priority: .userInitiated) { [weak self] in
             let report: @Sendable (EngineStatus) async -> Void = { status in
@@ -2658,7 +2699,7 @@ final class EngineController: ObservableObject {
             .joined(separator: "|")
         guard signature != lastLoggedImagesSignature else { return }
         lastLoggedImagesSignature = signature
-        log.info("образы", "Docker (\(reason)): образов \(list.count)")
+        log.debug("образы", "Docker (\(reason)): образов \(list.count)")
         refreshLog()
     }
 
@@ -2696,7 +2737,7 @@ final class EngineController: ObservableObject {
             } else {
                 summary = "запущено \(running.count) (\(running.joined(separator: ", "))), всего \(list.count)"
             }
-            log.info("контейнеры", "Docker (\(reason)): \(summary)")
+            log.debug("контейнеры", "Docker (\(reason)): \(summary)")
             refreshLog()
         }
         syncHostForwards(for: list)
@@ -2904,7 +2945,7 @@ final class EngineController: ObservableObject {
         // когда Docker не готов (ВМ выключена/на паузе).
         let vmOffline = !(status.isReady && handle.current != nil)
         log.info("образы", "скачивание образа напрямую из реестра (OCI, без Docker): \(reference)")
-        log.info("memory", "память до скачивания \(reference): \(Self.footprintMB()) МБ")
+        log.debug("memory", "память до скачивания \(reference): \(Self.footprintMB()) МБ")
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             let client = RegistryClient(
                 transport: URLSessionRegistryTransport(),
@@ -2963,7 +3004,7 @@ final class EngineController: ObservableObject {
                         "образы",
                         "образ разложен в containerd на images.img: новых слоёв \(syncReport.addedLayers), изменено \(syncReport.changed)"
                     )
-                    log.info("memory", "память после раскладки \(reference) в containerd: \(Self.footprintMB()) МБ")
+                    log.debug("memory", "память после раскладки \(reference) в containerd: \(Self.footprintMB()) МБ")
                 } else {
                     log.info("образы", "образ сохранён на iPhone; в containerd на images.img попадёт после выключения ВМ")
                 }
@@ -3411,7 +3452,7 @@ final class EngineController: ObservableObject {
                 (id: $0.id, name: $0.displayName, ports: $0.ports)
             }
         )
-        log.info(
+        log.debug(
             "контейнеры",
             "контейнер создан на iPhone: \(displayName), образ \(image), команда \(command.isEmpty ? "по умолчанию" : command.joined(separator: " ")), аргументы \(arguments.isEmpty ? "—" : arguments.joined(separator: " ")), порты \(portSummary.isEmpty ? "—" : portSummary), сеть \(lanAccess ? "LAN и iPhone" : "только iPhone"), перезапуск \(restartPolicy.mode.rawValue)\(restartPolicy.mode == .onFailure ? ":\(restartPolicy.maxRetries)" : ""), лимит памяти \(memoryLimitMB.map { "\($0) МБ" } ?? "—"), CPU \(nanoCpus.map { String(format: "%.2f", Double($0) / 1_000_000_000) } ?? "—"), томов \(cleanMounts.count)"
         )
@@ -3422,7 +3463,7 @@ final class EngineController: ObservableObject {
         if status.isReady, handle.current != nil {
             syncWithDocker(reason: "после создания контейнера")
         } else {
-            log.info("контейнеры", "ВМ выключена — контейнер \(displayName) создастся в Docker при включении ВМ и останется остановленным")
+            log.debug("контейнеры", "ВМ выключена — контейнер \(displayName) создастся в Docker при включении ВМ и останется остановленным")
         }
     }
 
@@ -3599,7 +3640,7 @@ final class EngineController: ObservableObject {
             } else if let localID = row.localID {
                 pendingStartContainerID = localID
                 pendingStartRowID = row.id
-                log.info("контейнеры", "запуск контейнера \(row.displayName): контейнер ещё не создан в Docker — синхронизирую")
+                log.debug("контейнеры", "запуск контейнера \(row.displayName): контейнер ещё не создан в Docker — синхронизирую")
                 refreshLog()
                 syncWithDocker(reason: "перед запуском контейнера", onlyContainerID: localID)
             } else {
@@ -3621,7 +3662,7 @@ final class EngineController: ObservableObject {
         }
         pendingStartContainerID = key
         pendingStartRowID = row.id
-        log.info("контейнеры", "запуск контейнера \(row.displayName): движок выключен — сначала включаю ВМ")
+        log.debug("контейнеры", "запуск контейнера \(row.displayName): движок выключен — сначала включаю ВМ")
         refreshLog()
         startEngineIfNeeded()
     }
@@ -3675,7 +3716,7 @@ final class EngineController: ObservableObject {
         let log = self.log
         let store = localStore
         let localID = row.localID
-        log.info("контейнеры", "остановка контейнера \(row.displayName)")
+        log.debug("контейнеры", "остановка контейнера \(row.displayName)")
         refreshLog()
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
@@ -3702,7 +3743,7 @@ final class EngineController: ObservableObject {
                     self.operationBusy = false
                     self.operationStage = ""
                     self.loadLocalState()
-                    log.info("контейнеры", "контейнер \(row.displayName) остановлен")
+                    log.debug("контейнеры", "контейнер \(row.displayName) остановлен")
                     self.refreshLog()
                     if anyRunning == false {
                         log.info("engine", "остановлен последний контейнер — выключаю ВМ")
@@ -3756,7 +3797,7 @@ final class EngineController: ObservableObject {
             }
         }
         operationError = nil
-        log.info("контейнеры", "запуск контейнера \(row.displayName) отменён")
+        log.debug("контейнеры", "запуск контейнера \(row.displayName) отменён")
         loadLocalState()
         refreshLog()
     }
@@ -3768,7 +3809,7 @@ final class EngineController: ObservableObject {
         let log = self.log
         let store = localStore
         let localID = row.localID
-        log.info("контейнеры", "запуск контейнера \(row.displayName) в Docker")
+        log.debug("контейнеры", "запуск контейнера \(row.displayName) в Docker")
         refreshLog()
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
@@ -3812,7 +3853,7 @@ final class EngineController: ObservableObject {
                         }
                     }
                     self.loadLocalState()
-                    log.info("контейнеры", "контейнер \(row.displayName) запущен")
+                    log.debug("контейнеры", "контейнер \(row.displayName) запущен")
                     self.refreshLog()
                     self.refreshDocker(reason: "после запуска контейнера")
                     return true
@@ -3835,7 +3876,7 @@ final class EngineController: ObservableObject {
                             guard let self else { return }
                             guard self.startAttemptIDs[row.id] == nil else { return }
                             self.loadLocalState()
-                            log.info("контейнеры", "запуск контейнера \(row.displayName) отменён")
+                            log.debug("контейнеры", "запуск контейнера \(row.displayName) отменён")
                             self.refreshLog()
                             self.refreshDocker(reason: "после отмены запуска контейнера")
                         }
@@ -3929,7 +3970,7 @@ final class EngineController: ObservableObject {
         }
         guard !row.isRunning else {
             clearStartTracking(for: row.id)
-            log.info("контейнеры", "контейнер \(row.displayName) уже запущен")
+            log.debug("контейнеры", "контейнер \(row.displayName) уже запущен")
             refreshLog()
             return
         }
@@ -4169,7 +4210,7 @@ final class EngineController: ObservableObject {
             }
         }
         guard let dockerID = row.dockerID else {
-            log.info("контейнеры", "контейнер удалён с iPhone: \(displayName)")
+            log.debug("контейнеры", "контейнер удалён с iPhone: \(displayName)")
             refreshLog()
             if groupBefore != nil {
                 Task { @MainActor [weak self] in await self?.collapseLoneGroups() }
@@ -4181,7 +4222,7 @@ final class EngineController: ObservableObject {
             enqueuePendingDelete(containerID: dockerID, removeVolumes: removeVolumes)
             localContainers.removeAll { $0.dockerID == dockerID }
             dockerContainers.removeAll { $0.id == dockerID }
-            log.info("контейнеры", "Docker выключен — удаление контейнера \(displayName) отложено\(removeVolumes ? " вместе с томами" : "")")
+            log.debug("контейнеры", "Docker выключен — удаление контейнера \(displayName) отложено\(removeVolumes ? " вместе с томами" : "")")
             refreshLog()
             if groupBefore != nil {
                 Task { @MainActor [weak self] in await self?.collapseLoneGroups() }
@@ -4192,7 +4233,7 @@ final class EngineController: ObservableObject {
         operationStage = "удаляю контейнер \(displayName)"
         let client = dockerClient
         let log = self.log
-        log.info("контейнеры", "удаляю контейнер \(displayName)\(removeVolumes ? " вместе с томами" : "")")
+        log.debug("контейнеры", "удаляю контейнер \(displayName)\(removeVolumes ? " вместе с томами" : "")")
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try await client.removeContainer(id: dockerID, force: true, volumes: removeVolumes)
@@ -4201,7 +4242,7 @@ final class EngineController: ObservableObject {
                     self.loadLocalState()
                     self.operationBusy = false
                     self.operationStage = ""
-                    self.log.info("контейнеры", "контейнер удалён: \(displayName)")
+                    self.log.debug("контейнеры", "контейнер удалён: \(displayName)")
                     self.refreshLog()
                     self.refreshDocker(reason: "после удаления контейнера")
                     self.syncWithDocker(reason: "после удаления контейнера")
@@ -4226,6 +4267,155 @@ final class EngineController: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Фоновое удаление нескольких контейнеров: локальные записи и строки
+    /// исчезают сразу, Docker-id ставятся в очередь отложенных удалений,
+    /// `removeContainer` идёт параллельно в `TaskGroup` (без `operationBusy`
+    /// по одному), в конце один раз обновляется Docker. Возвращает `nil`
+    /// или текст ошибок (он же публикуется в `operationError`); при
+    /// выключенной ВМ удаление остаётся в очереди до включения.
+    @discardableResult
+    func deleteContainersInBackground(
+        _ rows: [ContainerRow],
+        removeVolumes: Bool = false
+    ) async -> String? {
+        guard !rows.isEmpty else { return nil }
+        operationError = nil
+        var localIDs = Set<String>()
+        var dockerIDs: [String] = []
+        var affectedGroups = Set<String>()
+        for row in rows {
+            clearStartTracking(for: row.id)
+            if pendingStartContainerID == row.localID
+                || pendingStartContainerID == row.dockerID
+                || pendingStartContainerID == row.id {
+                pendingStartContainerID = nil
+                pendingStartRowID = nil
+            }
+            startAttemptIDs.removeValue(forKey: row.id)
+            startingContainerIDs.remove(row.id)
+            if let localID = row.localID { localIDs.insert(localID) }
+            if let dockerID = row.dockerID, !dockerIDs.contains(dockerID) {
+                dockerIDs.append(dockerID)
+            }
+        }
+        var list = (try? localStore.containers()) ?? localContainers
+        for container in list where localIDs.contains(container.id) {
+            if let group = container.groupID { affectedGroups.insert(group) }
+        }
+        list.removeAll { localIDs.contains($0.id) }
+        do {
+            try localStore.saveContainers(list)
+        } catch {
+            let message = String(describing: error)
+            operationError = message
+            log.error("контейнеры", "фоновое удаление не сохранилось на iPhone: \(message)")
+            return message
+        }
+        localContainers = list
+        if !dockerIDs.isEmpty {
+            let ids = Set(dockerIDs)
+            dockerContainers.removeAll { ids.contains($0.id) }
+        }
+        if !dockerIDs.isEmpty {
+            var pending = (try? localStore.pendingDeletes()) ?? PendingDeletes()
+            for id in dockerIDs {
+                if !pending.containerIDs.contains(id) { pending.containerIDs.append(id) }
+                if removeVolumes, !pending.removeVolumes.contains(id) {
+                    pending.removeVolumes.append(id)
+                }
+            }
+            do {
+                try localStore.savePendingDeletes(pending)
+            } catch {
+                log.warn("store", "очередь удалений не сохранилась: \(error)")
+            }
+        }
+        refreshLog()
+
+        let dockerReady = status.isReady && handle.current != nil
+        guard dockerReady, !dockerIDs.isEmpty else {
+            for row in rows {
+                log.debug(
+                    "контейнеры",
+                    dockerReady
+                        ? "контейнер удалён с iPhone: \(row.displayName)"
+                        : "Docker выключен — удаление контейнера \(row.displayName) отложено\(removeVolumes ? " вместе с томами" : "")"
+                )
+            }
+            if !affectedGroups.isEmpty {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.collapseLoneGroups()
+                }
+            }
+            return nil
+        }
+
+        let jobs: [(id: String, name: String)] = dockerIDs.map { id in
+            let name = rows.first(where: { $0.dockerID == id })?.displayName ?? String(id.prefix(12))
+            return (id, name)
+        }
+        let client = dockerClient
+        let store = localStore
+        log.debug("контейнеры", "фоновое удаление: \(jobs.count) контейнер(ов)\(removeVolumes ? " с томами" : "")")
+        refreshLog()
+        var results: [(id: String, message: String?)] = []
+        await withTaskGroup(of: (String, String?).self) { group in
+            for job in jobs {
+                group.addTask {
+                    do {
+                        try await client.removeContainer(
+                            id: job.id,
+                            force: true,
+                            volumes: removeVolumes
+                        )
+                        return (job.id, nil)
+                    } catch let error as DockerClientError {
+                        if case .unexpectedStatus(let code, _) = error, code == 404 {
+                            return (job.id, nil)
+                        }
+                        return (job.id, error.description)
+                    } catch {
+                        return (job.id, String(describing: error))
+                    }
+                }
+            }
+            for await result in group { results.append((id: result.0, message: result.1)) }
+        }
+
+        var jobsPending = (try? store.pendingDeletes()) ?? PendingDeletes()
+        var failures: [String] = []
+        for result in results {
+            let name = jobs.first(where: { $0.id == result.id })?.name ?? String(result.id.prefix(12))
+            if let message = result.message {
+                failures.append("\(name): \(message)")
+                log.error("контейнеры", "удаление \(name) не удалось: \(message)")
+            } else {
+                jobsPending.containerIDs.removeAll { $0 == result.id }
+                jobsPending.removeVolumes.removeAll { $0 == result.id }
+                log.debug("контейнеры", "контейнер удалён: \(name)")
+            }
+        }
+        do {
+            try store.savePendingDeletes(jobsPending)
+        } catch {
+            log.warn("store", "очередь удалений не сохранилась: \(error)")
+        }
+        refreshDocker(reason: "после фонового удаления")
+        syncWithDocker(reason: "после фонового удаления")
+        let failureText = failures.isEmpty ? nil : failures.joined(separator: "; ")
+        if let failureText { operationError = failureText }
+        refreshLog()
+        if !affectedGroups.isEmpty {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.waitForEngineIdle(timeout: 120)
+                await self.collapseLoneGroups()
+            }
+        }
+        return failureText
     }
 
     private func enqueuePendingDelete(containerID: String? = nil, imageReference: String? = nil, removeVolumes: Bool = false) {
@@ -4340,7 +4530,7 @@ final class EngineController: ObservableObject {
             return nil
         }
         loadLocalState()
-        log.info("контейнеры", "контейнер \(local.displayName) подхвачен из Docker в настройки приложения")
+        log.debug("контейнеры", "контейнер \(local.displayName) подхвачен из Docker в настройки приложения")
         refreshLog()
         return local.id
     }
@@ -4448,7 +4638,7 @@ final class EngineController: ObservableObject {
             let log = self.log
             let store = localStore
             let newLocal = updated
-            log.info("контейнеры", "изменение контейнера \(updated.displayName): снимаю старый контейнер \(oldDockerID.prefix(12)) без удаления томов и создаю заново")
+            log.debug("контейнеры", "изменение контейнера \(updated.displayName): снимаю старый контейнер \(oldDockerID.prefix(12)) без удаления томов и создаю заново")
             refreshLog()
             Task.detached(priority: .userInitiated) { [weak self] in
                 do {
@@ -4463,7 +4653,7 @@ final class EngineController: ObservableObject {
                         self.operationStage = ""
                         self.loadLocalState()
                         if wasRunning { self.setPendingStart(localID, rowID: localID) }
-                        log.info("контейнеры", "контейнер \(updated.displayName) изменён; старый снят, создаю новый в Docker")
+                        log.debug("контейнеры", "контейнер \(updated.displayName) изменён; старый снят, создаю новый в Docker")
                         self.refreshLog()
                         self.syncWithDocker(reason: "после изменения контейнера", onlyContainerID: localID)
                     }
@@ -4493,9 +4683,9 @@ final class EngineController: ObservableObject {
         }
         if let oldDockerID {
             enqueuePendingDelete(containerID: oldDockerID, removeVolumes: false)
-            log.info("контейнеры", "Docker выключен — контейнер \(updated.displayName) изменён на iPhone; пересоздание при включении ВМ, тома сохранятся")
+            log.debug("контейнеры", "Docker выключен — контейнер \(updated.displayName) изменён на iPhone; пересоздание при включении ВМ, тома сохранятся")
         } else {
-            log.info("контейнеры", "контейнер \(updated.displayName) изменён на iPhone")
+            log.debug("контейнеры", "контейнер \(updated.displayName) изменён на iPhone")
         }
         refreshLog()
     }
@@ -4553,7 +4743,7 @@ final class EngineController: ObservableObject {
             return nil
         }
         operationError = nil
-        log.info("контейнеры", "создан клон контейнера \(source.displayName): \(name) (порты не публикуются, тома общие)")
+        log.debug("контейнеры", "создан клон контейнера \(source.displayName): \(name) (порты не публикуются, тома общие)")
         refreshLog()
         if status.isReady, handle.current != nil {
             syncWithDocker(reason: "после клонирования контейнера", onlyContainerID: copy.id)
@@ -4729,7 +4919,7 @@ final class EngineController: ObservableObject {
             }
         }
         guard let dockerID = row.dockerID else {
-            log.info("контейнеры", "контейнер переименован на iPhone: \(row.displayName) → \(newName)")
+            log.debug("контейнеры", "контейнер переименован на iPhone: \(row.displayName) → \(newName)")
             refreshLog()
             return
         }
@@ -4747,7 +4937,7 @@ final class EngineController: ObservableObject {
                         guard let self else { return }
                         self.operationBusy = false
                         self.operationStage = ""
-                        log.info("контейнеры", "контейнер переименован: \(row.displayName) → \(newName)")
+                        log.debug("контейнеры", "контейнер переименован: \(row.displayName) → \(newName)")
                         self.loadLocalState()
                         self.refreshLog()
                         self.refreshDocker(reason: "после переименования контейнера")
@@ -4775,7 +4965,7 @@ final class EngineController: ObservableObject {
             }
         } else {
             enqueuePendingRename(containerID: dockerID, name: newName)
-            log.info("контейнеры", "Docker выключен — переименование \(row.displayName) → \(newName) отложено до включения ВМ")
+            log.debug("контейнеры", "Docker выключен — переименование \(row.displayName) → \(newName) отложено до включения ВМ")
             refreshLog()
         }
     }
@@ -4795,7 +4985,7 @@ final class EngineController: ObservableObject {
         let store = localStore
         let log = self.log
         let only = onlyContainerID
-        log.info("docker", "синхронизация с Docker (\(reason))")
+        log.debug("docker", "синхронизация с Docker (\(reason))")
         log.debug("docker", "sync start: reason=\(reason), only=\(only ?? "—"), локальных записей \(localContainers.count)")
         Task.detached(priority: .userInitiated) { [weak self] in
             var pending = (try? store.pendingDeletes()) ?? PendingDeletes()
@@ -4805,10 +4995,10 @@ final class EngineController: ObservableObject {
                     let removeVolumes = pending.removeVolumes.contains(id)
                     do {
                         try await client.removeContainer(id: id, force: true, volumes: removeVolumes)
-                        log.info("контейнеры", "отложенное удаление выполнено: \(id.prefix(12))\(removeVolumes ? " (с томами)" : "")")
+                        log.debug("контейнеры", "отложенное удаление выполнено: \(id.prefix(12))\(removeVolumes ? " (с томами)" : "")")
                     } catch let error as DockerClientError {
                         if case .unexpectedStatus(let code, _) = error, code == 404 {
-                            log.info("контейнеры", "отложенное удаление \(id.prefix(12)): в Docker уже нет")
+                            log.debug("контейнеры", "отложенное удаление \(id.prefix(12)): в Docker уже нет")
                         } else {
                             remainingContainers.append(id)
                             log.warn("контейнеры", "отложенное удаление \(id.prefix(12)) не удалось: \(error)")
@@ -4825,10 +5015,10 @@ final class EngineController: ObservableObject {
                     for rename in pending.renames {
                         do {
                             try await client.renameContainer(id: rename.containerID, name: rename.name)
-                            log.info("контейнеры", "отложенное переименование выполнено: \(rename.name)")
+                            log.debug("контейнеры", "отложенное переименование выполнено: \(rename.name)")
                         } catch let error as DockerClientError {
                             if case .unexpectedStatus(let code, _) = error, code == 404 {
-                                log.info("контейнеры", "отложенное переименование \(rename.containerID.prefix(12)): в Docker уже нет")
+                                log.debug("контейнеры", "отложенное переименование \(rename.containerID.prefix(12)): в Docker уже нет")
                             } else {
                                 remainingRenames.append(rename)
                                 log.warn("контейнеры", "отложенное переименование \(rename.name) не удалось: \(error)")
@@ -4848,7 +5038,7 @@ final class EngineController: ObservableObject {
                             image.references.contains { ImageName.same($0, reference) }
                         }
                         if matches.isEmpty {
-                            log.info("образы", "отложенное удаление \(reference): в Docker уже нет")
+                            log.debug("образы", "отложенное удаление \(reference): в Docker уже нет")
                             continue
                         }
                         var failed = false
@@ -4861,7 +5051,7 @@ final class EngineController: ObservableObject {
                             }
                         }
                         if failed { remainingImages.append(reference) } else {
-                            log.info("образы", "отложенное удаление образа выполнено: \(reference)")
+                            log.debug("образы", "отложенное удаление образа выполнено: \(reference)")
                         }
                     }
                     pending.imageReferences = remainingImages
@@ -4884,7 +5074,7 @@ final class EngineController: ObservableObject {
                     withDockerIDs: ids,
                     namesByID: namesByID
                 ), reconciled.changed {
-                    log.info("контейнеры", "записи iPhone синхронизированы с Docker")
+                    log.debug("контейнеры", "записи iPhone синхронизированы с Docker")
                 }
             }
 
@@ -4896,7 +5086,7 @@ final class EngineController: ObservableObject {
                     if existingNames.contains(networkName) { continue }
                     do {
                         _ = try await client.createNetwork(DockerNetworkCreateRequest(name: networkName))
-                        log.info("сети", "группа \(group.name) создана в Docker")
+                        log.debug("сети", "группа \(group.name) создана в Docker")
                     } catch {
                         log.warn("сети", "группа \(group.name) не создана в Docker: \(error)")
                     }
@@ -4944,7 +5134,7 @@ final class EngineController: ObservableObject {
                                        return name == container.name
                                    }
                                }) {
-                                log.info("контейнеры", "контейнер \(container.displayName) уже есть в Docker — подхватываю его")
+                                log.debug("контейнеры", "контейнер \(container.displayName) уже есть в Docker — подхватываю его")
                                 id = match.id
                             } else {
                                 throw error
@@ -4956,7 +5146,7 @@ final class EngineController: ObservableObject {
                     container.state = .created
                     container.error = nil
                     try Self.updateContainer(container, in: store)
-                    log.info("контейнеры", "контейнер \(container.displayName) создан в Docker (\(createdID.prefix(12))) и остановлен")
+                    log.debug("контейнеры", "контейнер \(container.displayName) создан в Docker (\(createdID.prefix(12))) и остановлен")
                 } catch {
                     container.state = .failed
                     container.error = String(describing: error)
@@ -5307,8 +5497,8 @@ final class EngineController: ObservableObject {
         lastLoggedContainersSignature = nil
         let log = self.log
         log.info("app", "запуск ВМ")
-        log.info("engine", "ресурсы ВМ: \(plannedMemoryMB) МБ RAM, \(plannedCPUs) vCPU, swap \(swapMB) МБ, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
-        log.info("memory", "память приложения до запуска ВМ: \(EngineController.footprintMB()) МБ")
+        log.debug("engine", "ресурсы ВМ: \(plannedMemoryMB) МБ RAM, \(plannedCPUs) vCPU, swap \(swapMB) МБ, TCG (TCI), tb-size \(SteadConfig.VM.tbSizeMB) МБ")
+        log.debug("memory", "память приложения до запуска ВМ: \(EngineController.footprintMB()) МБ")
 
         let paths = self.paths
         let assets = self.assets
@@ -5372,7 +5562,7 @@ final class EngineController: ObservableObject {
         loadLocalState()
         if let local = localContainers.first(where: { $0.id == key || $0.dockerID == key }),
            let dockerID = local.dockerID, !dockerID.isEmpty, !local.isPending {
-            log.info("контейнеры", "Docker готов — запускаю выбранный контейнер без ожидания остальных")
+            log.debug("контейнеры", "Docker готов — запускаю выбранный контейнер без ожидания остальных")
             refreshLog()
             continuePendingStartIfNeeded()
         } else {
@@ -5648,7 +5838,7 @@ extension EngineController {
         guard let id = row.dockerID else { return "Контейнер «\(row.displayName)» ещё не создан в Docker" }
         do {
             try await dockerClient.pauseContainer(id: id)
-            log.info("контейнеры", "контейнер \(row.displayName) поставлен на паузу")
+            log.debug("контейнеры", "контейнер \(row.displayName) поставлен на паузу")
             refreshDocker(reason: "пауза контейнера \(row.displayName)")
             return nil
         } catch {
@@ -5663,7 +5853,7 @@ extension EngineController {
         guard let id = row.dockerID else { return "Контейнер «\(row.displayName)» ещё не создан в Docker" }
         do {
             try await dockerClient.unpauseContainer(id: id)
-            log.info("контейнеры", "контейнер \(row.displayName) возобновлён")
+            log.debug("контейнеры", "контейнер \(row.displayName) возобновлён")
             refreshDocker(reason: "возобновление контейнера \(row.displayName)")
             return nil
         } catch {
@@ -6339,7 +6529,7 @@ extension EngineController {
     /// Ждать окончания запуска/остановки движка.
     private func waitForEngineIdle(timeout: TimeInterval) async {
         let deadline = Date().addingTimeInterval(timeout)
-        while (busy || operationBusy) && Date() < deadline {
+        while (busy || operationBusy || dockerSyncing) && Date() < deadline {
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
     }
