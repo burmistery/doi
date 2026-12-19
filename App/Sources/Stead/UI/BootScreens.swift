@@ -197,17 +197,13 @@ struct ParsedLogLine {
     let category: String
     let message: String
 
-    /// Название категории для колонки журнала (как в макете 5.22).
-    var displayCategory: String {
-        switch category {
-        case "engine": return "ядро"
-        case "memory": return "память"
-        case "golden": return "снимок"
-        case "guest": return "гость"
-        case "app": return "приложения"
-        case "store": return "хранилище"
-        case "console": return "консоль"
-        default: return category
+    /// Название уровня для фильтра журнала.
+    var levelTitle: String {
+        switch level.uppercased() {
+        case "D", "DEBUG": return "Debug"
+        case "W", "WARN", "WARNING": return "Warning"
+        case "E", "ERROR": return "Error"
+        default: return "Info"
         }
     }
 
@@ -219,7 +215,7 @@ struct ParsedLogLine {
         let level = String(parts[2])
         let category = String(parts[3])
         guard time.contains(":"), elapsedRaw.hasPrefix("+"),
-              ["I", "W", "E"].contains(level), !category.isEmpty else { return nil }
+              ["D", "I", "W", "E"].contains(level), !category.isEmpty else { return nil }
         let message = String(parts[4]).trimmingCharacters(in: .whitespaces)
         return ParsedLogLine(
             time: time,
@@ -231,43 +227,19 @@ struct ParsedLogLine {
     }
 }
 
-/// Одна строка журнала в цвете: время (бирюзовое), уровень (зелёный/оранжевый/
-/// красный), категория («кто пишет» — своим цветом) и текст сообщения.
+/// Одна строка журнала: как в консоли — время, уровень, категория и текст
+/// подряд в одну строку с переносом по словам, но без колонок и фиксированных
+/// ширин; время бирюзовое, уровень и текст окрашены по важности, категория —
+/// своим цветом.
 struct LogRowView: View {
     let line: String
 
     var body: some View {
         if let entry = ParsedLogLine.parse(line) {
-            HStack(alignment: .top, spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.time)
-                        .foregroundStyle(SteadColors.teal)
-                    if let elapsed = entry.elapsed {
-                        Text("+\(elapsed)")
-                            .foregroundStyle(SteadColors.label3)
-                    }
-                }
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .frame(width: 74, alignment: .leading)
-
-                Text(entry.level)
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(levelColor(entry.level))
-                    .frame(width: 9, alignment: .leading)
-
-                Text(entry.displayCategory)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(categoryColor(entry.category))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(width: 58, alignment: .leading)
-
-                Text(entry.message.isEmpty ? " " : entry.message)
-                    .font(SteadFont.monoSmall)
-                    .foregroundStyle(messageColor(entry.level))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
+            lineText(entry)
+                .font(SteadFont.monoSmall)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             Text(line.isEmpty ? " " : line)
                 .font(SteadFont.monoSmall)
@@ -277,10 +249,23 @@ struct LogRowView: View {
         }
     }
 
+    private func lineText(_ entry: ParsedLogLine) -> Text {
+        var text = Text(entry.time).foregroundStyle(SteadColors.teal)
+        if let elapsed = entry.elapsed {
+            text = text + Text(" +\(elapsed)").foregroundStyle(SteadColors.label3)
+        }
+        text = text + Text(" \(entry.level)").foregroundStyle(levelColor(entry.level))
+        text = text + Text(" \(entry.category)").foregroundStyle(categoryColor(entry.category))
+        text = text + Text("  \(entry.message.isEmpty ? " " : entry.message)")
+            .foregroundStyle(messageColor(entry.level))
+        return text
+    }
+
     private func levelColor(_ level: String) -> Color {
         switch level {
         case "E": return SteadColors.red
         case "W": return SteadColors.orange
+        case "D": return SteadColors.label3
         default: return SteadColors.green
         }
     }
@@ -289,6 +274,7 @@ struct LogRowView: View {
         switch level {
         case "E": return SteadColors.red.opacity(0.95)
         case "W": return SteadColors.orange.opacity(0.95)
+        case "D": return SteadColors.label2
         default: return SteadColors.label
         }
     }
@@ -305,8 +291,6 @@ struct LogRowView: View {
             return Color(red: 0xFF / 255, green: 0xB3 / 255, blue: 0x40 / 255)
         case "guest":
             return Color(red: 0xBF / 255, green: 0x5A / 255, blue: 0xF2 / 255)
-        case "app":
-            return Color(red: 0xFF / 255, green: 0x7E / 255, blue: 0xA5 / 255)
         default:
             return Color(red: 0xFF / 255, green: 0x7E / 255, blue: 0xA5 / 255)
         }
@@ -336,15 +320,40 @@ struct EngineLogScreen: View {
     private static let maxLines = 600
 
     @State private var logFilter: LogFilter = .all
+    @State private var levelFilter: LogLevelFilter = .all
 
-    /// Фильтры-чипы журнала (макет 5.22): «Всё» и 5 групп категорий.
+    /// Категории журнала (макет 5.22): «Всё» и 5 групп категорий.
+    /// Показываются выпадающим списком, а не чипами.
     private enum LogFilter: String, CaseIterable, Hashable {
-        case all = "Всё"
+        case all = "Все категории"
         case kernel = "Ядро"
         case linux = "Linux"
         case snapshot = "Снимок"
         case guest = "Гость"
         case containers = "Контейнеры"
+    }
+
+    private enum LogLevelFilter: String, CaseIterable, Hashable {
+        case all = "Все уровни"
+        case debug = "Debug"
+        case info = "Info"
+        case warning = "Warning"
+        case error = "Error"
+    }
+
+    private func filterPill(title: String, active: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .font(.system(size: 13, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? Color.white : SteadColors.label)
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(active ? Color.white.opacity(0.85) : SteadColors.label2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(active ? SteadColors.blue : SteadColors.bg3, in: Capsule())
     }
 
     /// Та же карта, что в макете: каждая исходная категория попадает ровно
@@ -371,10 +380,15 @@ struct EngineLogScreen: View {
     private var lines: [String] {
         let all = logSource.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let tail = all.count <= Self.maxLines ? all : Array(all.suffix(Self.maxLines))
-        guard logFilter != .all else { return tail }
+        guard logFilter != .all || levelFilter != .all else { return tail }
         return tail.filter { line in
             guard let entry = ParsedLogLine.parse(line) else { return false }
-            return Self.filterGroup(for: entry.category) == logFilter
+            if logFilter != .all, Self.filterGroup(for: entry.category) != logFilter { return false }
+            if levelFilter != .all {
+                let title = entry.levelTitle.lowercased()
+                if title != levelFilter.rawValue.lowercased() { return false }
+            }
+            return true
         }
     }
 
@@ -412,24 +426,32 @@ struct EngineLogScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(LogFilter.allCases, id: \.self) { filter in
-                                Button {
-                                    logFilter = filter
-                                } label: {
-                                    Text(filter.rawValue)
-                                        .font(.system(size: 13, weight: logFilter == filter ? .semibold : .regular))
-                                        .foregroundStyle(logFilter == filter ? Color.white : SteadColors.label)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(logFilter == filter ? SteadColors.blue : SteadColors.bg3, in: Capsule())
+                    HStack(spacing: 8) {
+                        Menu {
+                            Picker("Категория", selection: $logFilter) {
+                                ForEach(LogFilter.allCases, id: \.self) { filter in
+                                    Text(filter.rawValue).tag(filter)
                                 }
-                                .buttonStyle(.plain)
                             }
+                        } label: {
+                            filterPill(title: logFilter.rawValue, active: logFilter != .all)
                         }
-                        .padding(.horizontal, 16)
+                        .buttonStyle(.plain)
+
+                        Menu {
+                            Picker("Уровень", selection: $levelFilter) {
+                                ForEach(LogLevelFilter.allCases, id: \.self) { filter in
+                                    Text(filter.rawValue).tag(filter)
+                                }
+                            }
+                        } label: {
+                            filterPill(title: levelFilter.rawValue, active: levelFilter != .all)
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, 16)
                     .padding(.top, 10)
                     .padding(.bottom, 4)
 

@@ -167,7 +167,7 @@ struct LibraryScreen: View {
     }
 
     private var operationBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(controller.operationStage.isEmpty ? "Работаю…" : controller.operationStage)
@@ -176,16 +176,37 @@ struct LibraryScreen: View {
                     .lineLimit(2)
                 Spacer(minLength: 0)
             }
-            if let progress = controller.pullProgress, !progress.statusText.isEmpty {
-                Text(progress.statusText)
-                    .font(SteadFont.small)
-                    .foregroundStyle(SteadColors.label2)
-                    .lineLimit(2)
+            if let progress = controller.pullProgress {
+                pullProgressBar(progress)
+                if !progress.statusText.isEmpty {
+                    Text(progress.statusText)
+                        .font(SteadFont.small)
+                        .foregroundStyle(SteadColors.label2)
+                        .lineLimit(2)
+                }
             }
         }
         .padding(12)
         .steadCard()
         .padding(.top, 10)
+    }
+
+    /// Прогресс скачивания образа: полоса по доле байтов + проценты и объём.
+    @ViewBuilder
+    private func pullProgressBar(_ progress: DockerPullProgress) -> some View {
+        if progress.totalBytes > 0 {
+            let fraction = min(1, max(0, progress.fraction))
+            ProgressView(value: fraction)
+                .progressViewStyle(.linear)
+                .tint(SteadColors.blue)
+            HStack(spacing: 6) {
+                Text("\(SteadFormat.bytes(progress.downloadedBytes)) из \(SteadFormat.bytes(progress.totalBytes))")
+                Spacer(minLength: 0)
+                Text("\(Int((fraction * 100).rounded()))%")
+            }
+            .font(SteadFont.small)
+            .foregroundStyle(SteadColors.label2)
+        }
     }
 
     // MARK: Каталог Docker Hub

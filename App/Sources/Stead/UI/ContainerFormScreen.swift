@@ -1,5 +1,6 @@
 import SwiftUI
 import SteadCore
+import DockerAPIKit
 
 // Форма «Новое приложение» и «Изменение приложения» (макет 5.10 и 5.18).
 // Человеческое имя хранится в метке контейнера, имя в Docker подбирается
@@ -25,6 +26,17 @@ struct ContainerFormScreen: View {
     @State private var openAfterRun = true
     @State private var lanAccess = false
     @State private var restartMode: ContainerRestartMode = .no
+    @State private var memoryMB = ""
+    @State private var cpuCores = ""
+    @State private var user = ""
+    @State private var privileged = false
+    @State private var labelsText = ""
+    @State private var shmMB = ""
+    @State private var logDriver = "json-file"
+    @State private var logMaxSize = ""
+    @State private var logMaxFile = ""
+    @State private var mountsText = ""
+    @State private var extraPorts = ""
     @State private var showAdvanced = false
     @State private var loaded = false
     @State private var pendingAfterDownload = false
@@ -78,12 +90,35 @@ struct ContainerFormScreen: View {
                     .padding(.top, 12)
                 }
                 if controller.operationBusy {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(controller.operationStage.isEmpty ? "Подождите…" : controller.operationStage)
-                            .font(SteadFont.caption)
-                            .foregroundStyle(SteadColors.label2)
-                        Spacer()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(controller.operationStage.isEmpty ? "Подождите…" : controller.operationStage)
+                                .font(SteadFont.caption)
+                                .foregroundStyle(SteadColors.label2)
+                            Spacer()
+                        }
+                        if let progress = controller.pullProgress {
+                            if progress.totalBytes > 0 {
+                                let fraction = min(1, max(0, progress.fraction))
+                                ProgressView(value: fraction)
+                                    .progressViewStyle(.linear)
+                                    .tint(SteadColors.blue)
+                                HStack(spacing: 6) {
+                                    Text("\(SteadFormat.bytes(progress.downloadedBytes)) из \(SteadFormat.bytes(progress.totalBytes))")
+                                    Spacer(minLength: 0)
+                                    Text("\(Int((fraction * 100).rounded()))%")
+                                }
+                                .font(SteadFont.small)
+                                .foregroundStyle(SteadColors.label2)
+                            }
+                            if !progress.statusText.isEmpty {
+                                Text(progress.statusText)
+                                    .font(SteadFont.small)
+                                    .foregroundStyle(SteadColors.label2)
+                                    .lineLimit(2)
+                            }
+                        }
                     }
                     .padding(.top, 12)
                 }
@@ -235,19 +270,108 @@ struct ContainerFormScreen: View {
     }
 
     private var advancedFields: some View {
-        VStack(spacing: 0) {
-            ListDivider().padding(.top, 10)
-            fieldRow(key: "Перезапуск", help: "restart") {
-                Picker("Перезапуск", selection: $restartMode) {
-                    Text("Нет").tag(ContainerRestartMode.no)
-                    Text("При сбое").tag(ContainerRestartMode.onFailure)
-                    Text("Всегда").tag(ContainerRestartMode.always)
-                    Text("Пока запущено").tag(ContainerRestartMode.unlessStopped)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(spacing: 0) {
+                fieldRow(key: "Перезапуск", help: "restart") {
+                    Picker("Перезапуск", selection: $restartMode) {
+                        Text("Нет").tag(ContainerRestartMode.no)
+                        Text("При сбое").tag(ContainerRestartMode.onFailure)
+                        Text("Всегда").tag(ContainerRestartMode.always)
+                        Text("Пока запущено").tag(ContainerRestartMode.unlessStopped)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(SteadColors.blue)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .tint(SteadColors.blue)
+                ListDivider()
+                fieldRow(key: "Память, МБ", help: "memory") {
+                    TextField("без ограничения", text: $memoryMB)
+                        .keyboardType(.numberPad)
+                        .steadField()
+                }
+                ListDivider()
+                fieldRow(key: "Процессор, ядер", help: "cpu") {
+                    TextField("без ограничения, например 0.5", text: $cpuCores)
+                        .keyboardType(.decimalPad)
+                        .steadField()
+                }
+                ListDivider()
+                fieldRow(key: "Пользователь", help: "user") {
+                    TextField("из образа, например 1000:1000", text: $user)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .steadField()
+                }
+                ListDivider()
+                Toggle(isOn: $privileged) {
+                    HStack(spacing: 6) {
+                        Text("Привилегированный")
+                            .font(SteadFont.body)
+                            .foregroundStyle(SteadColors.label)
+                        HelpBadge(help: "privileged")
+                    }
+                }
+                .tint(SteadColors.green)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 46)
+                ListDivider()
+                fieldRow(key: "Метки", help: "labels") {
+                    TextField("KEY=value, по одной в строке", text: $labelsText, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .lineLimit(2...5)
+                        .steadField()
+                }
+                ListDivider()
+                fieldRow(key: "Размер /dev/shm, МБ", help: "shm") {
+                    TextField("64", text: $shmMB)
+                        .keyboardType(.numberPad)
+                        .steadField()
+                }
+                ListDivider()
+                fieldRow(key: "Драйвер журнала", help: "logging") {
+                    Picker("Драйвер журнала", selection: $logDriver) {
+                        Text("json-file").tag("json-file")
+                        Text("local").tag("local")
+                        Text("none").tag("none")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(SteadColors.blue)
+                }
+                ListDivider()
+                fieldRow(key: "Ротация журнала", help: "logging") {
+                    HStack(spacing: 8) {
+                        TextField("размер, например 10m", text: $logMaxSize)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .steadField()
+                        TextField("файлов", text: $logMaxFile)
+                            .keyboardType(.numberPad)
+                            .steadField()
+                            .frame(width: 96)
+                    }
+                }
+                ListDivider()
+                fieldRow(key: "Тома", help: "mounts") {
+                    TextField("том:/путь в контейнере[:ro], по одной в строке", text: $mountsText, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .lineLimit(2...5)
+                        .steadField()
+                }
+                ListDivider()
+                fieldRow(key: "Ещё порты", help: "extraports") {
+                    TextField("8081:80 или 5353:53/udp, по одной в строке", text: $extraPorts, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .lineLimit(2...5)
+                        .steadField()
+                }
             }
+            .steadCard()
+            .padding(.top, 10)
         }
     }
 
@@ -309,11 +433,49 @@ struct ContainerFormScreen: View {
             self.command = (draft.command + draft.arguments).joined(separator: " ")
             self.lanAccess = draft.lanAccess
             self.restartMode = draft.restartPolicy.mode
+            self.memoryMB = draft.memoryLimitMB.map(String.init) ?? ""
+            self.cpuCores = Self.formatCores(draft.nanoCpus)
+            self.user = draft.user
+            self.privileged = draft.privileged
+            self.labelsText = draft.labels
+                .filter { $0.key != AppCatalog.humanNameLabel }
+                .sorted { $0.key < $1.key }
+                .map { "\($0.key)=\($0.value)" }
+                .joined(separator: "\n")
+            self.shmMB = draft.shmSizeBytes.map { String($0 / 1_048_576) } ?? ""
+            self.logDriver = draft.logConfig.driver.isEmpty ? "json-file" : draft.logConfig.driver
+            self.logMaxSize = draft.logConfig.maxSize ?? ""
+            self.logMaxFile = draft.logConfig.maxFile.map(String.init) ?? ""
+            self.mountsText = draft.mounts
+                .map { "\($0.volumeName):\($0.containerPath)\($0.readOnly ? ":ro" : "")" }
+                .joined(separator: "\n")
             if let mapping = draft.ports.first(where: { $0.hostPort != nil }) ?? draft.ports.first {
                 self.containerPort = "\(mapping.containerPort)"
                 self.hostPort = mapping.hostPort.map(String.init) ?? ""
+                let primaryIndex = draft.ports.firstIndex(of: mapping) ?? 0
+                self.extraPorts = draft.ports.enumerated()
+                    .filter { $0.offset != primaryIndex }
+                    .map { Self.formatPort($0.element) }
+                    .joined(separator: "\n")
             }
         }
+    }
+
+    private static func formatCores(_ nanoCpus: Int64?) -> String {
+        guard let nanoCpus else { return "" }
+        let cores = Double(nanoCpus) / 1_000_000_000
+        if cores == cores.rounded() {
+            return String(Int(cores))
+        }
+        return String(format: "%g", cores)
+    }
+
+    private static func formatPort(_ mapping: PortMapping) -> String {
+        let suffix = mapping.protocol == "tcp" || mapping.protocol.isEmpty ? "" : "/\(mapping.protocol)"
+        if let host = mapping.hostPort {
+            return "\(host):\(mapping.containerPort)\(suffix)"
+        }
+        return "\(mapping.containerPort)\(suffix)"
     }
 
     private func nextFreeHostPort() -> Int {
@@ -325,14 +487,176 @@ struct ContainerFormScreen: View {
         return 8080
     }
 
+    private struct ParsedSettings {
+        var memoryMB: Int?
+        var nanoCpus: Int64?
+        var user: String
+        var privileged: Bool
+        var labels: [String: String]
+        var shmSizeBytes: Int64?
+        var logConfig: ContainerLogConfig
+        var mounts: [ContainerMount]
+        var extraPorts: [PortMapping]
+    }
+
+    /// Разбор расширенных полей формы (всё, что уходит в docker run:
+    /// ресурсы, пользователь, метки, /dev/shm, журнал, тома, порты).
+    /// При ошибке ставит `localError` и возвращает nil.
+    private func parseSettings() -> ParsedSettings? {
+        let memoryText = memoryMB.trimmingCharacters(in: .whitespacesAndNewlines)
+        var memory: Int?
+        if !memoryText.isEmpty {
+            guard let value = Int(memoryText), value >= 16, value <= 65_536 else {
+                localError = "лимит памяти — целое число от 16 до 65536 МБ"
+                return nil
+            }
+            memory = value
+        }
+
+        let cpuText = cpuCores.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        var nano: Int64?
+        if !cpuText.isEmpty {
+            guard let cores = Double(cpuText) else {
+                localError = "лимит процессора — число ядер, например 0.5 или 1"
+                return nil
+            }
+            let value = Int64((cores * 1_000_000_000).rounded())
+            guard value >= 1_000_000, value <= 16_000_000_000 else {
+                localError = "лимит процессора — от 0.001 до 16 ядер"
+                return nil
+            }
+            nano = value
+        }
+
+        let cleanUser = user.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanUser.contains(where: { $0.isWhitespace }) {
+            localError = "имя пользователя не должно содержать пробелы"
+            return nil
+        }
+
+        var labels: [String: String] = [:]
+        for rawLine in labelsText.split(whereSeparator: { $0 == "\n" || $0 == ";" }) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            guard let eq = line.firstIndex(of: "=") else {
+                localError = "метка должна быть в виде KEY=value"
+                return nil
+            }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty else {
+                localError = "метка должна быть в виде KEY=value"
+                return nil
+            }
+            labels[key] = value
+        }
+
+        let shmText = shmMB.trimmingCharacters(in: .whitespacesAndNewlines)
+        var shmBytes: Int64?
+        if !shmText.isEmpty {
+            guard let mb = Int(shmText), mb >= 1, mb <= 4096 else {
+                localError = "размер /dev/shm — целое число мегабайт от 1 до 4096"
+                return nil
+            }
+            shmBytes = Int64(mb) * 1_048_576
+        }
+
+        let maxFileText = logMaxFile.trimmingCharacters(in: .whitespacesAndNewlines)
+        var maxFile: Int?
+        if !maxFileText.isEmpty {
+            guard let value = Int(maxFileText), value >= 1, value <= 100 else {
+                localError = "число файлов журнала — от 1 до 100"
+                return nil
+            }
+            maxFile = value
+        }
+        let maxSizeText = logMaxSize.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var mounts: [ContainerMount] = []
+        for rawLine in mountsText.split(whereSeparator: { $0 == "\n" || $0 == ";" }) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            let parts = line.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count >= 2 else {
+                localError = "том указывается как имя:/путь[:ro]"
+                return nil
+            }
+            let volume = parts[0].trimmingCharacters(in: .whitespaces)
+            let path = parts[1].trimmingCharacters(in: .whitespaces)
+            let readOnly = parts.dropFirst(2).contains("ro")
+            guard !volume.isEmpty, path.hasPrefix("/"), path.count > 1 else {
+                localError = "том указывается как имя:/путь[:ro], путь в контейнере должен начинаться с /"
+                return nil
+            }
+            mounts.append(ContainerMount(volumeName: volume, containerPath: path, readOnly: readOnly))
+        }
+
+        var ports: [PortMapping] = []
+        for rawLine in extraPorts.split(whereSeparator: { $0 == "\n" || $0 == ";" }) {
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            var proto = "tcp"
+            if let slash = line.lastIndex(of: "/") {
+                let value = line[line.index(after: slash)...].lowercased()
+                guard value == "tcp" || value == "udp" else {
+                    localError = "протокол порта — tcp или udp"
+                    return nil
+                }
+                proto = value
+                line = String(line[..<slash])
+            }
+            let parts = line.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            var host: Int?
+            var container: Int?
+            if parts.count == 1 {
+                container = Int(parts[0].trimmingCharacters(in: .whitespaces))
+            } else if parts.count == 2 {
+                let hostText = parts[0].trimmingCharacters(in: .whitespaces)
+                host = hostText.isEmpty ? nil : Int(hostText)
+                container = Int(parts[1].trimmingCharacters(in: .whitespaces))
+            }
+            guard let container, container >= 1, container <= 65535 else {
+                localError = "порт указывается как 8081:80 или 80[/udp]"
+                return nil
+            }
+            if let host, host < 1 || host > 65535 {
+                localError = "порт телефона должен быть от 1 до 65535"
+                return nil
+            }
+            ports.append(PortMapping(hostPort: host, containerPort: container, protocol: proto))
+        }
+
+        return ParsedSettings(
+            memoryMB: memory,
+            nanoCpus: nano,
+            user: cleanUser,
+            privileged: privileged,
+            labels: labels,
+            shmSizeBytes: shmBytes,
+            logConfig: ContainerLogConfig(
+                driver: logDriver.isEmpty ? "json-file" : logDriver,
+                maxSize: maxSizeText.isEmpty ? nil : maxSizeText,
+                maxFile: maxFile
+            ),
+            mounts: mounts,
+            extraPorts: ports
+        )
+    }
+
     private func submit() {
         localError = nil
         let trimmedImage = image.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedImage.isEmpty else { return }
+        guard let settings = parseSettings() else { return }
         if isEdit {
             guard let row = editRow, let original = editDraft else { return }
             var updated = original
-            updated.labels[AppCatalog.humanNameLabel] = humanName.trimmingCharacters(in: .whitespacesAndNewlines)
+            var labels = settings.labels
+            let cleanHuman = humanName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanHuman.isEmpty {
+                labels[AppCatalog.humanNameLabel] = cleanHuman
+            }
+            updated.labels = labels
             updated.environment = environment
                 .split(whereSeparator: { $0 == "\n" || $0 == ";" })
                 .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -343,12 +667,19 @@ struct ContainerFormScreen: View {
             updated.autoStart = false
             updated.lanAccess = lanAccess
             updated.restartPolicy.mode = restartMode
+            updated.memoryLimitMB = settings.memoryMB
+            updated.nanoCpus = settings.nanoCpus
+            updated.user = settings.user
+            updated.privileged = settings.privileged
+            updated.shmSizeBytes = settings.shmSizeBytes
+            updated.logConfig = settings.logConfig
+            updated.mounts = settings.mounts
             var ports: [PortMapping] = []
             if let container = Int(containerPort.trimmingCharacters(in: .whitespaces)) {
                 let host = Int(hostPort.trimmingCharacters(in: .whitespaces))
                 ports = [PortMapping(hostPort: host, containerPort: container)]
             }
-            updated.ports = ports
+            updated.ports = ports + settings.extraPorts
             controller.editContainer(row, updated: updated)
             if controller.operationError == nil {
                 path.removeAll()
@@ -364,17 +695,17 @@ struct ContainerFormScreen: View {
             return
         }
         pendingOpenAfterCreate = openAfterRun
-        createNow(trimmedImage)
+        createNow(trimmedImage, settings: settings)
     }
 
-    private func createNow(_ trimmedImage: String) {
-        var ports: [PortMapping] = []
+    private func createNow(_ trimmedImage: String, settings: ParsedSettings) {
+        var ports = settings.extraPorts
         if let container = Int(containerPort.trimmingCharacters(in: .whitespaces)) {
             let host = Int(hostPort.trimmingCharacters(in: .whitespaces))
-            ports = [PortMapping(hostPort: host, containerPort: container)]
+            ports.insert(PortMapping(hostPort: host, containerPort: container), at: 0)
         }
         let dockerName = uniqueDockerName(for: trimmedImage)
-        var labels: [String: String] = [:]
+        var labels = settings.labels
         let cleanHuman = humanName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanHuman.isEmpty {
             labels[AppCatalog.humanNameLabel] = cleanHuman
@@ -389,11 +720,18 @@ struct ContainerFormScreen: View {
             hostPort: hostPort,
             command: command,
             environment: environment,
+            shmSizeMB: settings.shmSizeBytes.map { String($0 / 1_048_576) } ?? "",
+            mounts: settings.mounts,
             ports: ports,
             lanAccess: lanAccess,
             autoStart: false,
             restartPolicy: restartPolicy,
-            labels: labels
+            memoryLimitMB: settings.memoryMB,
+            nanoCpus: settings.nanoCpus,
+            user: settings.user,
+            privileged: settings.privileged,
+            labels: labels,
+            logConfig: settings.logConfig
         )
         if controller.operationError != nil { return }
         pendingAfterDownload = false
@@ -435,8 +773,9 @@ struct ContainerFormScreen: View {
         guard pendingAfterDownload else { return }
         pendingAfterDownload = false
         if controller.operationError != nil { return }
+        guard let settings = parseSettings() else { return }
         let trimmed = image.trimmingCharacters(in: .whitespacesAndNewlines)
-        createNow(trimmed)
+        createNow(trimmed, settings: settings)
     }
 
     private func uniqueDockerName(for image: String) -> String {
@@ -519,6 +858,15 @@ struct HelpBadge: View {
         case "restart": return "Политика перезапуска"
         case "data": return "Данные"
         case "lan": return "Доступ с других устройств"
+        case "memory": return "Лимит памяти"
+        case "cpu": return "Лимит процессора"
+        case "user": return "Пользователь"
+        case "privileged": return "Привилегированный"
+        case "labels": return "Метки"
+        case "shm": return "Размер /dev/shm"
+        case "logging": return "Журнал контейнера"
+        case "mounts": return "Тома"
+        case "extraports": return "Дополнительные порты"
         case "registry-token": return "Токен реестра"
         default: return help
         }
@@ -542,6 +890,24 @@ struct HelpBadge: View {
             return "Том Docker хранит данные контейнера в папке на iPhone. При удалении приложения том остаётся."
         case "lan":
             return "Пока выключено, приложение открывается только на этом iPhone по адресу localhost:<порт>. Включите, чтобы другие устройства в этой же сети могли открыть его по адресу телефона."
+        case "memory":
+            return "Максимальный объём памяти для контейнера в мегабайтах (docker run --memory). Пусто — без ограничения."
+        case "cpu":
+            return "Ограничение процессора в ядрах (docker run --cpus): 0.5 — половина ядра, 1 — одно ядро. Пусто — без ограничения."
+        case "user":
+            return "Пользователь внутри контейнера (docker run --user): uid, uid:gid или имя из /etc/passwd образа. Пусто — пользователь из образа."
+        case "privileged":
+            return "Привилегированный контейнер (docker run --privileged): доступ ко всем устройствам и возможностям ядра. Нужен редко и ослабляет изоляцию."
+        case "labels":
+            return "Метки контейнера (docker run --label): пары KEY=value, по одной в строке."
+        case "shm":
+            return "Размер /dev/shm в мегабайтах (docker run --shm-size). По умолчанию 64 МБ."
+        case "logging":
+            return "Драйвер журнала (docker run --log-driver) и ротация размера и числа файлов (--log-opt max-size, max-file)."
+        case "mounts":
+            return "Тома (docker run -v): имя тома, двоеточие, путь в контейнере, при необходимости :ro для чтения. По одной в строке. Том хранится на iPhone."
+        case "extraports":
+            return "Дополнительные порты (docker run -p): порт телефона:порт контейнера, можно указать /udp. По одной в строке."
         case "registry-token":
             return "Токен Docker Hub: Account settings → Security → New access token. Вход поднимает лимит бесплатных скачиваний. Для своего реестра — пароль или токен доступа. Токен хранится в связке ключей и больше не показывается."
         default:
