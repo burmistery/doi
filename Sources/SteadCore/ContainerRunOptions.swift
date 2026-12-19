@@ -355,6 +355,30 @@ public enum ContainerRunRules {
         return !parts.isEmpty && !parts[0].isEmpty && parts.count <= 2 && !(parts.count == 2 && parts[1].isEmpty)
     }
 
+    /// Проверка списка `--expose`: порты контейнера без публикации на телефоне.
+    public static func exposeValidationError(_ ports: [PortMapping]) -> String? {
+        if ports.count > 64 {
+            return "портов expose должно быть не больше 64"
+        }
+        var seen = Set<String>()
+        for port in ports {
+            if port.hostPort != nil {
+                return "expose не публикует порт на телефоне: укажите только порт контейнера"
+            }
+            if port.containerPort < 1 || port.containerPort > 65_535 {
+                return "порт expose должен быть от 1 до 65535"
+            }
+            let proto = port.protocol.lowercased()
+            if proto != "tcp" && proto != "udp" {
+                return "протокол expose должен быть tcp или udp"
+            }
+            if !seen.insert("\(port.containerPort)/\(proto)").inserted {
+                return "порт expose \(port.containerPort)/\(proto) указан дважды"
+            }
+        }
+        return nil
+    }
+
     public static func isIPAddress(_ value: String) -> Bool {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }

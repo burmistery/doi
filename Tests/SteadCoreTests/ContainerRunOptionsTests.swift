@@ -191,7 +191,12 @@ final class ContainerRunOptionsTests: XCTestCase {
             cpuShares: 256,
             stopSignal: "SIGINT",
             stopTimeout: 20,
-            healthcheck: health
+            healthcheck: health,
+            initProcess: true,
+            exposedPorts: [
+                PortMapping(hostPort: nil, containerPort: 8080, protocol: "tcp"),
+                PortMapping(hostPort: nil, containerPort: 5353, protocol: "udp"),
+            ]
         )
         let data = try JSONEncoder().encode(container)
         let decoded = try JSONDecoder().decode(LocalContainer.self, from: data)
@@ -219,6 +224,22 @@ final class ContainerRunOptionsTests: XCTestCase {
         XCTAssertEqual(restored.stopSignal, container.stopSignal)
         XCTAssertEqual(restored.stopTimeout, container.stopTimeout)
         XCTAssertEqual(restored.healthcheck, container.healthcheck)
+        XCTAssertEqual(restored.initProcess, true)
+        XCTAssertEqual(restored.exposedPorts, container.exposedPorts)
+        XCTAssertNil(ContainerRunRules.exposeValidationError(container.exposedPorts))
+        XCTAssertNotNil(ContainerRunRules.exposeValidationError([
+            PortMapping(hostPort: 8080, containerPort: 80, protocol: "tcp"),
+        ]))
+        XCTAssertNotNil(ContainerRunRules.exposeValidationError([
+            PortMapping(hostPort: nil, containerPort: 0, protocol: "tcp"),
+        ]))
+        XCTAssertNotNil(ContainerRunRules.exposeValidationError([
+            PortMapping(hostPort: nil, containerPort: 80, protocol: "sctp"),
+        ]))
+        XCTAssertNotNil(ContainerRunRules.exposeValidationError([
+            PortMapping(hostPort: nil, containerPort: 80, protocol: "tcp"),
+            PortMapping(hostPort: nil, containerPort: 80, protocol: "TCP"),
+        ]))
     }
 
     func testOldContainerJSONWithoutNewFieldsGetsDefaults() throws {
@@ -248,5 +269,7 @@ final class ContainerRunOptionsTests: XCTestCase {
         XCTAssertNil(decoded.stopSignal)
         XCTAssertNil(decoded.stopTimeout)
         XCTAssertNil(decoded.healthcheck)
+        XCTAssertFalse(decoded.initProcess)
+        XCTAssertEqual(decoded.exposedPorts, [])
     }
 }

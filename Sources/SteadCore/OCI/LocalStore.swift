@@ -196,6 +196,11 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     public var stopSignal: String?
     public var stopTimeout: Int?
     public var healthcheck: ContainerHealthcheck?
+    /// Запускать процесс-инициализатор PID1 (как `docker run --init`).
+    public var initProcess: Bool
+    /// Порты, открытые для сети контейнера без публикации на телефоне
+    /// (`--expose`); `hostPort` не задаётся.
+    public var exposedPorts: [PortMapping]
 
     public init(
         id: String = UUID().uuidString,
@@ -237,7 +242,9 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         cpuShares: Int? = nil,
         stopSignal: String? = nil,
         stopTimeout: Int? = nil,
-        healthcheck: ContainerHealthcheck? = nil
+        healthcheck: ContainerHealthcheck? = nil,
+        initProcess: Bool = false,
+        exposedPorts: [PortMapping] = []
     ) {
         self.id = id
         self.name = name
@@ -279,6 +286,8 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.stopSignal = stopSignal
         self.stopTimeout = stopTimeout
         self.healthcheck = healthcheck
+        self.initProcess = initProcess
+        self.exposedPorts = exposedPorts
     }
 
     public var displayName: String {
@@ -302,6 +311,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         case entrypoint, hostname, workingDir, extraHosts, dns, dnsSearch, dnsOptions
         case capAdd, capDrop, devices, readonlyRootfs, pidsLimit, ulimits
         case memorySwapMB, cpuShares, stopSignal, stopTimeout, healthcheck
+        case initProcess, exposedPorts
     }
 
     public init(from decoder: Decoder) throws {
@@ -346,6 +356,8 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         stopSignal = try container.decodeIfPresent(String.self, forKey: .stopSignal)
         stopTimeout = try container.decodeIfPresent(Int.self, forKey: .stopTimeout)
         healthcheck = try container.decodeIfPresent(ContainerHealthcheck.self, forKey: .healthcheck)
+        initProcess = try container.decodeIfPresent(Bool.self, forKey: .initProcess) ?? false
+        exposedPorts = try container.decodeIfPresent([PortMapping].self, forKey: .exposedPorts) ?? []
     }
 }
 

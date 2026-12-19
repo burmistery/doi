@@ -3008,7 +3008,9 @@ final class EngineController: ObservableObject {
         cpuShares: Int? = nil,
         stopSignal rawStopSignal: String = "",
         stopTimeout: Int? = nil,
-        healthcheck rawHealthcheck: ContainerHealthcheck? = nil
+        healthcheck rawHealthcheck: ContainerHealthcheck? = nil,
+        initProcess: Bool = false,
+        exposedPorts rawExposedPorts: [PortMapping] = []
     ) {
         guard canLocalOperate else { return }
         let image = rawImage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3124,6 +3126,18 @@ final class EngineController: ObservableObject {
         let normalizedStopSignal = cleanStopSignal.isEmpty
             ? nil : (ContainerRunRules.normalizedSignal(cleanStopSignal) ?? cleanStopSignal)
         let cleanHealthcheck = Self.normalizedHealthcheck(rawHealthcheck)
+        let cleanExposedPorts = rawExposedPorts.map { mapping in
+            let proto = mapping.protocol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return PortMapping(
+                hostPort: mapping.hostPort,
+                containerPort: mapping.containerPort,
+                protocol: proto.isEmpty ? "tcp" : proto
+            )
+        }
+        if let error = ContainerRunRules.exposeValidationError(cleanExposedPorts) {
+            operationError = error
+            return
+        }
         if let error = ContainerRunRules.validationError(
             entrypoint: entrypoint,
             hostname: cleanHostname.isEmpty ? nil : cleanHostname,
@@ -3209,7 +3223,9 @@ final class EngineController: ObservableObject {
             cpuShares: cpuShares,
             stopSignal: normalizedStopSignal,
             stopTimeout: stopTimeout,
-            healthcheck: cleanHealthcheck
+            healthcheck: cleanHealthcheck,
+            initProcess: initProcess,
+            exposedPorts: cleanExposedPorts
         )
         var listSnapshot: [LocalContainer] = []
         do {
@@ -3353,6 +3369,14 @@ final class EngineController: ObservableObject {
             }
         }
         container.healthcheck = normalizedHealthcheck(container.healthcheck)
+        container.exposedPorts = container.exposedPorts.map { mapping in
+            let proto = mapping.protocol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return PortMapping(
+                hostPort: mapping.hostPort,
+                containerPort: mapping.containerPort,
+                protocol: proto.isEmpty ? "tcp" : proto
+            )
+        }
     }
 
     nonisolated static func runOptionsValidationError(_ container: LocalContainer) -> String? {
@@ -4062,6 +4086,10 @@ final class EngineController: ObservableObject {
             operationError = error
             return
         }
+        if let error = ContainerRunRules.exposeValidationError(updated.exposedPorts) {
+            operationError = error
+            return
+        }
         updated.error = nil
         updated.state = .pending
         operationError = nil
@@ -4549,6 +4577,10 @@ final class EngineController: ObservableObject {
         let fullCommand = container.fullCommand
         let ports = container.ports
         var exposedPorts: [String: [String: String]] = [:]
+        for mapping in container.exposedPorts where mapping.hostPort == nil {
+            let key = "\(mapping.containerPort)/\(mapping.protocol.lowercased())"
+            exposedPorts[key] = [:]
+        }
         var portBindings: [String: [DockerCreateContainerRequest.PortBinding]] = [:]
         let bindIP = container.lanAccess ? "0.0.0.0" : "127.0.0.1"
         for mapping in ports {
@@ -4634,6 +4666,7 @@ final class EngineController: ObservableObject {
                 dnsOptions: container.dnsOptions.isEmpty ? nil : container.dnsOptions,
                 extraHosts: container.extraHosts.isEmpty ? nil : container.extraHosts,
                 privileged: container.privileged,
+                initProcess: container.initProcess ? true : nil,
                 capAdd: container.capAdd.isEmpty ? nil : container.capAdd,
                 capDrop: container.capDrop.isEmpty ? nil : container.capDrop,
                 devices: devices,

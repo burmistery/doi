@@ -60,6 +60,8 @@ type runOptions struct {
 	stopSignalValue syscall.Signal
 	stopTimeout     *int64
 	healthcheck     *CreateHealthcheck
+	initProcess     bool
+	exposedPorts    map[string]struct{}
 }
 
 type resolvedDevice struct {
@@ -126,6 +128,17 @@ var signalByName = map[string]syscall.Signal{
 	"XFSZ": syscall.SIGXFSZ, "VTALRM": syscall.SIGVTALRM, "PROF": syscall.SIGPROF,
 	"WINCH": syscall.SIGWINCH, "IO": syscall.SIGIO, "PWR": syscall.SIGPWR,
 	"SYS": syscall.SIGSYS,
+}
+
+func clonePortSet(values map[string]struct{}) map[string]struct{} {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(values))
+	for key := range values {
+		out[key] = struct{}{}
+	}
+	return out
 }
 
 func cloneInt64(value *int64) *int64 {
@@ -456,7 +469,13 @@ func normalizeRunOptions(req *CreateRequest, hostCfg *CreateHostConfig) (*runOpt
 		readonlyRootfs: hostCfg.ReadonlyRootfs,
 		memorySwap:     hostCfg.MemorySwap,
 		cpuShares:      hostCfg.CPUShares,
+		initProcess:    hostCfg.Init,
 	}
+	exposedPorts, err := normalizeExposedPorts(req.ExposedPorts)
+	if err != nil {
+		return nil, err
+	}
+	opts.exposedPorts = exposedPorts
 	if opts.hostname != "" && !validHostname(opts.hostname) {
 		return nil, fmt.Errorf("недопустимое имя хоста %q", req.Hostname)
 	}
@@ -534,6 +553,60 @@ func normalizeRunOptions(req *CreateRequest, hostCfg *CreateHostConfig) (*runOpt
 	}
 	opts.healthcheck = healthcheck
 	return opts, nil
+}
+
+func normalizeExposedPorts(values map[string]any) (map[string]struct{}, error) {
+	if len(values) > 64 {
+		return nil, fmt.Errorf("портов expose должно быть не больше 64")
+	}
+	out := make(map[string]struct{}, len(values))
+	for key := range values {
+		raw := strings.TrimSpace(key)
+		if raw == "" {
+			return nil, fmt.Errorf("пустой порт в ExposedPorts")
+		}
+		portPart := raw
+		proto := "tcp"
+		if idx := strings.Index(raw, "/"); idx >= 0 {
+			portPart = raw[:idx]
+			proto = strings.ToLower(raw[idx+1:])
+		}
+		port, err := strconv.Atoi(portPart)
+		if err != nil || port < 1 || port > 65535 {
+			return nil, fmt.Errorf("порт expose должен быть от 1 до 65535: %q", key)
+		}
+		if proto != "tcp" && proto != "udp" {
+			return nil, fmt.Errorf("протокол expose должен быть tcp или udp: %q", key)
+		}
+		out[fmt.Sprintf("%d/%s", port, proto)] = struct{}{}
+	}
+	return out, nil
+}
+
+const guestAgentBinaryPath = "/usr/local/bin/stead-agent"
+
+// initSpecOpt превращает контейнер в `docker run --init`: тот же статический
+// бинарник агента монтируется как /dev/init и запускается PID 1 с маркером
+// STEAD_INIT=1; он пересылает сигналы и собирает зомби, а команда контейнера
+// идёт дочерним процессом.
+func initSpecOpt() oci.SpecOpts {
+	return func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+		if s.Process == nil {
+			s.Process = &specs.Process{}
+		}
+		args := append([]string{"/dev/init", "--"}, s.Process.Args...)
+		s.Process.Args = args
+		env := append([]string{}, s.Process.Env...)
+		env = append(env, "STEAD_INIT=1")
+		s.Process.Env = env
+		s.Mounts = append(s.Mounts, specs.Mount{
+			Destination: "/dev/init",
+			Type:        "bind",
+			Source:      guestAgentBinaryPath,
+			Options:     []string{"rbind", "ro"},
+		})
+		return nil
+	}
 }
 
 func resolvConfContent(dns, search, options []string) string {

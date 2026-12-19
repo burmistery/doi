@@ -80,6 +80,8 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
     public var stopSignal: String?
     public var stopTimeout: Int?
     public var healthcheck: ContainerHealthcheck?
+    public var initProcess: Bool
+    public var exposedPorts: [PortMapping]
 
     public init(
         name: String,
@@ -115,7 +117,9 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         cpuShares: Int? = nil,
         stopSignal: String? = nil,
         stopTimeout: Int? = nil,
-        healthcheck: ContainerHealthcheck? = nil
+        healthcheck: ContainerHealthcheck? = nil,
+        initProcess: Bool = false,
+        exposedPorts: [PortMapping] = []
     ) {
         self.name = name
         self.image = image
@@ -151,6 +155,8 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         self.stopSignal = stopSignal
         self.stopTimeout = stopTimeout
         self.healthcheck = healthcheck
+        self.initProcess = initProcess
+        self.exposedPorts = exposedPorts
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +195,8 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         stopSignal = try c.decodeIfPresent(String.self, forKey: .stopSignal)
         stopTimeout = try c.decodeIfPresent(Int.self, forKey: .stopTimeout)
         healthcheck = try c.decodeIfPresent(ContainerHealthcheck.self, forKey: .healthcheck)
+        initProcess = try c.decodeIfPresent(Bool.self, forKey: .initProcess) ?? false
+        exposedPorts = try c.decodeIfPresent([PortMapping].self, forKey: .exposedPorts) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -198,6 +206,7 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         case entrypoint, hostname, workingDir, extraHosts, dns, dnsSearch, dnsOptions
         case capAdd, capDrop, devices, readonlyRootfs, pidsLimit, ulimits
         case memorySwapMB, cpuShares, stopSignal, stopTimeout, healthcheck
+        case initProcess, exposedPorts
     }
 
     public init(container: LocalContainer, includeSecrets: Bool = false) {
@@ -242,6 +251,8 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
         stopSignal = container.stopSignal
         stopTimeout = container.stopTimeout
         healthcheck = container.healthcheck
+        initProcess = container.initProcess
+        exposedPorts = container.exposedPorts
     }
 
     /// Восстановить локальный контейнер из рецепта (новый id, состояние
@@ -287,7 +298,9 @@ public struct RecipeContainer: Codable, Equatable, Sendable {
             cpuShares: cpuShares,
             stopSignal: stopSignal,
             stopTimeout: stopTimeout,
-            healthcheck: healthcheck
+            healthcheck: healthcheck,
+            initProcess: initProcess,
+            exposedPorts: exposedPorts
         )
     }
 }

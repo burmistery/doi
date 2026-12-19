@@ -22,6 +22,10 @@ func fullRunRequest() (*CreateRequest, *CreateHostConfig) {
 		WorkingDir:  "/srv/app",
 		StopSignal:  "TERM",
 		StopTimeout: i64(20),
+		ExposedPorts: map[string]any{
+			"8080/tcp": map[string]any{},
+			"53/udp":   map[string]any{},
+		},
 		Healthcheck: &CreateHealthcheck{
 			Test:        []string{"cmd", "/bin/check"},
 			Interval:    int64(15 * time.Second),
@@ -51,6 +55,7 @@ func fullRunRequest() (*CreateRequest, *CreateHostConfig) {
 		Memory:     256 << 20,
 		MemorySwap: 512 << 20,
 		CPUShares:  256,
+		Init:       true,
 	}
 	return req, hc
 }
@@ -92,6 +97,31 @@ func TestNormalizeRunOptionsAcceptsFullSet(t *testing.T) {
 	if opts.healthcheck == nil || opts.healthcheck.Test[0] != "CMD" ||
 		opts.healthcheck.Interval != int64(15*time.Second) {
 		t.Fatalf("healthcheck: %+v", opts.healthcheck)
+	}
+	if !opts.initProcess {
+		t.Errorf("initProcess не установлен")
+	}
+	if len(opts.exposedPorts) != 2 {
+		t.Errorf("exposedPorts: %+v", opts.exposedPorts)
+	}
+	if _, ok := opts.exposedPorts["8080/tcp"]; !ok {
+		t.Errorf("нет 8080/tcp: %+v", opts.exposedPorts)
+	}
+	initSpec := &specs.Spec{
+		Process: &specs.Process{Args: []string{"/entry.sh", "nginx"}, Env: []string{"A=1"}},
+	}
+	if err := initSpecOpt()(context.Background(), nil, nil, initSpec); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(initSpec.Process.Args, "|") != "/dev/init|--|/entry.sh|nginx" {
+		t.Errorf("init args: %v", initSpec.Process.Args)
+	}
+	if len(initSpec.Mounts) != 1 || initSpec.Mounts[0].Destination != "/dev/init" ||
+		initSpec.Mounts[0].Source != guestAgentBinaryPath {
+		t.Errorf("init mount: %+v", initSpec.Mounts)
+	}
+	if len(initSpec.Process.Env) != 2 || initSpec.Process.Env[1] != "STEAD_INIT=1" {
+		t.Errorf("init env: %v", initSpec.Process.Env)
 	}
 
 	spec := &specs.Spec{
@@ -215,6 +245,15 @@ func TestNormalizeRunOptionsRejectsInvalidValues(t *testing.T) {
 		}},
 		{"healthcheck retries 101", func(r *CreateRequest, h *CreateHostConfig) {
 			r.Healthcheck = &CreateHealthcheck{Test: []string{"CMD", "true"}, Retries: 101}
+		}},
+		{"expose bad key", func(r *CreateRequest, h *CreateHostConfig) {
+			r.ExposedPorts = map[string]any{"abc": map[string]any{}}
+		}},
+		{"expose port 0", func(r *CreateRequest, h *CreateHostConfig) {
+			r.ExposedPorts = map[string]any{"0/tcp": map[string]any{}}
+		}},
+		{"expose protocol", func(r *CreateRequest, h *CreateHostConfig) {
+			r.ExposedPorts = map[string]any{"80/sctp": map[string]any{}}
 		}},
 	}
 	for _, tc := range cases {
@@ -444,6 +483,8 @@ func TestContainerConfigRoundTripsNewFields(t *testing.T) {
 		StopSignalValue: syscall.SIGINT,
 		StopTimeout:     i64(12),
 		Healthcheck:     &CreateHealthcheck{Test: []string{"CMD", "true"}, Interval: int64(time.Second), Timeout: int64(time.Second), Retries: 2},
+		InitProcess:     true,
+		ExposedPorts:    map[string]struct{}{"8080/tcp": {}},
 	}
 	cfg := mc.toConfig()
 	raw, err := json.Marshal(cfg)
@@ -463,7 +504,18 @@ func TestContainerConfigRoundTripsNewFields(t *testing.T) {
 		*restored.StopTimeout != 12 || restored.PidsLimit == nil || *restored.PidsLimit != 64 ||
 		len(restored.DNS) != 1 || len(restored.CapAdd) != 1 || len(restored.Devices) != 1 ||
 		len(restored.Ulimits) != 1 || restored.Healthcheck == nil ||
-		restored.Healthcheck.Test[0] != "CMD" || restored.Healthcheck.Retries != 2 {
+		restored.Healthcheck.Test[0] != "CMD" || restored.Healthcheck.Retries != 2 ||
+		!restored.InitProcess || len(restored.ExposedPorts) != 1 {
 		t.Fatalf("после roundtrip: %+v", restored)
+	}
+}
+
+func TestRunAsInitForwardsExitCode(t *testing.T) {
+	oldArgs := os.Args
+	os.Args = []string{"/dev/init", "--", "/bin/sh", "-c", "exit 7"}
+	defer func() { os.Args = oldArgs }()
+	t.Setenv("STEAD_INIT", "1")
+	if code := runAsInit(); code != 7 {
+		t.Fatalf("runAsInit вернул %d, ожидали 7", code)
 	}
 }

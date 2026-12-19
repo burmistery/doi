@@ -86,6 +86,7 @@ type CreateHostConfig struct {
 	NanoCpus       int64            `json:"NanoCpus"`
 	CPUShares      int64            `json:"CpuShares"`
 	Privileged     bool             `json:"Privileged"`
+	Init           bool             `json:"Init"`
 	NetworkMode    string           `json:"NetworkMode"`
 	ExtraHosts     []string         `json:"ExtraHosts"`
 	DNS            []string         `json:"Dns"`
@@ -192,6 +193,8 @@ type managedContainer struct {
 	Hostname          string
 	Health            *healthState
 	healthCancel      context.CancelFunc
+	InitProcess       bool
+	ExposedPorts      map[string]struct{}
 	Tty               bool
 	OpenStdin         bool
 	AttachStdin       bool
@@ -239,6 +242,8 @@ func (mc *managedContainer) toConfig() ContainerConfig {
 		StopSignal:     mc.StopSignal,
 		StopTimeout:    cloneInt64(mc.StopTimeout),
 		Healthcheck:    cloneHealthcheck(mc.Healthcheck),
+		InitProcess:    mc.InitProcess,
+		ExposedPorts:   clonePortSet(mc.ExposedPorts),
 		LogConfig:      mc.LogConfig,
 		WorkingDir:     mc.WorkingDir,
 		Hostname:       mc.Hostname,
@@ -291,6 +296,8 @@ func (mc *managedContainer) applyConfig(cfg ContainerConfig) {
 	}
 	mc.StopTimeout = cloneInt64(cfg.StopTimeout)
 	mc.Healthcheck = cloneHealthcheck(cfg.Healthcheck)
+	mc.InitProcess = cfg.InitProcess
+	mc.ExposedPorts = clonePortSet(cfg.ExposedPorts)
 	mc.LogConfig = cfg.LogConfig
 	mc.WorkingDir = cfg.WorkingDir
 	if cfg.Hostname != "" {
@@ -340,6 +347,9 @@ type Agent struct {
 }
 
 func main() {
+	if initMode() {
+		os.Exit(runAsInit())
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--control" {
 		runControl()
 		return
@@ -1093,6 +1103,13 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		"Labels":       labels,
 		"WorkingDir":   mc.WorkingDir,
 	}
+	if len(mc.ExposedPorts) > 0 {
+		exposed := make(map[string]any, len(mc.ExposedPorts))
+		for port := range mc.ExposedPorts {
+			exposed[port] = map[string]any{}
+		}
+		config["ExposedPorts"] = exposed
+	}
 	if mc.StopSignal != "" {
 		config["StopSignal"] = mc.StopSignal
 	}
@@ -1152,6 +1169,7 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		"CpuShares":      mc.CPUShares,
 		"ShmSize":        mc.ShmSize,
 		"Privileged":     mc.Privileged,
+		"Init":           mc.InitProcess,
 		"ReadonlyRootfs": mc.ReadonlyRootfs,
 		"NetworkMode":    mc.NetMode,
 		"ExtraHosts":     append([]string{}, mc.ExtraHosts...),
@@ -1531,6 +1549,9 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 	}
+	if runOpts.initProcess {
+		specOpts = append(specOpts, initSpecOpt())
+	}
 	specOpts = append(specOpts, func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
 		// containerd кладёт tmpfs на /run и тем самым закрывает каталоги
 		// образа (/run/pulse у KasmVNC). Как в Docker, /run остаётся слоем образа.
@@ -1594,6 +1615,8 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		StopSignalValue:   runOpts.stopSignalValue,
 		StopTimeout:       cloneInt64(runOpts.stopTimeout),
 		Healthcheck:       cloneHealthcheck(runOpts.healthcheck),
+		InitProcess:       runOpts.initProcess,
+		ExposedPorts:      clonePortSet(runOpts.exposedPorts),
 		Memory:            hostCfg.Memory,
 		NanoCpus:          hostCfg.NanoCpus,
 		ShmSize:           hostCfg.ShmSize,
