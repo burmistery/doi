@@ -245,6 +245,12 @@
 3. **Единое состояние**: `AppItem` строится через `EngineController.appItem(for:)` по `dockerContainers`/`dockerContainersKnown`; это используют `AppsScreen`, `AppDetailScreen`, `GroupFolderView`, `GroupsScreen`, `TerminalScreen`.
 4. **Сделано (dev `0e37436`)**: `CatalogMerge.containers` при `dockerKnown == true` для несовпавшей локальной записи отдаёт `exited` (для `.running`) и «ждёт Docker» (для `.pending`), обнуляет устаревший `dockerID`; `ContainerRow.isRunning` требует `!isPending`; тест `testCatalogMergeIgnoresLocalRunningWhenDockerIsKnownAndMissing`; `canStartContainer`/`canStopContainer` и запуск/остановка групп проверены.
 
+### 1.33. Библиотека: подгрузка новых страниц при прокрутке вниз (20.12, тринадцатый заход)
+1. **Поведение**: когда пользователь пролистывает «Библиотеку» до нижнего края списка образов (категория или результаты поиска по запросу), автоматически загружается следующая страница Docker Hub и дописывается вниз без дублей; уже показанные карточки не исчезают.
+2. **Индикатор и ошибка**: внизу во время загрузки — `ProgressView` и «Загружаю ещё…»; если следующая страница не загрузилась — строка ошибки и кнопка «Повторить», список остаётся на месте. Когда страниц больше нет, индикатор и запросы пропадают.
+3. **Сброс**: смена категории, новый поисковый запрос и обновление каталога начинают с первой страницы и сбрасывают накопленные страницы/ошибку догрузки. В «Только установленные» и пустом поиске (популярные из кэша категорий) догрузка не нужна.
+4. **Данные**: категория — `.data?page=N` (`page`, `pageSize=30`, `total`), поиск — `/v2/search/repositories/?query=…&page_size=50&page=N` (`count`, `next`, `results`); API проверено запросами к Docker Hub.
+
 ## 2. Требования к движку и API (dev)
 
 Все пункты — «умеем ли сейчас» → «что нужно»; сейчас бэкенд не меняем, это список на будущее.
@@ -314,6 +320,12 @@
 
 28. **Локализационная обвязка сборки ru/en (20.12, десятый заход).** UI: `App/Localization/{ru,en}.lproj/{Localizable.strings,InfoPlist.strings}`; `Localization.swift` (`loc`). Нужно: `App/Support/Info.template.plist` — `CFBundleDevelopmentRegion = ru`, `CFBundleLocalizations = [ru, en]`; `scripts/ios.sh`/xtool должны копировать `ru.lproj`/`en.lproj` в `.app` после сборки и в `.ipa`; `App/Localization` не в `.gitignore`; Info-строки разрешений камеры и локальной сети — в `InfoPlist.strings`; сборка/тесты зелёные.
    - **Сделано (dev `f9ff3f7`)**: `CFBundleDevelopmentRegion` = ru, `CFBundleLocalizations` = ru/en в `Info.template.plist`; `.lproj` копируются в бандл и `.ipa`; проверено `./scripts/ios.sh build`/`ipa`.
+
+29. **Постраничная подгрузка каталога Библиотеки (20.12, тринадцатый заход).** Владелец: при прокрутке Библиотеки до низа должны прогружаться новые списки образов.
+   - `SteadCore/DockerHubCatalog.swift`: `categoryDataURL(slug:page:)` — `?page=N` (проверено: `?page=2` отдаёт `page=2`, `pageSize=30`, `total=22582`); парсер категории должен доставать `page/pageSize/total` из `paging`; `searchURL` уже с `page`, парсер поиска — `count`/`next` (проверено `?page=2` отдаёт 50 результатов и `next`). `CatalogLoadResult`/`CatalogSearchResult` дополнить `page`, `hasMore`, `total` (дефолты, чтобы старые вызовы/тесты не сломались).
+   - `DockerHubCatalogClient`: `load(category:page:refresh:)`, `search(query:page:refresh:)` (или новые методы `loadMore`), с тестами парсинга страницы 2 и `hasMore` (категория: `page * pageSize < total`; поиск: `next != nil`). Кэш по-прежнему хранит первую страницу; свежий кэш отдаёт `hasMore = true`, чтобы догрузка из сети работала.
+   - `EngineController` (публичный API для UI): `loadCatalog(categoryID:refresh:)`/`loadCatalog(category:)` грузят стр. 1 и сбрасывают накопленные страницы категории; `loadMoreCatalog(categoryID:) async` дописывает следующую страницу без дублей по `reference`; published `catalogHasMore: [String: Bool]`, `catalogLoadingMore: Bool`, `catalogMoreError: String?`. `searchCatalog(query:refresh:)` сбрасывает страницу поиска; `loadMoreCatalogSearch() async` дописывает следующую страницу, published `catalogSearchHasMore: Bool`, `catalogSearchLoadingMore: Bool`, `catalogSearchMoreError: String?`; при смене запроса/сбросе старые ответы игнорируются по номеру последовательности. Повторный вызов при уже идущей загрузке — no-op.
+   - UI (`LibraryScreen`) и заметка в макете (`designer`) — отдельными пунктами; `dev` GUI не трогает. В отчёте — сигнатуры и итог `./scripts/test.sh`.
 
 ## 3. Матрица Docker-функционала: UI → движок → требование
 
