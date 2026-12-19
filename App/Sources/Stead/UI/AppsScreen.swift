@@ -25,7 +25,6 @@ enum AppRoute: Hashable {
     case engineLog
     case about
     case imageDetail(String)
-    case installedImages
     case registries
     case registry(String?)
     case terminal(String)
@@ -338,8 +337,6 @@ struct AppsScreen: View {
             AboutScreen()
         case .imageDetail(let reference):
             ImageDetailScreen(reference: reference, path: $path)
-        case .installedImages:
-            InstalledImagesScreen(path: $path)
         case .terminal(let id):
             TerminalScreen(itemID: id, path: $path)
         case .group(let name):

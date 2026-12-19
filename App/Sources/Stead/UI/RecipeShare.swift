@@ -9,32 +9,25 @@ import SteadCore
 // из данных приложения. Секреты из переменных окружения вырезаются.
 
 enum RecipeText {
-    private static let secretHints = ["PASSWORD", "PASSWD", "SECRET", "TOKEN", "APIKEY", "API_KEY", "PRIVATE", "CREDENTIAL"]
 
     static func make(for item: AppItem) -> String {
-        var parts: [String] = [item.image]
-        guard let local = item.local else { return parts.joined(separator: " · ") }
-
-        for mapping in local.ports {
-            if let host = mapping.hostPort {
-                parts.append("порт \(host) → \(mapping.containerPort)")
-            } else {
-                parts.append("порт \(mapping.containerPort)")
-            }
+        let recipe: ContainerRecipe
+        if let local = item.local {
+            recipe = ContainerRecipe(container: local)
+        } else {
+            let safeName = item.displayName
+                .lowercased()
+                .map { "abcdefghijklmnopqrstuvwxyz0123456789-_".contains($0) ? $0 : "-" }
+            var name = String(safeName)
+            while name.hasPrefix("-") { name.removeFirst() }
+            if name.isEmpty { name = "app" }
+            recipe = ContainerRecipe(containers: [
+                RecipeContainer(name: name, image: item.image)
+            ])
         }
-        for entry in local.environment {
-            let key = entry.split(separator: "=", maxSplits: 1).first.map(String.init)?.uppercased() ?? ""
-            if secretHints.contains(where: { key.contains($0) }) { continue }
-            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { parts.append(trimmed) }
-        }
-        let command = (local.command + local.arguments).joined(separator: " ")
-        if !command.isEmpty { parts.append("команда: \(command)") }
-        for mount in local.mounts {
-            parts.append("том \(mount.volumeName) → \(mount.containerPath)")
-        }
-        if !local.lanAccess { parts.append("только этот iPhone") }
-        return parts.joined(separator: " · ")
+        if let text = try? recipe.encodeCompact() { return text }
+        if let text = try? recipe.encode(to: .standard) { return text }
+        return item.image
     }
 }
 

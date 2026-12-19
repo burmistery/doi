@@ -13,6 +13,7 @@ struct LibraryScreen: View {
     @Binding var tab: SteadTab
     @State private var path: [AppRoute] = []
     @State private var query = ""
+    @State private var showInstalled = false
     @State private var categoryID = ""
     @State private var selectedRepo: CatalogRepository?
     @State private var sheetBrowser: BrowserTarget?
@@ -40,15 +41,44 @@ struct LibraryScreen: View {
         }
     }
 
-    private var repositories: [CatalogRepository] {
+    private var hubRepositories: [CatalogRepository] {
         guard !needle.isEmpty else {
             return controller.catalogRepositories[categoryID] ?? []
         }
-        // Поиск идёт по всем образам, а не только по открытой категории.
-        return allCachedRepositories.filter {
-            $0.reference.lowercased().contains(needle)
-                || $0.shortDescription.lowercased().contains(needle)
+        // Поиск идёт по всем образам, а не только по открытой категории:
+        // кэш Hub + свежие результаты поиска, без дублей.
+        var combined = allCachedRepositories
+        for repo in controller.catalogSearchResults
+        where !combined.contains(where: { ImageNameMatch.same($0.reference, repo.reference) }) {
+            combined.append(repo)
         }
+        return combined
+            .filter {
+                $0.reference.lowercased().contains(needle)
+                    || $0.shortDescription.lowercased().contains(needle)
+            }
+            .sorted { left, right in
+                if left.isOfficial != right.isOfficial { return left.isOfficial }
+                if left.pullCount != right.pullCount { return left.pullCount > right.pullCount }
+                return left.reference < right.reference
+            }
+    }
+
+    /// Скачанные образы, подходящие под поиск (без учёта галки).
+    private var installedMatches: [ImageRow] {
+        installed.filter {
+            needle.isEmpty || $0.reference.lowercased().contains(needle)
+        }
+    }
+
+    /// Установленные образы, которых нет среди результатов Docker Hub.
+    private var installedFallback: [ImageRow] {
+        let hub = Set(hubRepositories.map { ImageNameMatch.normalize($0.reference) })
+        return installedMatches.filter { !hub.contains(ImageNameMatch.normalize($0.reference)) }
+    }
+
+    private var isSearchingHub: Bool {
+        !needle.isEmpty && controller.catalogSearchLoading
     }
 
     var body: some View {
@@ -58,6 +88,16 @@ struct LibraryScreen: View {
                     header
                     SearchField(placeholder: "Поиск в библиотеке", text: $query)
                         .padding(.top, 10)
+                    Toggle(isOn: $showInstalled) {
+                        Text("Показать установленные")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(SteadColors.label2)
+                    }
+                    .tint(SteadColors.blue)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .steadCard()
+                    .padding(.top, 10)
 
                     if controller.operationBusy {
                         operationBanner
@@ -91,8 +131,6 @@ struct LibraryScreen: View {
                     ContainerFormScreen(mode: .create(image: image, name: name), path: $path)
                 case .imageDetail(let reference):
                     ImageDetailScreen(reference: reference, path: $path)
-                case .installedImages:
-                    InstalledImagesScreen(path: $path)
                 case .detail(let id):
                     AppDetailScreen(itemID: id, path: $path)
                 case .edit(let id):
@@ -145,6 +183,12 @@ struct LibraryScreen: View {
                 .sheet(item: $sheetBrowser) { target in
                     SafariSheet(url: target.url).ignoresSafeArea()
                 }
+            }
+            .task(id: needle) {
+                guard !needle.isEmpty else { return }
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard !Task.isCancelled else { return }
+                await controller.searchCatalog(query: query)
             }
             .task {
                 await controller.loadCachedCatalog()
@@ -236,33 +280,51 @@ struct LibraryScreen: View {
             }
             .padding(.top, 16)
 
-            if controller.catalogOffline && repositories.isEmpty {
+            let hub = hubRepositories
+            let downloaded = installedFallback
+            let showDownloaded = !downloaded.isEmpty && (showInstalled || !needle.isEmpty)
+            let loading = controller.catalogLoading || isSearchingHub
+
+            if controller.catalogOffline && hub.isEmpty && !loading {
                 offlineBanner
-            } else if repositories.isEmpty && controller.catalogLoading {
+            } else if hub.isEmpty && loading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Загружаю каталог…")
+                    Text(needle.isEmpty ? "Загружаю каталог…" : "Ищу на Docker Hub…")
                         .font(SteadFont.sub)
                         .foregroundStyle(SteadColors.label2)
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 26)
-            } else if repositories.isEmpty {
-                Text(needle.isEmpty ? "Каталог пуст" : "Ничего не найдено")
+            } else if hub.isEmpty && !showDownloaded && needle.isEmpty {
+                Text("Каталог пуст")
                     .font(SteadFont.sub)
                     .foregroundStyle(SteadColors.label2)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 26)
-            } else {
+            }
+
+            if !hub.isEmpty {
                 VStack(spacing: 10) {
-                    ForEach(repositories) { repo in
+                    ForEach(hub) { repo in
                         catalogCard(repo)
                     }
                 }
                 .padding(.top, 12)
             }
 
-            if !needle.isEmpty {
+            if showDownloaded {
+                PlainSectionLabel(text: "Установленные")
+                    .padding(.top, 16)
+                VStack(spacing: 10) {
+                    ForEach(downloaded) { row in
+                        installedCard(row)
+                    }
+                }
+                .padding(.top, 6)
+            }
+
+            if !needle.isEmpty && hub.isEmpty && downloaded.isEmpty && !loading {
                 customImageCard
                     .padding(.top, 12)
             }
@@ -360,6 +422,40 @@ struct LibraryScreen: View {
         .steadCard()
         .contentShape(Rectangle())
         .onTapGesture { selectedRepo = repo }
+    }
+
+    private func installedCard(_ row: ImageRow) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                path.append(.imageDetail(row.reference))
+            } label: {
+                HStack(spacing: 12) {
+                    GlyphTile(glyph: AppCatalog.glyph(for: row.reference), tint: AppCatalog.tint(for: row.reference), image: row.reference)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.reference)
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(SteadColors.label)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text("Установлен · \(SteadFormat.bytes(row.sizeBytes))")
+                            .font(.system(size: 13))
+                            .foregroundStyle(SteadColors.label2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button("Создать") {
+                path.append(.create(image: row.reference, name: ""))
+            }
+            .buttonStyle(SoftSmallButtonStyle())
+            .disabled(!controller.canLocalOperate || controller.operationBusy)
+            .fixedSize()
+        }
+        .padding(14)
+        .steadCard()
     }
 
     private func repoMeta(_ repo: CatalogRepository, installed: Bool) -> String {
