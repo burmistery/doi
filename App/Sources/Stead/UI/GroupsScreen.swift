@@ -50,10 +50,10 @@ struct GroupBlockView: View {
     private var anyRunning: Bool { runningCount > 0 }
     private var allRunning: Bool { !members.isEmpty && runningCount == members.count }
 
+    /// Достаточно, чтобы работало хотя бы одно приложение группы, — тогда
+    /// точка всей группы зелёная.
     private var dotState: StatusDot.State {
-        if allRunning { return .ok }
-        if anyRunning { return .busy }
-        return .off
+        anyRunning ? .ok : .off
     }
 
     private var canToggle: Bool {

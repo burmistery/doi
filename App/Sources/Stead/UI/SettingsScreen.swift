@@ -10,6 +10,7 @@ struct SettingsScreen: View {
     @AppStorage("stead.appearance") private var appearanceRaw = SteadAppearance.system.rawValue
     @State private var path: [AppRoute] = []
     @State private var storage: StorageInfo?
+    @State private var showStorage = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -132,7 +133,10 @@ struct SettingsScreen: View {
     }
 
     private var storageCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Button {
+            showStorage = true
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Хранилище")
                         .font(.system(size: 15, weight: .semibold))
@@ -143,6 +147,9 @@ struct SettingsScreen: View {
                             .font(SteadFont.caption)
                             .foregroundStyle(SteadColors.label2)
                     }
+                    Image(systemName: Glyph.chev.systemName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SteadColors.label3)
                 }
                 if let storage {
                     GeometryReader { geo in
@@ -158,7 +165,12 @@ struct SettingsScreen: View {
             }
             .padding(14)
             .steadCard()
-            .padding(.top, 10)
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+        .sheet(isPresented: $showStorage) {
+            StorageSheet().environmentObject(controller)
+        }
     }
 
     private var appearanceCard: some View {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SteadCore
 
 // Экраны запуска ядра и ошибки запуска (макет 5.1 и 5.3), журнал ядра и лог
@@ -556,38 +557,67 @@ struct ContainerLogsSheet: View {
     @EnvironmentObject private var controller: EngineController
 
     private var containerLines: [String] {
-        let all = controller.containerLogsText
+        let clean = TerminalScreen.cleanOutput(controller.containerLogsText)
+        let all = clean
             .split(separator: "\n", omittingEmptySubsequences: false)
-            .map(String.init)
-        if all.count <= 600 { return all }
-        return Array(all.suffix(600))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if all.count <= 800 { return all }
+        return Array(all.suffix(800))
+    }
+
+    private func color(for line: String) -> Color {
+        let low = line.lowercased()
+        if low.contains("error") || low.contains("fatal") || low.contains("panic") || low.contains("exception") {
+            return Color(hex: 0xFF6B7A)
+        }
+        if low.contains("warn") { return Color(hex: 0xFFB454) }
+        if low.contains("listening") || low.contains("started") || low.contains("ready") {
+            return Color(hex: 0x6EE7A8)
+        }
+        return Color(hex: 0xD6DAE3)
     }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if controller.containerLogsLoading {
-                            ProgressView("Читаю лог…")
-                        }
-                        if let error = controller.containerLogsError {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if controller.containerLogsLoading && controller.containerLogsText.isEmpty {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Читаю журнал…")
+                                    .font(SteadFont.caption)
+                                    .foregroundStyle(SteadColors.label2)
+                            }
+                            .padding(16)
+                        } else if let error = controller.containerLogsError, !error.isEmpty {
                             Text(error)
                                 .font(SteadFont.caption)
                                 .foregroundStyle(SteadColors.orange)
+                                .padding(14)
                         }
                         if !controller.containerLogsLoading || !controller.containerLogsText.isEmpty {
-                            LazyVStack(alignment: .leading, spacing: 3) {
+                            LazyVStack(alignment: .leading, spacing: 1) {
                                 ForEach(Array(containerLines.enumerated()), id: \.offset) { _, line in
-                                    LogRowView(line: line)
+                                    Text(line.isEmpty ? " " : line)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(color(for: line))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
                             Color.clear.frame(height: 1).id("container-log-bottom")
+                        } else if controller.containerLogsText.isEmpty {
+                            Text("Журнал пуст")
+                                .font(SteadFont.caption)
+                                .foregroundStyle(SteadColors.label2)
+                                .padding(16)
                         }
                     }
-                    .padding(14)
                 }
-                .background(SteadColors.bg)
+                .background(Color(hex: 0x08090B))
                 .onChange(of: controller.containerLogsText) { _, _ in
                     guard controller.containerLogsVisible else { return }
                     withAnimation(.easeOut(duration: 0.15)) {
@@ -598,6 +628,16 @@ struct ContainerLogsSheet: View {
             .navigationTitle(controller.containerLogsTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        UIPasteboard.general.string = controller.containerLogsText
+                        Haptics.success()
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .disabled(controller.containerLogsText.isEmpty)
+                    .accessibilityLabel("Скопировать журнал")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Готово") { controller.containerLogsVisible = false }
                 }

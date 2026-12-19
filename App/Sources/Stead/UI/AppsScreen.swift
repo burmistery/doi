@@ -597,20 +597,21 @@ struct AppsScreen: View {
 
     @ViewBuilder
     private func appMenu(_ item: AppItem) -> some View {
-        if item.isRunning, item.webPort != nil {
+        if item.isRunning || controller.isStartingContainer(item.row), item.webPort != nil {
             Button {
                 openBrowser(item)
             } label: {
                 Label("Открыть в браузере", systemImage: Glyph.arrowNE.systemName)
             }
         }
+        let stopMode = item.isRunning || controller.isStartingContainer(item.row)
         Button {
             toggle(item)
         } label: {
-            Label(item.isRunning ? "Остановить" : "Запустить",
-                  systemImage: item.isRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+            Label(stopMode ? "Остановить" : "Запустить",
+                  systemImage: stopMode ? Glyph.stop.systemName : Glyph.play.systemName)
         }
-        .disabled(item.isRunning ? !controller.canStopContainer(item.row) : !controller.canStartContainer(item.row))
+        .disabled(stopMode ? !(controller.canStopContainer(item.row) || controller.isStartingContainer(item.row)) : !controller.canStartContainer(item.row))
         Button {
             path.append(.terminal(item.id))
         } label: {
@@ -654,7 +655,6 @@ struct AppsScreen: View {
         } label: {
             Label("Поделиться", systemImage: Glyph.share.systemName)
         }
-        .disabled(!controller.containerLanAccess(for: item.row))
         Button {
             selection = [item.id]
             Haptics.tap()
@@ -978,7 +978,7 @@ struct AppsScreen: View {
     // MARK: - Действия
 
     private func toggle(_ item: AppItem) {
-        if item.isRunning {
+        if item.isRunning || controller.isStartingContainer(item.row) {
             controller.stopContainer(item.row)
         } else {
             controller.startContainer(item.row)
@@ -1138,11 +1138,12 @@ struct AppBlockView: View {
                     if groupMode {
                         blockDash(size: s)
                     } else {
+                        let stopMode = item.isRunning || controller.isStartingContainer(item.row)
                         blockButton(
-                            glyph: item.isRunning ? .stop : .play,
+                            glyph: stopMode ? .stop : .play,
                             enabled: canToggle,
                             size: s,
-                            label: item.isRunning ? "Остановить" : "Запустить",
+                            label: stopMode ? "Остановить" : "Запустить",
                             action: onToggle
                         )
                     }
@@ -1191,7 +1192,9 @@ struct AppBlockView: View {
 
     private var canToggle: Bool {
         if selectionMode { return false }
-        if item.isRunning { return controller.canStopContainer(item.row) }
+        if item.isRunning || controller.isStartingContainer(item.row) {
+            return controller.canStopContainer(item.row) || controller.isStartingContainer(item.row)
+        }
         return controller.canStartContainer(item.row)
     }
 

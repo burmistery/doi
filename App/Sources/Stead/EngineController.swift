@@ -1023,6 +1023,9 @@ final class EngineController: ObservableObject {
     /// Локальный id контейнера, который владелец попросил запустить при
     /// выключенной ВМ: запуск выполнится после готовности Docker и синхронизации.
     private var pendingStartContainerID: String?
+    /// Контейнеры, чей запуск отменён кнопкой «Остановить» до готовности:
+    /// `performStartContainer` увидит флаг и не доведёт запуск до конца.
+    private var cancelledStartIDs: Set<String> = []
 
     init() {
         let manager = FileManager.default
@@ -2279,10 +2282,14 @@ final class EngineController: ObservableObject {
         !startingContainerIDs.contains(row.id) && !dockerSyncing && !row.isRunning
     }
 
-    /// Кнопка остановки контейнера. Доступна только у запущенного контейнера
-    /// при готовом Docker API.
+    /// Кнопка остановки контейнера. Для запускающегося контейнера тоже
+    /// доступна — нажатие отменяет запуск (в том числе в очереди при
+    /// выключенной ВМ), не дожидаясь, пока он станет `running`.
     func canStopContainer(_ row: ContainerRow) -> Bool {
-        canLocalOperate && !busy && !dockerSyncing
+        if isStartingContainer(row) {
+            return canLocalOperate && !busy
+        }
+        return canLocalOperate && !busy && !dockerSyncing
             && status.isReady && handle.current != nil && row.isRunning
     }
 
@@ -3576,6 +3583,10 @@ final class EngineController: ObservableObject {
     func stopContainer(_ row: ContainerRow) {
         guard canStopContainer(row) else { return }
         operationError = nil
+        if isStartingContainer(row), !row.isRunning {
+            cancelStartingContainer(row)
+            return
+        }
         guard let dockerID = row.dockerID else {
             operationError = "у контейнера \(row.displayName) нет идентификатора в Docker"
             return
@@ -3643,6 +3654,33 @@ final class EngineController: ObservableObject {
         }
     }
 
+    /// Отменить запуск контейнера кнопкой «Остановить», пока он ещё
+    /// стартует: снять из очереди и пометить для `performStartContainer`.
+    private func cancelStartingContainer(_ row: ContainerRow) {
+        if let pending = pendingStartContainerID,
+           pending == row.localID || pending == row.dockerID || pending == row.id {
+            pendingStartContainerID = nil
+        }
+        let wasActive = startingContainerIDs.contains(row.id)
+        startingContainerIDs.remove(row.id)
+        if wasActive {
+            cancelledStartIDs.insert(row.id)
+        } else {
+            cancelledStartIDs.remove(row.id)
+        }
+        if let localID = row.localID, !wasActive {
+            Self.updateLocalContainer(localID, in: localStore) { container in
+                if container.state == .pending {
+                    container.state = .exited
+                }
+                container.error = nil
+            }
+        }
+        log.info("контейнеры", "запуск контейнера \(row.displayName) отменён")
+        loadLocalState()
+        refreshLog()
+    }
+
     private func performStartContainer(row: ContainerRow, dockerID: String) {
         guard !startingContainerIDs.contains(row.id), !dockerSyncing else { return }
         startingContainerIDs.insert(row.id)
@@ -3672,7 +3710,43 @@ final class EngineController: ObservableObject {
                         log: log
                     )
                 }
+                // Запуск могли отменить кнопкой «Остановить», пока качался
+                // образ: тогда не стартуем контейнер.
+                let cancelledBeforeStart = await MainActor.run { [weak self] in
+                    self?.cancelledStartIDs.contains(row.id) ?? false
+                }
+                if cancelledBeforeStart {
+                    await MainActor.run { [weak self] in
+                        self?.cancelledStartIDs.remove(row.id)
+                        self?.startingContainerIDs.remove(row.id)
+                    }
+                    return
+                }
                 try await client.startContainer(id: dockerID)
+                // Отмена могла прийти прямо во время запроса запуска:
+                // сразу останавливаем контейнер, чтобы он не остался работать.
+                let cancelledAfterStart = await MainActor.run { [weak self] in
+                    self?.cancelledStartIDs.contains(row.id) ?? false
+                }
+                if cancelledAfterStart {
+                    try? await client.stopContainer(id: dockerID, timeoutSeconds: 5)
+                    if let localID {
+                        Self.updateLocalContainer(localID, in: store) { container in
+                            container.state = .exited
+                            container.error = nil
+                        }
+                    }
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.cancelledStartIDs.remove(row.id)
+                        self.startingContainerIDs.remove(row.id)
+                        self.loadLocalState()
+                        log.info("контейнеры", "запуск контейнера \(row.displayName) отменён")
+                        self.refreshLog()
+                        self.refreshDocker(reason: "после отмены запуска контейнера")
+                    }
+                    return
+                }
                 if let localID {
                     Self.updateLocalContainer(localID, in: store) { container in
                         container.dockerID = dockerID
@@ -3683,6 +3757,7 @@ final class EngineController: ObservableObject {
                 await MainActor.run {
                     guard let self else { return }
                     self.startingContainerIDs.remove(row.id)
+                    self.cancelledStartIDs.remove(row.id)
                     self.loadLocalState()
                     log.info("контейнеры", "контейнер \(row.displayName) запущен")
                     self.refreshLog()
@@ -3707,6 +3782,7 @@ final class EngineController: ObservableObject {
                 await MainActor.run {
                     guard let self else { return }
                     self.startingContainerIDs.remove(row.id)
+                    self.cancelledStartIDs.remove(row.id)
                     self.operationError = message
                     if retryMissing, let localID {
                         self.pendingStartContainerID = localID

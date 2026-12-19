@@ -311,10 +311,14 @@ struct GroupFolderView: View {
                 }
             }
             Button {
-                if item.isRunning { controller.stopContainer(item.row) } else { controller.startContainer(item.row) }
+                if item.isRunning || controller.isStartingContainer(item.row) {
+                    controller.stopContainer(item.row)
+                } else {
+                    controller.startContainer(item.row)
+                }
             } label: {
-                Label(item.isRunning ? "Остановить" : "Запустить",
-                      systemImage: item.isRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+                Label((item.isRunning || controller.isStartingContainer(item.row)) ? "Остановить" : "Запустить",
+                      systemImage: (item.isRunning || controller.isStartingContainer(item.row)) ? Glyph.stop.systemName : Glyph.play.systemName)
             }
             Button {
                 onOpenDetail(item.id)

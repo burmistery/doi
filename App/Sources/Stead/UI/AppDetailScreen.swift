@@ -80,17 +80,18 @@ struct AppDetailScreen: View {
                         }
                     }
                     Button {
-                        Haptics.tap()
-                        if item.isRunning {
+                        if item.isRunning || controller.isStartingContainer(item.row) {
                             controller.stopContainer(item.row)
                         } else {
                             controller.startContainer(item.row)
                         }
                     } label: {
-                        Label(item.isRunning ? "Остановить" : "Запустить",
-                              systemImage: item.isRunning ? Glyph.stop.systemName : Glyph.play.systemName)
+                        Label((item.isRunning || controller.isStartingContainer(item.row)) ? "Остановить" : "Запустить",
+                              systemImage: (item.isRunning || controller.isStartingContainer(item.row)) ? Glyph.stop.systemName : Glyph.play.systemName)
                     }
-                    .disabled(item.isRunning ? !controller.canStopContainer(item.row) : !controller.canStartContainer(item.row))
+                    .disabled((item.isRunning || controller.isStartingContainer(item.row))
+                              ? (!controller.canStopContainer(item.row) && !controller.isStartingContainer(item.row))
+                              : !controller.canStartContainer(item.row))
                     Button {
                         if let local = item.local {
                             path.append(.edit(local.id))
@@ -137,7 +138,6 @@ struct AppDetailScreen: View {
                     } label: {
                         Label("Поделиться", systemImage: Glyph.share.systemName)
                     }
-                    .disabled(!controller.containerLanAccess(for: item.row))
                     Divider()
                     Button(role: .destructive) {
                         confirmDelete = true
@@ -220,25 +220,26 @@ struct AppDetailScreen: View {
             }
 
             HStack(spacing: 8) {
+                let stopMode = item.isRunning || controller.isStartingContainer(item.row)
                 Button {
                     Haptics.tap()
-                    if item.isRunning {
+                    if stopMode {
                         controller.stopContainer(item.row)
                     } else {
                         controller.startContainer(item.row)
                     }
                 } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: item.isRunning ? Glyph.stop.systemName : Glyph.play.systemName)
-                            .font(.system(size: 17, weight: .semibold))
-                        Text(item.isRunning ? "Остановить" : "Запустить")
-                            .font(.system(size: 12.5, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Image(systemName: stopMode ? Glyph.stop.systemName : Glyph.play.systemName)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(stopMode ? "Остановить" : "Запустить")
+                            .font(.system(size: 13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 8)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .disabled(item.isRunning ? !controller.canStopContainer(item.row) : !controller.canStartContainer(item.row))
+                .disabled(stopMode ? (!controller.canStopContainer(item.row) && !controller.isStartingContainer(item.row)) : !controller.canStartContainer(item.row))
 
                 Button {
                     Haptics.tap()
@@ -254,14 +255,14 @@ struct AppDetailScreen: View {
                         }
                     }
                 } label: {
-                    VStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: Glyph.pencil.systemName)
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                         Text("Изменить")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 8)
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(!controller.canLocalOperate)
@@ -282,17 +283,16 @@ struct AppDetailScreen: View {
                         Label("Отправить текст…", systemImage: Glyph.share.systemName)
                     }
                 } label: {
-                    VStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: Glyph.share.systemName)
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                         Text("Поделиться")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 8)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .disabled(!controller.containerLanAccess(for: item.row))
             }
             .padding(.top, 12)
         }
@@ -404,16 +404,33 @@ struct AppDetailScreen: View {
                         )
                     }
                     ListDivider()
-                    Button {
-                        controller.setContainerLanAccess(item.row, enabled: !local.lanAccess)
+                    Menu {
+                        Button {
+                            controller.setContainerLanAccess(item.row, enabled: true)
+                        } label: {
+                            if controller.containerLanAccess(for: item.row) {
+                                Label("Всем в локальной сети", systemImage: Glyph.check.systemName)
+                            } else {
+                                Text("Всем в локальной сети")
+                            }
+                        }
+                        Button {
+                            controller.setContainerLanAccess(item.row, enabled: false)
+                        } label: {
+                            if !controller.containerLanAccess(for: item.row) {
+                                Label("Только с этого iPhone", systemImage: Glyph.check.systemName)
+                            } else {
+                                Text("Только с этого iPhone")
+                            }
+                        }
                     } label: {
                         KeyValueRow(
                             key: "Доступ",
-                            value: local.lanAccess ? "всем в локальной сети" : "только с этого iPhone",
+                            value: controller.containerLanAccess(for: item.row) ? "всем в локальной сети" : "только с этого iPhone",
                             chevron: true
                         )
                     }
-                    .buttonStyle(.plain)
+                    .disabled(!controller.canLocalOperate)
                     ListDivider()
                     groupRow(item, local: local)
                     if !local.mounts.isEmpty {

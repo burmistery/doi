@@ -201,15 +201,44 @@ struct ContainerFormScreen: View {
                 .padding(.vertical, 10)
                 .frame(minHeight: 46)
                 ListDivider()
-                Toggle(isOn: $lanAccess) {
+                HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Text("Доступ с других устройств")
                             .font(SteadFont.body)
                             .foregroundStyle(SteadColors.label)
                         HelpBadge(help: "lan")
                     }
+                    Spacer(minLength: 6)
+                    Menu {
+                        Button {
+                            lanAccess = true
+                        } label: {
+                            if lanAccess {
+                                Label("В локальной сети", systemImage: Glyph.check.systemName)
+                            } else {
+                                Text("В локальной сети")
+                            }
+                        }
+                        Button {
+                            lanAccess = false
+                        } label: {
+                            if !lanAccess {
+                                Label("Только с этого iPhone", systemImage: Glyph.check.systemName)
+                            } else {
+                                Text("Только с этого iPhone")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(lanAccess ? "В локальной сети" : "Только с этого iPhone")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(SteadColors.blue)
+                            Image(systemName: Glyph.chev.systemName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(SteadColors.label3)
+                        }
+                    }
                 }
-                .tint(SteadColors.green)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(minHeight: 46)
@@ -1323,6 +1352,7 @@ struct ContainerFormScreen: View {
             updated.healthcheck = settings.healthcheck
             updated.initProcess = settings.initProcess
             updated.exposedPorts = settings.exposedPorts
+            updated.tty = true
             var ports: [PortMapping] = []
             if let container = Int(containerPort.trimmingCharacters(in: .whitespaces)) {
                 let host = Int(hostPort.trimmingCharacters(in: .whitespaces))
@@ -1394,7 +1424,8 @@ struct ContainerFormScreen: View {
             stopTimeout: settings.stopTimeout,
             healthcheck: settings.healthcheck,
             initProcess: settings.initProcess,
-            exposedPorts: settings.exposedPorts
+            exposedPorts: settings.exposedPorts,
+            tty: true
         )
         if controller.operationError != nil { return }
         if openAfterRun, let created = controller.localContainers.first(where: { $0.name == dockerName }) {
@@ -1485,21 +1516,27 @@ struct HelpBadge: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $shown, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SteadColors.label)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(text)
-                    .font(.system(size: 13))
-                    .foregroundStyle(SteadColors.label2)
-                    .fixedSize(horizontal: false, vertical: true)
+        .sheet(isPresented: $shown) {
+            NavigationStack {
+                ScrollView {
+                    Text(text)
+                        .font(.system(size: 14))
+                        .foregroundStyle(SteadColors.label2)
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+                .background(SteadColors.bg)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Готово") { shown = false }
+                    }
+                }
             }
-            .padding(14)
-            .frame(maxWidth: 300, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .presentationCompactAdaptation(.popover)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
