@@ -197,6 +197,20 @@ struct ParsedLogLine {
     let category: String
     let message: String
 
+    /// Название категории для колонки журнала (как в макете 5.22).
+    var displayCategory: String {
+        switch category {
+        case "engine": return "ядро"
+        case "memory": return "память"
+        case "golden": return "снимок"
+        case "guest": return "гость"
+        case "app": return "приложения"
+        case "store": return "хранилище"
+        case "console": return "консоль"
+        default: return category
+        }
+    }
+
     static func parse(_ line: String) -> ParsedLogLine? {
         let parts = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: false)
         guard parts.count == 5 else { return nil }
@@ -222,12 +236,6 @@ struct ParsedLogLine {
 struct LogRowView: View {
     let line: String
 
-    private static let categoryColors: [Color] = [
-        SteadColors.blue, SteadColors.purple, SteadColors.pink,
-        SteadColors.teal, SteadColors.indigo, SteadColors.yellow,
-        SteadColors.orange
-    ]
-
     var body: some View {
         if let entry = ParsedLogLine.parse(line) {
             HStack(alignment: .top, spacing: 6) {
@@ -247,7 +255,7 @@ struct LogRowView: View {
                     .foregroundStyle(levelColor(entry.level))
                     .frame(width: 9, alignment: .leading)
 
-                Text(entry.category)
+                Text(entry.displayCategory)
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(categoryColor(entry.category))
                     .lineLimit(1)
@@ -286,8 +294,22 @@ struct LogRowView: View {
     }
 
     private func categoryColor(_ category: String) -> Color {
-        let hash = category.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return Self.categoryColors[hash % Self.categoryColors.count]
+        switch category.lowercased() {
+        case "engine", "qemu", "диагностика":
+            return Color(red: 0x64 / 255, green: 0xD2 / 255, blue: 0xFF / 255)
+        case "memory":
+            return Color(red: 0x70 / 255, green: 0xE2 / 255, blue: 0xE8 / 255)
+        case "linux":
+            return Color(red: 0x7D / 255, green: 0x7A / 255, blue: 0xFF / 255)
+        case "golden":
+            return Color(red: 0xFF / 255, green: 0xB3 / 255, blue: 0x40 / 255)
+        case "guest":
+            return Color(red: 0xBF / 255, green: 0x5A / 255, blue: 0xF2 / 255)
+        case "app":
+            return Color(red: 0xFF / 255, green: 0x7E / 255, blue: 0xA5 / 255)
+        default:
+            return Color(red: 0xFF / 255, green: 0x7E / 255, blue: 0xA5 / 255)
+        }
     }
 
     private func fallbackColor(_ line: String) -> Color {
@@ -313,14 +335,47 @@ struct EngineLogScreen: View {
 
     private static let maxLines = 600
 
+    @State private var logFilter: LogFilter = .all
+
+    /// Фильтры-чипы журнала (макет 5.22): «Всё» и 5 групп категорий.
+    private enum LogFilter: String, CaseIterable, Hashable {
+        case all = "Всё"
+        case kernel = "Ядро"
+        case linux = "Linux"
+        case snapshot = "Снимок"
+        case guest = "Гость"
+        case containers = "Контейнеры"
+    }
+
+    /// Та же карта, что в макете: каждая исходная категория попадает ровно
+    /// в одну группу, неизвестные — в «Контейнеры».
+    private static func filterGroup(for category: String) -> LogFilter {
+        switch category.lowercased() {
+        case "engine", "memory", "qemu", "диагностика":
+            return .kernel
+        case "linux":
+            return .linux
+        case "golden":
+            return .snapshot
+        case "guest":
+            return .guest
+        default:
+            return .containers
+        }
+    }
+
     private var logSource: String {
         controller.viewedText.isEmpty ? controller.logText : controller.viewedText
     }
 
     private var lines: [String] {
         let all = logSource.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if all.count <= Self.maxLines { return all }
-        return Array(all.suffix(Self.maxLines))
+        let tail = all.count <= Self.maxLines ? all : Array(all.suffix(Self.maxLines))
+        guard logFilter != .all else { return tail }
+        return tail.filter { line in
+            guard let entry = ParsedLogLine.parse(line) else { return false }
+            return Self.filterGroup(for: entry.category) == logFilter
+        }
     }
 
     var body: some View {
@@ -343,6 +398,41 @@ struct EngineLogScreen: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
                 } else {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(SteadColors.green)
+                            .frame(width: 7, height: 7)
+                        Text("Обновляется")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(SteadColors.label2)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(SteadColors.bg3, in: Capsule())
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(LogFilter.allCases, id: \.self) { filter in
+                                Button {
+                                    logFilter = filter
+                                } label: {
+                                    Text(filter.rawValue)
+                                        .font(.system(size: 13, weight: logFilter == filter ? .semibold : .regular))
+                                        .foregroundStyle(logFilter == filter ? Color.white : SteadColors.label)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(logFilter == filter ? SteadColors.blue : SteadColors.bg3, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+
                     LazyVStack(alignment: .leading, spacing: 3) {
                         if logSource.split(separator: "\n", omittingEmptySubsequences: false).count > Self.maxLines {
                             Text("…показаны последние \(Self.maxLines) строк, «Копировать» сохраняет журнал целиком")
@@ -357,6 +447,34 @@ struct EngineLogScreen: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            controller.copyViewed()
+                        } label: {
+                            Label("Копировать всё", systemImage: controller.copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(SteadColors.bg3, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Menu {
+                            Button("Текущий запуск") { controller.viewSession(nil) }
+                            ForEach(controller.sessions) { session in
+                                Button(Self.sessionTitle(session)) { controller.viewSession(session.url) }
+                            }
+                        } label: {
+                            Label("Сеансы", systemImage: "clock.arrow.circlepath")
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(SteadColors.bg3, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
                 }
             }
             .background(SteadColors.bg)
