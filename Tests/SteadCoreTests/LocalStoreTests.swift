@@ -378,6 +378,66 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(rows[1].stateLabel, "ждёт Docker")
     }
 
+    func testCatalogMergeIgnoresLocalRunningWhenDockerIsKnownAndMissing() {
+        let staleRunning = LocalContainer(
+            id: "local-running",
+            name: "web",
+            imageReference: "nginx:alpine",
+            dockerID: "gone-cid",
+            state: .running
+        )
+        let pending = LocalContainer(
+            id: "local-pending",
+            name: "offline",
+            imageReference: "redis:7",
+            state: .pending
+        )
+        let other = DockerContainer(
+            id: "other-cid",
+            names: ["/other"],
+            image: "alpine:3",
+            state: "running",
+            status: "Up 1 minute",
+            ports: []
+        )
+        let rows = CatalogMerge.containers(
+            local: [staleRunning, pending],
+            docker: [other],
+            dockerKnown: true
+        )
+        let rowByID = Dictionary(uniqueKeysWithValues: rows.compactMap { row in
+            row.localID.map { ($0, row) }
+        })
+        let runningRow = rowByID["local-running"]
+        XCTAssertEqual(runningRow?.stateLabel, "exited")
+        XCTAssertEqual(runningRow?.isRunning, false)
+        XCTAssertNil(runningRow?.dockerID, "устаревший dockerID не должен вести запуск в несуществующий контейнер")
+        let pendingRow = rowByID["local-pending"]
+        XCTAssertEqual(pendingRow?.stateLabel, "ждёт Docker")
+        XCTAssertEqual(pendingRow?.isRunning, false)
+        XCTAssertEqual(pendingRow?.isPending, true)
+
+        // Контроль: совпадение с живым Docker снова делает контейнер running.
+        let matched = CatalogMerge.containers(
+            local: [staleRunning],
+            docker: [
+                DockerContainer(
+                    id: "live-cid",
+                    names: ["/web"],
+                    image: "nginx:alpine",
+                    state: "running",
+                    status: "Up 2 seconds",
+                    ports: []
+                )
+            ],
+            dockerKnown: true
+        )
+        XCTAssertEqual(matched.count, 1)
+        XCTAssertEqual(matched[0].dockerID, "live-cid")
+        XCTAssertEqual(matched[0].stateLabel, "running")
+        XCTAssertTrue(matched[0].isRunning)
+    }
+
     func testCatalogMergeMatchesStaleDockerIDByName() {
         let local = LocalContainer(
             id: "local-1",

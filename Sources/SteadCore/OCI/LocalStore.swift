@@ -940,9 +940,10 @@ public struct ContainerRow: Equatable, Sendable, Identifiable {
     }
 
     /// Контейнер запущен (или перезапускается) по данным Docker/локальной
-    /// записи; по этому признаку доступна кнопка остановки.
+    /// записи; по этому признаку доступна кнопка остановки. Ожидающий
+    /// создания контейнер никогда не считается запущенным.
     public var isRunning: Bool {
-        stateLabel == "running" || stateLabel == "restarting"
+        !isPending && (stateLabel == "running" || stateLabel == "restarting")
     }
 }
 
@@ -1035,7 +1036,11 @@ public enum CatalogMerge {
                 switch container.state {
                 case .pending: stateLabel = "ждёт Docker"
                 case .created: stateLabel = "created"
-                case .running: stateLabel = "running"
+                case .running:
+                    // Живой Docker авторитетен: если записи нет в его списке,
+                    // контейнер не запущен, даже если локальная запись осталась
+                    // `.running` (например, после восстановления снимка).
+                    stateLabel = dockerKnown ? "exited" : "running"
                 case .exited: stateLabel = "exited"
                 case .failed: stateLabel = "ошибка"
                 }
@@ -1065,7 +1070,10 @@ public enum CatalogMerge {
                         stateLabel: stateLabel,
                         details: details.joined(separator: " · "),
                         localID: container.id,
-                        dockerID: container.dockerID,
+                        // При известном Docker-списке отсутствующий в нём
+                        // dockerID устарел: запуск/остановка должны идти
+                        // через синхронизацию, а не по старому ID.
+                        dockerID: dockerKnown ? nil : container.dockerID,
                         isPending: container.isPending,
                         error: container.error
                     )
