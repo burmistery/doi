@@ -95,15 +95,11 @@ struct AppItem: Identifiable, Equatable {
         return state == "exited" && local?.state == .failed
     }
 
-    /// Адрес для открытия в браузере: из локальной сети или только localhost.
+    /// Адрес для открытия в браузере — всегда локальный IP телефона, чтобы
+    /// адресом можно было легко поделиться (localhost остаётся лишь запасным).
     func browserURL(lanAddress: String?) -> URL? {
         guard let port = webPort else { return nil }
-        let host: String
-        if let local, !local.lanAccess {
-            host = "localhost"
-        } else {
-            host = lanAddress ?? "localhost"
-        }
+        let host = lanAddress ?? "localhost"
         return URL(string: "http://\(host):\(port)")
     }
 }
@@ -120,6 +116,8 @@ struct AppsScreen: View {
     @State private var selection: Set<String>?
     @State private var sharePayload: SharePayload?
     @State private var dropTarget: String?
+    @State private var openGroupName: String?
+    @State private var removingFromGroup = false
     @Namespace private var gridNS
 
     private var groups: [LocalGroup] {
@@ -131,12 +129,15 @@ struct AppsScreen: View {
             }
     }
 
+    /// В основном списке только приложения вне групп: участники группы
+    /// показываются внутри её окна (папки).
     private var items: [AppItem] {
         controller.containerRows.map { row in
             let local = row.localID.flatMap { id in controller.localContainers.first { $0.id == id } }
             return AppItem(row: row, local: local)
         }
         .filter { item in
+            if let group = item.local?.groupID, !group.isEmpty { return false }
             let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !needle.isEmpty else { return true }
             return item.displayName.lowercased().contains(needle) || item.image.lowercased().contains(needle)
@@ -158,7 +159,11 @@ struct AppsScreen: View {
         controller.containerRows.compactMap { row in
             guard let local = row.localID.flatMap({ id in controller.localContainers.first { $0.id == id } }),
                   local.groupID == group.name else { return nil }
-            return items.first { $0.id == row.id }
+            return AppItem(row: row, local: local)
+        }
+        .sorted { lhs, rhs in
+            if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
         }
     }
 
@@ -208,14 +213,15 @@ struct AppsScreen: View {
                             SectionLabel(text: "Работают")
                             grid(runningCells)
                         }
+                        if !runningCells.isEmpty && !stoppedCells.isEmpty {
+                            Rectangle()
+                                .fill(SteadColors.label3.opacity(0.35))
+                                .frame(height: 1)
+                                .padding(.top, 26)
+                                .padding(.bottom, 2)
+                        }
                         if !stoppedCells.isEmpty {
                             SectionLabel(text: "Остановлены", second: !runningCells.isEmpty)
-                            if !runningCells.isEmpty {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.08))
-                                    .frame(height: 0.5)
-                                    .padding(.bottom, 2)
-                            }
                             grid(stoppedCells)
                         }
                         if runningCells.isEmpty && stoppedCells.isEmpty {
@@ -250,6 +256,11 @@ struct AppsScreen: View {
                 }
             }
             .overlay {
+                if openGroupName != nil {
+                    groupOverlay
+                }
+            }
+            .overlay {
                 if showPlus {
                     Color.black.opacity(0.001)
                         .ignoresSafeArea()
@@ -281,6 +292,21 @@ struct AppsScreen: View {
             }
             .task {
                 controller.refreshGroups()
+                migrateLanAccessOnce()
+            }
+        }
+    }
+
+    /// Приложения открываются и делятся адресом через локальный IP, а не
+    /// localhost: у контейнеров, созданных со старым умолчанием «только
+    /// iPhone», один раз включаем доступ из локальной сети.
+    private func migrateLanAccessOnce() {
+        let key = "stead.lanAccessDefaultOn.v1"
+        guard UserDefaults.standard.object(forKey: key) == nil else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        for local in controller.localContainers where !local.lanAccess {
+            if let row = controller.containerRows.first(where: { $0.localID == local.id }) {
+                controller.setContainerLanAccess(row, enabled: true)
             }
         }
     }
@@ -518,12 +544,12 @@ struct AppsScreen: View {
             GroupBlockView(
                 group: group,
                 members: members,
-                onOpen: { if selection == nil { path.append(.group(group.name)) } },
+                onOpen: { if selection == nil { openGroupName = group.name } },
                 onToggle: { toggleGroup(group, members: members) },
                 isDropTarget: dropTarget == "group-\(group.name)"
             )
             Button {
-                if selection == nil { path.append(.group(group.name)) }
+                if selection == nil { openGroupName = group.name }
             } label: {
                 Text(group.name)
                     .font(.system(size: 12, weight: .semibold))
@@ -616,21 +642,11 @@ struct AppsScreen: View {
             }
             .disabled(!controller.canLocalOperate)
         }
-        if let local = item.local {
+        if item.local != nil {
             Button {
                 path.append(.cloneItem(item.id))
             } label: {
                 Label("Клонировать", systemImage: "doc.on.doc")
-            }
-            if let group = local.groupID, !group.isEmpty {
-                Button {
-                    Task { @MainActor in
-                        let error = await controller.setContainerGroup(item.row, to: nil)
-                        if let error, !error.isEmpty { showToast(error) }
-                    }
-                } label: {
-                    Label("Убрать из группы «\(group)»", systemImage: Glyph.folder.systemName)
-                }
             }
         }
         Button {
@@ -657,7 +673,7 @@ struct AppsScreen: View {
     private func groupMenu(_ group: LocalGroup, members: [AppItem]) -> some View {
         let anyRunning = members.contains { $0.isRunning }
         Button {
-            path.append(.group(group.name))
+            openGroupName = group.name
         } label: {
             Label("Открыть папку", systemImage: Glyph.chev.systemName)
         }
@@ -669,7 +685,7 @@ struct AppsScreen: View {
         }
         .disabled(members.isEmpty || !controller.canLocalOperate)
         Button {
-            path.append(.group(group.name))
+            openGroupName = group.name
         } label: {
             Label("Настройки группы", systemImage: Glyph.pencil.systemName)
         }
@@ -684,11 +700,6 @@ struct AppsScreen: View {
             Label("Поделиться группой", systemImage: Glyph.share.systemName)
         }
         .disabled(!groupShareAvailable(group))
-        Button {
-            path.append(.group(group.name))
-        } label: {
-            Label("Изменить состав", systemImage: Glyph.grid.systemName)
-        }
         Button(role: .destructive) {
             deleteGroup(group)
         } label: {
@@ -842,6 +853,13 @@ struct AppsScreen: View {
                         showToast(error)
                         return
                     }
+                    if let localID = item.row.localID,
+                       let local = controller.localContainers.first(where: { $0.id == localID }),
+                       let error = GroupLanAccess.prepareAdded(local, row: item.row, group: group.name, controller: controller),
+                       !error.isEmpty {
+                        showToast(error)
+                        return
+                    }
                 }
                 showToast("В группе «\(group.name)»")
                 Haptics.success()
@@ -885,6 +903,76 @@ struct AppsScreen: View {
             }
             return true
         }
+    }
+
+    /// Небольшое окно группы поверх списка приложений. Приложение, вынесенное
+    /// перетаскиванием за пределы окна на затемнённый фон, выходит из группы.
+    @ViewBuilder
+    private var groupOverlay: some View {
+        if let name = openGroupName {
+            ZStack {
+                Color.black.opacity(removingFromGroup ? 0.68 : 0.52)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.18)) { openGroupName = nil }
+                    }
+                    .dropDestination(for: String.self) { ids, _ in
+                        _ = removeFromOpenGroup(ids, group: name)
+                        return true
+                    } isTargeted: { targeted in
+                        withAnimation(.easeOut(duration: 0.12)) { removingFromGroup = targeted }
+                    }
+                if controller.containerGroups.contains(where: { $0.name == name }) {
+                    GroupFolderView(
+                        groupName: name,
+                        onClose: {
+                            withAnimation(.easeOut(duration: 0.18)) { openGroupName = nil }
+                        },
+                        onOpenDetail: { id in
+                            openGroupName = nil
+                            path.append(.detail(id))
+                        },
+                        onClone: {
+                            openGroupName = nil
+                            path.append(.cloneGroup(name))
+                        },
+                        isOverlay: true
+                    )
+                    .frame(maxWidth: 420)
+                    .frame(maxHeight: 560)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 36)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                }
+            }
+            .transition(.opacity)
+            .zIndex(10)
+        }
+    }
+
+    private func removeFromOpenGroup(_ ids: [String], group: String) -> Bool {
+        let dropped = ids.compactMap { id in controller.containerRows.first { $0.id == id } }
+        guard !dropped.isEmpty else { return false }
+        Task { @MainActor in
+            var removed = 0
+            for row in dropped {
+                guard let localID = row.localID,
+                      let local = controller.localContainers.first(where: { $0.id == localID }),
+                      local.groupID == group else { continue }
+                if let error = await controller.setContainerGroup(row, to: nil), !error.isEmpty {
+                    showToast(error)
+                    continue
+                }
+                GroupLanAccess.restoreRemoved(localID: localID, group: group, row: row, controller: controller)
+                removed += 1
+            }
+            if removed > 0 {
+                showToast("Приложение убрано из группы")
+                Haptics.success()
+            }
+        }
+        return true
     }
 
     // MARK: - Действия
@@ -985,6 +1073,7 @@ struct AppBlockView: View {
     let onOpenBrowser: () -> Void
     var selectionMode = false
     var isDropTarget = false
+    var groupMode = false
 
     @EnvironmentObject private var controller: EngineController
     @StateObject private var icons = RemoteIconStore.shared
@@ -1044,14 +1133,19 @@ struct AppBlockView: View {
                 .frame(width: s, height: s * 0.6)
 
                 // Нижние 40%: питание слева, «открыть в браузере» справа.
+                // Внутри группы питание заблокировано (управляет группа).
                 HStack(spacing: 0) {
-                    blockButton(
-                        glyph: item.isRunning ? .stop : .play,
-                        enabled: canToggle,
-                        size: s,
-                        label: item.isRunning ? "Остановить" : "Запустить",
-                        action: onToggle
-                    )
+                    if groupMode {
+                        blockDash(size: s)
+                    } else {
+                        blockButton(
+                            glyph: item.isRunning ? .stop : .play,
+                            enabled: canToggle,
+                            size: s,
+                            label: item.isRunning ? "Остановить" : "Запустить",
+                            action: onToggle
+                        )
+                    }
                     blockButton(
                         glyph: .arrowNE,
                         enabled: canOpenBrowser,
@@ -1106,6 +1200,20 @@ struct AppBlockView: View {
     }
 
     @ViewBuilder
+    private func blockDash(size s: CGFloat) -> some View {
+        ZStack {
+            Rectangle()
+                .fill(Color.black.opacity(0.42))
+            Image(systemName: Glyph.dash.systemName)
+                .font(.system(size: s * 0.4 * 0.42, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.25))
+        }
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.16)).frame(height: 0.5)
+        }
+        .accessibilityLabel("Управляется группой")
+    }
+
     private func blockButton(glyph: Glyph, enabled: Bool, size s: CGFloat, label: String, action: @escaping () -> Void, divider: Bool = false, glyphScale: CGFloat = 0.42) -> some View {
         Button(action: action) {
             ZStack {

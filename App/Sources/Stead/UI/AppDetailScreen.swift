@@ -304,12 +304,7 @@ struct AppDetailScreen: View {
 
     private func addressText(_ item: AppItem) -> String? {
         guard let port = item.hostPorts.first else { return nil }
-        let host: String
-        if let local = item.local, !local.lanAccess {
-            host = "localhost"
-        } else {
-            host = DeviceNetwork.lanAddress() ?? "localhost"
-        }
+        let host = DeviceNetwork.lanAddress() ?? "localhost"
         return "http://\(host):\(port)"
     }
 
@@ -438,41 +433,8 @@ struct AppDetailScreen: View {
 
     @ViewBuilder
     private func groupRow(_ item: AppItem, local: LocalContainer) -> some View {
-        let current = local.groupID
-        if controller.containerGroups.isEmpty {
-            KeyValueRow(key: "Группа", value: "нет групп")
-        } else {
-            Menu {
-                Button {
-                    Task { await applyGroup(item, to: nil) }
-                } label: {
-                    if current == nil {
-                        Label("Без группы", systemImage: Glyph.check.systemName)
-                    } else {
-                        Text("Без группы")
-                    }
-                }
-                ForEach(controller.containerGroups) { group in
-                    Button {
-                        Task { await applyGroup(item, to: group.name) }
-                    } label: {
-                        if current == group.name {
-                            Label(group.name, systemImage: Glyph.check.systemName)
-                        } else {
-                            Text(group.name)
-                        }
-                    }
-                }
-            } label: {
-                KeyValueRow(key: "Группа", value: current ?? "не выбрана", chevron: true)
-            }
-            .disabled(!controller.canLocalOperate)
-        }
-    }
-
-    private func applyGroup(_ item: AppItem, to group: String?) async {
-        if let error = await controller.setContainerGroup(item.row, to: group), !error.isEmpty {
-            showToast(error)
+        if let current = local.groupID, !current.isEmpty {
+            KeyValueRow(key: "Группа", value: current)
         }
     }
 

@@ -24,7 +24,7 @@ struct ContainerFormScreen: View {
     @State private var environment = ""
     @State private var command = ""
     @State private var openAfterRun = true
-    @State private var lanAccess = false
+    @State private var lanAccess = true
     @State private var advItems: [AdvItem] = []
     @State private var showAdvanced = false
     @State private var showRunPaste = false
@@ -1521,6 +1521,7 @@ struct HelpBadge: View {
         case "shm": return "Размер /dev/shm"
         case "logging": return "Журнал контейнера"
         case "mounts": return "Тома"
+        case "group-lan-access": return "Доступ группы с других устройств"
         case "extraports": return "Дополнительные порты"
         case "memory-swap": return "Лимит swap"
         case "cpu-shares": return "Вес процессора"
@@ -1579,6 +1580,8 @@ struct HelpBadge: View {
             return "Драйвер журнала (docker run --log-driver) и ротация размера и числа файлов (--log-opt max-size, max-file)."
         case "mounts":
             return "Тома (docker run -v): имя тома, двоеточие, путь в контейнере, при необходимости :ro для чтения. По одной в строке. Том хранится на iPhone."
+        case "group-lan-access":
+            return "Открывает все приложения группы для других устройств в локальной сети. Когда приложение убирают из группы, возвращается его собственная настройка доступа."
         case "extraports":
             return "Дополнительные порты (docker run -p): порт телефона:порт контейнера, можно указать /udp. По одной в строке."
         case "memory-swap":
