@@ -17,6 +17,7 @@ struct LibraryScreen: View {
     @State private var categoryID = ""
     @State private var selectedRepo: CatalogRepository?
     @State private var sheetBrowser: BrowserTarget?
+    @FocusState private var searchFocused: Bool
 
     private var installed: [ImageRow] {
         controller.imageRows.filter { $0.inStore || $0.inDocker }
@@ -26,42 +27,56 @@ struct LibraryScreen: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    private var isSearchMode: Bool {
+        searchFocused || !needle.isEmpty
+    }
+
+    private func categoryAllowed(_ category: CatalogCategory) -> Bool {
+        let key = (category.id + " " + category.title + " " + category.query).lowercased()
+        return !key.contains("sbx") && !key.contains("sandbox") && !key.contains("compose")
+    }
+
+    /// Только docker-образы: sandbox-наборы (`sbx/…`) и compose-типы не
+    /// показываем ни в категориях, ни в поиске.
+    private func isDockerImage(_ repo: CatalogRepository) -> Bool {
+        let ref = repo.reference.lowercased()
+        let namespace = repo.namespace.lowercased()
+        if namespace == "sbx" || ref.hasPrefix("sbx/") || ref == "sbx" { return false }
+        if ref.contains("compose") && namespace == "docker" { return false }
+        return true
+    }
+
+    private static func hubSort(_ left: CatalogRepository, _ right: CatalogRepository) -> Bool {
+        if left.isOfficial != right.isOfficial { return left.isOfficial }
+        if left.pullCount != right.pullCount { return left.pullCount > right.pullCount }
+        return left.reference < right.reference
+    }
+
     private var allCachedRepositories: [CatalogRepository] {
         var seen = Set<String>()
         var result: [CatalogRepository] = []
         for list in controller.catalogRepositories.values {
-            for repo in list where seen.insert(repo.reference).inserted {
+            for repo in list where isDockerImage(repo) && seen.insert(repo.reference).inserted {
                 result.append(repo)
             }
         }
-        return result.sorted { left, right in
-            if left.isOfficial != right.isOfficial { return left.isOfficial }
-            if left.pullCount != right.pullCount { return left.pullCount > right.pullCount }
-            return left.reference < right.reference
-        }
+        return result.sorted(by: Self.hubSort)
     }
 
-    private var hubRepositories: [CatalogRepository] {
-        guard !needle.isEmpty else {
-            return controller.catalogRepositories[categoryID] ?? []
-        }
-        // Поиск идёт по всем образам, а не только по открытой категории:
-        // кэш Hub + свежие результаты поиска, без дублей.
-        var combined = allCachedRepositories
-        for repo in controller.catalogSearchResults
-        where !combined.contains(where: { ImageNameMatch.same($0.reference, repo.reference) }) {
-            combined.append(repo)
-        }
-        return combined
-            .filter {
-                $0.reference.lowercased().contains(needle)
-                    || $0.shortDescription.lowercased().contains(needle)
-            }
-            .sorted { left, right in
-                if left.isOfficial != right.isOfficial { return left.isOfficial }
-                if left.pullCount != right.pullCount { return left.pullCount > right.pullCount }
-                return left.reference < right.reference
-            }
+    private var popularRepositories: [CatalogRepository] {
+        allCachedRepositories
+    }
+
+    private var searchRepositories: [CatalogRepository] {
+        controller.catalogSearchResults.filter(isDockerImage).sorted(by: Self.hubSort)
+    }
+
+    private var displayedHub: [CatalogRepository] {
+        if showInstalled { return [] }
+        if !needle.isEmpty { return searchRepositories }
+        if isSearchMode { return popularRepositories }
+        let current = (controller.catalogRepositories[categoryID] ?? []).filter(isDockerImage).sorted(by: Self.hubSort)
+        return current
     }
 
     /// Скачанные образы, подходящие под поиск (без учёта галки).
@@ -69,16 +84,17 @@ struct LibraryScreen: View {
         installed.filter {
             needle.isEmpty || $0.reference.lowercased().contains(needle)
         }
+        .sorted { $0.reference < $1.reference }
     }
 
-    /// Установленные образы, которых нет среди результатов Docker Hub.
+    /// Установленные образы, которых нет среди результатов выдачи.
     private var installedFallback: [ImageRow] {
-        let hub = Set(hubRepositories.map { ImageNameMatch.normalize($0.reference) })
+        let hub = Set(displayedHub.map { ImageNameMatch.normalize($0.reference) })
         return installedMatches.filter { !hub.contains(ImageNameMatch.normalize($0.reference)) }
     }
 
     private var isSearchingHub: Bool {
-        !needle.isEmpty && controller.catalogSearchLoading
+        !needle.isEmpty && !showInstalled && controller.catalogSearchLoading
     }
 
     var body: some View {
@@ -86,10 +102,10 @@ struct LibraryScreen: View {
             ScrollView {
                 VStack(spacing: 0) {
                     header
-                    SearchField(placeholder: "Поиск в библиотеке", text: $query)
+                    searchBar
                         .padding(.top, 10)
                     Toggle(isOn: $showInstalled) {
-                        Text("Показать установленные")
+                        Text("Только установленные")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(SteadColors.label2)
                     }
@@ -184,20 +200,92 @@ struct LibraryScreen: View {
                     SafariSheet(url: target.url).ignoresSafeArea()
                 }
             }
-            .task(id: needle) {
-                guard !needle.isEmpty else { return }
+            .task(id: "\(needle)|\(showInstalled)") {
+                guard !needle.isEmpty, !showInstalled else { return }
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 guard !Task.isCancelled else { return }
                 await controller.searchCatalog(query: query)
             }
             .task {
                 await controller.loadCachedCatalog()
-                if categoryID.isEmpty {
-                    categoryID = controller.catalogCategories.first?.id ?? ""
+                if controller.catalogCategories.isEmpty {
+                    await controller.loadCatalogCategories()
                 }
-                if (controller.catalogRepositories[categoryID] ?? []).isEmpty {
+                let categories = controller.catalogCategories.filter(categoryAllowed)
+                if categoryID.isEmpty || !categories.contains(where: { $0.id == categoryID }) {
+                    categoryID = categories.first?.id ?? ""
+                }
+                if !categoryID.isEmpty, (controller.catalogRepositories[categoryID] ?? []).isEmpty {
                     await controller.loadCatalog(categoryID: categoryID)
                 }
+            }
+            .onChange(of: controller.catalogCategories) { _, categories in
+                guard categoryID.isEmpty || !categories.contains(where: { $0.id == categoryID }) else { return }
+                guard let first = categories.filter(categoryAllowed).first else { return }
+                categoryID = first.id
+                Task { await controller.loadCatalog(categoryID: first.id) }
+            }
+            .onChange(of: searchFocused) { _, focused in
+                guard focused, needle.isEmpty else { return }
+                Task { await prefetchAllCategories() }
+            }
+        }
+    }
+
+    // MARK: Поиск
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 9) {
+                Image(systemName: Glyph.search.systemName)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(SteadColors.label2)
+                TextField("Поиск в библиотеке", text: $query)
+                    .font(.system(size: 16))
+                    .foregroundStyle(SteadColors.label)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: Glyph.x.systemName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SteadColors.label3)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Очистить поиск")
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 11)
+            .background(SteadColors.searchField, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
+            )
+            if isSearchMode {
+                Button("Отмена") {
+                    query = ""
+                    searchFocused = false
+                }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(SteadColors.blue)
+                .buttonStyle(.plain)
+                .fixedSize()
+            }
+        }
+    }
+
+    /// Подгрузить в кэш остальные категории, чтобы единый список популярных
+    /// образов при входе в поиск был полнее (сеть не блокирует показ кэша).
+    private func prefetchAllCategories() async {
+        for category in controller.catalogCategories where categoryAllowed(category) {
+            guard !Task.isCancelled else { return }
+            if (controller.catalogRepositories[category.id] ?? []).isEmpty {
+                await controller.loadCatalog(categoryID: category.id)
             }
         }
     }
@@ -257,46 +345,57 @@ struct LibraryScreen: View {
 
     private var catalogSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(controller.catalogCategories) { category in
-                        Button {
-                            selectCategory(category.id)
-                        } label: {
-                            Text(category.title)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(categoryID == category.id ? SteadColors.label : SteadColors.label2)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 8)
-                                .background(
-                                    categoryID == category.id ? Color.white.opacity(0.14) : SteadColors.bg2,
-                                    in: Capsule()
-                                )
+            if !showInstalled && !isSearchMode {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(controller.catalogCategories.filter(categoryAllowed)) { category in
+                            Button {
+                                selectCategory(category.id)
+                            } label: {
+                                Text(category.title)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(categoryID == category.id ? SteadColors.label : SteadColors.label2)
+                                    .padding(.horizontal, 13)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        categoryID == category.id ? Color.white.opacity(0.14) : SteadColors.bg2,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .padding(.top, 16)
             }
-            .padding(.top, 16)
 
-            let hub = hubRepositories
-            let downloaded = installedFallback
-            let showDownloaded = !downloaded.isEmpty && (showInstalled || !needle.isEmpty)
-            let loading = controller.catalogLoading || isSearchingHub
+            let hub = displayedHub
+            let installedOnly = showInstalled
+            let downloaded = installedOnly ? installedMatches : (needle.isEmpty ? [] : installedFallback)
+            let showDownloaded = !downloaded.isEmpty && (installedOnly || !needle.isEmpty)
+            let loading = installedOnly ? false : (controller.catalogLoading || isSearchingHub)
 
-            if controller.catalogOffline && hub.isEmpty && !loading {
+            if installedOnly && downloaded.isEmpty {
+                Text(needle.isEmpty ? "Нет установленных образов" : "Среди установленных ничего не найдено")
+                    .font(SteadFont.sub)
+                    .foregroundStyle(SteadColors.label2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 26)
+            } else if !installedOnly, controller.catalogOffline && hub.isEmpty && !showDownloaded && !loading {
                 offlineBanner
-            } else if hub.isEmpty && loading {
+            } else if !installedOnly, hub.isEmpty && loading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(needle.isEmpty ? "Загружаю каталог…" : "Ищу на Docker Hub…")
+                    Text(needle.isEmpty
+                         ? (isSearchMode ? "Загружаю популярные образы…" : "Загружаю каталог…")
+                         : "Ищу на Docker Hub…")
                         .font(SteadFont.sub)
                         .foregroundStyle(SteadColors.label2)
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 26)
-            } else if hub.isEmpty && !showDownloaded && needle.isEmpty {
+            } else if !installedOnly, hub.isEmpty && !showDownloaded && needle.isEmpty && !isSearchMode {
                 Text("Каталог пуст")
                     .font(SteadFont.sub)
                     .foregroundStyle(SteadColors.label2)
@@ -314,17 +413,19 @@ struct LibraryScreen: View {
             }
 
             if showDownloaded {
-                PlainSectionLabel(text: "Установленные")
-                    .padding(.top, 16)
+                if !installedOnly {
+                    PlainSectionLabel(text: "Установленные")
+                        .padding(.top, 16)
+                }
                 VStack(spacing: 10) {
                     ForEach(downloaded) { row in
                         installedCard(row)
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, installedOnly ? 12 : 6)
             }
 
-            if !needle.isEmpty && hub.isEmpty && downloaded.isEmpty && !loading {
+            if !installedOnly && !needle.isEmpty && hub.isEmpty && downloaded.isEmpty && !loading {
                 customImageCard
                     .padding(.top, 12)
             }
@@ -341,7 +442,7 @@ struct LibraryScreen: View {
             HStack(spacing: 12) {
                 GlyphTile(glyph: .plus, tint: .gray, size: .sm)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Создать приложение из образа")
+                    Text("Создать из неизвестного образа")
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(SteadColors.label)
                     Text(trimmed)
@@ -381,7 +482,15 @@ struct LibraryScreen: View {
                 Spacer(minLength: 0)
             }
             Button("Повторить") {
-                Task { await controller.loadCatalog(categoryID: categoryID, refresh: true) }
+                Task {
+                    if !needle.isEmpty, !showInstalled {
+                        await controller.searchCatalog(query: query, refresh: true)
+                    } else if showInstalled || isSearchMode {
+                        await prefetchAllCategories()
+                    } else {
+                        await controller.loadCatalog(categoryID: categoryID, refresh: true)
+                    }
+                }
             }
             .buttonStyle(SoftSmallButtonStyle())
         }
@@ -392,14 +501,23 @@ struct LibraryScreen: View {
 
     private func catalogCard(_ repo: CatalogRepository) -> some View {
         let have = installed.contains { ImageNameMatch.same($0.reference, repo.reference) }
+        let look = AppCatalog.look(for: repo.reference)
+        let title = look?.name ?? repo.reference
         return HStack(spacing: 12) {
             GlyphTile(glyph: AppCatalog.glyph(for: repo.reference), tint: AppCatalog.tint(for: repo.reference), image: repo.reference)
             VStack(alignment: .leading, spacing: 3) {
-                Text(repo.reference)
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(SteadColors.label)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                if look?.name != nil {
+                    Text(repo.reference)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(SteadColors.label2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
                 if !repo.shortDescription.isEmpty {
                     Text(repo.shortDescription)
                         .font(.system(size: 13))
@@ -425,21 +543,33 @@ struct LibraryScreen: View {
     }
 
     private func installedCard(_ row: ImageRow) -> some View {
-        HStack(spacing: 12) {
+        let look = AppCatalog.look(for: row.reference)
+        let title = look?.name ?? row.reference
+        return HStack(spacing: 12) {
             Button {
                 path.append(.imageDetail(row.reference))
             } label: {
                 HStack(spacing: 12) {
                     GlyphTile(glyph: AppCatalog.glyph(for: row.reference), tint: AppCatalog.tint(for: row.reference), image: row.reference)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(row.reference)
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        Text(title)
+                            .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(SteadColors.label)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                        Text("Установлен · \(SteadFormat.bytes(row.sizeBytes))")
-                            .font(.system(size: 13))
+                        Text(look?.name != nil ? row.reference : "Установлен · \(SteadFormat.bytes(row.sizeBytes))")
+                            .font(look?.name != nil
+                                  ? .system(size: 12, design: .monospaced)
+                                  : .system(size: 13))
                             .foregroundStyle(SteadColors.label2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        if look?.name != nil {
+                            Text("Установлен · \(SteadFormat.bytes(row.sizeBytes))")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(SteadColors.label2)
+                                .lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
