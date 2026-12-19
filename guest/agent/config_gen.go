@@ -26,6 +26,5 @@ const (
 	configLogRetentionDays   = 7
 	configLogMaxTotalMB      = 200
 	configAgentBinary        = "stead-agent"
-	configRestoreWorkers     = 4
 	configGuestSwapMB        = 4096
 )

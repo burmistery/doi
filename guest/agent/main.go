@@ -117,9 +117,6 @@ type CreateRequest struct {
 	AttachStdout bool              `json:"AttachStdout"`
 	AttachStderr bool              `json:"AttachStderr"`
 	ExposedPorts map[string]any    `json:"ExposedPorts"`
-	// AutoStart — расширение Stead: запускать контейнер при старте движка
-	// (стандартный Docker API это поле не использует).
-	AutoStart        bool                    `json:"AutoStart"`
 	HostConfig       *CreateHostConfig       `json:"HostConfig"`
 	NetworkingConfig *CreateNetworkingConfig `json:"NetworkingConfig,omitempty"`
 }
@@ -160,7 +157,6 @@ type managedContainer struct {
 	NanoCpus          int64
 	ShmSize           int64
 	Privileged        bool
-	AutoStart         bool
 	LogConfig         LogConfigSpec
 	Hostname          string
 	Tty               bool
@@ -196,7 +192,6 @@ func (mc *managedContainer) toConfig() ContainerConfig {
 		Privileged:   mc.Privileged,
 		NetworkMode:  mc.NetMode,
 		ExtraHosts:   append([]string{}, mc.ExtraHosts...),
-		AutoStart:    mc.AutoStart,
 		LogConfig:    mc.LogConfig,
 		WorkingDir:   mc.WorkingDir,
 		Hostname:     shortHostname(mc.Name),
@@ -228,7 +223,6 @@ func (mc *managedContainer) applyConfig(cfg ContainerConfig) {
 	mc.Privileged = cfg.Privileged
 	mc.NetMode = cfg.NetworkMode
 	mc.ExtraHosts = append([]string{}, cfg.ExtraHosts...)
-	mc.AutoStart = cfg.AutoStart
 	mc.LogConfig = cfg.LogConfig
 	mc.WorkingDir = cfg.WorkingDir
 	mc.Tty = cfg.Tty
@@ -1068,7 +1062,6 @@ func (a *Agent) handleInspectContainer(w http.ResponseWriter, id string) {
 		"HostConfig":      hostConfig,
 		"Mounts":          inspectMounts(mc.Mounts),
 		"NetworkSettings": networkSettings,
-		"AutoStart":       mc.AutoStart,
 	})
 }
 
@@ -1422,7 +1415,6 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		NanoCpus:          hostCfg.NanoCpus,
 		ShmSize:           hostCfg.ShmSize,
 		Privileged:        hostCfg.Privileged,
-		AutoStart:         req.AutoStart,
 		LogConfig:         logConfig,
 		Hostname:          shortHostname(name),
 		Tty:               req.Tty,
@@ -1443,7 +1435,6 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 		"stead.netmode":     mode,
 		"stead.restart":     restartPolicy.Name,
 		"stead.restart_max": strconv.Itoa(restartPolicy.MaximumRetryCount),
-		"stead.auto_start":  boolToLabel(req.AutoStart),
 		"stead.config":      mustJSON(cfg),
 	}
 
@@ -1466,7 +1457,7 @@ func (a *Agent) handleCreateContainer(w http.ResponseWriter, r *http.Request) {
 	a.containers[id] = mc
 	a.mu.Unlock()
 	a.recordEvent("container", "create", id,
-		map[string]string{"name": name, "image": req.Image, "autoStart": boolToLabel(req.AutoStart)},
+		map[string]string{"name": name, "image": req.Image},
 		fmt.Sprintf("создан контейнер %s (%s)", name, req.Image))
 	writeJSON(w, http.StatusCreated, map[string]any{"Id": id, "Warnings": []string{}})
 }

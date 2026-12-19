@@ -3,7 +3,8 @@
 
 import Foundation
 
-/// Категория каталога Docker Hub (статическая, доступна офлайн).
+/// Категория каталога Docker Hub: `id` — `slug` с `/v2/categories/`,
+/// `title` — человекочитаемое имя, `query` — запасной поисковый запрос.
 public struct CatalogCategory: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -53,14 +54,96 @@ public struct CatalogRepository: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Кэш каталога на диске: ответы по категориям и время обновления.
+/// Полное описание образа с Docker Hub (английский текст, без перевода).
+public struct CatalogImageInfo: Codable, Equatable, Sendable {
+    public var reference: String
+    public var fullDescription: String
+    public var description: String
+    public var pullCount: Int64
+    public var starCount: Int
+    public var lastUpdated: Date?
+    public var isOfficial: Bool
+    public var isAutomated: Bool
+
+    public init(
+        reference: String,
+        fullDescription: String = "",
+        description: String = "",
+        pullCount: Int64 = 0,
+        starCount: Int = 0,
+        lastUpdated: Date? = nil,
+        isOfficial: Bool = false,
+        isAutomated: Bool = false
+    ) {
+        self.reference = reference
+        self.fullDescription = fullDescription
+        self.description = description
+        self.pullCount = pullCount
+        self.starCount = starCount
+        self.lastUpdated = lastUpdated
+        self.isOfficial = isOfficial
+        self.isAutomated = isAutomated
+    }
+}
+
+/// Кэш каталога на диске: категории, ответы по категориям, поиск и описания.
 public struct CatalogCache: Codable, Equatable, Sendable {
     public var updatedAt: Date
     public var repositories: [String: [CatalogRepository]]
+    public var categories: [CatalogCategory]
+    public var categoriesUpdatedAt: Date?
+    public var searches: [String: [CatalogRepository]]
+    public var searchUpdatedAt: [String: Date]
+    public var imageInfo: [String: CatalogImageInfo]
+    public var imageInfoUpdatedAt: [String: Date]
 
-    public init(updatedAt: Date = Date(), repositories: [String: [CatalogRepository]] = [:]) {
+    public init(
+        updatedAt: Date = Date(),
+        repositories: [String: [CatalogRepository]] = [:],
+        categories: [CatalogCategory] = [],
+        categoriesUpdatedAt: Date? = nil,
+        searches: [String: [CatalogRepository]] = [:],
+        searchUpdatedAt: [String: Date] = [:],
+        imageInfo: [String: CatalogImageInfo] = [:],
+        imageInfoUpdatedAt: [String: Date] = [:]
+    ) {
         self.updatedAt = updatedAt
         self.repositories = repositories
+        self.categories = categories
+        self.categoriesUpdatedAt = categoriesUpdatedAt
+        self.searches = searches
+        self.searchUpdatedAt = searchUpdatedAt
+        self.imageInfo = imageInfo
+        self.imageInfoUpdatedAt = imageInfoUpdatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case updatedAt, repositories, categories, categoriesUpdatedAt
+        case searches, searchUpdatedAt, imageInfo, imageInfoUpdatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date.distantPast
+        repositories = try c.decodeIfPresent([String: [CatalogRepository]].self, forKey: .repositories) ?? [:]
+        categories = try c.decodeIfPresent([CatalogCategory].self, forKey: .categories) ?? []
+        categoriesUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .categoriesUpdatedAt)
+        searches = try c.decodeIfPresent([String: [CatalogRepository]].self, forKey: .searches) ?? [:]
+        searchUpdatedAt = try c.decodeIfPresent([String: Date].self, forKey: .searchUpdatedAt) ?? [:]
+        imageInfo = try c.decodeIfPresent([String: CatalogImageInfo].self, forKey: .imageInfo) ?? [:]
+        imageInfoUpdatedAt = try c.decodeIfPresent([String: Date].self, forKey: .imageInfoUpdatedAt) ?? [:]
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(repositories, forKey: .repositories)
+        try c.encode(categories, forKey: .categories)
+        try c.encodeIfPresent(categoriesUpdatedAt, forKey: .categoriesUpdatedAt)
+        try c.encode(searches, forKey: .searches)
+        try c.encode(searchUpdatedAt, forKey: .searchUpdatedAt)
+        try c.encode(imageInfo, forKey: .imageInfo)
+        try c.encode(imageInfoUpdatedAt, forKey: .imageInfoUpdatedAt)
     }
 }
 
@@ -88,28 +171,182 @@ public struct CatalogLoadResult: Equatable, Sendable {
     }
 }
 
-public enum DockerHubCatalog {
-    /// Статические категории: работают без сети и задают запросы к Docker Hub.
-    public static let categories: [CatalogCategory] = [
-        CatalogCategory(id: "popular", title: "Popular", query: "popular"),
-        CatalogCategory(id: "web", title: "Web servers", query: "web server"),
-        CatalogCategory(id: "databases", title: "Databases", query: "database"),
-        CatalogCategory(id: "devops", title: "DevOps & tools", query: "devops"),
-        CatalogCategory(id: "monitoring", title: "Monitoring", query: "monitoring"),
-        CatalogCategory(id: "ai", title: "AI & ML", query: "machine learning"),
-        CatalogCategory(id: "media", title: "Media", query: "media server"),
-        CatalogCategory(id: "security", title: "Security", query: "security"),
-    ]
+public struct CatalogCategoriesResult: Equatable, Sendable {
+    public var categories: [CatalogCategory]
+    public var fromCache: Bool
+    public var offline: Bool
+    public var error: String?
 
-    public static func category(id: String) -> CatalogCategory? {
-        categories.first { $0.id == id }
+    public init(categories: [CatalogCategory], fromCache: Bool, offline: Bool, error: String? = nil) {
+        self.categories = categories
+        self.fromCache = fromCache
+        self.offline = offline
+        self.error = error
+    }
+}
+
+public struct CatalogSearchResult: Equatable, Sendable {
+    public var query: String
+    public var repositories: [CatalogRepository]
+    public var fromCache: Bool
+    public var offline: Bool
+    public var error: String?
+
+    public init(
+        query: String,
+        repositories: [CatalogRepository],
+        fromCache: Bool = false,
+        offline: Bool = false,
+        error: String? = nil
+    ) {
+        self.query = query
+        self.repositories = repositories
+        self.fromCache = fromCache
+        self.offline = offline
+        self.error = error
+    }
+}
+
+public struct CatalogImageInfoResult: Equatable, Sendable {
+    public var info: CatalogImageInfo?
+    public var fromCache: Bool
+    public var offline: Bool
+    public var error: String?
+
+    public init(info: CatalogImageInfo?, fromCache: Bool, offline: Bool, error: String? = nil) {
+        self.info = info
+        self.fromCache = fromCache
+        self.offline = offline
+        self.error = error
+    }
+}
+
+public enum DockerHubCatalog {
+    public static let categoriesURL = "https://hub.docker.com/v2/categories/"
+
+    public static func searchURL(query: String, pageSize: Int = 50, page: Int = 1) -> String {
+        let encoded = queryValue(query)
+        return "https://hub.docker.com/v2/search/repositories/?query=\(encoded)&page_size=\(pageSize)&page=\(page)"
+    }
+
+    /// Список образов категории. Публичные `/v2/categories/<slug>/` (405) и
+    /// `/v2/search/repositories/?category=<slug>` (пусто) не работают; страница
+    /// категории Docker Hub отдаёт данные через `.data`-маршрут (React Router
+    /// turbo-stream) — его и разбираем.
+    public static func categoryDataURL(slug: String) -> String {
+        let encoded = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        return "https://hub.docker.com/categories/\(encoded).data"
+    }
+
+    public static func repositoryURL(owner: String, name: String) -> String {
+        let o = owner.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? owner
+        let n = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        return "https://hub.docker.com/v2/repositories/\(o)/\(n)/"
     }
 
     public static func cacheFileURL(root: URL) -> URL {
         root.appendingPathComponent("catalog-cache.json")
     }
 
-    /// Разбор ответа `GET /v2/search/repositories/?query=…`.
+    // MARK: Разбор ответов
+
+    /// Разбор `GET /v2/categories/` (HTTP 200, JSON-массив `{name, slug}`;
+    /// на всякий случай понимаем и обёртку `{"results": [...]}`).
+    public static func parseCategoriesResponse(_ data: Data) throws -> [CatalogCategory] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) else {
+            throw CatalogError.decoding
+        }
+        let raw: [[String: Any]]
+        if let array = object as? [[String: Any]] {
+            raw = array
+        } else if let dict = object as? [String: Any], let results = dict["results"] as? [[String: Any]] {
+            raw = results
+        } else {
+            throw CatalogError.decoding
+        }
+        var seen = Set<String>()
+        var result: [CatalogCategory] = []
+        for item in raw {
+            let slug = ((item["slug"] as? String) ?? (item["id"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !slug.isEmpty else { continue }
+            let title = ((item["name"] as? String) ?? slug)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let category = CatalogCategory(
+                id: slug,
+                title: title.isEmpty ? slug : title,
+                query: title.isEmpty ? slug : title
+            )
+            if seen.contains(slug) { continue }
+            seen.insert(slug)
+            result.append(category)
+        }
+        guard !result.isEmpty else { throw CatalogError.decoding }
+        result.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        return result
+    }
+
+    /// Разбор `.data` страницы категории Docker Hub (turbo-stream: массив,
+    /// ссылки — индексы элементов, ключи объектов `_N` — ссылки на имена).
+    public static func parseCategoryRepositoriesResponse(
+        slug: String,
+        data: Data
+    ) throws -> [CatalogRepository] {
+        let reader = try TurboStreamReader(data: data)
+        let root = try reader.rootObject()
+        var rawResults: [[String: Any]]?
+        for value in root.values {
+            guard let object = value as? [String: Any] else { continue }
+            let payload = (object["data"] as? [String: Any]) ?? object
+            if let search = payload["searchResults"] as? [String: Any],
+               let results = search["results"] as? [[String: Any]] {
+                rawResults = results
+                break
+            }
+        }
+        guard let rawResults else { throw CatalogError.decoding }
+        var seen = Set<String>()
+        var result: [CatalogRepository] = []
+        for item in rawResults {
+            let rawID = (item["id"] as? String) ?? ""
+            let publisher = ((item["publisher"] as? [String: Any])?["name"] as? String) ?? ""
+            var name = (item["name"] as? String) ?? (item["slug"] as? String) ?? ""
+            var namespace = publisher
+            if let slash = rawID.firstIndex(of: "/") {
+                let idOwner = String(rawID[..<slash])
+                let idName = String(rawID[rawID.index(after: slash)...])
+                if namespace.isEmpty { namespace = idOwner }
+                if name.isEmpty { name = idName }
+            }
+            if let slash = name.firstIndex(of: "/") {
+                if namespace.isEmpty { namespace = String(name[..<slash]) }
+                name = String(name[name.index(after: slash)...])
+            }
+            name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            namespace = namespace.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            let badge = (item["badge"] as? String) ?? ""
+            let official = badge.lowercased() == "official"
+                || namespace.lowercased() == "library"
+                || rawID.lowercased().hasPrefix("library/")
+            let repository = CatalogRepository(
+                name: name,
+                namespace: official ? "library" : namespace,
+                shortDescription: (item["short_description"] as? String) ?? "",
+                pullCount: parsePullCount(item["pull_count"]),
+                starCount: (item["star_count"] as? NSNumber)?.intValue ?? 0,
+                isOfficial: official,
+                isAutomated: false
+            )
+            if seen.contains(repository.reference) { continue }
+            seen.insert(repository.reference)
+            result.append(repository)
+        }
+        _ = slug
+        return result
+    }
+
+    /// Разбор `GET /v2/search/repositories/?query=…`.
     public static func parseSearchResponse(_ data: Data) throws -> [CatalogRepository] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CatalogError.decoding
@@ -157,6 +394,165 @@ public enum DockerHubCatalog {
         }
         return result
     }
+
+    /// Разбор `GET /v2/repositories/<owner>/<name>/`.
+    public static func parseImageInfoResponse(
+        reference: String,
+        data: Data
+    ) throws -> CatalogImageInfo {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["name"] is String else {
+            throw CatalogError.decoding
+        }
+        let full = (object["full_description"] as? String) ?? ""
+        let description = (object["description"] as? String) ?? ""
+        let pulls = (object["pull_count"] as? NSNumber)?.int64Value ?? 0
+        let stars = (object["star_count"] as? NSNumber)?.intValue ?? 0
+        let namespace = (object["namespace"] as? String) ?? ""
+        let official = (object["is_official"] as? Bool) ?? (namespace.lowercased() == "library")
+        let automated = (object["is_automated"] as? Bool) ?? false
+        let updated = parseISODate(object["last_updated"] as? String)
+        return CatalogImageInfo(
+            reference: reference,
+            fullDescription: full,
+            description: description,
+            pullCount: pulls,
+            starCount: stars,
+            lastUpdated: updated,
+            isOfficial: official,
+            isAutomated: automated
+        )
+    }
+
+    /// Официальный образ (`nginx`) живёт под `library/nginx`; `docker.io/`
+    /// и тег/дайджест отбрасываются. Не Docker Hub — `nil`.
+    public static func repositoryPath(for reference: String) -> (owner: String, name: String)? {
+        var clean = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        if let at = clean.firstIndex(of: "@") {
+            clean = String(clean[..<at])
+        }
+        if let slash = clean.lastIndex(of: "/") {
+            let after = clean[clean.index(after: slash)...]
+            if let colon = after.firstIndex(of: ":") {
+                clean = String(clean[..<colon])
+            }
+        } else if let colon = clean.firstIndex(of: ":") {
+            clean = String(clean[..<colon])
+        }
+        let lowered = clean.lowercased()
+        for prefix in ["docker.io/", "index.docker.io/", "registry-1.docker.io/"] {
+            if lowered.hasPrefix(prefix) {
+                clean = String(clean.dropFirst(prefix.count))
+                break
+            }
+        }
+        let parts = clean.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        if parts.isEmpty { return nil }
+        if parts.count == 1 {
+            return ("library", parts[0])
+        }
+        if parts.count == 2 {
+            let owner = parts[0]
+            if owner.contains(".") || owner.contains(":") || owner == "localhost" {
+                return nil
+            }
+            return (owner, parts[1])
+        }
+        return nil
+    }
+
+    // MARK: Вспомогательное
+
+    static func queryValue(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=?#/")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    static func parsePullCount(_ value: Any?) -> Int64 {
+        if let number = value as? NSNumber { return number.int64Value }
+        guard let raw = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return 0 }
+        let text = raw.replacingOccurrences(of: "+", with: "").uppercased()
+        let suffix = text.last.map(String.init) ?? ""
+        let multiplier: Double
+        let digits: String
+        switch suffix {
+        case "K": multiplier = 1_000; digits = String(text.dropLast())
+        case "M": multiplier = 1_000_000; digits = String(text.dropLast())
+        case "B": multiplier = 1_000_000_000; digits = String(text.dropLast())
+        default: multiplier = 1; digits = text
+        }
+        guard let number = Double(digits) else { return 0 }
+        return Int64(number * multiplier)
+    }
+
+    static func parseISODate(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        let fraction = ISO8601DateFormatter()
+        fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fraction.date(from: value) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value)
+    }
+}
+
+/// Декодер turbo-stream (`.data` — React Router): массив значений, ссылки на
+/// элементы выражены числами, ключи объектов `_N` ссылаются на имя по индексу.
+private struct TurboStreamReader {
+    let items: [Any]
+
+    init(data: Data) throws {
+        guard let array = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [Any],
+              !array.isEmpty else {
+            throw CatalogError.decoding
+        }
+        items = array
+    }
+
+    func rootObject() throws -> [String: Any] {
+        guard let object = resolveValue(items[0]) as? [String: Any] else {
+            throw CatalogError.decoding
+        }
+        return object
+    }
+
+    private func resolveValue(_ raw: Any) -> Any? {
+        if let dict = raw as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (key, value) in dict {
+                let name: String
+                if key.hasPrefix("_"), let idx = Int(key.dropFirst()),
+                   idx >= 0, idx < items.count, let string = items[idx] as? String {
+                    name = string
+                } else {
+                    name = key
+                }
+                if let resolved = resolveChild(value) {
+                    out[name] = resolved
+                }
+            }
+            return out
+        }
+        if let array = raw as? [Any] {
+            return array.compactMap { resolveChild($0) }
+        }
+        return raw
+    }
+
+    private func resolveChild(_ raw: Any) -> Any? {
+        if raw is String || raw is [String: Any] || raw is [Any] {
+            return resolveValue(raw)
+        }
+        guard let number = raw as? NSNumber else { return raw }
+        let type = String(cString: number.objCType)
+        if type == "c" || type == "B" { return number.boolValue }
+        let index = number.intValue
+        guard index >= 0, index < items.count else { return nil }
+        return resolveValue(items[index])
+    }
 }
 
 public enum CatalogError: Error, Equatable, CustomStringConvertible, Sendable {
@@ -187,18 +583,24 @@ public struct URLSessionCatalogClient: CatalogHTTPClient {
         var request = URLRequest(url: parsed)
         request.timeoutInterval = 15
         request.setValue("Stead/1.0", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw CatalogError.network("HTTP \(http.statusCode)")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw CatalogError.network("HTTP \(http.statusCode)")
+            }
+            return data
+        } catch let error as CatalogError {
+            throw error
+        } catch {
+            throw CatalogError.network(error.localizedDescription)
         }
-        return data
         #else
         throw CatalogError.network("URLSession каталога доступен только в приложении")
         #endif
     }
 }
 
-/// Кэширующий загрузчик категорий Docker Hub: TTL 24 ч, офлайн-фолбэк на
+/// Кэширующий загрузчик каталога Docker Hub: TTL 24 ч, офлайн-фолбэк на
 /// последний кэш, ошибка сети возвращается в результате, а не бросается.
 public actor DockerHubCatalogClient {
     public let cacheURL: URL
@@ -234,11 +636,47 @@ public actor DockerHubCatalogClient {
         }
     }
 
+    /// Динамические категории с `GET /v2/categories/`.
+    public func loadCategories(refresh: Bool = false) async -> CatalogCategoriesResult {
+        let cache = readCache() ?? CatalogCache()
+        if !refresh, !cache.categories.isEmpty,
+           let at = cache.categoriesUpdatedAt, Date().timeIntervalSince(at) < ttl {
+            return CatalogCategoriesResult(
+                categories: cache.categories,
+                fromCache: true,
+                offline: false,
+                error: nil
+            )
+        }
+        do {
+            let data = try await http.get(DockerHubCatalog.categoriesURL)
+            let categories = try DockerHubCatalog.parseCategoriesResponse(data)
+            var updated = readCache() ?? CatalogCache()
+            updated.categories = categories
+            updated.categoriesUpdatedAt = Date()
+            writeCache(updated)
+            return CatalogCategoriesResult(
+                categories: categories,
+                fromCache: false,
+                offline: false,
+                error: nil
+            )
+        } catch {
+            let message = (error as? CatalogError)?.description ?? String(describing: error)
+            return CatalogCategoriesResult(
+                categories: cache.categories,
+                fromCache: !cache.categories.isEmpty,
+                offline: true,
+                error: message
+            )
+        }
+    }
+
     /// Загрузить категорию. Свежий кэш (моложе TTL) возвращается без сети,
     /// если не просили `refresh`. При ошибке сети отдаётся последний кэш
-    /// (даже устаревший) с `offline = true`; категории остаются доступны.
+    /// (даже устаревший) с `offline = true`.
     public func load(category: CatalogCategory, refresh: Bool = false) async -> CatalogLoadResult {
-        var cache = readCache() ?? CatalogCache()
+        let cache = readCache() ?? CatalogCache()
         let cached = cache.repositories[category.id]
         let fresh = Date().timeIntervalSince(cache.updatedAt) < ttl
         if !refresh, fresh, let cached, !cached.isEmpty {
@@ -250,23 +688,26 @@ public actor DockerHubCatalogClient {
                 error: nil
             )
         }
-        let query = category.query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? category.query
-        let urlString = "https://hub.docker.com/v2/search/repositories/?query=\(query)&page_size=25&page=1"
+        let urlString = DockerHubCatalog.categoryDataURL(slug: category.id)
         guard URL(string: urlString) != nil else {
             return CatalogLoadResult(
                 categoryID: category.id,
                 repositories: cached ?? [],
                 fromCache: cached != nil,
                 offline: true,
-                error: "не удалось собрать адрес каталога"
+                error: "не удалось собрать адрес категории"
             )
         }
         do {
             let data = try await http.get(urlString)
-            let repositories = try DockerHubCatalog.parseSearchResponse(data)
-            cache.repositories[category.id] = repositories
-            cache.updatedAt = Date()
-            writeCache(cache)
+            let repositories = try DockerHubCatalog.parseCategoryRepositoriesResponse(
+                slug: category.id,
+                data: data
+            )
+            var updated = readCache() ?? CatalogCache()
+            updated.repositories[category.id] = repositories
+            updated.updatedAt = Date()
+            writeCache(updated)
             return CatalogLoadResult(
                 categoryID: category.id,
                 repositories: repositories,
@@ -279,6 +720,90 @@ public actor DockerHubCatalogClient {
             return CatalogLoadResult(
                 categoryID: category.id,
                 repositories: cached ?? [],
+                fromCache: cached != nil,
+                offline: true,
+                error: message
+            )
+        }
+    }
+
+    /// Поиск по всем образам Docker Hub: `?query=…&page_size=50`.
+    public func search(query: String, refresh: Bool = false) async -> CatalogSearchResult {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            return CatalogSearchResult(query: clean, repositories: [])
+        }
+        let key = clean.lowercased()
+        let cache = readCache() ?? CatalogCache()
+        let cached = cache.searches[key]
+        let fresh = (cache.searchUpdatedAt[key].map { Date().timeIntervalSince($0) < ttl } ?? false)
+        if !refresh, fresh, let cached {
+            return CatalogSearchResult(
+                query: clean,
+                repositories: cached,
+                fromCache: true,
+                offline: false,
+                error: nil
+            )
+        }
+        let urlString = DockerHubCatalog.searchURL(query: clean)
+        do {
+            let data = try await http.get(urlString)
+            let repositories = try DockerHubCatalog.parseSearchResponse(data)
+            var updated = readCache() ?? CatalogCache()
+            updated.searches[key] = repositories
+            updated.searchUpdatedAt[key] = Date()
+            writeCache(updated)
+            return CatalogSearchResult(
+                query: clean,
+                repositories: repositories,
+                fromCache: false,
+                offline: false,
+                error: nil
+            )
+        } catch {
+            let message = (error as? CatalogError)?.description ?? String(describing: error)
+            return CatalogSearchResult(
+                query: clean,
+                repositories: cached ?? [],
+                fromCache: cached != nil,
+                offline: true,
+                error: message
+            )
+        }
+    }
+
+    /// Полное описание образа: `GET /v2/repositories/<owner>/<name>/`.
+    public func imageInfo(reference rawReference: String, refresh: Bool = false) async -> CatalogImageInfoResult {
+        let reference = rawReference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let path = DockerHubCatalog.repositoryPath(for: reference) else {
+            return CatalogImageInfoResult(
+                info: nil,
+                fromCache: false,
+                offline: false,
+                error: "Описание доступно только для образов Docker Hub"
+            )
+        }
+        let key = reference.lowercased()
+        let cache = readCache() ?? CatalogCache()
+        let cached = cache.imageInfo[key]
+        let fresh = (cache.imageInfoUpdatedAt[key].map { Date().timeIntervalSince($0) < ttl } ?? false)
+        if !refresh, fresh, let cached {
+            return CatalogImageInfoResult(info: cached, fromCache: true, offline: false, error: nil)
+        }
+        let urlString = DockerHubCatalog.repositoryURL(owner: path.owner, name: path.name)
+        do {
+            let data = try await http.get(urlString)
+            let info = try DockerHubCatalog.parseImageInfoResponse(reference: reference, data: data)
+            var updated = readCache() ?? CatalogCache()
+            updated.imageInfo[key] = info
+            updated.imageInfoUpdatedAt[key] = Date()
+            writeCache(updated)
+            return CatalogImageInfoResult(info: info, fromCache: false, offline: false, error: nil)
+        } catch {
+            let message = (error as? CatalogError)?.description ?? String(describing: error)
+            return CatalogImageInfoResult(
+                info: cached,
                 fromCache: cached != nil,
                 offline: true,
                 error: message

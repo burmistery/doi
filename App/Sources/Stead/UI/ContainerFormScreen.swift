@@ -664,7 +664,6 @@ struct ContainerFormScreen: View {
             updated.command = command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? [] : [command.trimmingCharacters(in: .whitespacesAndNewlines)]
             updated.arguments = []
-            updated.autoStart = false
             updated.lanAccess = lanAccess
             updated.restartPolicy.mode = restartMode
             updated.memoryLimitMB = settings.memoryMB
@@ -724,7 +723,6 @@ struct ContainerFormScreen: View {
             mounts: settings.mounts,
             ports: ports,
             lanAccess: lanAccess,
-            autoStart: false,
             restartPolicy: restartPolicy,
             memoryLimitMB: settings.memoryMB,
             nanoCpus: settings.nanoCpus,

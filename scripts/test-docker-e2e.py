@@ -536,7 +536,6 @@ def main() -> int:
         "Cmd": ["nginx", "-g", "daemon off;"],
         "Env": ["E2E_MODEL=1"],
         "Labels": {"stead.e2e": "1"},
-        "AutoStart": False,
         "ExposedPorts": {"80/tcp": {}, "8080/tcp": {}},
         "HostConfig": {
             "PortBindings": {
@@ -752,11 +751,10 @@ def main() -> int:
     wait_http(host_port, WEB_MARKER)
     log("после восстановления из снимка контейнер снова отвечает по порту")
 
-    # 4.5. Автозапуск и переименование (1A): контейнер с AutoStart=true должен
-    #      сам подняться после сброса среды; имя сохраняется после перезапуска.
+    # 4.5. Переименование (1A): имя сохраняется после перезапуска; автозапуска
+    #      нет — после сброса среды контейнер остаётся остановленным.
     auto_body = {
         "Image": REF_IMAGE,
-        "AutoStart": True,
         "HostConfig": {"Mounts": [{"Type": "volume", "Source": "e2e-auto", "Target": "/data"}]},
     }
     status, response = docker_request(
@@ -801,25 +799,18 @@ def main() -> int:
     wait_docker(dport2)
     log("Docker ответил после сброса среды")
     assert_image_present(dport2, "после сброса")
-    # Контейнер с AutoStart=true поднимается сам после загрузки гостя.
-    auto_running = False
-    deadline = time.time() + 180
-    while time.time() < deadline:
-        for item in list_containers(dport2):
-            if item.get("Id") == auto_id and item.get("State") == "running":
-                if item.get("Names", []) and "/stead-auto-2" not in item.get("Names", []):
-                    die(f"имя контейнера после сброса не сохранилось: {item.get('Names')!r}")
-                auto_running = True
-                break
-        if auto_running:
-            break
-        time.sleep(1)
-    if not auto_running:
-        die("контейнер с AutoStart=true не запустился сам после сброса среды")
+    # Автозапуска нет: после сброса контейнер остаётся остановленным, имя сохраняется.
+    time.sleep(5)
+    auto_item = next((item for item in list_containers(dport2) if item.get("Id") == auto_id), None)
+    if auto_item is None:
+        die("контейнер stead-auto пропал после сброса среды")
+    assert auto_item is not None
+    if auto_item.get("State") == "running":
+        die("контейнер stead-auto запустился сам после сброса среды — автозапуска быть не должно")
     status, response = docker_request(dport2, "GET", f"/containers/{auto_id}/json", timeout=60)
     if status != 200 or json.loads(response).get("Name") != "/stead-auto-2":
         die(f"inspect после сброса: HTTP {status}: {response[:300]!r}")
-    log("после сброса контейнер с AutoStart=true запустился сам, имя сохранилось")
+    log("после сброса контейнер остался остановленным, имя сохранилось")
     status, response = docker_request(dport2, "DELETE", f"/containers/{auto_id}?force=1", timeout=120)
     if status not in (200, 204):
         die(f"delete stead-auto: HTTP {status}: {response[:300]!r}")
@@ -922,7 +913,6 @@ def main() -> int:
     follow_body = {
         "Image": REF_IMAGE,
         "Cmd": ["sh", "-c", "echo follow-one; sleep 1; echo follow-two; sleep 1"],
-        "AutoStart": False,
     }
     status, response = docker_request(
         dport2, "POST", "/containers/create?name=stead-follow", follow_body, timeout=120

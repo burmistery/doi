@@ -926,14 +926,24 @@ final class EngineController: ObservableObject {
     @Published var dataDiskResizeActive = false
     @Published var dataDiskResizeError: String?
     @Published var engineResetActive = false
-    /// Каталог Docker Hub: статические категории и закэшированные образы.
+    /// Каталог Docker Hub: динамические категории, кэш образов, поиск и описания.
+    @Published var catalogCategories: [CatalogCategory] = []
+    @Published var catalogCategoriesLoading = false
     @Published var catalogRepositories: [String: [CatalogRepository]] = [:]
     @Published var catalogLoading = false
     @Published var catalogOffline = false
     @Published var catalogError: String?
     @Published var catalogUpdatedAt: Date?
-    let catalogCategories: [CatalogCategory] = DockerHubCatalog.categories
+    @Published var catalogSearchResults: [CatalogRepository] = []
+    @Published var catalogSearchLoading = false
+    @Published var catalogSearchQuery = ""
+    @Published var catalogSearchError: String?
+    @Published var catalogImageInfo: [String: CatalogImageInfo] = [:]
+    @Published var catalogImageInfoLoading: Set<String> = []
+    @Published var catalogImageInfoErrors: [String: String] = [:]
     private let catalogClient: DockerHubCatalogClient
+    private var catalogSearchSequence = 0
+    private var catalogImageInfoSequences: [String: Int] = [:]
     let resources: ResourcePlan
 
     let paths: SteadPaths
@@ -952,7 +962,6 @@ final class EngineController: ObservableObject {
     /// Приложение уходило в фон при живом движке: таймауты ожидания замирают.
     private var backgroundSuspended = false
     private var foregroundRefreshTask: Task<Void, Never>?
-    private var restoreRefreshTask: Task<Void, Never>?
     private var containerLogsTask: Task<Void, Never>?
     private var containerLogsTarget: String?
     private var started = false
@@ -2321,8 +2330,8 @@ final class EngineController: ObservableObject {
     }
 
     /// Включить ВМ, если она ещё не запущена: восстановить golden в живом
-    /// движке или выполнить холодный запуск. Контейнеры при этом не запускаются
-    /// (если `containers.autoStart` выключен).
+    /// движке или выполнить холодный запуск. Контейнеры при этом не запускаются:
+    /// автозапуска нет, запуск — только вручную кнопкой ▶.
     private func startEngineIfNeeded() {
         guard !busy, !operationBusy else { return }
         if status.isReady, handle.current != nil { return }
@@ -2939,7 +2948,6 @@ final class EngineController: ObservableObject {
         mounts: [ContainerMount] = [],
         ports rawPorts: [PortMapping] = [],
         lanAccess: Bool = false,
-        autoStart: Bool = false,
         restartPolicy: ContainerRestartPolicy = ContainerRestartPolicy(),
         memoryLimitMB: Int? = nil,
         nanoCpus: Int64? = nil,
@@ -3063,7 +3071,6 @@ final class EngineController: ObservableObject {
             mounts: cleanMounts,
             ports: ports,
             lanAccess: lanAccess,
-            autoStart: autoStart,
             restartPolicy: restartPolicy,
             memoryLimitMB: memoryLimitMB,
             nanoCpus: nanoCpus,
@@ -3099,7 +3106,7 @@ final class EngineController: ObservableObject {
         )
         log.info(
             "контейнеры",
-            "контейнер создан на iPhone: \(displayName), образ \(image), команда \(command.isEmpty ? "по умолчанию" : command.joined(separator: " ")), аргументы \(arguments.isEmpty ? "—" : arguments.joined(separator: " ")), порты \(portSummary.isEmpty ? "—" : portSummary), сеть \(lanAccess ? "LAN и iPhone" : "только iPhone"), автозапуск \(autoStart ? "да" : "нет"), перезапуск \(restartPolicy.mode.rawValue)\(restartPolicy.mode == .onFailure ? ":\(restartPolicy.maxRetries)" : ""), лимит памяти \(memoryLimitMB.map { "\($0) МБ" } ?? "—"), CPU \(nanoCpus.map { String(format: "%.2f", Double($0) / 1_000_000_000) } ?? "—"), томов \(cleanMounts.count)"
+            "контейнер создан на iPhone: \(displayName), образ \(image), команда \(command.isEmpty ? "по умолчанию" : command.joined(separator: " ")), аргументы \(arguments.isEmpty ? "—" : arguments.joined(separator: " ")), порты \(portSummary.isEmpty ? "—" : portSummary), сеть \(lanAccess ? "LAN и iPhone" : "только iPhone"), перезапуск \(restartPolicy.mode.rawValue)\(restartPolicy.mode == .onFailure ? ":\(restartPolicy.maxRetries)" : ""), лимит памяти \(memoryLimitMB.map { "\($0) МБ" } ?? "—"), CPU \(nanoCpus.map { String(format: "%.2f", Double($0) / 1_000_000_000) } ?? "—"), томов \(cleanMounts.count)"
         )
         for message in conflictMessages {
             log.warn("контейнеры", "\(displayName): \(message) — одновременно запустить оба контейнера нельзя")
@@ -3957,17 +3964,6 @@ final class EngineController: ObservableObject {
         return copy.id
     }
 
-    /// Быстрое включение/выключение автозапуска контейнера (подъём при старте
-    /// движка). Для уже созданного в Docker контейнера запись пересоздаётся.
-    func setContainerAutoStart(_ row: ContainerRow, enabled: Bool) {
-        guard var draft = containerDraft(for: row) else {
-            operationError = "контейнер создан не в приложении — изменить автозапуск нельзя"
-            return
-        }
-        draft.autoStart = enabled
-        editContainer(row, updated: draft)
-    }
-
     /// Доступ к контейнеру из локальной сети: `false` (по умолчанию) —
     /// слушать только 127.0.0.1 (проброс hostfwd на iPhone), `true` — 0.0.0.0
     /// (LAN и iPhone). Работает и для контейнеров из Docker API/групп: для
@@ -4127,7 +4123,6 @@ final class EngineController: ObservableObject {
         let client = dockerClient
         let store = localStore
         let log = self.log
-        let handleRef = handle
         let only = onlyContainerID
         log.info("docker", "синхронизация с Docker (\(reason))")
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -4283,40 +4278,10 @@ final class EngineController: ObservableObject {
                         container.dockerID = id
                     }
                     let createdID = id
-                    if container.autoStart {
-                        try await client.startContainer(id: id)
-                        for mapping in container.ports {
-                            guard let port = mapping.hostPort,
-                                  mapping.protocol == "tcp",
-                                  !Self.reservedHostPorts().contains(port) else { continue }
-                            let bind = container.lanAccess ? "0.0.0.0" : "127.0.0.1"
-                            let already = await MainActor.run { [weak self] in
-                                self?.forwardedPorts.contains(port) ?? true
-                            }
-                            guard !already, let instance = handleRef.current else { continue }
-                            let rule = "tcp:\(bind):\(port)-:\(port)"
-                            if QEMU.addForward(instance, rule: rule) == 0 {
-                                await MainActor.run { [weak self] in
-                                    guard let self else { return }
-                                    self.forwardedPorts.insert(port)
-                                    self.forwardedBindAddresses[port] = bind
-                                    self.warnedForwardPorts.remove(port)
-                                }
-                                log.info("порты", "проброс порта \(port) (\(bind)) с телефона в гостя добавлен")
-                            } else {
-                                log.warn("порты", "проброс порта \(port) не добавлен: \(QEMU.lastError)")
-                            }
-                        }
-                        container.state = .running
-                        container.error = nil
-                        try Self.updateContainer(container, in: store)
-                        log.info("контейнеры", "контейнер \(container.displayName) создан и запущен в Docker (\(createdID.prefix(12))): autoStart=true")
-                    } else {
-                        container.state = .created
-                        container.error = nil
-                        try Self.updateContainer(container, in: store)
-                        log.info("контейнеры", "контейнер \(container.displayName) создан в Docker (\(createdID.prefix(12))) и остановлен: autoStart=false")
-                    }
+                    container.state = .created
+                    container.error = nil
+                    try Self.updateContainer(container, in: store)
+                    log.info("контейнеры", "контейнер \(container.displayName) создан в Docker (\(createdID.prefix(12))) и остановлен")
                 } catch {
                     container.state = .failed
                     container.error = String(describing: error)
@@ -4400,7 +4365,6 @@ final class EngineController: ObservableObject {
             exposedPorts: exposedPorts.isEmpty ? nil : exposedPorts,
             user: container.user.isEmpty ? nil : container.user,
             labels: container.labels.isEmpty ? nil : container.labels,
-            autoStart: container.autoStart,
             hostConfig: .init(
                 portBindings: portBindings.isEmpty ? nil : portBindings,
                 restartPolicy: restart,
@@ -4662,7 +4626,6 @@ final class EngineController: ObservableObject {
         guard let key = pendingStartContainerID else {
             refreshDocker(reason: "после запуска")
             syncWithDocker(reason: "после запуска")
-            startRestoreRefresh()
             return
         }
         loadLocalState()
@@ -4673,25 +4636,6 @@ final class EngineController: ObservableObject {
             continuePendingStartIfNeeded()
         } else {
             syncWithDocker(reason: "перед запуском контейнера", onlyContainerID: key)
-        }
-    }
-
-    // Docker API отвечает сразу после запуска, а контейнеры с `autoStart`
-    // поднимаются в госте в фоне: несколько раз перечитываем список, чтобы их
-    // состояние обновилось в интерфейсе без ручного обновления. Если
-    // автозапуск не включён ни у одного контейнера, опрос не нужен.
-    private func startRestoreRefresh() {
-        restoreRefreshTask?.cancel()
-        restoreRefreshTask = nil
-        guard localContainers.contains(where: { $0.autoStart }) else { return }
-        restoreRefreshTask = Task { [weak self] in
-            for _ in 0..<10 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard let self, !Task.isCancelled else { return }
-                guard !self.backgroundSuspended, !self.busy, !self.operationBusy,
-                      self.status.phase == .ready else { continue }
-                self.refreshDocker(reason: "дозапуск контейнеров")
-            }
         }
     }
 
@@ -5481,9 +5425,36 @@ extension EngineController {
 
     // MARK: Каталог Docker Hub
 
+    /// Загрузить динамические категории с Docker Hub (кэш с TTL, офлайн-фолбэк).
+    func loadCatalogCategories(refresh: Bool = false) async {
+        catalogCategoriesLoading = true
+        defer { catalogCategoriesLoading = false }
+        let result = await catalogClient.loadCategories(refresh: refresh)
+        if !result.categories.isEmpty {
+            catalogCategories = result.categories
+        }
+        catalogOffline = result.offline
+        catalogError = result.error
+        if let cache = await catalogClient.readCache() {
+            catalogUpdatedAt = cache.categoriesUpdatedAt ?? catalogUpdatedAt
+        }
+    }
+
     /// Загрузить категорию каталога: свежий кэш, сеть или офлайн-фолбэк.
     func loadCatalog(categoryID: String, refresh: Bool = false) async {
-        guard let category = DockerHubCatalog.category(id: categoryID) else {
+        if categoryID.isEmpty {
+            if catalogCategories.isEmpty {
+                await loadCatalogCategories(refresh: false)
+            }
+            if let first = catalogCategories.first {
+                await loadCatalog(category: first, refresh: refresh)
+            }
+            return
+        }
+        if catalogCategories.isEmpty {
+            await loadCatalogCategories(refresh: false)
+        }
+        guard let category = catalogCategories.first(where: { $0.id == categoryID }) else {
             catalogError = "Неизвестная категория «\(categoryID)»"
             return
         }
@@ -5502,10 +5473,13 @@ extension EngineController {
         }
     }
 
-    /// Поднять каталог из кэша без сети (категории доступны всегда).
+    /// Поднять каталог и категории из кэша без сети.
     func loadCachedCatalog() async {
         if let cache = await catalogClient.readCache() {
             catalogRepositories = cache.repositories
+            if !cache.categories.isEmpty {
+                catalogCategories = cache.categories
+            }
             catalogUpdatedAt = cache.updatedAt
             catalogOffline = false
             catalogError = nil
@@ -5515,6 +5489,55 @@ extension EngineController {
             catalogOffline = true
             catalogError = nil
         }
+    }
+
+    /// Поиск по всем образам Docker Hub. Устаревший ответ игнорируется, если
+    /// за время запроса начат более новый поиск.
+    func searchCatalog(query rawQuery: String, refresh: Bool = false) async {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        catalogSearchSequence &+= 1
+        let sequence = catalogSearchSequence
+        catalogSearchQuery = query
+        guard !query.isEmpty else {
+            catalogSearchResults = []
+            catalogSearchLoading = false
+            catalogSearchError = nil
+            return
+        }
+        catalogSearchLoading = true
+        catalogSearchError = nil
+        let result = await catalogClient.search(query: query, refresh: refresh)
+        guard sequence == catalogSearchSequence else { return }
+        catalogSearchResults = result.repositories
+        catalogSearchError = result.error
+        catalogSearchLoading = false
+    }
+
+    /// Полное описание образа с Docker Hub (английский README целиком).
+    /// Результат кладётся в `catalogImageInfo[reference]`, ошибка — в
+    /// `catalogImageInfoErrors[reference]`.
+    @discardableResult
+    func fetchCatalogImageInfo(reference rawReference: String, refresh: Bool = false) async -> CatalogImageInfo? {
+        let reference = rawReference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reference.isEmpty else { return nil }
+        let sequence = (catalogImageInfoSequences[reference] ?? 0) + 1
+        catalogImageInfoSequences[reference] = sequence
+        catalogImageInfoLoading.insert(reference)
+        catalogImageInfoErrors[reference] = nil
+        let result = await catalogClient.imageInfo(reference: reference, refresh: refresh)
+        guard catalogImageInfoSequences[reference] == sequence else {
+            return catalogImageInfo[reference]
+        }
+        catalogImageInfoLoading.remove(reference)
+        if let info = result.info {
+            catalogImageInfo[reference] = info
+        }
+        if let error = result.error {
+            catalogImageInfoErrors[reference] = error
+        } else {
+            catalogImageInfoErrors[reference] = nil
+        }
+        return result.info ?? catalogImageInfo[reference]
     }
 
     // MARK: Диск данных, golden и сброс движка
@@ -5529,8 +5552,6 @@ extension EngineController {
     private func stopEngineForReset() -> String? {
         monitorTask?.cancel()
         monitorTask = nil
-        restoreRefreshTask?.cancel()
-        restoreRefreshTask = nil
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = nil
         if let instance = handle.current {

@@ -125,7 +125,6 @@ func TestContainerConfigRoundTrip(t *testing.T) {
 		Privileged:  true,
 		NetworkMode: "bridge",
 		ExtraHosts:  []string{"db:172.20.0.3"},
-		AutoStart:   true,
 		LogConfig:   LogConfigSpec{Type: "json-file", Config: map[string]string{"max-size": "10m"}},
 		Ports:       []PortSpec{{PrivatePort: 80, PublicPort: intPtr(8080), Type: "tcp", HostIP: "127.0.0.1"}},
 	}
@@ -138,7 +137,7 @@ func TestContainerConfigRoundTrip(t *testing.T) {
 		t.Fatalf("parseContainerConfig не разобрал %s", raw)
 	}
 	if parsed.Restart != cfg.Restart || parsed.Memory != cfg.Memory || parsed.NanoCpus != cfg.NanoCpus ||
-		!parsed.Privileged || parsed.User != cfg.User || !parsed.AutoStart || len(parsed.Mounts) != 1 ||
+		!parsed.Privileged || parsed.User != cfg.User || len(parsed.Mounts) != 1 ||
 		parsed.Mounts[0].Name != "data" || !parsed.Mounts[0].ReadOnly || parsed.Ports[0].HostIP != "127.0.0.1" {
 		t.Fatalf("конфиг после разбора отличается: %+v", parsed)
 	}

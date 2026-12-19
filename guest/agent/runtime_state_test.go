@@ -5,31 +5,21 @@ import (
 	"time"
 )
 
-func TestRestoreStateHonorsAutoStart(t *testing.T) {
+func TestRestoreStateNeverAutoStarts(t *testing.T) {
 	cases := []struct {
-		name       string
-		desired    string
-		restart    string
-		autoStart  bool
-		wantState  string
-		wantStarts bool
+		name    string
+		desired string
+		want    string
 	}{
-		{"created не запускается никогда", "created", "unless-stopped", false, "created", false},
-		{"created не запускается и с автозапуском", "created", "unless-stopped", true, "created", false},
-		{"running не запускается без автозапуска", "running", "unless-stopped", false, "exited", false},
-		{"stopped не запускается без автозапуска", "stopped", "unless-stopped", false, "exited", false},
-		{"stopped не запускается с автозапуском", "stopped", "unless-stopped", true, "exited", false},
-		{"running запускается с автозапуском", "running", "unless-stopped", true, "created", true},
-		{"пустая метка как running без автозапуска", "", "unless-stopped", false, "exited", false},
-		{"пустая метка как running с автозапуском", "", "unless-stopped", true, "created", true},
-		{"явный автозапуск не зависит от политики перезапуска", "running", "no", true, "created", true},
+		{"created остаётся created", "created", "created"},
+		{"running восстанавливается остановленным", "running", "exited"},
+		{"stopped восстанавливается остановленным", "stopped", "exited"},
+		{"пустая метка восстанавливается остановленной", "", "exited"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			state, starts := restoreState(tc.desired, tc.restart, tc.autoStart)
-			if state != tc.wantState || starts != tc.wantStarts {
-				t.Fatalf("restoreState(%q, %q, %v) = (%q, %v), хотим (%q, %v)",
-					tc.desired, tc.restart, tc.autoStart, state, starts, tc.wantState, tc.wantStarts)
+			if state := restoreState(tc.desired); state != tc.want {
+				t.Fatalf("restoreState(%q) = %q, хотим %q", tc.desired, state, tc.want)
 			}
 		})
 	}

@@ -51,7 +51,7 @@ final class LocalVolumeTests: XCTestCase {
         XCTAssertEqual(created.labels, ["app": "web"])
         XCTAssertEqual(created.mountpoint, "/var/lib/stead/volumes/site")
 
-        var listed = try store.listVolumes(refCounts: ["site": 2])
+        let listed = try store.listVolumes(refCounts: ["site": 2])
         XCTAssertEqual(listed.count, 1)
         XCTAssertEqual(listed[0].refCount, 2)
         XCTAssertEqual(listed[0].sizeBytes, 0)

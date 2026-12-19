@@ -28,7 +28,6 @@ final class ContainerModelTests: XCTestCase {
                 PortMapping(hostPort: 8443, containerPort: 443, protocol: "tcp"),
             ],
             lanAccess: false,
-            autoStart: true,
             restartPolicy: ContainerRestartPolicy(mode: .onFailure, maxRetries: 3),
             memoryLimitMB: 256,
             nanoCpus: 500_000_000,
@@ -43,6 +42,23 @@ final class ContainerModelTests: XCTestCase {
         XCTAssertEqual(decoded, original)
         XCTAssertEqual(decoded.ports.count, 2)
         XCTAssertEqual(decoded.logConfig.maxFile, 3)
+    }
+
+    func testOldAutoStartFieldIsIgnoredOnDecode() throws {
+        // Старый containers.json с autoStart=true читается как обычный
+        // контейнер (поле удалено из модели — автозапуска нет), и заново
+        // записывается уже без autoStart.
+        let json = """
+        {"id":"11111111-1111-1111-1111-111111111111","name":"web","imageReference":"nginx:alpine",
+         "command":[],"arguments":[],"environment":[],"state":"exited",
+         "createdAt":0,"mounts":[],"ports":[],"lanAccess":false,"autoStart":true,
+         "restartPolicy":{"mode":"no","maxRetries":0},"user":"","privileged":false,"labels":{},
+         "logConfig":{"driver":"json-file"}}
+        """
+        let decoded = try JSONDecoder().decode(LocalContainer.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.name, "web")
+        let encoded = String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
+        XCTAssertFalse(encoded.contains("autoStart"))
     }
 
     func testPortValidationRejectsBadPortsAndReserved() {

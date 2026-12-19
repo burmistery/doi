@@ -55,7 +55,6 @@ type ContainerConfig struct {
 	Privileged   bool              `json:"privileged,omitempty"`
 	NetworkMode  string            `json:"network_mode"`
 	ExtraHosts   []string          `json:"extra_hosts,omitempty"`
-	AutoStart    bool              `json:"auto_start,omitempty"`
 	LogConfig    LogConfigSpec     `json:"log_config"`
 	WorkingDir   string            `json:"working_dir,omitempty"`
 	Hostname     string            `json:"hostname,omitempty"`

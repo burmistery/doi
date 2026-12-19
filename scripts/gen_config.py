@@ -85,7 +85,6 @@ public enum SteadConfig {{
         public static let dockerListen = {swift_string(guest["dockerListen"])}
         public static let controlListen = {swift_string(guest["controlListen"])}
         public static let agentBinary = {swift_string(guest["agentBinary"])}
-        public static let restoreWorkers = {to_int(guest["restoreWorkers"])}
         public static let fsckEpoch = {to_int(guest["fsckEpoch"])}
         public static let swapMB = {to_int(guest["swapMB"])}
     }}
@@ -114,7 +113,6 @@ public enum SteadConfig {{
         ("configLogRetentionDays", to_int(logs["retentionDays"])),
         ("configLogMaxTotalMB", to_int(logs["maxTotalMB"])),
         ("configAgentBinary", json.dumps(guest["agentBinary"])),
-        ("configRestoreWorkers", str(to_int(guest["restoreWorkers"]))),
         ("configGuestSwapMB", str(to_int(guest["swapMB"]))),
     ]
     width = max(len(name) for name, _ in go_items)
@@ -155,7 +153,6 @@ STEAD_BRIDGE_NAME={sh(guest["bridgeName"])}
 STEAD_BRIDGE_SUBNET={sh(guest["bridgeSubnet"])}
 STEAD_BRIDGE_GATEWAY={sh(guest["bridgeGateway"])}
 STEAD_AGENT_CONTROL_ARGS={sh("--control")}
-STEAD_RESTORE_WORKERS={sh(str(guest["restoreWorkers"]))}
 STEAD_FSCK_EPOCH={sh(str(guest["fsckEpoch"]))}
 """
     write(root / "guest/init/stead.conf", shell)

@@ -132,25 +132,13 @@ func proxyServe(listener net.Listener, target string) {
 
 // ---------- контейнеры ----------
 
-// restoreState решает, что делать с контейнером при старте гостя: вернуть
-// состояние created/exited и не запускать или поставить в очередь автозапуска.
-// Автостарт — параметр каждого контейнера (`AutoStart`): если он включён,
-// контейнер поднимается вместе с движком, кроме явно остановленного
-// пользователем или ни разу не запускавшегося (`created`).
-func restoreState(desired, restartPolicy string, autoStart bool) (state string, shouldStart bool) {
-	if desired == "" {
-		desired = "running"
+// restoreState решает, каким показать контейнер при старте гостя. Автозапуска
+// нет: контейнеры всегда загружаются остановленными, запуск — вручную.
+func restoreState(desired string) string {
+	if desired == "created" {
+		return "created"
 	}
-	switch {
-	case desired == "created":
-		return "created", false
-	case desired == "stopped":
-		return "exited", false
-	case !autoStart:
-		return "exited", false
-	default:
-		return "created", true
-	}
+	return "exited"
 }
 
 func (a *Agent) markContainersLoaded() {
@@ -168,13 +156,6 @@ func (a *Agent) restoreContainers() {
 		say("ошибка: список контейнеров containerd: %v", err)
 		return
 	}
-	type pending struct {
-		mc      *managedContainer
-		desired string
-		restart string
-		created int64
-	}
-	var items []pending
 	loaded := 0
 	for _, c := range list {
 		info, ierr := c.Info(a.ctx)
@@ -195,7 +176,6 @@ func (a *Agent) restoreContainers() {
 			NetMode:       info.Labels["stead.netmode"],
 			StartedAt:     info.Labels["stead.started_at"],
 			FinishedAt:    info.Labels["stead.finished_at"],
-			AutoStart:     info.Labels["stead.auto_start"] == "1",
 			RestartPolicy: info.Labels["stead.restart"],
 			Name:          info.Labels["stead.name"],
 			ImageRef:      info.Labels["stead.image"],
@@ -212,9 +192,6 @@ func (a *Agent) restoreContainers() {
 		}
 		if cfg, ok := parseContainerConfig(info.Labels); ok {
 			mc.applyConfig(cfg)
-			if cfg.AutoStart {
-				mc.AutoStart = true
-			}
 			if mc.RestartPolicy == "" {
 				mc.RestartPolicy = "no"
 			}
@@ -253,67 +230,11 @@ func (a *Agent) restoreContainers() {
 		a.containers[mc.ID] = mc
 		a.mu.Unlock()
 		loaded++
-		state, shouldStart := restoreState(mc.Desired, mc.RestartPolicy, mc.AutoStart)
-		mc.State = state
-		if !shouldStart {
-			continue
-		}
-		items = append(items, pending{mc: mc, desired: mc.Desired, restart: mc.RestartPolicy, created: created})
+		mc.State = restoreState(mc.Desired)
 	}
 	// Метаданные всех контейнеров загружены — список Docker API теперь честный.
-	// Автозапуск ниже может идти десятки секунд и список не блокирует.
 	a.markContainersLoaded()
-	sort.Slice(items, func(i, j int) bool { return items[i].created < items[j].created })
-	if len(items) == 0 {
-		say("автозапуск контейнеров: загружено %d, запускать нечего", loaded)
-		return
-	}
-	workers := configRestoreWorkers
-	if workers < 1 {
-		workers = 1
-	}
-	if workers > len(items) {
-		workers = len(items)
-	}
-	say("автозапуск контейнеров: %d, параллельно %d", len(items), workers)
-	jobs := make(chan pending)
-	var wg sync.WaitGroup
-	var statsMu sync.Mutex
-	started := 0
-	failed := 0
-	for index := 0; index < workers; index++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for item := range jobs {
-				a.resetRestartCount(item.mc)
-				already, err := a.startContainer(item.mc)
-				if err != nil {
-					log.Printf("автозапуск %s: %v", item.mc.Name, err)
-					a.mu.Lock()
-					item.mc.State = "exited"
-					a.mu.Unlock()
-					say("контейнер %s не запустился: %v", item.mc.Name, err)
-					statsMu.Lock()
-					failed++
-					statsMu.Unlock()
-					continue
-				}
-				if !already {
-					say("контейнер %s запущен автоматически", item.mc.Name)
-					statsMu.Lock()
-					started++
-					statsMu.Unlock()
-				}
-			}
-		}()
-	}
-	for _, item := range items {
-		jobs <- item
-	}
-	close(jobs)
-	wg.Wait()
-	say("автозапуск контейнеров завершён: запущено %d, ошибок %d", started, failed)
+	say("контейнеры загружены: %d, автозапуска нет", loaded)
 }
 
 func (a *Agent) startContainer(mc *managedContainer) (bool, error) {

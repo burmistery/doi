@@ -15,7 +15,6 @@ final class ContainerRecipeTests: XCTestCase {
             mounts: [ContainerMount(volumeName: "html", containerPath: "/usr/share/nginx/html")],
             ports: [PortMapping(hostPort: 8080, containerPort: 80)],
             lanAccess: false,
-            autoStart: true,
             memoryLimitMB: 256,
             labels: ["tier": "web"],
             groupID: "frontend"
@@ -46,9 +45,10 @@ final class ContainerRecipeTests: XCTestCase {
             XCTAssertEqual(item.ports, [PortMapping(hostPort: 8080, containerPort: 80)])
             XCTAssertEqual(item.mounts, container.mounts)
             XCTAssertFalse(item.lanAccess)
-            XCTAssertTrue(item.autoStart)
             XCTAssertEqual(item.memoryLimitMB, 256)
             XCTAssertEqual(item.labels, ["tier": "web"])
+            XCTAssertFalse(text.contains("autoStart"))
+            XCTAssertFalse(text.contains("автоз"))
         }
     }
 
@@ -274,15 +274,60 @@ final class StateDiskResizeTests: XCTestCase {
 
 final class DockerHubCatalogTests: XCTestCase {
     final class FakeHTTP: CatalogHTTPClient, @unchecked Sendable {
-        var calls = 0
+        var calls: [String] = []
         var fail = false
+        var responder: ((String) -> Data?)?
         let payload: Data
-        init(payload: Data) { self.payload = payload }
+        init(payload: Data = Data()) { self.payload = payload }
         func get(_ url: String) async throws -> Data {
-            calls += 1
+            calls.append(url)
             if fail { throw CatalogError.network("нет сети") }
+            if let responder, let data = responder(url) { return data }
             return payload
         }
+    }
+
+    private func makeCategoryDataFixture() -> Data {
+        var items: [Any] = [""]
+        func add(_ value: Any) -> Int {
+            items.append(value)
+            return items.count - 1
+        }
+        func object(_ pairs: [(String, Int)]) -> Int {
+            var raw: [String: Any] = [:]
+            for (key, valueIndex) in pairs {
+                let keyIndex = add(key)
+                raw["_\(keyIndex)"] = valueIndex
+            }
+            return add(raw)
+        }
+        let publisher = object([("name", add("library"))])
+        let nginx = object([
+            ("id", add("library/nginx")),
+            ("name", add("nginx")),
+            ("slug", add("nginx")),
+            ("publisher", publisher),
+            ("short_description", add("Official build of Nginx.")),
+            ("pull_count", add("1B+")),
+            ("star_count", add(21448)),
+            ("badge", add("official")),
+        ])
+        let ombi = object([
+            ("id", add("linuxserver/ombi")),
+            ("name", add("ombi")),
+            ("slug", add("ombi")),
+            ("publisher", object([("name", add("linuxserver"))])),
+            ("short_description", add("Ombi media request manager")),
+            ("pull_count", add("500K")),
+            ("star_count", add(120)),
+        ])
+        let results = add([nginx, ombi] as [Any])
+        let searchResults = object([("results", results)])
+        let data = object([("searchResults", searchResults)])
+        let route = object([("data", data)])
+        let routeKey = add("routes/_layout.categories.$category")
+        items[0] = ["_\(routeKey)": route]
+        return try! JSONSerialization.data(withJSONObject: items)
     }
 
     func testParseSearchResponse() throws {
@@ -301,52 +346,201 @@ final class DockerHubCatalogTests: XCTestCase {
         XCTAssertEqual(repos[1].reference, "bitnami/redis")
     }
 
-    func testOfflineUsesCacheAndStaticCategories() async throws {
-        XCTAssertFalse(DockerHubCatalog.categories.isEmpty)
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-\(UUID().uuidString)")
+    func testParseCategoriesResponseSortsAndValidates() throws {
+        let json = """
+        [{"name":"Web servers","slug":"web-servers"},
+         {"name":"Databases & storage","slug":"databases-and-storage"},
+         {"name":"Networking","slug":"networking"}]
+        """
+        let categories = try DockerHubCatalog.parseCategoriesResponse(Data(json.utf8))
+        XCTAssertEqual(categories.map(\.id), ["databases-and-storage", "networking", "web-servers"])
+        XCTAssertEqual(categories.map(\.title), ["Databases & storage", "Networking", "Web servers"])
+        XCTAssertEqual(categories[2].query, "Web servers")
+        XCTAssertThrowsError(try DockerHubCatalog.parseCategoriesResponse(Data("{}".utf8)))
+        XCTAssertThrowsError(try DockerHubCatalog.parseCategoriesResponse(Data("[]".utf8)))
+    }
+
+    func testParseCategoryDataTurboStream() throws {
+        let fixture = makeCategoryDataFixture()
+        let repos = try DockerHubCatalog.parseCategoryRepositoriesResponse(slug: "web-servers", data: fixture)
+        XCTAssertEqual(repos.map(\.reference), ["nginx", "linuxserver/ombi"])
+        XCTAssertTrue(repos[0].isOfficial)
+        XCTAssertEqual(repos[0].namespace, "library")
+        XCTAssertEqual(repos[0].pullCount, 1_000_000_000)
+        XCTAssertEqual(repos[0].starCount, 21448)
+        XCTAssertEqual(repos[0].shortDescription, "Official build of Nginx.")
+        XCTAssertFalse(repos[1].isOfficial)
+        XCTAssertEqual(repos[1].pullCount, 500_000)
+        XCTAssertThrowsError(try DockerHubCatalog.parseCategoryRepositoriesResponse(
+            slug: "web-servers",
+            data: Data("{}".utf8)
+        ))
+    }
+
+    func testParsePullCountAndRepositoryPath() {
+        XCTAssertEqual(DockerHubCatalog.parsePullCount("1.2B+"), 1_200_000_000)
+        XCTAssertEqual(DockerHubCatalog.parsePullCount("500K"), 500_000)
+        XCTAssertEqual(DockerHubCatalog.parsePullCount("1234"), 1234)
+        XCTAssertEqual(DockerHubCatalog.parsePullCount(NSNumber(value: 42)), 42)
+        XCTAssertEqual(DockerHubCatalog.parsePullCount("—"), 0)
+
+        XCTAssertEqual(DockerHubCatalog.repositoryPath(for: "nginx")?.owner, "library")
+        XCTAssertEqual(DockerHubCatalog.repositoryPath(for: "nginx")?.name, "nginx")
+        XCTAssertEqual(DockerHubCatalog.repositoryPath(for: "nginx:1.27")?.name, "nginx")
+        XCTAssertEqual(DockerHubCatalog.repositoryPath(for: "nginx@sha256:abc")?.name, "nginx")
+        XCTAssertEqual(DockerHubCatalog.repositoryPath(for: "docker.io/library/nginx:1.27")?.owner, "library")
+        XCTAssertEqual(DockerHubCatalog.repositoryPath(for: "bitnami/redis:7")?.owner, "bitnami")
+        XCTAssertEqual(DockerHubCatalog.repositoryPath(for: "bitnami/redis")?.name, "redis")
+        XCTAssertNil(DockerHubCatalog.repositoryPath(for: "ghcr.io/team/app"))
+        XCTAssertNil(DockerHubCatalog.repositoryPath(for: "registry.example.com/team/app"))
+        XCTAssertNil(DockerHubCatalog.repositoryPath(for: "localhost:5000/app"))
+        XCTAssertNil(DockerHubCatalog.repositoryPath(for: ""))
+    }
+
+    func testCategoriesTTLAndOfflineFallback() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-cats-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temp) }
-        let cacheURL = DockerHubCatalog.cacheFileURL(root: temp)
         let payload = Data("""
-        {"results":[{"repo_name":"postgres","short_description":"PostgreSQL","pull_count":900,"star_count":20,"is_official":true}]}
+        [{"name":"Web servers","slug":"web-servers"},{"name":"Networking","slug":"networking"}]
         """.utf8)
         let http = FakeHTTP(payload: payload)
+        let client = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: temp), http: http)
+
+        let fresh = await client.loadCategories()
+        XCTAssertFalse(fresh.offline)
+        XCTAssertEqual(fresh.categories.map(\.id), ["networking", "web-servers"])
+        XCTAssertEqual(http.calls, [DockerHubCatalog.categoriesURL])
+
+        let cached = await client.loadCategories()
+        XCTAssertTrue(cached.fromCache)
+        XCTAssertEqual(http.calls.count, 1)
+        XCTAssertEqual(cached.categories.map(\.id), ["networking", "web-servers"])
+
+        http.fail = true
+        let offline = await client.loadCategories(refresh: true)
+        XCTAssertTrue(offline.offline)
+        XCTAssertTrue(offline.fromCache)
+        XCTAssertEqual(offline.categories.map(\.id), ["networking", "web-servers"])
+        XCTAssertNotNil(offline.error)
+    }
+
+    func testOfflineCategoryLoadUsesCacheOnly() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-cat-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let cacheURL = DockerHubCatalog.cacheFileURL(root: temp)
+        let http = FakeHTTP(payload: makeCategoryDataFixture())
         let client = DockerHubCatalogClient(cacheURL: cacheURL, http: http, ttl: 24 * 60 * 60)
-        let category = try XCTUnwrap(DockerHubCatalog.category(id: "databases"))
+        let category = CatalogCategory(id: "web-servers", title: "Web servers", query: "Web servers")
 
         let fresh = await client.load(category: category)
         XCTAssertFalse(fresh.offline)
-        XCTAssertEqual(fresh.repositories.map(\.reference), ["postgres"])
-        XCTAssertEqual(http.calls, 1)
-        // Кэш написан и читается с диска.
+        XCTAssertEqual(fresh.repositories.map(\.reference), ["nginx", "linuxserver/ombi"])
+        XCTAssertEqual(http.calls, [DockerHubCatalog.categoryDataURL(slug: "web-servers")])
         let cacheOnDisk = await client.readCache()
         XCTAssertNotNil(cacheOnDisk)
 
-        // Второй раз без refresh — из кэша, сеть не дёргается.
         let cached = await client.load(category: category)
         XCTAssertTrue(cached.fromCache)
-        XCTAssertEqual(http.calls, 1)
-        XCTAssertEqual(cached.repositories.map(\.reference), ["postgres"])
+        XCTAssertEqual(http.calls.count, 1)
 
-        // Сеть пропала, но с refresh: возвращается устаревший кэш без ошибки.
         http.fail = true
         let offline = await client.load(category: category, refresh: true)
         XCTAssertTrue(offline.offline)
         XCTAssertTrue(offline.fromCache)
-        XCTAssertEqual(offline.repositories.map(\.reference), ["postgres"])
+        XCTAssertEqual(offline.repositories.map(\.reference), ["nginx", "linuxserver/ombi"])
         XCTAssertNotNil(offline.error)
-        XCTAssertEqual(offline.categoryID, "databases")
+        XCTAssertEqual(offline.categoryID, "web-servers")
     }
 
-    func testOfflineWithoutCacheStillReturnsCategories() async {
+    func testSearchClientCacheStaleAndOffline() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-search-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let payload = Data("""
+        {"count":2,"results":[
+          {"repo_name":"nginx","short_description":"Nginx","pull_count":1000,"star_count":50,"is_official":true},
+          {"repo_name":"acme/app","short_description":"Custom","pull_count":5,"star_count":1,"is_official":false}
+        ]}
+        """.utf8)
+        let http = FakeHTTP(payload: payload)
+        let client = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: temp), http: http)
+        http.responder = { url in
+            XCTAssertTrue(url.contains("page_size=50"), url)
+            XCTAssertTrue(url.contains("query=ghcr.io%2Fteam%2Fapp"), url)
+            return payload
+        }
+
+        let first = await client.search(query: "ghcr.io/team/app")
+        XCTAssertFalse(first.offline)
+        XCTAssertEqual(first.repositories.map(\.reference), ["nginx", "acme/app"])
+        XCTAssertEqual(http.calls.count, 1)
+
+        let second = await client.search(query: "  ghcr.io/team/app ")
+        XCTAssertTrue(second.fromCache)
+        XCTAssertEqual(http.calls.count, 1)
+        XCTAssertEqual(second.repositories.map(\.reference), ["nginx", "acme/app"])
+
+        http.fail = true
+        let offline = await client.search(query: "ghcr.io/team/app", refresh: true)
+        XCTAssertTrue(offline.offline)
+        XCTAssertTrue(offline.fromCache)
+        XCTAssertEqual(offline.repositories.map(\.reference), ["nginx", "acme/app"])
+        XCTAssertNotNil(offline.error)
+    }
+
+    func testSearchEmptyQueryDoesNotHitNetwork() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-empty-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temp) }
-        let http = FakeHTTP(payload: Data())
-        http.fail = true
+        let http = FakeHTTP()
         let client = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: temp), http: http)
-        let category = try! XCTUnwrap(DockerHubCatalog.category(id: "web"))
-        let result = await client.load(category: category)
-        XCTAssertTrue(result.offline)
+        let result = await client.search(query: "   ")
         XCTAssertTrue(result.repositories.isEmpty)
-        XCTAssertFalse(DockerHubCatalog.categories.isEmpty)
+        XCTAssertTrue(http.calls.isEmpty)
+    }
+
+    func testImageInfoOfficialPathCacheAndOffline() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-info-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let json = """
+        {"name":"nginx","namespace":"library","description":"Official build of Nginx.",
+         "full_description":"# Nginx\\nEXPOSE 80\\nENV NGINX_VERSION=1.27",
+         "pull_count":13743569149,"star_count":21451,
+         "last_updated":"2026-12-14T19:52:22.854967Z","is_automated":false}
+        """
+        let http = FakeHTTP(payload: Data(json.utf8))
+        let client = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: temp), http: http)
+
+        let fresh = await client.imageInfo(reference: "nginx:latest")
+        XCTAssertEqual(http.calls, ["https://hub.docker.com/v2/repositories/library/nginx/"])
+        let info = try XCTUnwrap(fresh.info)
+        XCTAssertFalse(fresh.offline)
+        XCTAssertTrue(info.fullDescription.contains("EXPOSE 80"))
+        XCTAssertEqual(info.description, "Official build of Nginx.")
+        XCTAssertEqual(info.pullCount, 13_743_569_149)
+        XCTAssertEqual(info.starCount, 21_451)
+        XCTAssertNotNil(info.lastUpdated)
+        XCTAssertTrue(info.isOfficial)
+        XCTAssertFalse(info.isAutomated)
+
+        let cached = await client.imageInfo(reference: "nginx:latest")
+        XCTAssertTrue(cached.fromCache)
+        XCTAssertEqual(http.calls.count, 1)
+
+        http.fail = true
+        let offline = await client.imageInfo(reference: "nginx:latest", refresh: true)
+        XCTAssertTrue(offline.offline)
+        XCTAssertTrue(offline.fromCache)
+        XCTAssertEqual(offline.info?.fullDescription, info.fullDescription)
+        XCTAssertNotNil(offline.error)
+    }
+
+    func testImageInfoRejectsNonDockerHubReference() async {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-info-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let http = FakeHTTP(payload: Data("{}".utf8))
+        let client = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: temp), http: http)
+        let result = await client.imageInfo(reference: "ghcr.io/team/app")
+        XCTAssertNil(result.info)
+        XCTAssertNotNil(result.error)
+        XCTAssertTrue(http.calls.isEmpty)
     }
 }

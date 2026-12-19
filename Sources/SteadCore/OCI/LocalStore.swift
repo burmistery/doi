@@ -157,8 +157,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     /// Доступ к опубликованным портам из локальной сети (`0.0.0.0`);
     /// `false` — только с этого iPhone (`127.0.0.1`).
     public var lanAccess: Bool
-    /// Запускать вместе с движком (при старте ВМ).
-    public var autoStart: Bool
     /// Политика перезапуска при сбое/остановке.
     public var restartPolicy: ContainerRestartPolicy
     /// Лимит памяти контейнера в мегабайтах; `nil` — без лимита.
@@ -191,7 +189,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         mounts: [ContainerMount] = [],
         ports: [PortMapping] = [],
         lanAccess: Bool = false,
-        autoStart: Bool = false,
         restartPolicy: ContainerRestartPolicy = ContainerRestartPolicy(),
         memoryLimitMB: Int? = nil,
         nanoCpus: Int64? = nil,
@@ -215,7 +212,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         self.mounts = mounts
         self.ports = ports
         self.lanAccess = lanAccess
-        self.autoStart = autoStart
         self.restartPolicy = restartPolicy
         self.memoryLimitMB = memoryLimitMB
         self.nanoCpus = nanoCpus
@@ -242,7 +238,7 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, imageReference, command, arguments, environment, shmSizeBytes
         case dockerID, state, error, createdAt
-        case mounts, ports, lanAccess, autoStart, restartPolicy, memoryLimitMB, nanoCpus
+        case mounts, ports, lanAccess, restartPolicy, memoryLimitMB, nanoCpus
         case user, privileged, labels, groupID, logConfig
     }
 
@@ -262,7 +258,6 @@ public struct LocalContainer: Codable, Equatable, Sendable, Identifiable {
         mounts = try container.decode([ContainerMount].self, forKey: .mounts)
         ports = try container.decode([PortMapping].self, forKey: .ports)
         lanAccess = try container.decode(Bool.self, forKey: .lanAccess)
-        autoStart = try container.decode(Bool.self, forKey: .autoStart)
         restartPolicy = try container.decode(ContainerRestartPolicy.self, forKey: .restartPolicy)
         memoryLimitMB = try container.decodeIfPresent(Int.self, forKey: .memoryLimitMB)
         nanoCpus = try container.decodeIfPresent(Int64.self, forKey: .nanoCpus)
@@ -929,7 +924,6 @@ public enum CatalogMerge {
                 if !container.mounts.isEmpty {
                     details.append("тома \(container.mounts.map(\.volumeName).joined(separator: ", "))")
                 }
-                if container.autoStart { details.append("автозапуск") }
                 if let shm = container.shmSizeBytes {
                     details.append("shm \(shm / 1_048_576) МБ")
                 }
