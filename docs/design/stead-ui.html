@@ -865,9 +865,6 @@ body.light #vfPrompt .vfcard input{background:rgba(0,0,0,.06);color:#111}
 .adv-select{max-width:180px;font-size:13px;padding:7px 10px;border-radius:10px;background:rgba(255,255,255,.08);color:#fff;border:0;outline:0;font-family:inherit}
 .input.adv-num{width:64px;max-width:64px;text-align:right;font-size:12.5px;flex:none;padding-left:8px;padding-right:8px}
 .input.adv-input{width:168px;max-width:168px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;text-align:right;flex:none;min-width:0}
-#addSettingPop .asgroup{padding:12px 16px 5px;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--label3)}
-#addSettingPop .asopt.off{cursor:default;color:var(--label2);opacity:.55;font-size:13.5px;padding:9px 16px;border-top:.5px solid rgba(255,255,255,.05)}
-body.light #addSettingPop .asopt.off{border-top-color:rgba(0,0,0,.05)}
 body.light .adv-select{background:rgba(0,0,0,.06);color:#111}
 .swipe-row{position:relative;overflow:hidden;border-radius:16px}
 .swipe-row .row{position:relative;z-index:1;transition:transform .22s cubic-bezier(.32,.72,0,1);margin:0}
@@ -890,10 +887,12 @@ body.light .ai-card{background:rgba(0,0,0,.05)}
 .drow.sel .dchk{background:var(--blue);border-color:var(--blue)}
 .drow.sel .dchk::after{content:'';position:absolute;left:6px;top:3px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .drow{cursor:pointer}
-#advSettingsList{overflow-x:hidden}
-#advSettingsList .row{background:var(--bg2);touch-action:pan-y}
+#createAdvRows,#advSettingsList{overflow-x:hidden;margin-top:10px}
+#createAdvRows:empty,#advSettingsList:empty{display:none}
+#createAdvRows .row,#advSettingsList .row{background:var(--bg2);touch-action:pan-y}
+#createAdvRows .swipe-row+#createAdvRows .swipe-row,#advSettingsList .swipe-row+#advSettingsList .swipe-row{margin-top:8px}
 body.light .dchk{border-color:rgba(60,60,67,.32)}
-body.light #advSettingsList .row{background:rgba(255,255,255,.72)}
+body.light #createAdvRows .row,body.light #advSettingsList .row{background:rgba(255,255,255,.72)}
 /* ---------- help popover & add-setting ---------- */
 .qhelp{width:18px;height:18px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:var(--label2);font-size:11px;font-weight:700;line-height:18px;padding:0;margin-left:5px;cursor:pointer;vertical-align:-3px;flex:none;display:inline-flex;align-items:center;justify-content:center;overflow:visible}
 body.light .qhelp{background:rgba(0,0,0,.08);color:rgba(60,60,67,.7)}
@@ -902,20 +901,6 @@ body.light .qhelp{background:rgba(0,0,0,.08);color:rgba(60,60,67,.7)}
 #helpPop a{color:#5ac8fa;display:block;margin-top:6px;text-decoration:none;font-weight:600}
 body.light #helpPop{background:rgba(255,255,255,.96);color:#111;box-shadow:0 18px 40px rgba(0,0,0,.25),inset 0 0 0 .5px rgba(0,0,0,.08)}
 body.light #helpPop a{color:#0a84ff}
-#addSettingPop{display:none;position:absolute;inset:0;z-index:76;background:rgba(0,0,0,.35);align-items:flex-end;justify-content:center;padding:12px}
-#addSettingPop .aspanel{width:100%;background:rgba(38,38,42,.97);border-radius:20px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.6),inset 0 0 0 .5px rgba(255,255,255,.1);display:flex;flex-direction:column;max-height:70%}
-#addSettingPop .ashead{display:flex;align-items:center;gap:10px;padding:12px 12px 8px}
-#addSettingPop input{flex:1;min-width:0;background:rgba(255,255,255,.08);border:0;outline:0;border-radius:12px;padding:10px 12px;color:#fff;font-family:inherit;font-size:15px}
-#addSettingPop input::placeholder{color:rgba(235,235,245,.4)}
-#addSettingPop .ashead button{background:0;border:0;color:var(--blue);font-family:inherit;font-size:15px;padding:8px 4px;cursor:pointer;flex:none}
-#addSettingPop .aslist{overflow-y:auto;padding:4px 0 8px}
-#addSettingPop .asopt{display:block;width:100%;text-align:left;background:0;border:0;border-top:.5px solid rgba(255,255,255,.08);color:#fff;font-family:inherit;font-size:15px;padding:13px 16px;cursor:pointer}
-#addSettingPop .asopt:hover{background:rgba(255,255,255,.06)}
-#addSettingPop .asopt small{display:block;color:rgba(235,235,245,.5);font-size:12px;margin-top:2px}
-body.light #addSettingPop .aspanel{background:rgba(255,255,255,.97);box-shadow:0 24px 60px rgba(0,0,0,.25)}
-body.light #addSettingPop input{background:rgba(0,0,0,.06);color:#111}
-body.light #addSettingPop .asopt{color:#111;border-top-color:rgba(0,0,0,.08)}
-body.light #addSettingPop .asopt small{color:rgba(60,60,67,.55)}
 
 /* ---------- light theme ---------- */
 body.light{background:#e4e9f6;background-image:radial-gradient(760px 480px at 82% -6%,rgba(14,165,233,.34),transparent 62%),radial-gradient(700px 520px at 6% 104%,rgba(255,80,140,.28),transparent 62%),radial-gradient(520px 420px at 48% 60%,rgba(64,200,224,.16),transparent 66%),radial-gradient(480px 380px at 10% 30%,rgba(255,159,10,.2),transparent 64%);color:#000}
@@ -1600,6 +1585,13 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               </div>
               <div class="qempty" id="libqempty" hidden>Ничего не найдено<br>Попробуйте другое название</div>
 
+              <div class="list" style="margin-top:10px">
+                <div class="row plain">
+                  <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Показать установленные</div></div>
+                  <span class="switch" id="libInstalledSwitch"></span>
+                </div>
+              </div>
+
               <div class="dlbanner" id="libDlBanner">
                 <div class="dlhead">
                   <span class="tile sm g-indigo logo-nginx"><svg class="ic"><use href="#i-layers"/></svg></span>
@@ -1616,19 +1608,21 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <button class="card" id="libCreateFromQuery" hidden data-act="lib-create-query" style="display:none;align-items:center;gap:12px;padding:13px 14px;margin-top:10px;width:100%;text-align:left;border:0;cursor:pointer">
                 <span class="tile sm g-gray"><svg class="ic"><use href="#i-plus"/></svg></span>
                 <div class="grow">
-                  <div class="t" style="font-size:15px;font-weight:600">Создать приложение из образа</div>
+                  <div class="t" style="font-size:15px;font-weight:600">Создать из неизвестного образа</div>
                   <div class="sub mono" id="libCreateFromQueryText" style="font-size:12px"></div>
+                  <div class="sub2" style="font-size:10.5px;color:var(--label3)">Имя = имя образа · порты и переменные не подставляются</div>
                 </div>
                 <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
               </button>
 
               <div class="chips" id="libCats"></div>
 
+              <!-- База популярных образов: локализованное название (ru/en) + встроенная иконка; сетевая иконка Docker Hub приоритетнее встроенной (.logo-nginx скрывает .ic). Неизвестные образы показываются под именем образа; порты и переменные не автозаполняются. -->
               <div class="card" data-cat="Content management system" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
                 <div class="grow">
-                  <div class="t mono" style="font-size:14px">nextcloud:29</div>
-                  <div class="sub">Образ · файлы и фото<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="t" style="font-size:15px;font-weight:600">Домашнее облако</div>
+                  <div class="sub"><span class="mono">nextcloud:29</span> · файлы и фото<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">1,18 ГБ · 12 слоёв</div>
                 </div>
                 <button class="btn soft small" data-goto="create">Создать</button>
@@ -1637,8 +1631,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="card" data-cat="Developer tools" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-purple"><svg class="ic"><use href="#i-box"/></svg></span>
                 <div class="grow">
-                  <div class="t mono" style="font-size:14px">portainer/portainer-ce</div>
-                  <div class="sub">Образ · панель управления контейнерами<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="t" style="font-size:15px;font-weight:600">Панель управления</div>
+                  <div class="sub"><span class="mono">portainer/portainer-ce</span> · контейнеры<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">85 МБ</div>
                 </div>
                 <button class="btn soft small" data-goto="create">Создать</button>
@@ -1647,8 +1641,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="card" data-cat="Web servers" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-indigo logo-nginx"><svg class="ic"><use href="#i-globe"/></svg></span>
                 <div class="grow">
-                  <div class="t mono" style="font-size:14px">nginx:1.27</div>
-                  <div class="sub">Образ · веб-сервер и статические сайты<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="t" style="font-size:15px;font-weight:600">Веб-сервер</div>
+                  <div class="sub"><span class="mono">nginx:1.27</span> · веб-сервер и статические сайты<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">61 МБ</div>
                 </div>
                 <button class="btn soft small" data-goto="create">Создать</button>
@@ -1657,8 +1651,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="card" data-cat="Operating systems" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-dark"><svg class="ic"><use href="#i-term"/></svg></span>
                 <div class="grow">
-                  <div class="t mono" style="font-size:14px">alpine:3.20</div>
-                  <div class="sub">Образ · минимальная ОС, терминал<span class="libtag">терминал</span><span class="pbadge ok">linux/arm64</span></div>
+                  <div class="t" style="font-size:15px;font-weight:600">Терминал</div>
+                  <div class="sub"><span class="mono">alpine:3.20</span> · минимальная ОС<span class="libtag">терминал</span><span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">8 МБ</div>
                 </div>
                 <button class="btn soft small" data-goto="create">Создать</button>
@@ -1667,8 +1661,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="card" data-cat="Databases &amp; storage" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-green"><svg class="ic"><use href="#i-db"/></svg></span>
                 <div class="grow">
-                  <div class="t mono" style="font-size:14px">postgres:16</div>
-                  <div class="sub">Образ · база данных PostgreSQL<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="t" style="font-size:15px;font-weight:600">База данных</div>
+                  <div class="sub"><span class="mono">postgres:16</span> · PostgreSQL<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">428 МБ</div>
                 </div>
                 <button class="btn soft small" data-goto="create">Создать</button>
@@ -1677,8 +1671,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="card" data-cat="Languages &amp; frameworks" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-orange"><svg class="ic"><use href="#i-term"/></svg></span>
                 <div class="grow">
-                  <div class="t mono" style="font-size:14px">python:3.12</div>
-                  <div class="sub">Образ · скрипты и разработка<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="t" style="font-size:15px;font-weight:600">Python</div>
+                  <div class="sub"><span class="mono">python:3.12</span> · скрипты и разработка<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">349 МБ</div>
                 </div>
                 <button class="btn soft small" data-goto="create">Создать</button>
@@ -1687,8 +1681,8 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="card" data-cat="Databases &amp; storage" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
                 <span class="tile g-teal"><svg class="ic"><use href="#i-folder"/></svg></span>
                 <div class="grow">
-                  <div class="t mono" style="font-size:14px">minio/minio</div>
-                  <div class="sub">Образ · S3-совместимое хранилище<span class="pbadge ok">linux/arm64</span></div>
+                  <div class="t" style="font-size:15px;font-weight:600">Хранилище S3</div>
+                  <div class="sub"><span class="mono">minio/minio</span> · S3-совместимое хранилище<span class="pbadge ok">linux/arm64</span></div>
                   <div class="sub2">112 МБ</div>
                 </div>
                 <button class="btn soft small" data-goto="create">Создать</button>
@@ -1700,8 +1694,49 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <div class="t mono" style="font-size:14px">legacy-admin:1.0</div>
                   <div class="sub">Образ · старая панель управления<span class="pbadge bad">linux/amd64</span></div>
                   <div class="sub2" style="color:var(--orange)">Не запустится на iPhone: нужна сборка под arm64</div>
+                  <div class="sub2" style="font-size:10.5px;color:var(--label3)">Неизвестный образ · порты и переменные не подставляются</div>
                 </div>
                 <button class="btn secondary small" disabled style="opacity:.45;cursor:not-allowed">Недоступно</button>
+              </div>
+
+              <div class="card installed-card" data-installed-card="1" data-image-detail="nextcloud" data-tag="29" hidden style="display:flex;align-items:center;gap:12px;padding:13px 14px">
+                <span class="tile g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
+                <div class="grow">
+                  <div class="t" style="font-size:15px;font-weight:600">Домашнее облако</div>
+                  <div class="sub"><span class="mono">nextcloud:29</span> · Установлен · 1,18 ГБ<span class="libtag">установлен</span></div>
+                  <div class="sub2">используется: «Домашнее облако»</div>
+                </div>
+                <button class="btn soft small" data-goto="create">Создать</button>
+              </div>
+
+              <div class="card installed-card" data-installed-card="1" data-image-detail="nginx" data-tag="1.27" hidden style="display:flex;align-items:center;gap:12px;padding:13px 14px">
+                <span class="tile g-indigo logo-nginx"><svg class="ic"><use href="#i-globe"/></svg></span>
+                <div class="grow">
+                  <div class="t" style="font-size:15px;font-weight:600">Веб-сервер</div>
+                  <div class="sub"><span class="mono">nginx:1.27</span> · Установлен · 61 МБ<span class="libtag">установлен</span></div>
+                  <div class="sub2">используется: «Веб-сервер»</div>
+                </div>
+                <button class="btn soft small" data-goto="create">Создать</button>
+              </div>
+
+              <div class="card installed-card" data-installed-card="1" data-image-detail="postgres" data-tag="16" hidden style="display:flex;align-items:center;gap:12px;padding:13px 14px">
+                <span class="tile g-green"><svg class="ic"><use href="#i-db"/></svg></span>
+                <div class="grow">
+                  <div class="t" style="font-size:15px;font-weight:600">База данных</div>
+                  <div class="sub"><span class="mono">postgres:16</span> · Установлен · 428 МБ<span class="libtag">установлен</span></div>
+                  <div class="sub2">используется: «База данных»</div>
+                </div>
+                <button class="btn soft small" data-goto="create">Создать</button>
+              </div>
+
+              <div class="card installed-card" data-installed-card="1" data-image-detail="my-tool" data-tag="1.0" hidden style="display:flex;align-items:center;gap:12px;padding:13px 14px">
+                <span class="tile g-teal"><svg class="ic"><use href="#i-term"/></svg></span>
+                <div class="grow">
+                  <div class="t mono" style="font-size:14px">my-tool:1.0</div>
+                  <div class="sub">Установлен · 24 МБ<span class="libtag">установлен</span></div>
+                  <div class="sub2">локальный образ · имя = имя образа, порты и переменные не подставляются</div>
+                </div>
+                <button class="btn soft small" data-goto="create">Создать</button>
               </div>
 
             </div>
@@ -1796,13 +1831,18 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   </div>
                 </div>
                 <p class="caption-line" style="text-align:center">Свободно на iPhone: 1,8 ГБ</p>
-                <div class="card">
-                  <div class="prow"><span>Скачиваю образ</span><span class="pp">42%</span></div>
-                  <div class="pbar"><i style="width:42%"></i></div>
-                  <div class="psub">скачано 512 МБ из 1,2 ГБ · 42%</div>
-                  <div class="psub" style="margin-top:3px">скачиваю слои · 1.2 МБ/с · осталось ~3 с</div>
+                <div class="dlbanner" id="installDlBanner">
+                  <div class="dlhead">
+                    <span class="tile sm g-blue"><svg class="ic"><use href="#i-cloud"/></svg></span>
+                    <div class="grow">
+                      <div class="dltitle">Скачиваю образ</div>
+                      <div class="dlsize">Nextcloud 29 · 1,2 ГБ</div>
+                    </div>
+                    <button class="btn ghost small" data-act="cancel-download">Отменить</button>
+                  </div>
+                  <div class="dlbar"><i style="width:42%"></i></div>
+                  <div class="dlmeta"><span>скачано 512 МБ из 1,2 ГБ · 42%</span><span>скачиваю слои · 1.2 МБ/с · осталось ~3 с</span></div>
                 </div>
-                <button class="btn secondary" style="margin-top:16px" data-act="cancel-run">Отменить</button>
               </div>
             </div>
           </section>
@@ -1819,7 +1859,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="secl">Основа</div>
               <div class="list">
                 <div class="row plain"><span class="k">Образ</span><input class="input mono" id="createImage" value="nginx:alpine" placeholder="ghcr.io/имя/образ:тег" autocomplete="off" style="max-width:215px;font-size:12.5px"></div>
-                <div class="row plain"><span class="k">Имя</span><input class="input" id="createName" value="мой-сайт"></div>
+                <div class="row plain"><span class="k">Имя</span><input class="input" id="createName" value="" placeholder="Имя приложения"></div>
               </div>
               <div class="dlbanner" id="createDlBanner" style="margin-top:10px">
                 <div class="dlhead">
@@ -1838,7 +1878,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               <div class="list">
                 <div class="row plain">
                   <span class="k">Порт</span>
-                  <span class="v" style="display:flex;align-items:center"><input class="input tiny" id="createPort" value="8080"><span class="sepd">→</span><input class="input tiny" value="80"></span>
+                  <span class="v" style="display:flex;align-items:center"><input class="input tiny" id="createPort" value="" placeholder="порт"><span class="sepd">→</span><input class="input tiny" value="" placeholder="цель"></span>
                 </div>
                 <div class="row plain">
                   <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Открыть в браузере после запуска</div></div>
@@ -1849,14 +1889,14 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <span class="switch" id="createLanSwitch"></span>
                 </div>
               </div>
-              <div class="warnbox" id="createPortWarn">
+              <div class="warnbox" id="createPortWarn" hidden>
                 <div class="wt">Порт 8080 уже занят приложением «Веб-сервер»</div>
                 <div class="wbrow">
                   <button class="btn soft small" id="createPickPort">Выбрать свободный порт (8091)</button>
                   <button class="btn secondary small" id="createKeepPort">Оставить 8080</button>
                 </div>
               </div>
-              <p class="caption-line" id="createAddrLine">Адрес: <span class="mono">http://localhost:8080</span></p>
+              <p class="caption-line" id="createAddrLine">Адрес: <span class="mono">http://localhost:&lt;порт&gt;</span></p>
 
               <div class="secl">Данные</div>
               <div class="list">
@@ -1887,39 +1927,17 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Интерактивный режим</div></div>
                   <span class="switch"></span>
                 </div>
+              </div>
+              <div class="adv-list" id="createAdvRows"></div>
+              <div class="list" style="margin-top:10px">
                 <div class="row plain">
                   <span class="k">Параметр Docker</span>
-                    <select class="adv-select" id="createAdvSelect" data-adv-select="create">
-                      <option value="restart" selected>Перезапуск</option>
-                      <option value="memory">Память, МБ</option>
-                      <option value="cpus">Процессор (ядер)</option>
-                      <option value="user">Пользователь</option>
-                      <option value="privileged">Привилегированный</option>
-                      <option value="label">Метки (KEY=value)</option>
-                      <option value="shm-size">Размер /dev/shm, МБ</option>
-                      <option value="log-driver">Драйвер журнала</option>
-                      <option value="log-opt">Ротация журнала</option>
-                      <option value="volume">Тома</option>
-                      <option value="ports">Ещё порты</option>
-                      <option value="all">Все параметры Docker…</option>
-                    </select>
+                  <select class="adv-select" id="createAdvSelect" data-adv-add="create">
+                <option value="">Добавить параметр</option>
+              </select>
                 </div>
               </div>
-              <div class="list" id="createAdvRows" style="margin-top:10px">
-                  <div class="row plain tap" data-adv-param="restart" data-cycle="при сбое|нет|всегда"><span class="k">Перезапуск <button class="qhelp" data-help="restart">?</button></span><span class="v">при сбое</span></div>
-                  <div class="row plain" data-adv-param="memory" hidden><span class="k">Память, МБ <button class="qhelp" data-help="memory">?</button></span><input class="input adv-num" value="512" inputmode="numeric"></div>
-                  <div class="row plain" data-adv-param="cpus" hidden><span class="k">Процессор (ядер) <button class="qhelp" data-help="cpus">?</button></span><input class="input adv-num" value="2" inputmode="numeric"></div>
-                  <div class="row plain" data-adv-param="user" hidden><span class="k">Пользователь <button class="qhelp" data-help="user">?</button></span><input class="input adv-input" value="root"></div>
-                  <div class="row plain" data-adv-param="privileged" hidden><span class="k">Привилегированный <button class="qhelp" data-help="privileged">?</button></span><span class="switch"></span></div>
-                  <div class="row plain" data-adv-param="label" hidden><span class="k">Метки (KEY=value) <button class="qhelp" data-help="label">?</button></span><input class="input adv-input" value="" placeholder="KEY=value"></div>
-                  <div class="row plain" data-adv-param="shm-size" hidden><span class="k">Размер /dev/shm, МБ <button class="qhelp" data-help="shm-size">?</button></span><input class="input adv-num" value="64" inputmode="numeric"></div>
-                  <div class="row plain tap" data-adv-param="log-driver" data-cycle="json-file|local|none" hidden><span class="k">Драйвер журнала <button class="qhelp" data-help="log-driver">?</button></span><span class="v">json-file</span></div>
-                  <div class="row plain" data-adv-param="log-opt" hidden><span class="k">Ротация журнала <button class="qhelp" data-help="log-opt">?</button></span><span class="v" style="display:flex;align-items:center;gap:4px;font-weight:400;color:var(--label2);font-size:12px"><input class="input adv-num" style="width:48px;max-width:48px" value="10" inputmode="numeric"> МБ · <input class="input adv-num" style="width:40px;max-width:40px" value="3" inputmode="numeric"> файлов</span></div>
-                  <div class="row plain" data-adv-param="volume" hidden><span class="k">Тома <button class="qhelp" data-help="volume">?</button></span><input class="input adv-input" value="" placeholder="имя:/путь[:ro]"></div>
-                  <div class="row plain" data-adv-param="ports" hidden><span class="k">Ещё порты <button class="qhelp" data-help="ports">?</button></span><input class="input adv-input" value="" placeholder="8081:80[/udp]"></div>
-              </div>
-              <button class="btn ghost" style="margin-top:10px" id="createPasteRun">Вставить параметры запуска</button>
-              <p class="caption-line" style="margin-top:10px">Пока ядро не поддерживает: entrypoint, hostname, workdir, extra hosts, DNS, capabilities, devices, read-only rootfs, pids-limit, ulimits, memory-swap, cpu-shares, init, stop-signal/timeout, healthcheck, expose — добавим после API от dev.</p>
+              <button class="btn ghost" style="margin-top:10px" id="createPasteDocker">Вставить из docker run</button>
             </div>
             </div>
           </section>
@@ -1993,6 +2011,13 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                       <div class="fld-sub">3 приложения · работают вместе</div>
                     </div>
                     <button class="fld-power" title="Остановить группу"><svg class="ic fill"><use href="#i-stop"/></svg>Остановить</button>
+                  </div>
+
+                  <div class="list" style="margin:10px 12px 0">
+                    <div class="row plain">
+                      <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Доступ с других устройств <button class="qhelp" data-help="group-lan-access">?</button></div></div>
+                      <span class="switch" id="groupLanSwitch"></span>
+                    </div>
                   </div>
 
                   <div class="fld-grid">
@@ -2069,7 +2094,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
 
               <div class="secl">Основное</div>
               <div class="list">
-                <div class="row plain"><span class="k">Имя <button class="qhelp" data-help="name">?</button></span><input class="input" value="Веб-сервер"></div>
+                <div class="row plain"><span class="k">Имя <button class="qhelp" data-help="name">?</button></span><input class="input" id="editName" value="Веб-сервер"></div>
                 <div class="row plain"><span class="k">Образ</span><input class="input mono" id="editImage" value="nginx:1.27" placeholder="ghcr.io/имя/образ:тег" autocomplete="off" style="max-width:215px;font-size:12.5px"></div>
                 <div class="row plain">
                   <span class="k">Порт <button class="qhelp" data-help="port">?</button></span>
@@ -2114,41 +2139,20 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <div class="grow"><div class="t" style="font-size:15px;font-weight:500">Интерактивный режим <button class="qhelp" data-help="tty">?</button></div></div>
                   <span class="switch"></span>
                 </div>
+              </div>
+              <div class="adv-list" id="advSettingsList"></div>
+              <div class="list" style="margin-top:10px">
                 <div class="row plain">
                   <span class="k">Параметр Docker</span>
-                    <select class="adv-select" id="editAdvSelect" data-adv-select="edit">
-                      <option value="restart" selected>Перезапуск</option>
-                      <option value="memory">Память, МБ</option>
-                      <option value="cpus">Процессор (ядер)</option>
-                      <option value="user">Пользователь</option>
-                      <option value="privileged">Привилегированный</option>
-                      <option value="label">Метки (KEY=value)</option>
-                      <option value="shm-size">Размер /dev/shm, МБ</option>
-                      <option value="log-driver">Драйвер журнала</option>
-                      <option value="log-opt">Ротация журнала</option>
-                      <option value="volume">Тома</option>
-                      <option value="ports">Ещё порты</option>
-                      <option value="all">Все параметры Docker…</option>
-                    </select>
+                  <select class="adv-select" id="editAdvSelect" data-adv-add="edit">
+                <option value="">Добавить параметр</option>
+              </select>
                 </div>
               </div>
-              <div class="list" id="advSettingsList" style="margin-top:10px">
-                  <div class="row plain tap" data-adv-param="restart" data-cycle="при сбое|нет|всегда"><span class="k">Перезапуск <button class="qhelp" data-help="restart">?</button></span><span class="v">при сбое</span></div>
-                  <div class="row plain" data-adv-param="memory" hidden><span class="k">Память, МБ <button class="qhelp" data-help="memory">?</button></span><input class="input adv-num" value="512" inputmode="numeric"></div>
-                  <div class="row plain" data-adv-param="cpus" hidden><span class="k">Процессор (ядер) <button class="qhelp" data-help="cpus">?</button></span><input class="input adv-num" value="2" inputmode="numeric"></div>
-                  <div class="row plain" data-adv-param="user" hidden><span class="k">Пользователь <button class="qhelp" data-help="user">?</button></span><input class="input adv-input" value="root"></div>
-                  <div class="row plain" data-adv-param="privileged" hidden><span class="k">Привилегированный <button class="qhelp" data-help="privileged">?</button></span><span class="switch"></span></div>
-                  <div class="row plain" data-adv-param="label" hidden><span class="k">Метки (KEY=value) <button class="qhelp" data-help="label">?</button></span><input class="input adv-input" value="com.example.owner=me" placeholder="KEY=value"></div>
-                  <div class="row plain" data-adv-param="shm-size" hidden><span class="k">Размер /dev/shm, МБ <button class="qhelp" data-help="shm-size">?</button></span><input class="input adv-num" value="64" inputmode="numeric"></div>
-                  <div class="row plain tap" data-adv-param="log-driver" data-cycle="json-file|local|none" hidden><span class="k">Драйвер журнала <button class="qhelp" data-help="log-driver">?</button></span><span class="v">json-file</span></div>
-                  <div class="row plain" data-adv-param="log-opt" hidden><span class="k">Ротация журнала <button class="qhelp" data-help="log-opt">?</button></span><span class="v" style="display:flex;align-items:center;gap:4px;font-weight:400;color:var(--label2);font-size:12px"><input class="input adv-num" style="width:48px;max-width:48px" value="10" inputmode="numeric"> МБ · <input class="input adv-num" style="width:40px;max-width:40px" value="3" inputmode="numeric"> файлов</span></div>
-                  <div class="row plain" data-adv-param="volume" hidden><span class="k">Тома <button class="qhelp" data-help="volume">?</button></span><input class="input adv-input" value="web-data:/usr/share/nginx/html" placeholder="имя:/путь[:ro]"></div>
-                  <div class="row plain" data-adv-param="ports" hidden><span class="k">Ещё порты <button class="qhelp" data-help="ports">?</button></span><input class="input adv-input" value="8081:80" placeholder="8081:80[/udp]"></div>
-              </div>
-              <div class="list" style="margin-top:10px">
-                <div class="row plain tap" id="editLogRow"><span class="k">Журнал</span><span class="v" style="font-size:12.5px;color:var(--label2)">4,2 МБ · 6 сеансов · Очистить</span></div>
-              </div>
-              <p class="caption-line" style="margin-top:10px">Пока ядро не поддерживает: entrypoint, hostname, workdir, extra hosts, DNS, capabilities, devices, read-only rootfs, pids-limit, ulimits, memory-swap, cpu-shares, init, stop-signal/timeout, healthcheck, expose — добавим после API от dev.</p>
+            <div class="list" style="margin-top:10px">
+              <div class="row plain tap" id="editLogRow"><span class="k">Журнал</span><span class="v" style="font-size:12.5px;color:var(--label2)">4,2 МБ · 6 сеансов · Очистить</span></div>
+            </div>
+              <button class="btn ghost" style="margin-top:10px" id="editPasteDocker">Вставить из docker run</button>
             </div>
             </div>
           </section>
@@ -2512,7 +2516,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                   <button data-act="stop-group">Остановить группу <svg class="ic"><use href="#i-stop"/></svg></button>
                   <button data-goto="group">Настройки группы <svg class="ic"><use href="#i-pencil"/></svg></button>
                   <button data-goto="clonegroup">Клонировать группу <svg class="ic"><use href="#i-copy"/></svg></button>
-                  <button class="share-menu-item share-group" data-goto="sharemenu" disabled title="Доступ с других устройств выключен у одного из участников">Поделиться группой <svg class="ic"><use href="#i-share"/></svg></button>
+                  <button class="share-menu-item share-group" data-goto="sharemenu" disabled title="Включите доступ группы с других устройств">Поделиться группой <svg class="ic"><use href="#i-share"/></svg></button>
                   <button data-goto="drag">Изменить состав <svg class="ic"><use href="#i-group"/></svg></button>
                   <button class="red" data-qact="delete">Удалить группу <svg class="ic"><use href="#i-trash"/></svg></button>
                 </div>
@@ -2739,87 +2743,6 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 </div>
               </div>
               <p class="footnote">Stead 0.5 (412) · Alpine Linux 3.20</p>
-            </div>
-          </section>
-
-          <!-- ============ IMAGES ============ -->
-          <section class="screen" id="s-images">
-            <div class="scroll">
-              <div class="navbar">
-                <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
-                <span class="navtitle">Установленные образы</span>
-                <span style="width:36px"></span>
-              </div>
-              <header class="large-head">
-                <div class="head-row">
-                  <h1 class="lt" style="font-size:27px">Установленные образы</h1>
-                </div>
-              </header>
-
-              <div style="display:flex;gap:8px;margin-top:10px">
-                <button class="btn soft small" data-act="import-image">Загрузить образ…</button>
-              </div>
-              <p class="caption-line">Свободно на iPhone: 1,8 ГБ</p>
-
-              <div class="secl">5 образов · 2,2 ГБ</div>
-              <div class="list" id="imgList">
-                <div class="swipe-row" data-used="1" data-image-detail="nextcloud" data-tag="29">
-                  <button class="swipe-del" data-img-del="nextcloud">Удалить</button>
-                  <div class="row tiled tap img-row">
-                    <span class="tile g-blue"><svg class="ic"><use href="#i-layers"/></svg></span>
-                    <div class="grow">
-                      <div class="t mono" style="font-size:13.5px;font-weight:600">nextcloud:29</div>
-                      <div class="sub mono" style="font-size:11px">sha256:9f2c4a… · 1,18 ГБ · 12 слоёв</div>
-                    </div>
-                    <button class="btn soft small img-create" data-img-create="nextcloud" data-tag="29">Создать приложение</button>
-                  </div>
-                </div>
-                <div class="swipe-row" data-used="1" data-image-detail="postgres" data-tag="16">
-                  <button class="swipe-del" data-img-del="postgres">Удалить</button>
-                  <div class="row tiled tap img-row">
-                    <span class="tile g-green"><svg class="ic"><use href="#i-layers"/></svg></span>
-                    <div class="grow">
-                      <div class="t mono" style="font-size:13.5px;font-weight:600">postgres:16</div>
-                      <div class="sub mono" style="font-size:11px">sha256:6b1d08… · 428 МБ · 9 слоёв</div>
-                    </div>
-                    <button class="btn soft small img-create" data-img-create="postgres" data-tag="16">Создать приложение</button>
-                  </div>
-                </div>
-                <div class="swipe-row" data-used="1" data-image-detail="nginx" data-tag="1.27">
-                  <button class="swipe-del" data-img-del="nginx">Удалить</button>
-                  <div class="row tiled tap img-row">
-                    <span class="tile g-indigo logo-nginx"><svg class="ic"><use href="#i-layers"/></svg></span>
-                    <div class="grow">
-                      <div class="t mono" style="font-size:13.5px;font-weight:600">nginx:1.27</div>
-                      <div class="sub mono" style="font-size:11px">sha256:2ce4f1… · 61 МБ · 8 слоёв</div>
-                    </div>
-                    <button class="btn soft small img-create" data-img-create="nginx" data-tag="1.27">Создать приложение</button>
-                  </div>
-                </div>
-                <div class="swipe-row" data-used="1" data-image-detail="python" data-tag="3.12">
-                  <button class="swipe-del" data-img-del="python">Удалить</button>
-                  <div class="row tiled tap img-row">
-                    <span class="tile g-orange"><svg class="ic"><use href="#i-layers"/></svg></span>
-                    <div class="grow">
-                      <div class="t mono" style="font-size:13.5px;font-weight:600">python:3.12</div>
-                      <div class="sub mono" style="font-size:11px">sha256:8ac30d… · 349 МБ · 9 слоёв</div>
-                    </div>
-                    <button class="btn soft small img-create" data-img-create="python" data-tag="3.12">Создать приложение</button>
-                  </div>
-                </div>
-                <div class="swipe-row" data-used="0" data-image-detail="legacy" data-tag="1.0">
-                  <button class="swipe-del" data-img-del="legacy">Удалить</button>
-                  <div class="row tiled tap img-row">
-                    <span class="tile g-gray"><svg class="ic"><use href="#i-layers"/></svg></span>
-                    <div class="grow">
-                      <div class="t mono" style="font-size:13.5px;font-weight:600;color:var(--label2)">&lt;none&gt;:&lt;none&gt;</div>
-                      <div class="sub mono" style="font-size:11px">sha256:c4d7a0… · 214 МБ · <span style="color:var(--orange)">не используется</span></div>
-                    </div>
-                    <button class="btn soft small img-create" data-img-create="legacy" data-tag="1.0">Создать приложение</button>
-                  </div>
-                </div>
-              </div>
-              <button class="btn secondary" id="imgCleanBtn" style="margin-top:12px">Очистить неиспользуемые</button>
             </div>
           </section>
 
@@ -3251,14 +3174,6 @@ CMD ["python3", "app.py"]</textarea>
                 <div class="lg-row"><span><i class="lgd" style="background:#8e8e93"></i>Журналы</span><span class="lgv">12 МБ</span></div>
               </div>
               <div class="list" style="margin-top:10px">
-                <div class="row tiled tap" data-goto="images">
-                  <span class="tile sm g-indigo"><svg class="ic"><use href="#i-layers"/></svg></span>
-                  <div class="grow"><div class="t" style="font-size:15.5px">Установленные образы</div><div class="sub">5 образов · 2,2 ГБ</div></div>
-                  <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
-                </div>
-              </div>
-
-              <div class="list" style="margin-top:10px">
                 <div class="row tiled tap" data-goto="registries">
                   <span class="tile sm g-gray"><svg class="ic"><use href="#i-lock"/></svg></span>
                   <div class="grow"><div class="t" style="font-size:15.5px">Реестры и входы</div></div>
@@ -3306,6 +3221,17 @@ CMD ["python3", "app.py"]</textarea>
               <div class="mrow">
                 <button data-modal-close>Отмена</button>
                 <button class="danger" id="appDelConfirm">Удалить</button>
+              </div>
+            </div>
+          </div>
+          <div class="modalback" id="pasteRunModal">
+            <div class="modalcard">
+              <h3>Вставить из docker run</h3>
+              <div style="font-size:13px;color:var(--label2);line-height:1.55;margin-bottom:10px">Вставьте команду запуска контейнера — параметры заполнятся сами.</div>
+              <textarea id="pasteRunText" class="mono" spellcheck="false" style="width:100%;height:82px;border-radius:12px;padding:10px;font-size:12px;line-height:1.45;resize:none;box-sizing:border-box;background:rgba(255,255,255,.08);color:#fff;border:0;outline:0">docker run -d -p 8080:80 --name web nginx:alpine</textarea>
+              <div class="mrow">
+                <button data-modal-close>Отмена</button>
+                <button id="pasteRunApply">Заполнить</button>
               </div>
             </div>
           </div>
@@ -3450,27 +3376,26 @@ CMD ["python3", "app.py"]</textarea>
     empty: ["4", "Приложения · пусто", "Первое, что видит человек. Два пути крупными кнопками: установить готовое из библиотеки или добавить то, чем поделились (QR, буфер, вручную)."],
     detail: ["5", "Приложение · обзор", "Пример — «Веб-сервер»: что это, работает ли, что можно сделать. По умолчанию доступ с других устройств выключен: адрес http://localhost:8081 и подпись «только с этого iPhone», строка «Доступ: только с этого iPhone» ведёт в редактирование; при включённом доступе — http://192.168.1.42:8081 и «доступно с других устройств». Главная кнопка — «Открыть в браузере» (открывает встроенный браузер), ниже три равные: «Остановить», «Изменить», «Поделиться» (неактивна, пока доступ с других устройств выключен)."],
     browser: ["", "Safari · предпросмотр", "Кнопка ↗ открывает сайт приложения во встроенном предпросмотре Safari (SFSafariViewController), а не в полном браузере: сверху «Готово» и адресная капсула с замком, страница на весь экран, снизу назад / вперёд / «Поделиться» / «Открыть в Safari»."],
-    edit: ["6", "Приложение · изменить", "Основная форма: имя, образ, порт и «Доступ с других устройств» (выключен по умолчанию, «?»), данные, переменные. В «Расширенных настройках» — интерактивный режим и выпадающий список параметров Docker: Перезапуск, Память МБ, Процессор (ядер), Пользователь, Привилегированный, Метки (KEY=value), Размер /dev/shm МБ, Драйвер журнала, Ротация журнала, Тома, Ещё порты + «Все параметры Docker…» (лист с поддерживаемыми и списком неподдерживаемых флагов). Внизу честно сказано: приложение перезапустится, данные сохранятся."],
+    edit: ["6", "Приложение · изменить", "Основная форма: имя, образ, порт и «Доступ с других устройств» (выключен по умолчанию, «?»), данные, переменные. В «Расширенных настройках» — отдельный переключатель «Интерактивный режим» и выпадающий список «Параметр Docker» (Перезапуск, Память МБ, Процессор (ядер), Пользователь, Привилегированный, Метки (KEY=value), Размер /dev/shm МБ, Драйвер журнала, Ротация журнала, Тома, Ещё порты): выбор добавляет строку настройки в список, ниже снова появляется список с плейсхолдером «Добавить параметр»; одноразовый параметр исчезает из списка после добавления, повторяемые (Метки, Тома, Ещё порты) можно добавлять многократно, строки удаляются свайпом влево. Кнопка «Вставить из docker run» открывает лист с командой запуска и заполняет параметры. Внизу честно сказано: приложение перезапустится, данные сохранятся."],
     logs: ["7", "Приложение · журнал", "Время (бирюзовый) + текст, ошибки/предупреждения подсвечены цветом (`err`/`warn`/`ok`) в том же стиле .logbox, что у журнала ядра. Кнопка «Обновляется» и «Копировать всё». Рядом — фильтр «Всё / Ошибки / Время» и переход в терминал."],
     terminal: ["8", "Приложение · терминал", "Настоящий /bin/sh под капотом, но с подсказками частых команд для новичков. Одна строка ввода снизу — привычно тому, кто работал с iSH или Termius."],
-    group: ["9", "Группа · облаком", "Открывается как папка на iPhone: поверх домашней сетки, экран под ней размыт, панель всплывает с масштабированием от блока. Боковых рамок нет — только полоски сверху и снизу, а внутри полосок подложка в цвет группы. В заголовке — имя, состояние и кнопка включения всей группы; внутри те же блоки с серой кнопкой питания, без ссылок, подсказок и кнопки «Добавить» — приложение добавляется только перетаскиванием в группу снаружи. Настройки — долгим нажатием на заголовок или блок группы снаружи. Закрыть — тап вне полосы группы."],
+    group: ["9", "Группа · облаком", "Открывается как папка на iPhone: поверх домашней сетки, экран под ней размыт, панель всплывает с масштабированием от блока. Боковых рамок нет — только полоски сверху и снизу, а внутри полосок подложка в цвет группы. В заголовке — имя, состояние и кнопка включения всей группы; ниже — переключатель «Доступ с других устройств» с «?»: групповая настройка приоритетнее индивидуальной, при изъятии приложения из группы действует его собственный доступ. Внутри те же блоки с серой кнопкой питания, без ссылок, подсказок и кнопки «Добавить» — приложение добавляется только перетаскиванием в группу снаружи. Настройки — долгим нажатием на заголовок или блок группы снаружи. Закрыть — тап вне полосы группы."],
     newgroup: ["10", "Новая группа", "Одно поле «Название» без ограничений (любые буквы, эмодзи, символы) и честная подпись: цвет рамки выбирается случайно и остаётся за группой. Создать группу можно и из формы нового приложения."],
     scan: ["12", "Сканировать QR", "Камера с рамкой и одна строка подсказки. Как только код распознан — снизу карточка «Найдено» с кнопкой «Добавить». Камера недоступна — есть буфер и ручной ввод."],
     found: ["13", "Из буфера · найдено", "Stead показывает, что распознал в буфере: строка команды, образ, порт, переменные. Ничего не ставится, пока не нажали «Добавить приложение». Не распознал — подсказка, что положить в буфер."],
-    library: ["14", "Библиотека", "Каталог как App Store: готовые приложения с человеческими названиями, описанием, размером и кнопкой «Создать». Категории динамические с Docker Hub (16 категорий: Networking, Security, Languages & frameworks, …), статических чипов Popular/Веб/Базы данных нет. Поиск идёт по всем образам и Docker Hub; при непустом запросе появляется строка «Создать приложение из образа» с введённой строкой (работает и для другого реестра). При скачивании образа — баннер прогресса: линейный бар по доле, «скачано X из Y · N%» и статус фазы «скачиваю слои · 1.2 МБ/с · осталось ~3 с»; при неизвестном размере — индикатор без делений. Плитка образа показывает реальный логотип с Docker Hub, если он есть (nginx, redis), иначе — прежний глиф; логотип скачивается и кэшируется на диске."],
+    library: ["14", "Библиотека", "Каталог как App Store: карточки образов с описанием, размером и кнопкой «Создать». База популярных образов показывает локализованное название (nginx → «Веб-сервер» / Web server, postgres → «База данных» / Database, nextcloud → «Домашнее облако» / Home cloud; portainer → «Панель управления», alpine → «Терминал», minio → «Хранилище S3») и встроенную иконку; сетевая иконка Docker Hub приоритетнее встроенной. Для неизвестных образов имя = имя контейнера/образа (например legacy-admin:1.0, my-tool:1.0), порты и переменные не автозаполняются. Категории динамические с Docker Hub (16 категорий: Networking, Security, Languages & frameworks, …), статических чипов Popular/Веб/Базы данных нет. Тумблер «Показать установленные» (по умолчанию выкл.): включён — в списке видны скачанные образы, отфильтрованные поиском; выключен — установленные отдельно не видны. Поиск: если образ есть на Docker Hub — карточка Hub; иначе если скачан на iPhone — карточка установленного образа с «Создать»; иначе карточка «Создать из неизвестного образа». При скачивании образа — баннер прогресса: линейный бар по доле, «скачано X из Y · N%» и статус фазы «скачиваю слои · 1.2 МБ/с · осталось ~3 с»; при неизвестном размере — индикатор без делений; рабочая кнопка «Отменить». Плитка образа показывает реальный логотип с Docker Hub, если он есть (nginx, redis), иначе — прежний глиф; логотип скачивается и кэшируется на диске."],
     offline: ["15", "Библиотека · нет сети", "Офлайн ничего не ломает: установленные приложения работают, каталог честно говорит, что недоступен, и предлагает «Повторить». Добавление по QR или из буфера продолжает работать."],
     install: ["16", "Установка · форма", "Одна кнопка и два вопроса, на которые уже даны разумные ответы: имя и порт. «Открыть после установки» включено."],
-    installp: ["17", "Установка · прогресс", "Вместо бесконечной крутилки — линейный прогресс-бар по доле, «скачано 512 МБ из 1,2 ГБ · 42%» и статус фазы «скачиваю слои · 1.2 МБ/с · осталось ~3 с». Отмена в любой момент."],
-    create: ["18", "Новое приложение", "Форма запуска: основа, имя, порт, «Открыть в браузере после запуска» и «Доступ с других устройств» (выключен по умолчанию, «?»), данные, переменные. При скачивании образа — баннер прогресса (при известном размере линейный бар и «скачано X из Y · N%», при неизвестном — индикатор без делений). В «Расширенных настройках» — интерактивный режим и выпадающий список параметров Docker: Перезапуск, Память МБ, Процессор (ядер), Пользователь, Привилегированный, Метки (KEY=value), Размер /dev/shm МБ, Драйвер журнала, Ротация журнала, Тома, Ещё порты + «Все параметры Docker…»; ниже список флагов, пока не поддержанных ядром (entrypoint, hostname, workdir, extra hosts, DNS, capabilities, devices, read-only rootfs, pids-limit, ulimits, memory-swap, cpu-shares, init, stop-signal/timeout, healthcheck, expose)."],
+    installp: ["17", "Установка · прогресс", "Вместо бесконечной крутилки — линейный прогресс-бар по доле, «скачано 512 МБ из 1,2 ГБ · 42%» и статус фазы «скачиваю слои · 1.2 МБ/с · осталось ~3 с», кнопка «Отменить» (скрывает баннер и показывает тост «Загрузка отменена»)."],
+    create: ["18", "Новое приложение", "Форма запуска: основа, образ, имя, порт, «Открыть в браузере после запуска» и «Доступ с других устройств» (выключен по умолчанию, «?»), данные, переменные. При открытии из образа подставляется только «Образ»; поля «Имя» и «Порт» пустые — пользователь задаёт их сам, прочитав описание образа (никаких автоимён «Веб-сервер» и автопортов 80/8000 из каталога). Для неизвестного образа имя = имя образа, порты и переменные не подставляются. При скачивании образа — баннер прогресса (при известном размере линейный бар и «скачано X из Y · N%», при неизвестном — индикатор без делений) с рабочей кнопкой «Отменить». В «Расширенных настройках» — отдельный переключатель «Интерактивный режим» и выпадающий список «Параметр Docker» со всеми поддерживаемыми параметрами (Перезапуск, Память МБ, Процессор (ядер), Пользователь, Привилегированный, Метки, Размер /dev/shm, Драйвер журнала, Ротация журнала, Тома, Ещё порты): выбор добавляет строку настройки, ниже снова появляется список с плейсхолдером «Добавить параметр»; одноразовый параметр исчезает после добавления, повторяемые (Метки, Тома, Ещё порты) остаются; строки удаляются свайпом влево. Кнопка «Вставить из docker run» открывает лист вставки команды и заполняет параметры."],
     sharemenu: ["19", "Поделиться · маленькое меню", "Всплывает рядом с кнопкой «Поделиться»: заголовок «Домашнее облако · рецепт · текст» и строки — «Скопировать текст» (в буфер), «Показать QR-код» (лист с QR) и «Отправить текст…» (системный лист получает строку, без файла)."],
     qr: ["20", "QR-код рецепта", "Большой QR-код на светлой карточке: получатель наведёт камеру: «+» → «Сканировать QR». Только рецепт, текст, без образа. При выключенном доступе с других устройств вместо QR — «Доступ только с этого iPhone» и кнопка «Разрешить доступ с других устройств»."],
-    share: ["21", "Системный лист «Поделиться»", "Настоящий UIActivityViewController получает строку рецепта: AirDrop / Сообщения / Почта / Заметки. Только текст рецепта, без файла и образа. Кнопка «Поделиться» активна только при включённом доступе с других устройств; для группы — если он включён у всех участников. Для контейнера без доступа с других устройств в рецепте подпись «только этот iPhone»."],
-    images: ["21", "Установленные образы", "Открывается из «Профиля» → «Хранилище» → «Установленные образы». Список образов с размером, числом слоёв и digest; на каждой строке кнопка «Создать приложение» (открывает форму создания с этим образом), тап по строке — карточка образа, свайп влево (или долгое нажатие) — «Удалить» с подтверждением. Внизу — «Очистить неиспользуемые»."],
+    share: ["21", "Системный лист «Поделиться»", "Настоящий UIActivityViewController получает строку рецепта: AirDrop / Сообщения / Почта / Заметки. Только текст рецепта, без файла и образа. Кнопка «Поделиться» активна только при включённом доступе с других устройств; для группы — по переключателю «Доступ с других устройств» на уровне группы (групповая настройка приоритетнее индивидуальной). Для контейнера без доступа с других устройств в рецепте подпись «только этот iPhone»."],
     data: ["", "Образы и данные", "Управление хранилищем: отметка вручную, «Выбрать все», удаление выбранного и отдельно «Удалить неиспользуемые» образы и тома."],
     build: ["", "Новый образ", "Сборка образа из Dockerfile или Compose: название, редактор, «Собрать». Образ попадает в библиотеку и используется для создания приложений."],
     about: ["", "О программе", "Скрытый раздел с техническими подробностями: версия, ядро контейнеров, гостевая система."],
     ai: ["", "ИИ-помощник", "Чат, через который помощник управляет приложением: поиск образов по описанию, создание приложений, сборка образов из Dockerfile и Compose. Подсказки-действия и кнопки подтверждения."],
-    settings: ["22", "Профиль", "Профиль владельца и настройки: ядро, хранилище с наглядной диаграммой, строки «Установленные образы» и «Реестры и входы», оформление. Между «Оформлением» и «О программе» — заметный отступ."],
+    settings: ["22", "Профиль", "Профиль владельца и настройки: ядро, хранилище с наглядной диаграммой, строка «Реестры и входы» (отдельного экрана установленных образов нет — они живут в Библиотеке по тумблеру «Показать установленные»), оформление. Между «Оформлением» и «О программе» — заметный отступ."],
     volumes: ["23", "Хранилище · тома", "Список томов данных: занятое место, к какому приложению подключён. Тап по тому открывает файлы тома. Долгое нажатие — выбрать несколько и удалить. «+» создаёт новый том."],
     volfiles: ["", "Том · файлы", "Просмотр файлов тома: хождение по папкам, чтение и правка файлов, создание папок и текстовых файлов, загрузка из iPhone и скачивание."],
     voledit: ["", "Том · файл", "Чтение и редактирование текстового файла с сохранением в том и кнопкой «Скачать в iPhone»."],
@@ -3685,7 +3610,7 @@ CMD ["python3", "app.py"]</textarea>
     if (pwb){ togglePower(pwb); return; }
     var shareTrig = e.target.closest('[data-goto="sharemenu"]');
     if (shareTrig){
-      if (shareTrig.disabled || shareTrig.classList.contains('is-disabled')){ showToast('Включите доступ с других устройств'); return; }
+      if (shareTrig.disabled || shareTrig.classList.contains('is-disabled')){ showToast(shareTrig.classList.contains('share-group') ? 'Включите доступ группы с других устройств' : 'Включите доступ с других устройств'); return; }
       showShareMenuAt(shareTrig.getBoundingClientRect());
       return;
     }
@@ -3834,12 +3759,13 @@ CMD ["python3", "app.py"]</textarea>
     var m = document.createElement('div');
     m.className = 'qmenu qpop';
     m.innerHTML = (kind === 'group') ? GROUP_ITEMS : APP_ITEMS;
-    if (!lanAllowed){
+    var shareBlocked = (kind === 'group') ? !groupLanAllowed : !lanAllowed;
+    if (shareBlocked){
       var smi = m.querySelector('[data-goto="sharemenu"]');
       if (smi){
         smi.disabled = true;
         smi.classList.add('is-disabled');
-        smi.title = kind === 'group' ? 'Доступ с других устройств выключен у одного из участников' : 'Включите доступ с других устройств';
+        smi.title = kind === 'group' ? 'Включите доступ группы с других устройств' : 'Включите доступ с других устройств';
       }
     }
     scr.appendChild(back);
@@ -3979,17 +3905,15 @@ CMD ["python3", "app.py"]</textarea>
   function filterLib(query){
     var q = (query || '').trim();
     var ql = q.toLowerCase();
-    var cards = document.querySelectorAll('#s-library .scroll > .card[data-cat]');
+    var querying = !!ql;
+    var hubCards = document.querySelectorAll('#s-library .scroll > .card[data-cat]');
+    var instCards = document.querySelectorAll('#s-library .scroll > .card[data-installed-card]');
+    var instSw = document.getElementById('libInstalledSwitch');
+    var showInstalled = !!(instSw && instSw.classList.contains('on'));
     var createRow = document.getElementById('libCreateFromQuery');
     var createText = document.getElementById('libCreateFromQueryText');
-    var visible = 0;
-    var querying = !!ql;
-    if (createRow){
-      createRow.hidden = !querying;
-      createRow.style.display = querying ? 'flex' : 'none';
-      if (createText) createText.textContent = q;
-    }
-    cards.forEach(function(c){
+    var hubVisible = 0, instVisible = 0;
+    hubCards.forEach(function(c){
       var t = c.querySelector('.t');
       var sub = c.querySelector('.sub');
       var textAll = ((t ? t.textContent : '') + ' ' + (sub ? sub.textContent : '')).toLowerCase();
@@ -3998,11 +3922,40 @@ CMD ["python3", "app.py"]</textarea>
       if (querying) ok = textAll.indexOf(ql) >= 0;
       else ok = !libActiveCat || cats.indexOf(libActiveCat) >= 0;
       c.hidden = !ok;
-      if (ok) visible++;
+      if (ok) hubVisible++;
     });
+    var hubNames = {};
+    if (querying){
+      hubCards.forEach(function(c){
+        if (!c.hidden){
+          var kk = (c.getAttribute('data-image-detail') || '') + ':' + (c.getAttribute('data-tag') || '');
+          hubNames[kk] = 1;
+        }
+      });
+    }
+    instCards.forEach(function(c){
+      var t = c.querySelector('.t');
+      var sub = c.querySelector('.sub');
+      var name = ((t ? t.textContent : '') + ' ' + (sub ? sub.textContent : '')).trim().toLowerCase();
+      var base = name.split(':')[0];
+      var key = (c.getAttribute('data-image-detail') || '') + ':' + (c.getAttribute('data-tag') || '');
+      var match = querying ? (name.indexOf(ql) >= 0 || base.indexOf(ql) >= 0) : true;
+      var duplicate = querying && !!hubNames[key];
+      var ok;
+      if (querying) ok = match && !duplicate && (showInstalled || hubVisible === 0);
+      else ok = showInstalled && match;
+      c.hidden = !ok;
+      if (ok){ c.style.display = 'flex'; instVisible++; }
+    });
+    var unknown = querying && hubVisible === 0 && instVisible === 0;
+    if (createRow){
+      createRow.hidden = !unknown;
+      createRow.style.display = unknown ? 'flex' : 'none';
+      if (createText) createText.textContent = q;
+    }
     var empty = document.getElementById('libqempty');
     if (empty){
-      if (!querying && libActiveCat && visible === 0){
+      if (!querying && libActiveCat && hubVisible === 0 && instVisible === 0){
         empty.innerHTML = 'В категории «' + libActiveCat + '» пока нет примеров<br>Поиск идёт по всему Docker Hub';
         empty.hidden = false;
       } else {
@@ -4387,6 +4340,7 @@ CMD ["python3", "app.py"]</textarea>
       dns: ['DNS', 'Серверы имён для контейнера вместо системных.', 'https://docs.docker.com/reference/cli/docker/container/run/#dns'],
       network: ['Сеть', 'Какой сетью подключён контейнер: bridge — обычная изолированная сеть по умолчанию.', 'https://docs.docker.com/reference/cli/docker/container/run/#network'],
       'lan-access': ['Доступ с других устройств', 'Пока выключено, приложение открывается только на этом iPhone по адресу localhost:<порт>. Включите, чтобы другие устройства могли открыть его по адресу телефона.'],
+      'group-lan-access': ['Доступ группы с других устройств', 'Групповая настройка приоритетнее индивидуальной: если включено, все приложения группы доступны с других устройств, даже если у приложения доступ выключен. Если приложение изъять из группы, снова действует его собственный доступ.'],
       memory: ['Память, МБ', 'Максимальный объём памяти контейнера в мегабайтах (--memory). Если контейнер превысит лимит, он будет остановлен.', 'https://docs.docker.com/reference/cli/docker/container/run/#memory'],
       cpus: ['Процессор (ядер)', 'Сколько ядер процессора может использовать контейнер (--cpus).', 'https://docs.docker.com/reference/cli/docker/container/run/#cpus'],
       cpu: ['Лимит процессора', 'Сколько процессора может занимать контейнер.', 'https://docs.docker.com/reference/cli/docker/container/run/#cpu'],
@@ -4426,106 +4380,229 @@ CMD ["python3", "app.py"]</textarea>
     });
 
     function docUrl(a){ return 'https://docs.docker.com/reference/cli/docker/container/run/' + (a || ''); }
-    var ADV_PARAMS = [
-      {k:'restart', label:'Перезапуск'},
-      {k:'memory', label:'Память, МБ'},
-      {k:'cpus', label:'Процессор (ядер)'},
-      {k:'user', label:'Пользователь'},
-      {k:'privileged', label:'Привилегированный'},
-      {k:'label', label:'Метки (KEY=value)'},
-      {k:'shm-size', label:'Размер /dev/shm, МБ'},
-      {k:'log-driver', label:'Драйвер журнала'},
-      {k:'log-opt', label:'Ротация журнала'},
-      {k:'volume', label:'Тома'},
-      {k:'ports', label:'Ещё порты'}
-    ];
-    var UNSUPPORTED_DOCKER = ['entrypoint', 'hostname', 'workdir', 'extra hosts', 'DNS', 'capabilities', 'devices', 'read-only rootfs', 'pids-limit', 'ulimits', 'memory-swap', 'cpu-shares', 'init', 'stop-signal/timeout', 'healthcheck', 'expose'];
-    var addPop = document.createElement('div');
-    addPop.id = 'addSettingPop';
-    var lastAdvSelect = null;
-    addPop.innerHTML = '<div class="aspanel"><div class="ashead"><input id="addSettingSearch" placeholder="Поиск параметра" autocomplete="off"><button data-add-cancel="1">Отмена</button></div><div class="aslist" id="addSettingList"></div></div>';
-    swrap.appendChild(addPop);
-    var addSearch = byId('addSettingSearch');
-    var addList = byId('addSettingList');
-    function renderAddOpts(q){
-      q = (q || '').trim().toLowerCase();
-      addList.innerHTML = '';
-      var g1 = document.createElement('div');
-      g1.className = 'asgroup';
-      g1.textContent = 'Поддерживается';
-      addList.appendChild(g1);
-      var found = 0;
-      ADV_PARAMS.forEach(function(o){
-        var h = HELPS[o.k] || {};
-        if (q && (o.label + ' ' + (h[1] || '')).toLowerCase().indexOf(q) < 0) return;
-        var b = document.createElement('button');
-        b.className = 'asopt';
-        b.setAttribute('data-add-key', o.k);
-        b.innerHTML = o.label + '<small>' + (h[1] || '') + '</small>';
-        addList.appendChild(b);
-        found++;
-      });
-      var uns = UNSUPPORTED_DOCKER.filter(function(u){ return !q || u.toLowerCase().indexOf(q) >= 0; });
-      if (uns.length){
-        var g2 = document.createElement('div');
-        g2.className = 'asgroup';
-        g2.textContent = 'Пока не поддерживается ядром — добавим после API';
-        addList.appendChild(g2);
-        uns.forEach(function(u){
-          var d = document.createElement('div');
-          d.className = 'asopt off';
-          d.textContent = u;
-          addList.appendChild(d);
-        });
+    var ADV_FIELDS = {
+      restart: {label:'Перезапуск', repeat:false, help:'restart', control:'cycle', cycle:['при сбое','нет','всегда'], val:'при сбое'},
+      memory: {label:'Память, МБ', repeat:false, help:'memory', control:'num', val:'512'},
+      cpus: {label:'Процессор (ядер)', repeat:false, help:'cpus', control:'num', val:'2'},
+      user: {label:'Пользователь', repeat:false, help:'user', control:'text', val:'root'},
+      privileged: {label:'Привилегированный', repeat:false, help:'privileged', control:'switch'},
+      label: {label:'Метки (KEY=value)', repeat:true, help:'label', control:'text', val:'', placeholder:'KEY=value'},
+      'shm-size': {label:'Размер /dev/shm, МБ', repeat:false, help:'shm-size', control:'num', val:'64'},
+      'log-driver': {label:'Драйвер журнала', repeat:false, help:'log-driver', control:'cycle', cycle:['json-file','local','none'], val:'json-file'},
+      'log-opt': {label:'Ротация журнала', repeat:false, help:'log-opt', control:'rot', v1:'10', v2:'3'},
+      volume: {label:'Тома', repeat:true, help:'volume', control:'text', val:'', placeholder:'имя:/путь[:ro]'},
+      ports: {label:'Ещё порты', repeat:true, help:'ports', control:'text', val:'', placeholder:'8081:80[/udp]'}
+    };
+    var ADV_ORDER = ['restart','memory','cpus','user','privileged','label','shm-size','log-driver','log-opt','volume','ports'];
+    function escAttr(v){ return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+    function advRowsEl(mode){ return document.getElementById(mode === 'create' ? 'createAdvRows' : 'advSettingsList'); }
+    function advSelectEl(mode){ return document.getElementById(mode === 'create' ? 'createAdvSelect' : 'editAdvSelect'); }
+    function advRowHtml(key, valOverride){
+      var f = ADV_FIELDS[key];
+      if (!f) return '';
+      var qh = ' <button class="qhelp" data-help="' + f.help + '">?</button>';
+      var head = '<span class="k">' + f.label + qh + '</span>';
+      var body = '', cls = 'row plain adv-row';
+      if (f.control === 'cycle'){
+        var v = (valOverride != null && valOverride !== '') ? valOverride : f.val;
+        cls += ' tap';
+        body = head + '<span class="v">' + v + '</span>';
+        return '<div class="swipe-row"><button class="swipe-del" data-adv-del="1">Удалить</button><div class="' + cls + '" data-adv-param="' + key + '" data-cycle="' + f.cycle.join('|') + '">' + body + '</div></div>';
       }
-      if (!found && !uns.length){
-        var n = document.createElement('div');
-        n.className = 'asgroup';
-        n.textContent = 'Ничего не найдено';
-        addList.appendChild(n);
+      if (f.control === 'num'){
+        var nv = (valOverride != null && valOverride !== '') ? valOverride : f.val;
+        body = head + '<input class="input adv-num" value="' + escAttr(nv) + '" inputmode="numeric">';
+      } else if (f.control === 'text'){
+        var tv = (valOverride != null) ? valOverride : f.val;
+        body = head + '<input class="input adv-input" value="' + escAttr(tv) + '"' + (f.placeholder ? ' placeholder="' + f.placeholder + '"' : '') + '>';
+      } else if (f.control === 'switch'){
+        var on = valOverride === 'on' ? ' on' : '';
+        body = '<div class="grow"><div class="t" style="font-size:15px;font-weight:500">' + f.label + qh + '</div></div><span class="switch' + on + '"></span>';
+      } else if (f.control === 'rot'){
+        var rv1 = (valOverride && valOverride.v1) ? valOverride.v1 : f.v1;
+        var rv2 = (valOverride && valOverride.v2) ? valOverride.v2 : f.v2;
+        body = head + '<span class="v" style="display:flex;align-items:center;gap:4px;font-weight:400;color:var(--label2);font-size:12px"><input class="input adv-num" style="width:48px;max-width:48px" value="' + escAttr(rv1) + '" inputmode="numeric"> МБ · <input class="input adv-num" style="width:40px;max-width:40px" value="' + escAttr(rv2) + '" inputmode="numeric"> файлов</span>';
       }
+      return '<div class="swipe-row"><button class="swipe-del" data-adv-del="1">Удалить</button><div class="' + cls + '" data-adv-param="' + key + '">' + body + '</div></div>';
     }
-    if (addSearch) addSearch.addEventListener('input', function(){ renderAddOpts(addSearch.value); });
-    addPop.addEventListener('click', function(e){
-      if (e.target === addPop || (e.target.closest && e.target.closest('[data-add-cancel]'))){ addPop.style.display = 'none'; return; }
-      var opt = e.target.closest && e.target.closest('[data-add-key]');
-      if (!opt) return;
-      var k = opt.getAttribute('data-add-key');
-      if (lastAdvSelect){
-        lastAdvSelect.value = k;
-        lastAdvSelect.dispatchEvent(new Event('change', {bubbles:true}));
-        var mode = lastAdvSelect.getAttribute('data-adv-select');
-        var list = document.getElementById(mode === 'create' ? 'createAdvRows' : 'advSettingsList');
-        var row = list ? list.querySelector('[data-adv-param="' + k + '"]') : null;
-        if (row && row.scrollIntoView) row.scrollIntoView({block:'nearest'});
-      }
-      addPop.style.display = 'none';
-    });
-    // выпадающий список параметров Docker в «Расширенных настройках» (s-create, s-edit)
-    document.querySelectorAll('[data-adv-select]').forEach(function(sel){
-      var mode = sel.getAttribute('data-adv-select');
-      var list = document.getElementById(mode === 'create' ? 'createAdvRows' : 'advSettingsList');
-      sel.setAttribute('data-prev', sel.value);
-      function showParam(){
-        if (!list) return;
-        var v = sel.value;
-        list.querySelectorAll('[data-adv-param]').forEach(function(r){ r.hidden = r.getAttribute('data-adv-param') !== v; });
-      }
-      sel.addEventListener('change', function(){
-        if (sel.value === 'all'){
-          lastAdvSelect = sel;
-          renderAddOpts('');
-          if (addSearch) addSearch.value = '';
-          addPop.style.display = 'flex';
-          if (addSearch) setTimeout(function(){ addSearch.focus(); }, 80);
-          sel.value = sel.getAttribute('data-prev') || 'restart';
-        } else {
-          sel.setAttribute('data-prev', sel.value);
-        }
-        showParam();
+    function refreshAdvOptions(mode){
+      var sel = advSelectEl(mode), list = advRowsEl(mode);
+      if (!sel || !list) return;
+      var have = {};
+      list.querySelectorAll('[data-adv-param]').forEach(function(r){ var k = r.getAttribute('data-adv-param'); have[k] = (have[k] || 0) + 1; });
+      var cur = sel.value;
+      sel.innerHTML = '';
+      var ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = 'Добавить параметр';
+      sel.appendChild(ph);
+      ADV_ORDER.forEach(function(k){
+        var f = ADV_FIELDS[k];
+        if (!f.repeat && have[k]) return;
+        var o = document.createElement('option');
+        o.value = k;
+        o.textContent = f.label;
+        sel.appendChild(o);
       });
-      showParam();
+      if (cur && Array.prototype.some.call(sel.options, function(o){ return o.value === cur; })) sel.value = cur;
+      else sel.value = '';
+    }
+    function addAdvParam(mode, key, valOverride){
+      var list = advRowsEl(mode);
+      if (!list || !ADV_FIELDS[key]) return null;
+      var tmp = document.createElement('div');
+      tmp.innerHTML = advRowHtml(key, valOverride);
+      var wrap = tmp.firstElementChild;
+      list.appendChild(wrap);
+      refreshAdvOptions(mode);
+      return wrap;
+    }
+    document.querySelectorAll('[data-adv-add]').forEach(function(sel){
+      var mode = sel.getAttribute('data-adv-add');
+      refreshAdvOptions(mode);
+      sel.addEventListener('change', function(){
+        var k = sel.value;
+        if (!k) return;
+        addAdvParam(mode, k);
+        refreshAdvOptions(mode);
+        sel.value = '';
+        showToast('Добавлено: ' + ADV_FIELDS[k].label);
+      });
     });
+    // удаление строк параметров свайпом влево (или правой кнопкой/долгим нажатием)
+    function advDeleteWrap(wrap){
+      var list = wrap && wrap.parentElement;
+      if (!list) return;
+      var mode = list.id === 'createAdvRows' ? 'create' : 'edit';
+      list.removeChild(wrap);
+      refreshAdvOptions(mode);
+      showToast('Параметр удалён');
+    }
+    ['createAdvRows','advSettingsList'].forEach(function(id){
+      var container = document.getElementById(id);
+      if (!container) return;
+      var swipe = null;
+      container.addEventListener('pointerdown', function(e){
+        if (e.target.closest && e.target.closest('button,input,select,textarea')) return;
+        var r = e.target.closest && e.target.closest('.adv-row');
+        if (!r) return;
+        swipe = {x:e.clientX, y:e.clientY, wrap:r.closest('.swipe-row')};
+      });
+      container.addEventListener('pointermove', function(e){
+        if (!swipe || !swipe.wrap) return;
+        var dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.3){
+          container.querySelectorAll('.swipe-row.swiped').forEach(function(w){ if (w !== swipe.wrap) w.classList.remove('swiped'); });
+          if (dx < -45) swipe.wrap.classList.add('swiped');
+          else if (dx > 25) swipe.wrap.classList.remove('swiped');
+        }
+      });
+      container.addEventListener('pointerup', function(){ swipe = null; });
+      container.addEventListener('pointercancel', function(){ swipe = null; });
+      container.addEventListener('contextmenu', function(e){
+        var r = e.target.closest && e.target.closest('.adv-row');
+        if (!r) return;
+        e.preventDefault();
+        var w = r.closest('.swipe-row');
+        container.querySelectorAll('.swipe-row.swiped').forEach(function(x){ if (x !== w) x.classList.remove('swiped'); });
+        if (w) w.classList.toggle('swiped');
+      });
+      container.addEventListener('click', function(e){
+        var del = e.target.closest && e.target.closest('[data-adv-del]');
+        if (del){
+          advDeleteWrap(del.closest('.swipe-row'));
+          return;
+        }
+        var r = e.target.closest && e.target.closest('.adv-row');
+        if (r){
+          var w = r.closest('.swipe-row');
+          if (w && w.classList.contains('swiped')){
+            w.classList.remove('swiped');
+            e.stopPropagation();
+          }
+        }
+      });
+    });
+    // «Вставить из docker run» — лист вставки команды и разбор параметров
+    var pasteRunMode = 'create';
+    var pasteRunModal = document.getElementById('pasteRunModal');
+    var pasteRunText = document.getElementById('pasteRunText');
+    var pasteRunApply = document.getElementById('pasteRunApply');
+    function openPasteRun(mode){
+      pasteRunMode = mode;
+      if (pasteRunText) pasteRunText.value = 'docker run -d -p 8080:80 --name web nginx:alpine';
+      if (pasteRunModal) pasteRunModal.style.display = 'flex';
+      if (pasteRunText) setTimeout(function(){ pasteRunText.focus(); }, 60);
+    }
+    document.querySelectorAll('#createPasteDocker, #editPasteDocker').forEach(function(b){
+      b.addEventListener('click', function(){ openPasteRun(b.id === 'editPasteDocker' ? 'edit' : 'create'); });
+    });
+    function applyDockerRun(){
+      var cmd = pasteRunText ? pasteRunText.value.trim() : '';
+      if (!cmd){ showToast('Вставьте команду docker run'); return; }
+      var tokens = (cmd.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(function(t){
+        if ((t[0] === '"' && t[t.length-1] === '"') || (t[0] === "'" && t[t.length-1] === "'")) return t.slice(1, -1);
+        return t;
+      });
+      var start = 0;
+      if (tokens[0] === 'docker' && tokens[1] === 'run') start = 2;
+      else if (tokens[0] === 'run') start = 1;
+      var mode = pasteRunMode, image = '', name = '', ports = [], labels = [], volumes = [];
+      var restart = '', memory = '', cpus = '', user = '', privileged = false, shm = '', logDriver = '';
+      for (var i = start; i < tokens.length; i++){
+        var t = tokens[i];
+        if (t === '-d' || t === '--detach' || t === '--rm' || t === '-it' || t === '-i' || t === '-t' || t === '--interactive' || t === '--tty') continue;
+        if (t === '--name'){ name = tokens[++i] || ''; continue; }
+        if (t === '-p' || t === '--publish'){ ports.push(tokens[++i] || ''); continue; }
+        if (t === '--label' || t === '-l'){ labels.push(tokens[++i] || ''); continue; }
+        if (t === '-v' || t === '--volume'){ volumes.push(tokens[++i] || ''); continue; }
+        if (t === '--restart'){ restart = tokens[++i] || ''; continue; }
+        if (t === '-m' || t === '--memory'){ var mv = tokens[++i] || ''; var mm = mv.match(/^(\d+)/); memory = mm ? mm[1] : mv; continue; }
+        if (t === '--cpus'){ cpus = tokens[++i] || ''; continue; }
+        if (t === '--user' || t === '-u'){ user = tokens[++i] || ''; continue; }
+        if (t === '--privileged'){ privileged = true; continue; }
+        if (t === '--shm-size'){ var sv = tokens[++i] || ''; var sm = sv.match(/^(\d+)/); shm = sm ? sm[1] : sv; continue; }
+        if (t === '--log-driver'){ logDriver = tokens[++i] || ''; continue; }
+        if (t === '--log-opt'){ tokens[++i] || ''; continue; }
+        if (t.indexOf('-') === 0 && t.length > 1){
+          if (i + 1 < tokens.length && tokens[i+1][0] !== '-') i++;
+          continue;
+        }
+        image = t;
+      }
+      if (!image) image = 'nginx:alpine';
+      var nameInput = document.getElementById(mode === 'create' ? 'createName' : 'editName');
+      var imageInput = document.getElementById(mode === 'create' ? 'createImage' : 'editImage');
+      if (imageInput) imageInput.value = image;
+      if (name && nameInput) nameInput.value = name;
+      if (ports.length){
+        var p0 = ports[0];
+        var parts = p0.split(':');
+        var host = parts.length > 1 ? parts[0] : '';
+        var cont = parts.length > 1 ? parts[parts.length-1].split('/')[0] : parts[0];
+        var portInput = document.getElementById(mode === 'create' ? 'createPort' : 'editPort');
+        if (portInput){
+          if (host) portInput.value = host;
+          var prow = portInput.closest('.row');
+          var all = prow ? prow.querySelectorAll('input.tiny') : [];
+          if (all.length > 1 && cont) all[1].value = cont;
+        }
+        for (var pi = 1; pi < ports.length; pi++) addAdvParam(mode, 'ports', ports[pi]);
+      }
+      labels.forEach(function(v){ addAdvParam(mode, 'label', v); });
+      volumes.forEach(function(v){ addAdvParam(mode, 'volume', v); });
+      if (restart) addAdvParam(mode, 'restart', restart);
+      if (memory) addAdvParam(mode, 'memory', memory);
+      if (cpus) addAdvParam(mode, 'cpus', cpus);
+      if (user) addAdvParam(mode, 'user', user);
+      if (privileged) addAdvParam(mode, 'privileged', 'on');
+      if (shm) addAdvParam(mode, 'shm-size', shm);
+      if (logDriver) addAdvParam(mode, 'log-driver', logDriver);
+      if (pasteRunModal) pasteRunModal.style.display = 'none';
+      showToast('Параметры заполнены из команды');
+    }
+    if (pasteRunApply) pasteRunApply.addEventListener('click', applyDockerRun);
   }
 
   // ---------- доработки UX: свитчи, доступ, порт, сброс, журналы, отчёты ----------
@@ -4571,6 +4648,18 @@ CMD ["python3", "app.py"]</textarea>
         lanAllowed = sw.classList.contains('on');
         applyLanState(sw.id);
       }
+      if (sw.id === 'libInstalledSwitch'){
+        var linp2 = document.getElementById('libqinput');
+        filterLib(linp2 ? linp2.value : '');
+        showToast(sw.classList.contains('on') ? 'Показаны установленные' : 'Установленные скрыты');
+        return;
+      }
+      if (sw.id === 'groupLanSwitch'){
+        groupLanAllowed = sw.classList.contains('on');
+        applyGroupShare();
+        showToast(groupLanAllowed ? 'Доступ группы включён — все приложения доступны с других устройств' : 'Доступ группы выключен — действует индивидуальный доступ');
+        return;
+      }
       if (sw.closest('#s-create,#s-edit')) return;
       return;
     }
@@ -4583,6 +4672,14 @@ CMD ["python3", "app.py"]</textarea>
   });
 
   var lanAllowed = false;
+  var groupLanAllowed = false;
+  function applyGroupShare(){
+    document.querySelectorAll('.share-menu-item.share-group').forEach(function(b){
+      b.disabled = !groupLanAllowed;
+      b.classList.toggle('is-disabled', !groupLanAllowed);
+      b.title = groupLanAllowed ? '' : 'Включите доступ группы с других устройств';
+    });
+  }
   function lanAddr(port){ return (lanAllowed ? 'http://192.168.1.42:' : 'http://localhost:') + port; }
   function applyLanState(skipSwitch){
     var val = document.getElementById('detailLanVal');
@@ -4604,7 +4701,7 @@ CMD ["python3", "app.py"]</textarea>
     if (ea) ea.innerHTML = 'Адрес для подключения: <span class="mono">' + lanAddr('8081') + '</span>';
     var cp = document.getElementById('createPort');
     var ca = document.getElementById('createAddrLine');
-    if (ca) ca.innerHTML = 'Адрес: <span class="mono">' + lanAddr(cp ? (cp.value.replace(/\D/g, '') || '8080') : '8080') + '</span>';
+    if (ca) ca.innerHTML = 'Адрес: <span class="mono">' + lanAddr(cp ? (cp.value.replace(/\D/g, '') || '<порт>') : '<порт>') + '</span>';
     var rt = document.getElementById('shareRecipeText');
     if (rt) rt.textContent = 'nextcloud:29 · порт 8080 → 80 · TZ=Europe/Moscow' + (lanAllowed ? '' : ' · только этот iPhone');
     document.querySelectorAll('.share-btn').forEach(function(b){
@@ -4613,9 +4710,15 @@ CMD ["python3", "app.py"]</textarea>
       b.title = lanAllowed ? '' : 'Включите доступ с других устройств';
     });
     document.querySelectorAll('.share-menu-item').forEach(function(b){
-      b.disabled = !lanAllowed;
-      b.classList.toggle('is-disabled', !lanAllowed);
-      b.title = lanAllowed ? '' : (b.classList.contains('share-group') ? 'Доступ с других устройств выключен у одного из участников' : 'Включите доступ с других устройств');
+      if (b.classList.contains('share-group')){
+        b.disabled = !groupLanAllowed;
+        b.classList.toggle('is-disabled', !groupLanAllowed);
+        b.title = groupLanAllowed ? '' : 'Включите доступ группы с других устройств';
+      } else {
+        b.disabled = !lanAllowed;
+        b.classList.toggle('is-disabled', !lanAllowed);
+        b.title = lanAllowed ? '' : 'Включите доступ с других устройств';
+      }
     });
   }
   var qrAllowLan = document.getElementById('qrAllowLan');
@@ -4703,16 +4806,6 @@ CMD ["python3", "app.py"]</textarea>
       }
       return;
     }
-    var pr = e.target.closest && e.target.closest('#createPasteRun, #editPasteRun');
-    if (pr){
-      var body = pr.closest('.scrollwrap') || pr.parentElement;
-      body.querySelectorAll('[data-cycle]').forEach(function(row){
-        var k = row.querySelector('.k');
-        if (k && /Перезапуск/.test(k.textContent)){ var v = row.querySelector('.v'); if (v) v.textContent = 'всегда'; }
-      });
-      showToast('Параметры запуска вставлены');
-      return;
-    }
     if (e.target.closest && e.target.closest('[data-delapp]')){
       var m = document.getElementById('appDelModal'); if (m) m.style.display = 'flex';
     }
@@ -4738,7 +4831,7 @@ CMD ["python3", "app.py"]</textarea>
     inp.addEventListener('input', function(){
       if (id === 'createPort'){
         var p = inp.value.replace(/\D/g, '') || '0';
-        var warn = document.getElementById('createPortWarn'); if (warn) warn.hidden = (p === '8080');
+        var warn = document.getElementById('createPortWarn'); if (warn) warn.hidden = (p !== '8080');
         applyLanState();
       }
     });
@@ -4770,7 +4863,7 @@ CMD ["python3", "app.py"]</textarea>
       var qinp = document.getElementById('libqinput');
       var qval = qinp ? qinp.value.trim() : '';
       var ci = document.getElementById('createImage'); if (ci) ci.value = qval;
-      var cn = document.getElementById('createName'); if (cn) cn.value = (qval.split('/').pop().split(':')[0] || 'мой-сайт');
+      clearCreateNamePort();
       go('create');
     }
     else if (a === 'import-image'){ go('build'); }
@@ -4856,77 +4949,6 @@ CMD ["python3", "app.py"]</textarea>
 
   var editLogRow = document.getElementById('editLogRow');
   if (editLogRow) editLogRow.addEventListener('click', function(){ showToast('Журнал приложения очищен'); });
-
-  var imgCleanBtn = document.getElementById('imgCleanBtn');
-  if (imgCleanBtn) imgCleanBtn.addEventListener('click', function(){
-    var unused = Array.prototype.slice.call(document.querySelectorAll('#s-images .swipe-row[data-used="0"]'));
-    if (!unused.length){ showToast('Неиспользуемых нет'); return; }
-    pendingImgDel = unused; pendingImgCtx = 'prune';
-    setText('imageDelTitle', 'Удалить неиспользуемые образы?');
-    setText('imageDelText', 'Освободится 214 МБ. Используемые образы и приложения не затрагиваются.');
-    var cb = document.getElementById('imageDelConfirm'); if (cb) cb.textContent = 'Удалить неиспользуемые';
-    var m = document.getElementById('imageDelModal'); if (m) m.style.display = 'flex';
-  });
-
-  // s-images: свайп влево — «Удалить», кнопка «Создать приложение», тап — карточка образа
-  var imgScreen = document.getElementById('s-images');
-  if (imgScreen){
-    var imgSwipe = null;
-    imgScreen.addEventListener('pointerdown', function(e){
-      if (e.target.closest && e.target.closest('button')) return;
-      var r = e.target.closest && e.target.closest('.img-row');
-      if (!r) return;
-      imgSwipe = { x: e.clientX, y: e.clientY, wrap: r.closest('.swipe-row') };
-    });
-    imgScreen.addEventListener('pointermove', function(e){
-      if (!imgSwipe || !imgSwipe.wrap) return;
-      var dx = e.clientX - imgSwipe.x, dy = e.clientY - imgSwipe.y;
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      if (Math.abs(dx) > Math.abs(dy) * 1.3){
-        imgScreen.querySelectorAll('.swipe-row.swiped').forEach(function(w){ if (w !== imgSwipe.wrap) w.classList.remove('swiped'); });
-        if (dx < -45) imgSwipe.wrap.classList.add('swiped');
-        else if (dx > 25) imgSwipe.wrap.classList.remove('swiped');
-      }
-    });
-    imgScreen.addEventListener('pointerup', function(){ imgSwipe = null; });
-    imgScreen.addEventListener('pointercancel', function(){ imgSwipe = null; });
-    imgScreen.addEventListener('contextmenu', function(e){
-      var r = e.target.closest && e.target.closest('.img-row');
-      if (!r) return;
-      e.preventDefault();
-      var w = r.closest('.swipe-row');
-      imgScreen.querySelectorAll('.swipe-row.swiped').forEach(function(x){ if (x !== w) x.classList.remove('swiped'); });
-      if (w) w.classList.toggle('swiped');
-    });
-    imgScreen.addEventListener('click', function(e){
-      var del = e.target.closest && e.target.closest('[data-img-del]');
-      if (del){
-        var wrapDel = del.closest('.swipe-row');
-        pendingImgDel = wrapDel ? [wrapDel] : [];
-        pendingImgCtx = 'single';
-        setText('imageDelTitle', 'Удалить образ?');
-        setText('imageDelText', 'Образ будет удалён с устройства. Данные приложений и тома останутся.');
-        var cb0 = document.getElementById('imageDelConfirm'); if (cb0) cb0.textContent = 'Удалить образ';
-        var m0 = document.getElementById('imageDelModal'); if (m0) m0.style.display = 'flex';
-        return;
-      }
-      var cr = e.target.closest && e.target.closest('[data-img-create]');
-      if (cr){
-        setCreateImage(cr.getAttribute('data-img-create'), cr.getAttribute('data-tag'));
-        go('create');
-        return;
-      }
-      var r = e.target.closest && e.target.closest('.img-row');
-      if (r){
-        var w = r.closest('.swipe-row');
-        if (w && w.classList.contains('swiped')){ w.classList.remove('swiped'); return; }
-        if (w){
-          openImageDetail(w.getAttribute('data-image-detail'), w.getAttribute('data-tag'));
-          go('image');
-        }
-      }
-    });
-  }
 
   var errorReport = document.getElementById('errorReport');
   if (errorReport) errorReport.addEventListener('click', function(){
@@ -5410,10 +5432,6 @@ CMD ["python3", "app.py"]</textarea>
       showCtxMenu(vr, CTX_ITEMS, scr);
       return;
     }
-    var ic = e.target.closest && e.target.closest('#s-images .img-row');
-    if (ic){
-      e.preventDefault();
-    }
   });
 
   var IMG_INFO = {
@@ -5433,6 +5451,8 @@ CMD ["python3", "app.py"]</textarea>
       desc: 'MinIO is a high-performance, S3-compatible object storage server.\n\nExposed ports\n9000/tcp — S3 API and the web console\n9001/tcp — dedicated console port (newer releases)\n\nVolumes\n/data — object storage directory\n\nEnvironment variables\nMINIO_ROOT_USER — access key for the root user\nMINIO_ROOT_PASSWORD — secret key for the root user\n\nUsage: run minio server /data --console-address ":9001" with a mounted /data volume.' },
     memos: { head: 'Memos', defTag: 'latest', tags: ['latest', '0.24', '0.23'], size: '28 МБ', layers: '3', pulls: '400 млн', stars: '3,1 тыс.', updated: '1 неделю назад', docs: 'https://hub.docker.com/r/neosmemo/memos',
       desc: 'Memos is a lightweight, self-hosted note-taking application with a web interface.\n\nExposed ports\n5230/tcp — HTTP web interface\n\nVolumes\n/var/opt/memos — database and memo data\n\nEnvironment variables\nMEMOS_PORT — listening port (default: 5230)\nMEMOS_MODE — application mode (prod or dev)\n\nUsage: mount /var/opt/memos and publish 5230/tcp.' },
+    'my-tool': { head: 'My Tool', defTag: '1.0', tags: ['1.0', 'latest'], size: '24 МБ', layers: '2', pulls: '—', stars: '—', updated: 'локальный образ', docs: 'https://hub.docker.com',
+      desc: 'My Tool is a locally loaded image that is not present on Docker Hub.\n\nExposed ports\n8080/tcp — HTTP interface\n\nVolumes\n/data — persistent application data\n\nEnvironment variables\nAPP_MODE — application mode (prod or dev)\n\nUsage: run the image with port 8080 and mount /data to keep data between restarts.' },
     legacy: { head: 'Legacy Admin', defTag: '1.0', tags: ['1.0'], size: '220 МБ', layers: '5', pulls: '2 млн', stars: '12', updated: '2 года назад', platform: 'linux/amd64', docs: 'https://hub.docker.com',
       desc: 'Legacy Admin is an older management panel image.\n\nExposed ports\n8080/tcp — HTTP management interface\n\nVolumes\n/opt/legacy-admin/data — application data and settings\n\nEnvironment variables\nADMIN_USER — default administrator login\nADMIN_PASSWORD — default administrator password\n\nUsage: this image is built for linux/amd64 only and will not run on an iPhone without an arm64 build.' }
   };
@@ -5467,11 +5487,23 @@ CMD ["python3", "app.py"]</textarea>
     }
     var ct = document.getElementById('imgCustomTag'); if (ct) ct.value = '';
   }
+  function clearCreateNamePort(){
+    var cn = document.getElementById('createName'); if (cn) cn.value = '';
+    var cp = document.getElementById('createPort'); if (cp) cp.value = '';
+    if (cp){
+      var prow = cp.closest('.row');
+      var pins = prow ? prow.querySelectorAll('input.tiny') : [];
+      if (pins.length > 1) pins[1].value = '';
+    }
+    var warn = document.getElementById('createPortWarn'); if (warn) warn.hidden = true;
+    applyLanState();
+  }
   function setCreateImage(key, tag){
     var info = IMG_INFO[key] || {};
     var full = key + ':' + (tag || info.defTag || 'latest');
     var ci = document.getElementById('createImage'); if (ci) ci.value = full;
-    var cn = document.getElementById('createName'); if (cn) cn.value = key;
+    clearCreateNamePort();
+    var dlt = document.querySelector('#createDlBanner .dltitle'); if (dlt) dlt.textContent = 'Скачиваю ' + full;
   }
   var CAT_ORDER = ['nextcloud', 'portainer', 'nginx', 'alpine', 'postgres', 'python', 'minio', 'legacy'];
   document.querySelectorAll('#s-library .scroll > .card[data-cat]').forEach(function(c, i){
@@ -5513,14 +5545,14 @@ CMD ["python3", "app.py"]</textarea>
       var lqinp = document.getElementById('libqinput');
       var lqval = lqinp ? lqinp.value.trim() : '';
       var lci = document.getElementById('createImage'); if (lci) lci.value = lqval;
-      var lcn = document.getElementById('createName'); if (lcn) lcn.value = (lqval.split('/').pop().split(':')[0] || 'мой-сайт');
+      clearCreateNamePort();
       go('create');
       return;
     }
     var mc = e.target.closest && e.target.closest('[data-goto="create"]');
     if (mc && !mc.closest('#s-library')){
       var mci = document.getElementById('createImage'); if (mci) mci.value = 'nginx:alpine';
-      var mcn = document.getElementById('createName'); if (mcn) mcn.value = 'мой-сайт';
+      clearCreateNamePort();
     }
     var cbtn = e.target.closest && e.target.closest('#s-library .btn[data-goto="create"]');
     if (cbtn){
