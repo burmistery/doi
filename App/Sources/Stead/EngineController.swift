@@ -979,11 +979,22 @@ final class EngineController: ObservableObject {
     @Published var catalogSearchLoading = false
     @Published var catalogSearchQuery = ""
     @Published var catalogSearchError: String?
+    /// Постраничная загрузка Библиотеки: есть ли ещё страницы у категории/поиска,
+    /// идёт ли догрузка и текст ошибки догрузки (уже показанный список остаётся).
+    @Published var catalogHasMore: [String: Bool] = [:]
+    @Published var catalogLoadingMore = false
+    @Published var catalogMoreError: String?
+    @Published var catalogSearchHasMore = false
+    @Published var catalogSearchLoadingMore = false
+    @Published var catalogSearchMoreError: String?
     @Published var catalogImageInfo: [String: CatalogImageInfo] = [:]
     @Published var catalogImageInfoLoading: Set<String> = []
     @Published var catalogImageInfoErrors: [String: String] = [:]
     private let catalogClient: DockerHubCatalogClient
     private var catalogSearchSequence = 0
+    private var catalogSequences: [String: Int] = [:]
+    private var catalogPages: [String: Int] = [:]
+    private var catalogSearchPage = 1
     private var catalogImageInfoSequences: [String: Int] = [:]
     private var pullDebugPhase: PullProgress.Phase?
     private var pullDebugLayers = -1
@@ -6400,11 +6411,22 @@ extension EngineController {
         await loadCatalog(category: category, refresh: refresh)
     }
 
+    /// Первая страница категории: сбрасывает накопленные страницы, ошибку
+    /// догрузки и ставит `catalogHasMore[category.id]`.
     func loadCatalog(category: CatalogCategory, refresh: Bool = false) async {
+        let sequence = (catalogSequences[category.id] ?? 0) + 1
+        catalogSequences[category.id] = sequence
+        catalogPages[category.id] = 1
+        catalogHasMore[category.id] = false
+        catalogLoadingMore = false
+        catalogMoreError = nil
         catalogLoading = true
-        defer { catalogLoading = false }
-        let result = await catalogClient.load(category: category, refresh: refresh)
+        let result = await catalogClient.load(category: category, page: 1, refresh: refresh)
+        guard catalogSequences[category.id] == sequence else { return }
+        catalogLoading = false
         catalogRepositories[category.id] = result.repositories
+        catalogHasMore[category.id] = result.hasMore
+        catalogPages[category.id] = result.page > 0 ? result.page : 1
         catalogOffline = result.offline
         catalogError = result.error
         if let cache = await catalogClient.readCache() {
@@ -6412,10 +6434,51 @@ extension EngineController {
         }
     }
 
-    /// Поднять каталог и категории из кэша без сети.
+    /// Догрузить следующую страницу категории. Повторный вызов во время
+    /// загрузки — no-op; при ошибке уже показанный список не меняется,
+    /// текст ошибки остаётся в `catalogMoreError` для кнопки «Повторить».
+    func loadMoreCatalog(categoryID: String) async {
+        guard !catalogLoadingMore, !catalogLoading else { return }
+        guard catalogHasMore[categoryID] == true else { return }
+        guard let category = catalogCategories.first(where: { $0.id == categoryID }) else {
+            catalogMoreError = "Неизвестная категория «\(categoryID)»"
+            return
+        }
+        let sequence = catalogSequences[categoryID] ?? 0
+        let nextPage = (catalogPages[categoryID] ?? 1) + 1
+        catalogLoadingMore = true
+        catalogMoreError = nil
+        let result = await catalogClient.load(category: category, page: nextPage, refresh: false)
+        guard catalogSequences[categoryID] == sequence else { return }
+        catalogLoadingMore = false
+        if let error = result.error {
+            catalogMoreError = error
+            return
+        }
+        let existing = catalogRepositories[categoryID] ?? []
+        catalogRepositories[categoryID] = CatalogPaging.merge(
+            existing: existing,
+            incoming: result.repositories
+        )
+        catalogPages[categoryID] = result.page > 0 ? result.page : nextPage
+        catalogHasMore[categoryID] = result.hasMore
+        catalogMoreError = nil
+    }
+
+    /// Поднять каталог и категории из кэша без сети. Кэш хранит первые
+    /// страницы, поэтому для непустых категорий `catalogHasMore = true` —
+    /// следующая страница запросится из сети при прокрутке.
     func loadCachedCatalog() async {
+        catalogLoadingMore = false
+        catalogMoreError = nil
         if let cache = await catalogClient.readCache() {
             catalogRepositories = cache.repositories
+            catalogHasMore = [:]
+            catalogPages = [:]
+            for (id, repositories) in cache.repositories where !repositories.isEmpty {
+                catalogHasMore[id] = true
+                catalogPages[id] = 1
+            }
             if !cache.categories.isEmpty {
                 catalogCategories = cache.categories
             }
@@ -6424,6 +6487,8 @@ extension EngineController {
             catalogError = nil
         } else {
             catalogRepositories = [:]
+            catalogHasMore = [:]
+            catalogPages = [:]
             catalogUpdatedAt = nil
             catalogOffline = true
             catalogError = nil
@@ -6437,6 +6502,10 @@ extension EngineController {
         catalogSearchSequence &+= 1
         let sequence = catalogSearchSequence
         catalogSearchQuery = query
+        catalogSearchPage = 1
+        catalogSearchHasMore = false
+        catalogSearchMoreError = nil
+        catalogSearchLoadingMore = false
         guard !query.isEmpty else {
             catalogSearchResults = []
             catalogSearchLoading = false
@@ -6445,11 +6514,41 @@ extension EngineController {
         }
         catalogSearchLoading = true
         catalogSearchError = nil
-        let result = await catalogClient.search(query: query, refresh: refresh)
+        let result = await catalogClient.search(query: query, page: 1, refresh: refresh)
         guard sequence == catalogSearchSequence else { return }
         catalogSearchResults = result.repositories
         catalogSearchError = result.error
+        catalogSearchHasMore = result.hasMore
+        catalogSearchPage = result.page > 0 ? result.page : 1
         catalogSearchLoading = false
+    }
+
+    /// Догрузить следующую страницу поиска. При смене запроса/очистке/refresh
+    /// старый ответ отбрасывается по `catalogSearchSequence`; при ошибке
+    /// показанные результаты остаются, ошибка — в `catalogSearchMoreError`.
+    func loadMoreCatalogSearch() async {
+        guard !catalogSearchLoadingMore, !catalogSearchLoading else { return }
+        guard catalogSearchHasMore else { return }
+        let query = catalogSearchQuery
+        guard !query.isEmpty else { return }
+        let sequence = catalogSearchSequence
+        let nextPage = catalogSearchPage + 1
+        catalogSearchLoadingMore = true
+        catalogSearchMoreError = nil
+        let result = await catalogClient.search(query: query, page: nextPage, refresh: false)
+        guard sequence == catalogSearchSequence, query == catalogSearchQuery else { return }
+        catalogSearchLoadingMore = false
+        if let error = result.error {
+            catalogSearchMoreError = error
+            return
+        }
+        catalogSearchResults = CatalogPaging.merge(
+            existing: catalogSearchResults,
+            incoming: result.repositories
+        )
+        catalogSearchPage = result.page > 0 ? result.page : nextPage
+        catalogSearchHasMore = result.hasMore
+        catalogSearchMoreError = nil
     }
 
     /// Полное описание образа с Docker Hub (английский README целиком).

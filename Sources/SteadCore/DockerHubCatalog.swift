@@ -155,19 +155,96 @@ public struct CatalogLoadResult: Equatable, Sendable {
     public var fromCache: Bool
     public var offline: Bool
     public var error: String?
+    public var page: Int
+    public var hasMore: Bool
+    public var total: Int
 
     public init(
         categoryID: String,
         repositories: [CatalogRepository],
         fromCache: Bool,
         offline: Bool,
-        error: String? = nil
+        error: String? = nil,
+        page: Int = 1,
+        hasMore: Bool = false,
+        total: Int = 0
     ) {
         self.categoryID = categoryID
         self.repositories = repositories
         self.fromCache = fromCache
         self.offline = offline
         self.error = error
+        self.page = page
+        self.hasMore = hasMore
+        self.total = total
+    }
+}
+
+/// Страница `.data` категории Docker Hub с метаданными пагинации.
+public struct CatalogCategoryPage: Equatable, Sendable {
+    public var repositories: [CatalogRepository]
+    public var page: Int
+    public var pageSize: Int
+    public var total: Int
+    public var hasMore: Bool
+    public var rawCount: Int
+
+    public init(
+        repositories: [CatalogRepository],
+        page: Int,
+        pageSize: Int,
+        total: Int,
+        hasMore: Bool,
+        rawCount: Int
+    ) {
+        self.repositories = repositories
+        self.page = page
+        self.pageSize = pageSize
+        self.total = total
+        self.hasMore = hasMore
+        self.rawCount = rawCount
+    }
+}
+
+/// Страница поиска Docker Hub с `count`/`next` и признаком «есть ещё».
+public struct CatalogSearchPage: Equatable, Sendable {
+    public var repositories: [CatalogRepository]
+    public var page: Int
+    public var pageSize: Int
+    public var total: Int
+    public var hasMore: Bool
+    public var next: String?
+
+    public init(
+        repositories: [CatalogRepository],
+        page: Int,
+        pageSize: Int,
+        total: Int,
+        hasMore: Bool,
+        next: String?
+    ) {
+        self.repositories = repositories
+        self.page = page
+        self.pageSize = pageSize
+        self.total = total
+        self.hasMore = hasMore
+        self.next = next
+    }
+}
+
+/// Склейка страниц каталога: уже показанные карточки остаются на месте,
+/// новые дописываются в конец без дублей по `reference`.
+public enum CatalogPaging {
+    public static func merge(
+        existing: [CatalogRepository],
+        incoming: [CatalogRepository]
+    ) -> [CatalogRepository] {
+        var seen = Set(existing.map(\.reference))
+        var result = existing
+        for repository in incoming where seen.insert(repository.reference).inserted {
+            result.append(repository)
+        }
+        return result
     }
 }
 
@@ -191,19 +268,28 @@ public struct CatalogSearchResult: Equatable, Sendable {
     public var fromCache: Bool
     public var offline: Bool
     public var error: String?
+    public var page: Int
+    public var hasMore: Bool
+    public var total: Int
 
     public init(
         query: String,
         repositories: [CatalogRepository],
         fromCache: Bool = false,
         offline: Bool = false,
-        error: String? = nil
+        error: String? = nil,
+        page: Int = 1,
+        hasMore: Bool = false,
+        total: Int = 0
     ) {
         self.query = query
         self.repositories = repositories
         self.fromCache = fromCache
         self.offline = offline
         self.error = error
+        self.page = page
+        self.hasMore = hasMore
+        self.total = total
     }
 }
 
@@ -233,9 +319,11 @@ public enum DockerHubCatalog {
     /// `/v2/search/repositories/?category=<slug>` (пусто) не работают; страница
     /// категории Docker Hub отдаёт данные через `.data`-маршрут (React Router
     /// turbo-stream) — его и разбираем.
-    public static func categoryDataURL(slug: String) -> String {
+    public static func categoryDataURL(slug: String, page: Int = 1) -> String {
         let encoded = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
-        return "https://hub.docker.com/categories/\(encoded).data"
+        let base = "https://hub.docker.com/categories/\(encoded).data"
+        let cleanPage = max(1, page)
+        return cleanPage > 1 ? "\(base)?page=\(cleanPage)" : base
     }
 
     public static func repositoryURL(owner: String, name: String) -> String {
@@ -342,19 +430,34 @@ public enum DockerHubCatalog {
 
     /// Разбор `.data` страницы категории Docker Hub (turbo-stream: массив,
     /// ссылки — индексы элементов, ключи объектов `_N` — ссылки на имена).
+    /// Старая точка входа без метаданных пагинации.
     public static func parseCategoryRepositoriesResponse(
         slug: String,
         data: Data
     ) throws -> [CatalogRepository] {
+        try parseCategoryRepositoriesPage(slug: slug, data: data).repositories
+    }
+
+    /// Разбор страницы категории с `paging`: `page`, `pageSize`, `total`.
+    public static func parseCategoryRepositoriesPage(
+        slug: String,
+        data: Data,
+        page requestedPage: Int = 1
+    ) throws -> CatalogCategoryPage {
         let reader = try TurboStreamReader(data: data)
         let root = try reader.rootObject()
         var rawResults: [[String: Any]]?
+        var paging: [String: Any]?
+        var searchPayload: [String: Any]?
         for value in root.values {
             guard let object = value as? [String: Any] else { continue }
             let payload = (object["data"] as? [String: Any]) ?? object
             if let search = payload["searchResults"] as? [String: Any],
                let results = search["results"] as? [[String: Any]] {
                 rawResults = results
+                searchPayload = search
+                paging = (payload["paging"] as? [String: Any])
+                    ?? (search["paging"] as? [String: Any])
                 break
             }
         }
@@ -402,11 +505,37 @@ public enum DockerHubCatalog {
             result.append(repository)
         }
         _ = slug
-        return result
+        let resolvedPage = max(1, (paging?["page"] as? NSNumber)?.intValue ?? requestedPage)
+        let resolvedPageSize = (paging?["pageSize"] as? NSNumber)?.intValue
+            ?? (paging?["page_size"] as? NSNumber)?.intValue
+            ?? 0
+        let total = (paging?["total"] as? NSNumber)?.intValue
+            ?? (searchPayload?["total"] as? NSNumber)?.intValue
+            ?? 0
+        let hasMore = !rawResults.isEmpty
+            && resolvedPageSize > 0
+            && resolvedPage * resolvedPageSize < total
+        return CatalogCategoryPage(
+            repositories: result,
+            page: resolvedPage,
+            pageSize: resolvedPageSize,
+            total: total,
+            hasMore: hasMore,
+            rawCount: rawResults.count
+        )
     }
 
-    /// Разбор `GET /v2/search/repositories/?query=…`.
+    /// Разбор `GET /v2/search/repositories/?query=…` (без метаданных).
     public static func parseSearchResponse(_ data: Data) throws -> [CatalogRepository] {
+        try parseSearchPage(data).repositories
+    }
+
+    /// Разбор страницы поиска: `count`/`next`/`total` и `hasMore`.
+    public static func parseSearchPage(
+        _ data: Data,
+        page requestedPage: Int = 1,
+        pageSize requestedPageSize: Int = 50
+    ) throws -> CatalogSearchPage {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CatalogError.decoding
         }
@@ -452,7 +581,22 @@ public enum DockerHubCatalog {
             if left.pullCount != right.pullCount { return left.pullCount > right.pullCount }
             return left.reference < right.reference
         }
-        return result
+        let count = (object["count"] as? NSNumber)?.intValue ?? raw.count
+        let nextRaw = (object["next"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = (nextRaw?.isEmpty ?? true) ? nil : nextRaw
+        let resolvedPage = max(1, (object["page"] as? NSNumber)?.intValue ?? requestedPage)
+        let resolvedPageSize = max(0, (object["page_size"] as? NSNumber)?.intValue
+            ?? requestedPageSize)
+        let hasMore = !raw.isEmpty
+            && (next != nil || resolvedPage * resolvedPageSize < count)
+        return CatalogSearchPage(
+            repositories: result,
+            page: resolvedPage,
+            pageSize: resolvedPageSize,
+            total: count,
+            hasMore: hasMore,
+            next: next
+        )
     }
 
     /// Разбор `GET /v2/repositories/<owner>/<name>/`.
@@ -732,103 +876,147 @@ public actor DockerHubCatalogClient {
         }
     }
 
-    /// Загрузить категорию. Свежий кэш (моложе TTL) возвращается без сети,
-    /// если не просили `refresh`. При ошибке сети отдаётся последний кэш
-    /// (даже устаревший) с `offline = true`.
-    public func load(category: CatalogCategory, refresh: Bool = false) async -> CatalogLoadResult {
+    /// Загрузить категорию (страницу `page`, по умолчанию 1). Кэш хранит
+    /// только первую страницу: свежий кэш отдаёт `hasMore = true`, чтобы
+    /// догрузка следующей страницы пошла из сети. При ошибке сети для
+    /// страницы 1 отдаётся последний кэш (даже устаревший) с `offline = true`.
+    public func load(
+        category: CatalogCategory,
+        page: Int = 1,
+        refresh: Bool = false
+    ) async -> CatalogLoadResult {
+        let requestedPage = max(1, page)
         let cache = readCache() ?? CatalogCache()
         let cached = cache.repositories[category.id]
         let fresh = Date().timeIntervalSince(cache.updatedAt) < ttl
-        if !refresh, fresh, let cached, !cached.isEmpty {
+        if requestedPage == 1, !refresh, fresh, let cached, !cached.isEmpty {
             return CatalogLoadResult(
                 categoryID: category.id,
                 repositories: DockerHubCatalog.filteredRepositories(cached),
                 fromCache: true,
                 offline: false,
-                error: nil
+                error: nil,
+                page: 1,
+                hasMore: true,
+                total: 0
             )
         }
-        let urlString = DockerHubCatalog.categoryDataURL(slug: category.id)
+        let urlString = DockerHubCatalog.categoryDataURL(slug: category.id, page: requestedPage)
         guard URL(string: urlString) != nil else {
             return CatalogLoadResult(
                 categoryID: category.id,
-                repositories: cached ?? [],
-                fromCache: cached != nil,
+                repositories: requestedPage == 1 ? (cached ?? []) : [],
+                fromCache: requestedPage == 1 && cached != nil,
                 offline: true,
-                error: "не удалось собрать адрес категории"
+                error: "не удалось собрать адрес категории",
+                page: requestedPage,
+                hasMore: false,
+                total: 0
             )
         }
         do {
             let data = try await http.get(urlString)
-            let repositories = try DockerHubCatalog.parseCategoryRepositoriesResponse(
+            let parsed = try DockerHubCatalog.parseCategoryRepositoriesPage(
                 slug: category.id,
-                data: data
+                data: data,
+                page: requestedPage
             )
-            var updated = readCache() ?? CatalogCache()
-            updated.repositories[category.id] = repositories
-            updated.updatedAt = Date()
-            writeCache(updated)
+            if requestedPage == 1 {
+                var updated = readCache() ?? CatalogCache()
+                updated.repositories[category.id] = parsed.repositories
+                updated.updatedAt = Date()
+                writeCache(updated)
+            }
             return CatalogLoadResult(
                 categoryID: category.id,
-                repositories: repositories,
+                repositories: parsed.repositories,
                 fromCache: false,
                 offline: false,
-                error: nil
+                error: nil,
+                page: parsed.page,
+                hasMore: parsed.hasMore,
+                total: parsed.total
             )
         } catch {
             let message = (error as? CatalogError)?.description ?? String(describing: error)
+            let fallback = requestedPage == 1
+                ? DockerHubCatalog.filteredRepositories(cached ?? [])
+                : []
             return CatalogLoadResult(
                 categoryID: category.id,
-                repositories: DockerHubCatalog.filteredRepositories(cached ?? []),
-                fromCache: cached != nil,
+                repositories: fallback,
+                fromCache: requestedPage == 1 && cached != nil,
                 offline: true,
-                error: message
+                error: message,
+                page: requestedPage,
+                hasMore: false,
+                total: 0
             )
         }
     }
 
-    /// Поиск по всем образам Docker Hub: `?query=…&page_size=50`.
-    public func search(query: String, refresh: Bool = false) async -> CatalogSearchResult {
+    /// Поиск по всем образам Docker Hub: `?query=…&page_size=50&page=N`.
+    /// Кэш хранит первую страницу; свежий кэш отдаёт `hasMore = true`.
+    public func search(
+        query: String,
+        page: Int = 1,
+        refresh: Bool = false
+    ) async -> CatalogSearchResult {
         let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
-            return CatalogSearchResult(query: clean, repositories: [])
+            return CatalogSearchResult(query: clean, repositories: [], page: 1, hasMore: false, total: 0)
         }
+        let requestedPage = max(1, page)
         let key = clean.lowercased()
         let cache = readCache() ?? CatalogCache()
         let cached = cache.searches[key]
         let fresh = (cache.searchUpdatedAt[key].map { Date().timeIntervalSince($0) < ttl } ?? false)
-        if !refresh, fresh, let cached {
+        if requestedPage == 1, !refresh, fresh, let cached {
             return CatalogSearchResult(
                 query: clean,
                 repositories: DockerHubCatalog.filteredRepositories(cached),
                 fromCache: true,
                 offline: false,
-                error: nil
+                error: nil,
+                page: 1,
+                hasMore: true,
+                total: 0
             )
         }
-        let urlString = DockerHubCatalog.searchURL(query: clean)
+        let urlString = DockerHubCatalog.searchURL(query: clean, page: requestedPage)
         do {
             let data = try await http.get(urlString)
-            let repositories = try DockerHubCatalog.parseSearchResponse(data)
-            var updated = readCache() ?? CatalogCache()
-            updated.searches[key] = repositories
-            updated.searchUpdatedAt[key] = Date()
-            writeCache(updated)
+            let parsed = try DockerHubCatalog.parseSearchPage(data, page: requestedPage)
+            if requestedPage == 1 {
+                var updated = readCache() ?? CatalogCache()
+                updated.searches[key] = parsed.repositories
+                updated.searchUpdatedAt[key] = Date()
+                writeCache(updated)
+            }
             return CatalogSearchResult(
                 query: clean,
-                repositories: repositories,
+                repositories: parsed.repositories,
                 fromCache: false,
                 offline: false,
-                error: nil
+                error: nil,
+                page: parsed.page,
+                hasMore: parsed.hasMore,
+                total: parsed.total
             )
         } catch {
             let message = (error as? CatalogError)?.description ?? String(describing: error)
+            let fallback = requestedPage == 1
+                ? DockerHubCatalog.filteredRepositories(cached ?? [])
+                : []
             return CatalogSearchResult(
                 query: clean,
-                repositories: DockerHubCatalog.filteredRepositories(cached ?? []),
-                fromCache: cached != nil,
+                repositories: fallback,
+                fromCache: requestedPage == 1 && cached != nil,
                 offline: true,
-                error: message
+                error: message,
+                page: requestedPage,
+                hasMore: false,
+                total: 0
             )
         }
     }

@@ -287,7 +287,11 @@ final class DockerHubCatalogTests: XCTestCase {
         }
     }
 
-    private func makeCategoryDataFixture() -> Data {
+    private func makeCategoryDataFixture(
+        page: Int? = nil,
+        pageSize: Int? = nil,
+        total: Int? = nil
+    ) -> Data {
         var items: [Any] = [""]
         func add(_ value: Any) -> Int {
             items.append(value)
@@ -341,8 +345,20 @@ final class DockerHubCatalogTests: XCTestCase {
             ("star_count", add(0)),
         ])
         let results = add([nginx, ombi, sandbox, compose] as [Any])
-        let searchResults = object([("results", results)])
-        let data = object([("searchResults", searchResults)])
+        var searchPairs: [(String, Int)] = [("results", results)]
+        if let total {
+            searchPairs.append(("total", add(total)))
+        }
+        let searchResults = object(searchPairs)
+        var dataPairs: [(String, Int)] = [("searchResults", searchResults)]
+        if let page, let pageSize {
+            let paging = object([
+                ("page", add(page)),
+                ("pageSize", add(pageSize)),
+            ])
+            dataPairs.append(("paging", paging))
+        }
+        let data = object(dataPairs)
         let route = object([("data", data)])
         let routeKey = add("routes/_layout.categories.$category")
         items[0] = ["_\(routeKey)": route]
@@ -413,6 +429,86 @@ final class DockerHubCatalogTests: XCTestCase {
             slug: "web-servers",
             data: Data("{}".utf8)
         ))
+    }
+
+    func testCategoryPageURLAndPagingParser() throws {
+        XCTAssertEqual(
+            DockerHubCatalog.categoryDataURL(slug: "web-servers"),
+            "https://hub.docker.com/categories/web-servers.data"
+        )
+        XCTAssertEqual(
+            DockerHubCatalog.categoryDataURL(slug: "web-servers", page: 1),
+            "https://hub.docker.com/categories/web-servers.data"
+        )
+        XCTAssertEqual(
+            DockerHubCatalog.categoryDataURL(slug: "web-servers", page: 2),
+            "https://hub.docker.com/categories/web-servers.data?page=2"
+        )
+        XCTAssertTrue(
+            DockerHubCatalog.searchURL(query: "nginx", page: 2).contains("page=2")
+        )
+
+        let page2 = try DockerHubCatalog.parseCategoryRepositoriesPage(
+            slug: "web-servers",
+            data: makeCategoryDataFixture(page: 2, pageSize: 30, total: 22582),
+            page: 2
+        )
+        XCTAssertEqual(page2.page, 2)
+        XCTAssertEqual(page2.pageSize, 30)
+        XCTAssertEqual(page2.total, 22582)
+        XCTAssertEqual(page2.rawCount, 4)
+        XCTAssertEqual(page2.repositories.map(\.reference), ["nginx", "linuxserver/ombi"])
+        XCTAssertTrue(page2.hasMore)
+
+        let lastPage = try DockerHubCatalog.parseCategoryRepositoriesPage(
+            slug: "web-servers",
+            data: makeCategoryDataFixture(page: 2, pageSize: 30, total: 60),
+            page: 2
+        )
+        XCTAssertEqual(lastPage.page, 2)
+        XCTAssertEqual(lastPage.total, 60)
+        XCTAssertFalse(lastPage.hasMore, "2 * 30 < 60 — следующей страницы нет")
+    }
+
+    func testSearchPageParserCountNextAndHasMore() throws {
+        let json = """
+        {"count":120,"next":"https://hub.docker.com/v2/search/repositories/?query=nginx&page=2","page_size":50,"results":[
+          {"repo_name":"nginx","short_description":"Official build of Nginx","pull_count":1000,"star_count":50,"is_official":true},
+          {"repo_name":"acme/app","short_description":"Custom","pull_count":5,"star_count":1,"is_official":false}
+        ]}
+        """
+        let page = try DockerHubCatalog.parseSearchPage(Data(json.utf8), page: 1)
+        XCTAssertEqual(page.page, 1)
+        XCTAssertEqual(page.pageSize, 50)
+        XCTAssertEqual(page.total, 120)
+        XCTAssertEqual(page.repositories.map(\.reference), ["nginx", "acme/app"])
+        XCTAssertEqual(page.next, "https://hub.docker.com/v2/search/repositories/?query=nginx&page=2")
+        XCTAssertTrue(page.hasMore)
+
+        let lastJSON = """
+        {"count":120,"next":null,"page_size":50,"results":[
+          {"repo_name":"nginx","short_description":"Nginx","pull_count":1000,"star_count":50,"is_official":true}
+        ]}
+        """
+        let last = try DockerHubCatalog.parseSearchPage(Data(lastJSON.utf8), page: 3)
+        XCTAssertEqual(last.total, 120)
+        XCTAssertNil(last.next)
+        XCTAssertFalse(last.hasMore, "3 * 50 >= 120 и next отсутствует — страниц больше нет")
+
+        let countOnly = try DockerHubCatalog.parseSearchPage(Data(lastJSON.utf8), page: 1)
+        XCTAssertTrue(countOnly.hasMore, "без next, но 1 * 50 < 120 — есть ещё")
+    }
+
+    func testCatalogPagingMergeAppendsOnlyNewReferences() {
+        let nginx = CatalogRepository(name: "nginx", namespace: "library", isOfficial: true)
+        let ombi = CatalogRepository(name: "ombi", namespace: "linuxserver")
+        let redis = CatalogRepository(name: "redis", namespace: "library", isOfficial: true)
+        let merged = CatalogPaging.merge(
+            existing: [nginx, ombi],
+            incoming: [ombi, redis, nginx]
+        )
+        XCTAssertEqual(merged.map(\.reference), ["nginx", "linuxserver/ombi", "redis"])
+        XCTAssertEqual(merged.map(\.reference), [nginx.reference, ombi.reference, redis.reference])
     }
 
     func testParsePullCountAndRepositoryPath() {
@@ -488,6 +584,87 @@ final class DockerHubCatalogTests: XCTestCase {
         XCTAssertEqual(offline.repositories.map(\.reference), ["nginx", "linuxserver/ombi"])
         XCTAssertNotNil(offline.error)
         XCTAssertEqual(offline.categoryID, "web-servers")
+    }
+
+    func testCategorySecondPageURLAndNoCacheWrite() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-cat-p2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let cacheURL = DockerHubCatalog.cacheFileURL(root: temp)
+        let fixture = makeCategoryDataFixture(page: 2, pageSize: 30, total: 22582)
+        let http = FakeHTTP(payload: fixture)
+        let client = DockerHubCatalogClient(cacheURL: cacheURL, http: http, ttl: 24 * 60 * 60)
+        let category = CatalogCategory(id: "web-servers", title: "Web servers", query: "Web servers")
+
+        let result = await client.load(category: category, page: 2)
+        XCTAssertEqual(http.calls, ["https://hub.docker.com/categories/web-servers.data?page=2"])
+        XCTAssertFalse(result.offline)
+        XCTAssertFalse(result.fromCache)
+        XCTAssertEqual(result.page, 2)
+        XCTAssertEqual(result.total, 22582)
+        XCTAssertEqual(result.repositories.map(\.reference), ["nginx", "linuxserver/ombi"])
+        XCTAssertTrue(result.hasMore)
+        let cache = await client.readCache()
+        XCTAssertNil(cache, "вторая страница не перезаписывает кэш первой")
+
+        http.fail = true
+        let failed = await client.load(category: category, page: 3)
+        XCTAssertTrue(failed.offline)
+        XCTAssertNotNil(failed.error)
+        XCTAssertTrue(failed.repositories.isEmpty)
+        XCTAssertFalse(failed.hasMore)
+    }
+
+    func testFreshCacheReportsHasMore() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-cat-cache-more-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let http = FakeHTTP(payload: makeCategoryDataFixture())
+        let client = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: temp), http: http)
+        let category = CatalogCategory(id: "web-servers", title: "Web servers", query: "Web servers")
+        let live = await client.load(category: category)
+        XCTAssertFalse(live.hasMore, "старый ответ без paging — дополнительных страниц не обещаем")
+        let cached = await client.load(category: category)
+        XCTAssertTrue(cached.fromCache)
+        XCTAssertTrue(cached.hasMore, "свежий кэш первой страницы разрешает догрузку из сети")
+        XCTAssertEqual(cached.page, 1)
+    }
+
+    func testSearchSecondPageURLAndFirstPageCache() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("stead-catalog-search-p2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let firstPayload = Data("""
+        {"count":120,"next":"https://hub.docker.com/v2/search/repositories/?query=nginx&page=2","page_size":50,"results":[
+          {"repo_name":"nginx","short_description":"Nginx","pull_count":1000,"star_count":50,"is_official":true}
+        ]}
+        """.utf8)
+        let secondPayload = Data("""
+        {"count":120,"next":"https://hub.docker.com/v2/search/repositories/?query=nginx&page=3","page_size":50,"results":[
+          {"repo_name":"acme/nginx","short_description":"Custom Nginx","pull_count":5,"star_count":1,"is_official":false}
+        ]}
+        """.utf8)
+        let http = FakeHTTP(payload: firstPayload)
+        http.responder = { url in
+            url.contains("page=2") ? secondPayload : firstPayload
+        }
+        let client = DockerHubCatalogClient(cacheURL: DockerHubCatalog.cacheFileURL(root: temp), http: http)
+
+        let first = await client.search(query: "nginx")
+        XCTAssertEqual(http.calls[0], DockerHubCatalog.searchURL(query: "nginx"))
+        XCTAssertTrue(first.hasMore)
+        XCTAssertEqual(first.total, 120)
+        XCTAssertEqual(first.page, 1)
+
+        let second = await client.search(query: "nginx", page: 2)
+        XCTAssertTrue(http.calls[1].contains("page=2"), http.calls[1])
+        XCTAssertEqual(second.page, 2)
+        XCTAssertTrue(second.hasMore)
+        XCTAssertEqual(second.repositories.map(\.reference), ["acme/nginx"])
+
+        let cache = await client.readCache()
+        XCTAssertEqual(cache?.searches["nginx"]?.map(\.reference), ["nginx"], "кэш хранит первую страницу")
+        let cached = await client.search(query: "nginx")
+        XCTAssertTrue(cached.fromCache)
+        XCTAssertTrue(cached.hasMore)
+        XCTAssertEqual(cached.repositories.map(\.reference), ["nginx"])
     }
 
     func testSearchClientCacheStaleAndOffline() async throws {
