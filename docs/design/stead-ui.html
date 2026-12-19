@@ -93,7 +93,7 @@ button{font-family:inherit}
 .device[data-dev="duo"] #duorail .iconbtn svg{width:21px;height:21px}
 .device[data-dev="duo"] #s-apps .head-actions{display:none}
 .device[data-dev="duo"]:not([data-fold="1"]) .screen-wrap::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%);background:linear-gradient(180deg,rgba(0,0,0,.3),rgba(0,0,0,.12));box-shadow:0 0 14px 1px rgba(0,0,0,.45);z-index:55;pointer-events:none}
-.device[data-dev="duo"] .scroll.with-tabbar{padding-right:88px;padding-bottom:40px}
+.device[data-dev="duo"] .scroll.with-tabbar{padding-right:88px;padding-bottom:96px}
 .device[data-dev="duo"][data-fold="1"]{border-radius:8px 54px 54px 8px}
 .device[data-dev="duo"][data-fold="1"] .screen-wrap{border-radius:6px 42px 42px 6px;overflow:hidden}
 .device[data-dev="duo"]:not([data-fold="1"]) .scroll.with-tabbar{padding-left:88px;padding-right:88px}
@@ -134,7 +134,8 @@ button{font-family:inherit}
 @keyframes sheetIn{from{opacity:.4;transform:translateY(30px)}to{opacity:1;transform:none}}
 .scroll{flex:1;overflow-y:auto;padding:62px 16px 26px;scrollbar-width:none}
 .scroll::-webkit-scrollbar{display:none}
-.scroll.with-tabbar{padding-bottom:44px}
+.scroll.with-tabbar{padding-bottom:96px}
+.screen:not(.sheetmode):not(.overlay)>.scroll{padding-bottom:96px !important}
 .scroll.center-col{padding:62px 26px 40px;display:flex;flex-direction:column;justify-content:center;text-align:center}
 .center-col>*{align-self:center}
 
@@ -396,11 +397,30 @@ button{font-family:inherit}
 .logtools{display:flex;align-items:center;gap:8px;justify-content:space-between;margin:0 0 10px;flex-wrap:wrap}
 .logbox{background:#08090b;border-radius:16px;padding:12px 12px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);font-family:var(--mono);font-size:10.8px;line-height:1.66;color:#c9cdd4;overflow-x:auto;min-height:520px}
 .logbox .ln{white-space:pre-wrap;word-break:break-word}
-.logbox .ts{color:#565f6b;margin-right:7px}
-.logbox .ok{color:#7ee2a8}
-.logbox .warn{color:#ffb340}
-.logbox .err{color:#ff6b61}
+.logbox .ts{color:#40c8e0;margin-right:7px}
+.logbox .ok{color:#30d158}
+.logbox .warn{color:#ff9f0a}
+.logbox .err{color:#ff453a}
 .logbox .hl{color:#fff}
+.logbox.engine{font-size:9.8px;line-height:1.5}
+.logbox.engine .ln{display:grid;grid-template-columns:72px 10px 62px minmax(0,1fr);column-gap:5px;align-items:start;padding:1px 0;white-space:normal;word-break:normal}
+.logbox .lt{display:flex;flex-direction:column;line-height:1.3;min-width:0}
+.logbox .lt .ts{margin-right:0;white-space:nowrap}
+.logbox .off{color:#6b7280;font-size:8.8px;white-space:nowrap}
+.logbox .lvl{font-weight:700;text-align:center;line-height:1.3}
+.logbox.engine .ln.lvl-i .lvl{color:#30d158}
+.logbox.engine .ln.lvl-w .lvl{color:#ff9f0a}
+.logbox.engine .ln.lvl-e .lvl{color:#ff453a}
+.logbox .cat{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logbox .cat-kernel{color:#64d2ff}
+.logbox .cat-guest{color:#bf5af2}
+.logbox .cat-snap{color:#ffb340}
+.logbox .cat-linux{color:#7d7aff}
+.logbox .cat-containers{color:#ff7ea5}
+.logbox.engine .msg{min-width:0;white-space:pre-wrap;word-break:break-word}
+.logbox.engine .ln.lvl-i .msg{color:#d7dbe0}
+.logbox.engine .ln.lvl-w .msg{color:#ffb340}
+.logbox.engine .ln.lvl-e .msg{color:#ff6b61}
 .term{background:#0b0c0e;border-radius:16px;padding:12px;font-family:var(--mono);font-size:11.3px;line-height:1.62;flex:1;min-height:500px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);overflow-x:auto}
 .term .ln{white-space:pre-wrap;word-break:break-word;color:#fff}
 .term .out{white-space:pre-wrap;color:#8b939e;margin-bottom:4px}
@@ -528,7 +548,7 @@ input.sw:checked::after,.switch.on::after{left:22px}
 #s-apps .block:not(.grp)::after{border-radius:20px}
 #s-apps .blk-grid>.blk-btn.bl{border-bottom-left-radius:20px}
 #s-apps .blk-grid>.blk-btn.br{border-bottom-right-radius:20px}
-#s-apps .blk-ico:not(.folder){border-bottom-right-radius:20px}
+#s-apps .blk-ico:not(.folder){border-top-left-radius:20px;border-bottom-right-radius:20px}
 #s-apps .blk-ico.folder{padding:7px;gap:5px}
 #s-apps .blk-ico.folder .mini{border-radius:9px}
 #s-apps .blk-ico.folder .mini.blk-count{font-size:15px}
@@ -540,7 +560,7 @@ input.sw:checked::after,.switch.on::after{left:22px}
 #s-group .block::after{border-radius:20px}
 #s-group .blk-grid>.blk-btn.bl{border-bottom-left-radius:20px}
 #s-group .blk-grid>.blk-btn.br{border-bottom-right-radius:20px}
-#s-group .blk-ico:not(.folder){border-bottom-right-radius:20px}
+#s-group .blk-ico:not(.folder){border-top-left-radius:28px;border-bottom-right-radius:28px}
 #s-group .blk-info{top:calc(14.5% - 5px)}
 #s-group .blk-info .dot{width:10px;height:10px}
 #s-group .bcap{font-size:12px}
@@ -575,7 +595,7 @@ button.blk-cell{cursor:pointer}
 .blk-cell.tl{width:100%;height:100%;margin:0;background:transparent;background-image:none;box-shadow:none}
 .blk-ico{width:60%;height:auto;aspect-ratio:1/1;min-height:0;min-width:0;border-radius:0;display:grid;place-items:center;color:#fff;background-color:transparent;box-shadow:none}
 .blk-ico>.ic{width:49%;height:49%}
-.blk-ico:not(.folder){border-bottom-right-radius:28px}
+.blk-ico:not(.folder){border-top-left-radius:28px;border-bottom-right-radius:28px}
 .blk-ico.folder{width:60%;height:auto;aspect-ratio:1/1;min-height:0;min-width:0;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:8px;padding:10px;place-items:stretch;background:transparent;background-image:none;box-shadow:none;border:0;outline:0;border-radius:0;box-sizing:border-box;overflow:hidden}
 .blk-ico.folder .mini{width:100%;height:100%;min-width:0;min-height:0;border-radius:14px;display:grid;place-items:center;color:#fff;box-shadow:none !important;border:0 !important;outline:0 !important}
 .blk-ico.folder .mini.g-blue{background:linear-gradient(160deg,#64D2FF,#0A84FF)}
@@ -586,6 +606,10 @@ button.blk-cell{cursor:pointer}
 .blk-ico.folder .mini.g-indigo{background:linear-gradient(160deg,#7D7AFF,#3634A3)}
 .blk-ico.folder .mini.g-dark{background:linear-gradient(160deg,#48484a,#1c1c1e)}
 .blk-ico.folder .mini.g-gray{background:linear-gradient(160deg,#98989d,#48484a)}
+.tile.logo-nginx,.blk-ico.logo-nginx,.blk-ico.folder .mini.logo-nginx{background-color:#f2f4f7;background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTE1LjExODc1IDI0LjE4NzI3NSI+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoLTExLjU2MjI1IC0xMS4xMjQyMikiPjxwYXRoIGlkPSJhIiBkPSJtMTQuMDQ3ODM4IDMyLjcyNzU5MnYtMTkuMDY0Njk1bDE5LjA2MjQ5OSAxOS4wNjQ2OTV2LTE5LjA2NDY5NSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDkwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iNSIvPjxwYXRoIGQ9Im00NC42ODc1IDExLjE4NzUtLjY4NzUgMS4yODEyNS01LjMxMjUgOS42NTYyNS0uNjg3NSAxLjIxODc1LjY4NzUgMS4yMTg3NSA1LjMxMjUgOS4zNDM3NS43MTg3NSAxLjI4MTI1aDEuNDY4NzUgMTAuODc1IDEuNTYyNWwuNjg3NS0xLjQwNjI1IDMuOTY4NzUtOCAxLjc4MTI1LTMuNjI1aC00LjAzMTI1bC0xMC4xNTYyNS4wMzEyNWMtMS4zMjA3ODItLjAxODY4LTIuNTM1NjA1IDEuMTc5MDg2LTIuNTM1NjA1IDIuNXMxLjIxNDgyMyAyLjUxODY3OSAyLjUzNTYwNSAyLjVsNi4xMjUtLjAzMTI1LTEuNSAzLjAzMTI1aC03Ljg3NWwtMy45MDYyNS02Ljg3NSAzLjkzNzUtNy4xMjVoOC4zNzcyMjFsMS45NTMxMjUgNC4wMDc4MTJoNS4wMzEyNWwtMy4xNzE4NzUtNy42MDE1NjItLjY4NzUtMS40MDYyNWgtMS41NjI1LTExLjQwODQ3MXoiIGZpbGw9IiMwOTAiLz48cGF0aCBkPSJtNzAuMDEzNzgyIDExLjE1NjI1Yy0xLjMwODk4OS4wMTYzOS0yLjQ4NTA4NCAxLjIyMjI2MS0yLjQ2ODc1IDIuNTMxMjV2Ni41MTQ1MDloNXYtNi41MTQ1MDljLjAxNjU5LTEuMzI5ODIxLTEuMjAxNDI5LTIuNTQ3ODQzLTIuNTMxMjUtMi41MzEyNXoiIGZpbGw9IiMwOTAiLz48dXNlIGhlaWdodD0iMTA1Mi4zNjIyIiB0cmFuc2Zvcm09Im1hdHJpeCgtMSAwIDAgMSAxMTEuMTM5MDUgLjA0ODQxNjIzKSIgd2lkdGg9Ijc0NC4wOTQ0OCIgeGxpbms6aHJlZj0iI2EiLz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSguMTA1ODYyNTEgLjMzMDEwMjI4KSI+PHBhdGggaWQ9ImIiIGQ9Im0xMDQuOTA5MzUgMTMuMzc0MjA5IDE5LjA4NDgxIDE5LjAxNzg1NiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDkwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iNSIvPjx1c2UgaGVpZ2h0PSIxMDUyLjM2MjIiIHRyYW5zZm9ybT0ibWF0cml4KC0xIDAgMCAxIDIyOC45MjU4MyAwKSIgd2lkdGg9Ijc0NC4wOTQ0OCIgeGxpbms6aHJlZj0iI2IiLz48L2c+PHBhdGggZD0ibTcwLjAxMzc4MiAzNS4yMDQwNjljLTEuMzA4OTg5LS4wMTYzOS0yLjQ4NTA4NC0xLjIyMjI2MS0yLjQ2ODc1LTIuNTMxMjV2LTEwLjQ2NDM2M2g1djEwLjQ2NDM2M2MuMDE2NTkgMS4zMjk4MjEtMS4yMDE0MjkgMi41NDc4NDMtMi41MzEyNSAyLjUzMTI1eiIgZmlsbD0iIzA5MCIvPjwvZz48L3N2Zz4=");background-size:72% auto;background-position:center;background-repeat:no-repeat;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08)}
+.tile.logo-nginx>.ic,.blk-ico.logo-nginx>.ic,.blk-ico.folder .mini.logo-nginx>.ic{display:none}
+.tile.logo-redis,.blk-ico.logo-redis,.blk-ico.folder .mini.logo-redis{background-color:#fff;background-image:url("data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjREMzODJEIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+UmVkaXM8L3RpdGxlPjxwYXRoIGQ9Ik0yMi43MSAxMy4xNDVjLTEuNjYgMi4wOTItMy40NTIgNC40ODMtNy4wMzggNC40ODMtMy4yMDMgMC00LjM5Ny0yLjgyNS00LjQ4LTUuMTIuNzAxIDEuNDg0IDIuMDczIDIuNjg1IDQuMjE0IDIuNjMgNC4xMTctLjEzMyA2Ljk0LTMuODUyIDYuOTQtNy4yMzkgMC00LjA1LTMuMDIyLTYuOTcyLTguMjY4LTYuOTcyLTMuNzUyIDAtOC40IDEuNDI4LTExLjQ1NSAzLjY4NUMyLjU5IDYuOTM3IDMuODg1IDkuOTU4IDQuMzUgOS42MjZjMi42NDgtMS45MDQgNC43NDgtMy4xMyA2Ljc4NC0zLjc0NEM4LjEyIDkuMjQ0Ljg4NiAxNy4wNSAwIDE4LjQyNWMuMSAxLjI2MSAxLjY2IDQuNjQ4IDIuNDI0IDQuNjQ4LjIzMiAwIC40MzEtLjEzMy42NjQtLjM2NWExMDAuNDkgMTAwLjQ5IDAgMCAwIDUuNTQtNi43NjVjLjIyMiAzLjEwNCAxLjc0OCA2Ljg5OCA2LjAxNCA2Ljg5OCAzLjgxOSAwIDcuNjA0LTIuNzU2IDkuMzMtOC45NjUuMi0uNzY0LS43My0xLjM2MS0xLjI2MS0uNzN6bS00LjM0OS01LjAxM2MwIDEuOTU5LTEuOTI2IDIuOTIyLTMuNjg1IDIuOTIyLS45NDEgMC0xLjY2NC0uMjQ3LTIuMjM1LS41NjggMS4wNTEtMS41OTIgMi4wOTItMy4yMjUgMy4yMS00Ljk3MyAxLjk3Mi4zMzQgMi43MSAxLjQzIDIuNzEgMi42MTl6Ii8+PC9zdmc+");background-size:64% auto;background-position:center;background-repeat:no-repeat;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08)}
+.tile.logo-redis>.ic,.blk-ico.logo-redis>.ic,.blk-ico.folder .mini.logo-redis>.ic{display:none}
 .blk-ico.folder .mini .ic{width:56%;height:56%}
 .blk-ico.folder .mini.blk-count{grid-column:2;grid-row:2;position:relative;z-index:0;overflow:hidden;background:rgba(16,16,20,.58);backdrop-filter:blur(6px) saturate(1.6) brightness(.9);-webkit-backdrop-filter:blur(6px) saturate(1.6) brightness(.9);background-image:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.26),inset 0 0 0 .5px rgba(255,255,255,.09),0 2px 6px rgba(0,0,0,.4);color:#fff;font-weight:600;font-size:24px;line-height:1;text-shadow:0 1px 3px rgba(0,0,0,.75)}
 .blk-ico.folder .mini.blk-count::after{content:'';position:absolute;inset:0;border-radius:inherit;z-index:2;pointer-events:none;background:radial-gradient(70% 120% at 22% -30%,rgba(255,255,255,.2),rgba(255,255,255,0) 62%);box-shadow:inset 0 1px 5px -1px rgba(255,150,220,.12),inset 0 -2px 6px -2px rgba(100,180,255,.14)}
@@ -595,20 +619,22 @@ button.blk-cell{cursor:pointer}
 .blk-info .blk-note{display:none}
 .blk-info .dot{position:static;display:block;width:15px;height:15px;margin:0;box-shadow:0 2px 5px rgba(0,0,0,.55),inset 0 1px 1px rgba(255,255,255,.22)}
 .blk-info .dot.ok{box-shadow:0 2px 5px rgba(0,0,0,.55),inset 0 1px 1px rgba(255,255,255,.25),0 0 0 3px rgba(48,209,88,.14)}
+.blk-info .dot.warm{box-shadow:0 2px 5px rgba(0,0,0,.55),inset 0 1px 1px rgba(255,255,255,.25),0 0 0 3px rgba(255,159,10,.16)}
+.blk-info .dot.warm.live{animation:pulse 1.2s infinite}
 .blk-port{display:flex;align-items:center;justify-content:center;gap:6px;font-size:17px;line-height:1.1;font-weight:700;letter-spacing:-.01em;color:var(--label);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .blk-port .dot{width:15px;height:15px;flex:none;box-shadow:none}
 .blk-note{font-size:13px;line-height:1.2;color:rgba(255,255,255,.62);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
 .blk-btn{position:relative;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:0;box-sizing:border-box;background:rgba(255,255,255,.15);box-shadow:none;color:#fff}
 .blk-grid>.blk-btn.br::after{content:'';position:absolute;left:0;top:20%;bottom:20%;width:1px;background:rgba(255,255,255,.14);pointer-events:none}
-.blk-btn svg{height:60%;width:auto;aspect-ratio:1/1}
+.blk-btn svg{height:56%;width:auto;aspect-ratio:1/1}
 .blk-btn.pw-on{color:#fff;background:rgba(0,0,0,.5);box-shadow:none}
-.blk-btn.pw-on svg{height:64%;stroke:none}
+.blk-btn.pw-on svg{height:42%;stroke:none}
 .blk-btn.pw-off{color:#fff;background:rgba(0,0,0,.5);box-shadow:none}
-.blk-btn.pw-off svg{height:64%;stroke:none}
+.blk-btn.pw-off svg{height:42%;stroke:none}
 .blk-btn.open{color:#fff;background:rgba(0,0,0,.5);box-shadow:none}
-.blk-btn.open svg{height:64%;stroke-width:2.8}
+.blk-btn.open svg{height:56%;stroke-width:2.8}
 .blk-btn.dim{background:rgba(0,0,0,.42);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.07);color:rgba(255,255,255,.25);cursor:default;pointer-events:none}
-.blk-btn.dim svg{height:64%;stroke-width:2.8}
+.blk-btn.dim svg{height:56%;stroke-width:2.8}
 .blk-btn + .blk-btn{border:0;box-shadow:none}
 .blk-grid>.blk-btn.bl,.blk-grid>.blk-btn.br{box-shadow:none;border-top:1px solid rgba(255,255,255,.16);border-bottom:1px solid rgba(255,255,255,.16)}
 .blk-grid>.blk-btn.bl{border-left:1px solid rgba(255,255,255,.16)}
@@ -1124,7 +1150,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                   <div class="block" style="--bc:125,122,255">
                     <div class="blk-grid">
                       <button class="blk-cell tl" data-goto="detail">
-                        <span class="blk-ico g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
+                        <span class="blk-ico g-indigo logo-nginx"><svg class="ic"><use href="#i-globe"/></svg></span>
                       </button>
                       <button class="blk-cell tr blk-info" data-goto="detail">
                         <span class="blk-port"><span class="dot ok"></span>8081</span>
@@ -1210,11 +1236,11 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
                       <button class="blk-cell tl" data-goto="detail">
                         <span class="blk-ico g-teal"><svg class="ic"><use href="#i-folder"/></svg></span>
                       </button>
-                      <button class="blk-cell tr blk-info" data-goto="detail">
-                        <span class="blk-port"><span class="dot"></span>9000</span>
+                      <button class="blk-cell tr blk-info" data-goto="detail" title="Запускается…">
+                        <span class="blk-port"><span class="dot warm live"></span>9000</span>
                         <span class="blk-note">minio</span>
                       </button>
-                      <button class="blk-cell bl blk-btn pw-off" title="Запустить"><svg class="ic fill"><use href="#i-play"/></svg></button>
+                      <button class="blk-cell bl blk-btn pw-off" title="Запускается…"><svg class="ic fill"><use href="#i-play"/></svg></button>
                       <button class="blk-cell br blk-btn dim" title="Открыть в браузере"><svg class="ic"><use href="#i-arrow-ne"/></svg></button>
                     </div>
                   </div>
@@ -1315,10 +1341,10 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
 
               <div class="card flat">
                 <div style="display:flex;align-items:center;gap:14px">
-                  <span class="tile lg g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
+                  <span class="tile lg g-indigo logo-nginx"><svg class="ic"><use href="#i-globe"/></svg></span>
                   <div class="grow">
                     <div style="font-size:21px;font-weight:700;letter-spacing:-.022em">Веб-сервер</div>
-                    <div style="display:flex;align-items:center;gap:7px;margin-top:4px;font-size:13px;color:var(--green);font-weight:600"><span class="dot ok live"></span>Работает 2 ч 14 мин</div>
+                    <div id="detailStatusRow" style="display:flex;align-items:center;gap:7px;margin-top:4px;font-size:13px;color:var(--green);font-weight:600"><span class="dot ok live" id="detailStatusDot"></span><span id="detailStatusText">Работает 2 ч 14 мин</span></div>
                     <div class="heroaddr" style="margin:6px 0 0;text-align:left" id="detailAddr">http://localhost:8081</div>
                     <div class="sub" id="detailAddrSub" style="font-size:12px;margin-top:3px">только с этого iPhone</div>
                   </div>
@@ -1362,6 +1388,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
               <div class="chips" id="detailDemoChips" style="margin-top:10px">
                 <button class="chip on" data-detail-state="normal">Обычное состояние</button>
                 <button class="chip" data-detail-state="busy">Порт 8080 занят</button>
+                <button class="chip" data-detail-state="starting">Запускается…</button>
               </div>
               <div class="secl">Открыть</div>
               <div class="list">
@@ -1439,7 +1466,7 @@ body.light .toast{background:rgba(255,255,255,.85);color:#111}
 
           <!-- ============ LOGS ============ -->
           <section class="screen" id="s-logs">
-            <div class="scroll">
+            <div class="scroll with-tabbar">
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Журнал</span>
@@ -1556,7 +1583,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                   <span class="libtag">установлен</span>
                 </div>
                 <div class="card inst-card" data-image-detail="nginx" data-tag="1.27" data-used-by="Веб-сервер" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
-                  <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
+                  <span class="tile g-indigo logo-nginx"><svg class="ic"><use href="#i-globe"/></svg></span>
                   <div class="grow"><div class="t mono" style="font-size:14px">nginx:1.27</div><div class="sub">Установлен · 61 МБ<span class="pbadge ok">linux/arm64</span></div></div>
                   <span class="libtag">установлен</span>
                 </div>
@@ -1597,7 +1624,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
               </div>
 
               <div class="card" style="display:flex;align-items:center;gap:12px;padding:13px 14px">
-                <span class="tile g-indigo"><svg class="ic"><use href="#i-globe"/></svg></span>
+                <span class="tile g-indigo logo-nginx"><svg class="ic"><use href="#i-globe"/></svg></span>
                 <div class="grow">
                   <div class="t mono" style="font-size:14px">nginx:1.27</div>
                   <div class="sub">Образ · веб-сервер и статические сайты<span class="pbadge ok">linux/arm64</span></div>
@@ -1952,7 +1979,7 @@ VERSION_ID=3.20.3</div><div class="ln"><span class="pr">/ # </span>ps aux</div><
                       <div class="block" style="--bc:244,114,182">
                         <div class="blk-grid">
                           <button class="blk-cell tl" data-goto="detail">
-                            <span class="blk-ico g-pink"><svg class="ic"><use href="#i-layers"/></svg></span>
+                            <span class="blk-ico g-pink logo-redis"><svg class="ic"><use href="#i-layers"/></svg></span>
                           </button>
                           <button class="blk-cell tr blk-info" data-goto="detail">
                             <span class="blk-port"><span class="dot ok"></span>6379</span>
@@ -2534,7 +2561,7 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
 
           <!-- ============ ENGINE LOG ============ -->
           <section class="screen" id="s-enginelog">
-            <div class="scroll">
+            <div class="scroll with-tabbar">
               <div class="navbar">
                 <button class="back iconback" data-back title="Назад" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
                 <span class="navtitle">Журнал ядра</span>
@@ -2553,9 +2580,10 @@ drwxr-xr-x    1 root     root          4096 Dec 15 14:20 ..
                 <button class="chip">Linux</button>
                 <button class="chip">Снимок</button>
                 <button class="chip">Гость</button>
+                <button class="chip">Контейнеры</button>
               </div>
 
-              <div class="logbox"><div class="ln"><span class="ts">14:20:01.014</span><span class="hl">ядро</span> · Stead 0.5 (412), iOS 18.2</div><div class="ln"><span class="ts">14:20:01.120</span><span class="hl">гость</span> · проверяю образ: vmlinuz и guest.img на месте</div><div class="ln"><span class="ts">14:20:01.480</span><span class="hl">снимок</span> · восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</div><div class="ln ok"><span class="ts">14:20:02.210</span><span class="hl">снимок</span> · восстановление 0,73 с, ВМ возобновлена</div><div class="ln"><span class="ts">14:20:02.240</span><span class="hl">ядро</span> · жду ответа ядра на 127.0.0.1:23750</div><div class="ln"><span class="ts">14:20:02.402</span><span class="hl">linux</span> · alpine 3.20, порт 23750 слушает</div><div class="ln ok"><span class="ts">14:20:03.410</span><span class="hl">ядро</span> · ответило за 1,2 с (из снимка), снимать снапшот не нужно</div><div class="ln"><span class="ts">14:21:10.008</span><span class="hl">ядро</span> · приложение «Веб-сервер» запущено</div><div class="ln warn"><span class="ts">14:21:53.771</span><span class="hl">linux</span> · медленный ответ guest-api: 340 мс</div><div class="ln"><span class="ts">14:23:02.515</span><span class="hl">ядро</span> · применена настройка «DNS по умолчанию»</div></div>
+              <div class="logbox engine"><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:01.014</span><span class="off">+000.000</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">Stead 0.5 (412), iOS 18.2</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:01.120</span><span class="off">+000.106</span></span><span class="lvl">I</span><span class="cat cat-guest">гость</span><span class="msg">проверяю образ: vmlinuz и guest.img на месте</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:01.480</span><span class="off">+000.466</span></span><span class="lvl">I</span><span class="cat cat-snap">снимок</span><span class="msg">восстанавливаю ВМ из снимка (vmstate.bin 12,4 МБ)</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:02.210</span><span class="off">+001.196</span></span><span class="lvl">I</span><span class="cat cat-snap">снимок</span><span class="msg">восстановление 0,73 с, ВМ возобновлена</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:02.240</span><span class="off">+001.226</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">жду ответа ядра на 127.0.0.1:23750</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:02.402</span><span class="off">+001.388</span></span><span class="lvl">I</span><span class="cat cat-linux">linux</span><span class="msg">alpine 3.20, порт 23750 слушает</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:20:03.410</span><span class="off">+002.396</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">ответило за 1,2 с (из снимка), снимать снапшот не нужно</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:21:10.008</span><span class="off">+068.994</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">приложение «Веб-сервер» запущено</span></div><div class="ln lvl-e"><span class="lt"><span class="ts">14:21:10.250</span><span class="off">+069.236</span></span><span class="lvl">E</span><span class="cat cat-containers">контейнеры</span><span class="msg">«Домашнее облако»: ошибка запуска — порт 8080 занят</span></div><div class="ln lvl-w"><span class="lt"><span class="ts">14:21:53.771</span><span class="off">+112.757</span></span><span class="lvl">W</span><span class="cat cat-linux">linux</span><span class="msg">медленный ответ guest-api: 340 мс</span></div><div class="ln lvl-i"><span class="lt"><span class="ts">14:23:02.515</span><span class="off">+181.501</span></span><span class="lvl">I</span><span class="cat cat-kernel">ядро</span><span class="msg">применена настройка «DNS по умолчанию»</span></div></div>
 
               <div class="btnrow" style="margin-top:12px">
                 <button class="btn secondary" data-act="copy-log"><svg class="ic"><use href="#i-copy"/></svg>Копировать всё</button>
@@ -3335,7 +3363,7 @@ CMD ["python3", "app.py"]</textarea>
 (function(){
   "use strict";
   var META = {
-    enginelog: ["", "Журнал ядра", "Отдельный экран: фильтры «Всё / Ядро / Linux / Снимок / Гость», живая лента с миллисекундами, «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
+    enginelog: ["", "Журнал ядра", "Отдельный экран: фильтры «Всё / Ядро / Linux / Снимок / Гость / Контейнеры», лента колонками — время (бирюзовый) и смещение `+012.345` под ним, уровень I/W/E своим цветом, категория-источник своим цветом из палитры, текст по уровню; «Сеансы» — прошлые запуски отдельными файлами, «Копировать всё». Сюда же ведёт «Показать журнал» с экранов запуска и ошибки."],
     enginesettings: ["", "Параметры ядра", "Ресурсы (память автоматически под возможности телефона + отдельный swap-файл 4–8 ГБ, процессоры автоматически — все ядра телефона, диск данных), журналы (хранение 7 дней · 200 МБ), сеть и доступ (DNS; «Порты приложений доступны только на этом iPhone», API ядра — только 127.0.0.1, доступ из локальной сети включается у приложения), снимок ядра (пересоздать/сбросить) и «Сбросить ядро» с предупреждением; демо-состояние «Обычное / Ошибка памяти» с отчётом об ошибке."],
     drag: ["", "Правка · перетаскивание", "Долгое нажатие — блоки покачиваются. Бросить блок на группу — войдёт в неё; бросить на другой блок — появится новая группа; вытащить из папки на свободное место — выйдет из группы. Изменения сохраняются сразу. Короткое нажатие открывает приложение, долгое без движения — меню."],
     shellapp: ["", "Терминал · интерактивное приложение", "Приложение, которое открывается как терминал: бейдж «>_», плашка «интерактивное». Главный сценарий — браузер, если у приложения есть веб-порт; терминал — неосновной вход и показывается один раз, строкой внизу в разделе «Открыть» (там же журнал и файлы). В «Как запущено» видно команду и режим TTY; в расширенных — TTY, stdin, размер окна."],
@@ -3351,13 +3379,13 @@ CMD ["python3", "app.py"]</textarea>
     detail: ["5", "Приложение · обзор", "Пример — «Веб-сервер»: что это, работает ли, что можно сделать. По умолчанию доступ из локальной сети выключен: адрес http://localhost:8081 и подпись «только с этого iPhone», строка «Доступ: только с этого iPhone» ведёт в редактирование; при включённом доступе — http://192.168.1.42:8081 и «доступно в локальной сети». Главная кнопка — «Открыть в браузере» (открывает встроенный браузер), ниже три равные: «Остановить», «Изменить», «Поделиться»."],
     browser: ["", "Safari · предпросмотр", "Кнопка ↗ открывает сайт приложения во встроенном предпросмотре Safari (SFSafariViewController), а не в полном браузере: сверху «Готово» и адресная капсула с замком, страница на весь экран, снизу назад / вперёд / «Поделиться» / «Открыть в Safari»."],
     edit: ["6", "Приложение · изменить", "Заполненная форма: имя, порт, группа, данные, переменные; расширенные — интерактивный режим, «Доступ из локальной сети» (выключен по умолчанию, «?»), команда, TTY, перезапуск, сеть, DNS, лимиты. Внизу честно сказано: приложение перезапустится, данные сохранятся."],
-    logs: ["7", "Приложение · журнал", "Текст, кнопка «Обновляется» и «Копировать всё». Рядом — фильтр «Всё / Ошибки / Время» и переход в терминал."],
+    logs: ["7", "Приложение · журнал", "Время (бирюзовый) + текст, ошибки/предупреждения подсвечены цветом (`err`/`warn`/`ok`) в том же стиле .logbox, что у журнала ядра. Кнопка «Обновляется» и «Копировать всё». Рядом — фильтр «Всё / Ошибки / Время» и переход в терминал."],
     terminal: ["8", "Приложение · терминал", "Настоящий /bin/sh под капотом, но с подсказками частых команд для новичков. Одна строка ввода снизу — привычно тому, кто работал с iSH или Termius."],
     group: ["9", "Группа · облаком", "Открывается как папка на iPhone: поверх домашней сетки, экран под ней размыт, панель всплывает с масштабированием от блока. Боковых рамок нет — только полоски сверху и снизу, а внутри полосок подложка в цвет группы. В заголовке — имя, состояние и кнопка включения всей группы; внутри те же блоки с серой кнопкой питания, без ссылок, подсказок и кнопки «Добавить» — приложение добавляется только перетаскиванием в группу снаружи. Настройки — долгим нажатием на заголовок или блок группы снаружи. Закрыть — тап вне полосы группы."],
-    newgroup: ["10", "Новая группа", "Одно поле и честная подпись: цвет рамки выбирается случайно и остаётся за группой. Создать группу можно и из формы нового приложения."],
+    newgroup: ["10", "Новая группа", "Одно поле «Название» без ограничений (любые буквы, эмодзи, символы) и честная подпись: цвет рамки выбирается случайно и остаётся за группой. Создать группу можно и из формы нового приложения."],
     scan: ["12", "Сканировать QR", "Камера с рамкой и одна строка подсказки. Как только код распознан — снизу карточка «Найдено» с кнопкой «Добавить». Камера недоступна — есть буфер и ручной ввод."],
     found: ["13", "Из буфера · найдено", "Stead показывает, что распознал в буфере: строка команды, образ, порт, переменные. Ничего не ставится, пока не нажали «Добавить приложение». Не распознал — подсказка, что положить в буфер."],
-    library: ["14", "Библиотека", "Каталог как App Store: готовые приложения с человеческими названиями, описанием, размером и кнопкой «Установить». Сверху — готовые группы («Мониторинг»: Portainer + Uptime Kuma). «+» есть и здесь."],
+    library: ["14", "Библиотека", "Каталог как App Store: готовые приложения с человеческими названиями, описанием, размером и кнопкой «Установить». Плитка образа показывает реальный логотип с Docker Hub, если он есть (nginx, redis), иначе — прежний глиф; логотип скачивается и кэшируется на диске. Сверху — готовые группы («Мониторинг»: Portainer + Uptime Kuma). «+» есть и здесь."],
     offline: ["15", "Библиотека · нет сети", "Офлайн ничего не ломает: установленные приложения работают, каталог честно говорит, что недоступен, и предлагает «Повторить». Добавление по QR или из буфера продолжает работать."],
     install: ["16", "Установка · форма", "Одна кнопка и два вопроса, на которые уже даны разумные ответы: имя и порт. «Открыть после установки» включено."],
     installp: ["17", "Установка · прогресс", "Вместо бесконечной крутилки — сколько скачано, сколько осталось и оценка времени. Отмена в любой момент."],
@@ -4670,14 +4698,27 @@ CMD ["python3", "app.py"]</textarea>
     go('apps'); showToast('Запущено приложений: 2');
   });
 
-  // демо-состояние детали: порт занят / обычное
+  // демо-состояние детали: порт занят / обычное / запускается
   document.querySelectorAll('#detailDemoChips .chip').forEach(function(ch){
     ch.addEventListener('click', function(){
       document.querySelectorAll('#detailDemoChips .chip').forEach(function(c){ c.classList.remove('on'); });
       ch.classList.add('on');
+      var st = ch.getAttribute('data-detail-state');
+      var row = document.getElementById('detailStatusRow');
+      var dot = document.getElementById('detailStatusDot');
+      var txt = document.getElementById('detailStatusText');
+      if (st === 'starting'){
+        if (dot) dot.className = 'dot warm live';
+        if (txt) txt.textContent = 'Запускается…';
+        if (row) row.style.color = 'var(--orange)';
+      } else {
+        if (dot) dot.className = 'dot ok live';
+        if (txt) txt.textContent = 'Работает 2 ч 14 мин';
+        if (row) row.style.color = 'var(--green)';
+      }
       var pv = document.getElementById('detailPortVal');
       if (pv){
-        if (ch.getAttribute('data-detail-state') === 'busy'){
+        if (st === 'busy'){
           pv.textContent = '8080 · занят приложением «Веб-сервер»';
           pv.style.color = 'var(--orange)';
         } else {
