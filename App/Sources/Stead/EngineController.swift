@@ -6516,6 +6516,11 @@ extension EngineController {
         catalogSearchError = nil
         let result = await catalogClient.search(query: query, page: 1, refresh: refresh)
         guard sequence == catalogSearchSequence else { return }
+        if let error = result.error {
+            log.warn("каталог", "поиск «\(query)» не удался: \(error)")
+        } else {
+            log.info("каталог", "поиск «\(query)»: \(result.repositories.count) результатов, стр. \(result.page), есть ещё: \(result.hasMore)")
+        }
         catalogSearchResults = result.repositories
         catalogSearchError = result.error
         catalogSearchHasMore = result.hasMore
@@ -6539,6 +6544,7 @@ extension EngineController {
         guard sequence == catalogSearchSequence, query == catalogSearchQuery else { return }
         catalogSearchLoadingMore = false
         if let error = result.error {
+            log.warn("каталог", "поиск «\(query)» стр. \(nextPage) не удался: \(error)")
             catalogSearchMoreError = error
             return
         }

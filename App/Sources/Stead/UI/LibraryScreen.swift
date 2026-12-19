@@ -246,6 +246,15 @@ struct LibraryScreen: View {
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 guard !Task.isCancelled else { return }
                 await controller.searchCatalog(query: query)
+                // Одна автоматическая повторная попытка при сетевом сбое,
+                // чтобы короткий обрыв не выглядел как «ничего не найдено».
+                if controller.catalogSearchError != nil,
+                   controller.catalogSearchResults.isEmpty,
+                   !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    guard !Task.isCancelled else { return }
+                    await controller.searchCatalog(query: query, refresh: true)
+                }
             }
             .task {
                 await controller.loadCachedCatalog()
@@ -432,6 +441,9 @@ struct LibraryScreen: View {
                     .foregroundStyle(SteadColors.label2)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 26)
+            } else if !installedOnly, hub.isEmpty && !loading, !needle.isEmpty,
+                      controller.catalogSearchError?.isEmpty == false {
+                searchErrorBanner
             } else if !installedOnly, controller.catalogOffline && hub.isEmpty && !showDownloaded && !loading {
                 offlineBanner
             } else if !installedOnly, hub.isEmpty && loading {
@@ -451,6 +463,18 @@ struct LibraryScreen: View {
                     .foregroundStyle(SteadColors.label2)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 26)
+            } else if !installedOnly, needle.isEmpty == false, hub.isEmpty, !loading,
+                      controller.catalogSearchError?.isEmpty != false {
+                VStack(spacing: 3) {
+                    Text(loc("Ничего не найдено"))
+                        .font(SteadFont.sub)
+                        .foregroundStyle(SteadColors.label2)
+                    Text(loc("Попробуйте другое название"))
+                        .font(SteadFont.caption)
+                        .foregroundStyle(SteadColors.label3)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 22)
             }
 
             if !hub.isEmpty || showsLoadMoreFooter {
@@ -478,7 +502,8 @@ struct LibraryScreen: View {
                 .padding(.top, installedOnly ? 12 : 6)
             }
 
-            if !installedOnly && !needle.isEmpty && hub.isEmpty && downloaded.isEmpty && !loading {
+            if !installedOnly && !needle.isEmpty && hub.isEmpty && downloaded.isEmpty && !loading
+                && controller.catalogSearchError?.isEmpty != false {
                 customImageCard
                     .padding(.top, 12)
             }
@@ -564,6 +589,47 @@ struct LibraryScreen: View {
         }
         .buttonStyle(.plain)
         .disabled(!controller.canLocalOperate || controller.operationBusy)
+    }
+
+    /// Поиск не удался (сеть/ответ Hub): не молчим и даём повторить,
+    /// чтобы ошибка не выглядела как «ничего не найдено».
+    private var searchErrorBanner: some View {
+        let error = controller.catalogSearchError ?? ""
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 11) {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(SteadColors.orange)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(loc("Не удалось выполнить поиск"))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(SteadColors.label)
+                    Text(searchErrorSubtitle(error))
+                        .font(.system(size: 13))
+                        .foregroundStyle(SteadColors.label2)
+                }
+                Spacer(minLength: 0)
+            }
+            Button(loc("Повторить")) {
+                Task { await controller.searchCatalog(query: query, refresh: true) }
+            }
+            .buttonStyle(SoftSmallButtonStyle())
+        }
+        .padding(14)
+        .steadCard()
+        .padding(.top, 12)
+    }
+
+    private func searchErrorSubtitle(_ error: String) -> String {
+        let lower = error.lowercased()
+        if lower.contains("429") || lower.contains("too many") {
+            return loc("Docker Hub временно ограничил запросы. Попробуйте позже.")
+        }
+        if lower.contains("timeout") || lower.contains("timed out") || lower.contains("время") {
+            return loc("Docker Hub не ответил вовремя. Попробуйте ещё раз.")
+        }
+        return loc("Проверьте подключение к интернету и попробуйте ещё раз.")
     }
 
     private var offlineBanner: some View {

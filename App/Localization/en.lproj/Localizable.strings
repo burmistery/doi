@@ -100,6 +100,11 @@
 "Загружаю ещё…" = "Loading more…";
 "Загружаю популярные образы…" = "Loading popular images…";
 "Не удалось загрузить ещё" = "Could not load more";
+"Не удалось выполнить поиск" = "Search failed";
+"Попробуйте другое название" = "Try another name";
+"Проверьте подключение к интернету и попробуйте ещё раз." = "Check your internet connection and try again.";
+"Docker Hub временно ограничил запросы. Попробуйте позже." = "Docker Hub temporarily limited requests. Try again later.";
+"Docker Hub не ответил вовремя. Попробуйте ещё раз." = "Docker Hub did not respond in time. Try again.";
 "Загрузок" = "Pulls";
 "Закрыть" = "Close";
 "Занято" = "Used";
