@@ -97,7 +97,9 @@
 "Журналы очищены" = "Logs cleared";
 "Журналы приложений" = "App logs";
 "Загружаю каталог…" = "Loading catalog…";
+"Загружаю ещё…" = "Loading more…";
 "Загружаю популярные образы…" = "Loading popular images…";
+"Не удалось загрузить ещё" = "Could not load more";
 "Загрузок" = "Pulls";
 "Закрыть" = "Close";
 "Занято" = "Used";

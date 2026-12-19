@@ -97,6 +97,47 @@ struct LibraryScreen: View {
         !needle.isEmpty && !showInstalled && controller.catalogSearchLoading
     }
 
+    // MARK: Подгрузка следующих страниц Библиотеки
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Поиск по непустому запросу, и результаты уже относятся к этому запросу.
+    private var isSearchPaging: Bool {
+        !showInstalled && !needle.isEmpty && trimmedQuery == controller.catalogSearchQuery
+    }
+
+    /// Обычный список категории (не поиск, не пустой фокус в поиске).
+    private var isCategoryPaging: Bool {
+        !showInstalled && needle.isEmpty && !isSearchMode
+    }
+
+    private var activeHasMore: Bool {
+        if isSearchPaging { return controller.catalogSearchHasMore }
+        if isCategoryPaging { return controller.catalogHasMore[categoryID] ?? false }
+        return false
+    }
+
+    private var activeLoadingMore: Bool {
+        if isSearchPaging { return controller.catalogSearchLoadingMore }
+        if isCategoryPaging { return controller.catalogLoadingMore }
+        return false
+    }
+
+    private var activeMoreError: String? {
+        if isSearchPaging { return controller.catalogSearchMoreError }
+        if isCategoryPaging { return controller.catalogMoreError }
+        return nil
+    }
+
+    private var showsLoadMoreFooter: Bool {
+        guard !showInstalled else { return false }
+        if activeLoadingMore { return true }
+        if let error = activeMoreError, !error.isEmpty { return true }
+        return activeHasMore && !controller.catalogLoading && !controller.catalogSearchLoading
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
@@ -412,10 +453,13 @@ struct LibraryScreen: View {
                     .padding(.vertical, 26)
             }
 
-            if !hub.isEmpty {
-                VStack(spacing: 10) {
+            if !hub.isEmpty || showsLoadMoreFooter {
+                LazyVStack(spacing: 10) {
                     ForEach(hub) { repo in
                         catalogCard(repo)
+                    }
+                    if showsLoadMoreFooter {
+                        loadMoreFooter
                     }
                 }
                 .padding(.top, 12)
@@ -438,6 +482,55 @@ struct LibraryScreen: View {
                 customImageCard
                     .padding(.top, 12)
             }
+        }
+    }
+
+    /// Подвал списка Библиотеки: невидимый сентинел для автодогрузки,
+    /// индикатор загрузки следующей страницы или ошибка с «Повторить».
+    @ViewBuilder
+    private var loadMoreFooter: some View {
+        if let error = activeMoreError, !error.isEmpty {
+            VStack(spacing: 8) {
+                Text(loc("Не удалось загрузить ещё"))
+                    .font(SteadFont.caption)
+                    .foregroundStyle(SteadColors.label2)
+                    .multilineTextAlignment(.center)
+                Button(loc("Повторить")) {
+                    triggerLoadMore()
+                }
+                .buttonStyle(SoftSmallButtonStyle())
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+        } else if activeLoadingMore {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(loc("Загружаю ещё…"))
+                    .font(SteadFont.caption)
+                    .foregroundStyle(SteadColors.label2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+        } else if activeHasMore {
+            Color.clear
+                .frame(height: 1)
+                .onAppear { loadMoreIfNeeded() }
+        }
+    }
+
+    private func loadMoreIfNeeded() {
+        guard activeHasMore, !activeLoadingMore else { return }
+        guard activeMoreError == nil else { return }
+        triggerLoadMore()
+    }
+
+    private func triggerLoadMore() {
+        guard activeHasMore, !activeLoadingMore else { return }
+        if isSearchPaging {
+            Task { await controller.loadMoreCatalogSearch() }
+        } else if isCategoryPaging, !categoryID.isEmpty {
+            let id = categoryID
+            Task { await controller.loadMoreCatalog(categoryID: id) }
         }
     }
 
